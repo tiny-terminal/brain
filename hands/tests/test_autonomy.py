@@ -366,6 +366,13 @@ class ModelChangeTest(Scratch):
         self.assertEqual((out["opened"], out["dry_run"], out["would_open_issue"]), (False, True, "tiny-terminal/brain"))
         self.assertTrue((self.secrets / "autonomy" / "issue-pending.json").exists())
 
+    def test_a_pending_issue_nested_too_deeply_reads_as_nothing_pending(self):
+        pending = self.secrets / "autonomy" / "issue-pending.json"
+        pending.parent.mkdir(parents=True)
+        pending.write_text("[" * 20000 + "]" * 20000)
+        out = autonomy.open_issue(self.root, self.secrets)
+        self.assertEqual(out, {"opened": False, "why": "nothing pending"})
+
     def test_live_it_opens_once(self):
         autonomy.record_models(self.root, self.secrets, at=1795000000)
         self.change_model("model-b")

@@ -460,7 +460,7 @@ def open_issue(root: Path, secrets: Path, gh: Any = None) -> Json:
     pending = secrets / "autonomy" / "issue-pending.json"
     try:
         issue = json.loads(pending.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {"opened": False, "why": "nothing pending"}
     sys.path.insert(0, str(HERE.parents[1] / "hands" / "lib"))
     from teeny_hands import hand  # noqa: PLC0415
