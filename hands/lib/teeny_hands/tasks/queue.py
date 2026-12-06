@@ -646,9 +646,8 @@ def done(body: Any) -> Json:
     if outcome == "needs_code" and row["code_waits"] >= MAX_CODE_WAITS:
         raise hand.Refused(f"task {task_id} already waited for a code {MAX_CODE_WAITS} times; end it with needs_human",
                            rule="code_waits", task_id=task_id)
-    if row["kind"] == BROWSE and isinstance(body.get("screenshots"), list) \
-            and len(body["screenshots"]) > BROWSE_MAX_SCREENSHOTS:
-        raise hand.HandError(f"a browse task brings back at most {BROWSE_MAX_SCREENSHOTS} screenshots")
+    if isinstance(body.get("screenshots"), list) and len(body["screenshots"]) > BROWSE_MAX_SCREENSHOTS:
+        raise hand.HandError(f"a task brings back at most {BROWSE_MAX_SCREENSHOTS} screenshots")
     shots = _screenshots(task_id, body.get("screenshots"))
     shots += _captured(task_id, float(row["claimed_at"] or 0), BROWSE_MAX_SCREENSHOTS - len(shots))
     if outcome == "needs_code":
