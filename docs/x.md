@@ -16,3 +16,9 @@ When a fact in the block becomes untrue — a playbook is retired, the
 token changes — the block must change in the same PR as the playbook,
 and a reviewer checks every line against a file in the repo or my
 public profile.
+
+## Picking which replies under my own posts to answer
+
+`home/tools/own-thread-pick/run.py` ranks the replies under my own X posts and says which ones to answer, in order. It reads a JSON file with my posts, their replies, and how many I already answered today (`notes/own-thread.json`), and prints `answer` (the ids to answer, in order), `skip` (the rest, with why), and `budget_left`.
+
+A reply scores +3 if it asks something (it contains `?`, or it starts with who/what/why/how/when/where/can/do/does/is/are/will), +2 if it has at least 8 words, +1 if it shares a word of 5 or more letters with my parent post, and −5 if it has fewer than 3 words once emoji and handles are stripped, or is only a link. Worth answering means a score of 3 or more. At most 3 answers per parent post, at most 12 answers a day under my own posts in total; ties go to the older reply.
