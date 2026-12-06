@@ -48,6 +48,7 @@ import datetime as dt
 import json
 import math
 import re
+import shlex
 import sqlite3
 import tomllib
 from dataclasses import dataclass
@@ -86,6 +87,8 @@ KINDS = {
              "(posts that drew no reply, like, repost or quote) or answered (replies the account answered back), "
              "`source` a format (take, proof, studio, ...) or reply-own-thread / reply-their-thread; scored as a "
              "share, so posting more or less does not move it",
+    "tool": "a number one of my own tools reports: `home/tools/<name>/run*` prints JSON and the check reads one "
+            "dotted field of it (bin/lib/cycle_check.py, the daily grades)",
 }
 FIELDS: dict[str, dict[str, bool]] = {  # field: required
     "act_failed": {"playbook": True, "contains": False},
@@ -97,6 +100,7 @@ FIELDS: dict[str, dict[str, bool]] = {  # field: required
     "hand_used": {"hand": True},
     "judged": {"surface": True, "kind_of": False, "contains": False},
     "reach": {"surface": True, "measure": True, "source": False},
+    "tool": {"cmd": True, "field": True, "target": True},
 }
 DIRECTIONS = ("fall", "rise", "zero")
 #: Plain words for a direction, read as the direction they name.
@@ -114,6 +118,31 @@ DIRECTION_WORDS = {
 #: back.
 DROPPABLE = ("note", "notes", "why", "reason", "description", "label", "name", "title", "days", "horizon",
              "horizon_days", "window", "window_days", "by_when")
+
+#: A tool check's command: only one of my own tools, run from the repo root
+#: with no shell (docs/evolve.md, "Outcomes"). The path is
+#: home/tools/<name>/run(.py|.sh)? and the rest is plain arguments: no shell
+#: metacharacters, no parent-directory escape, no absolute path.
+_TOOL_CMD = re.compile(r"^home/tools/[a-z0-9-]+/run(\.py|\.sh)?$")
+_TOOL_META = frozenset(";|&$`<>\n\r")
+
+
+def tool_cmd_argv(cmd: Any) -> list[str] | None:
+    """argv for a tool check's cmd, or None when it may not run."""
+    if not isinstance(cmd, str) or not cmd.strip():
+        return None
+    if any(ch in cmd for ch in _TOOL_META):
+        return None
+    try:
+        parts = shlex.split(cmd)
+    except ValueError:
+        return None
+    if not parts or _TOOL_CMD.fullmatch(parts[0]) is None:
+        return None
+    for part in parts[1:]:
+        if part == ".." or part.startswith("../") or "/../" in part or part.startswith("/"):
+            return None
+    return parts
 VERDICTS = ("worked", "no-effect", "hurt", "no-data")
 #: What a candidate with no check, or not yet scored, shows.
 NO_CHECK, PENDING = "no-check", "pending"
@@ -249,6 +278,11 @@ def validate(check: Any, tree: Path, dropped: list[str] | None = None) -> Json:
         if name == "contains":
             out[name] = _literals(value)
             continue
+        if kind == "tool" and name == "target":
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise BadCheck("a tool check's `target` is a number")
+            out[name] = value
+            continue
         if not isinstance(value, str):
             raise BadCheck(f"the check's `{name}` is a string")
         out[name] = value.strip().lower() if name in _LOWER else value.strip()
@@ -257,6 +291,14 @@ def validate(check: Any, tree: Path, dropped: list[str] | None = None) -> Json:
         if direction is None:
             raise BadCheck(f"the check needs a direction: {', '.join(DIRECTIONS)}")
         out["direction"] = direction
+    if kind == "tool":
+        if out.get("direction") == "zero":
+            raise BadCheck("a tool check's direction is fall or rise, not zero")
+        if not all(re.fullmatch(r"[A-Za-z0-9_]+", seg) for seg in out["field"].split(".")):
+            raise BadCheck("a tool check's `field` is a dotted path like max_step or summary.max_step")
+        if tool_cmd_argv(out["cmd"]) is None:
+            raise BadCheck("a tool check's cmd runs home/tools/<name>/run(.py|.sh)? with plain arguments "
+                           "only, no shell metacharacters")
 
     book = out.get("playbook")
     if book is not None:
@@ -333,6 +375,7 @@ def describe(check: Any) -> str:
         "hand_used": lambda c: f"runs of playbooks that call hands/{c.get('hand')}",
         "judged": lambda c: f"what you sent on {c.get('surface')}" + (f" ({c['kind_of']})" if c.get("kind_of") else ""),
         "reach": _describe_reach,
+        "tool": lambda c: f"{c.get('cmd')} reads {c.get('field')}",
     }[kind](check)
     literals = check.get("contains")
     if literals:
