@@ -32,8 +32,9 @@ REQUIRED_SECTIONS = (
 
 
 def _visible_lines(page):
-    """Lines outside fenced code blocks: a line inside a ``` or ~~~ block
-    is an example, not a section of the page.
+    """Lines outside fenced and indented code blocks: a line inside a
+    ``` or ~~~ block, or inside an indented code block, is an example,
+    not a section of the page.
 
     Fence rules follow CommonMark 0.31.2 section 4.5: an opening fence is
     a run of at least three backticks or tildes, and a backtick fence's
@@ -41,10 +42,20 @@ def _visible_lines(page):
     ```example``` never opens a block. A block closes only on a line of
     the same fence character, at least as long as the opening run, with
     nothing after it.
+
+    Indented code block rules follow CommonMark 0.31.2 section 4.4: a
+    line indented by four or more spaces (a tab counts as four) starts
+    a code block when it follows a blank line or the start of the page,
+    and the block runs until a non-blank line indented by fewer than
+    four spaces. A blank line inside the block does not end it, and a
+    four-space line straight after a paragraph line is a continuation
+    of the paragraph, not code.
     """
     lines = []
     fence_char = None
     fence_len = 0
+    indented = False
+    blank = True  # the start of the page counts as a blank line before it
     for line in page.splitlines():
         stripped = line.strip()
         if fence_char is None:
@@ -52,11 +63,31 @@ def _visible_lines(page):
                 run = len(stripped) - len(stripped.lstrip(stripped[0]))
                 if run >= 3 and not (stripped[0] == "`" and "`" in stripped[run:]):
                     fence_char, fence_len = stripped[0], run
+                    indented = False
+                    blank = False
                     continue
+            if not stripped:
+                # A blank line ends the paragraph but not an indented block.
+                blank = True
+                lines.append(line)
+                continue
+            expanded = line.expandtabs(4)
+            indent = len(expanded) - len(expanded.lstrip(" "))
+            if indented:
+                if indent >= 4:
+                    continue
+                indented = False
+            elif indent >= 4 and blank:
+                indented = True
+                continue
+            blank = False
             lines.append(line)
         elif stripped and set(stripped) == {fence_char} and len(stripped) >= fence_len:
             fence_char = None
             fence_len = 0
+            # A fenced block is not a paragraph, so an indented block
+            # may start straight after it.
+            blank = True
     return lines
 
 
@@ -73,7 +104,8 @@ def check_offer(page_path, readme_path):
     for section in REQUIRED_SECTIONS:
         # A required heading must be a heading: as a substring, "## Price"
         # also matches "### Price" and "## Prices and fees". A heading (or
-        # line) inside a fenced code block is an example, not a section.
+        # line) inside a fenced or indented code block is an example, not
+        # a section.
         present = section in headings if section.startswith("## ") else section in text
         if not present:
             missing.append(f"offer page is missing {section!r}")

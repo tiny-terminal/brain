@@ -67,6 +67,29 @@ class CheckOfferTest(unittest.TestCase):
                 self.assertFalse(ok, fence)
                 self.assertTrue(any("Price" in m for m in missing), missing)
 
+    def test_a_section_inside_an_indented_code_block_is_not_the_required_section(self):
+        # CommonMark 0.31.2 section 4.4: a line indented by four spaces
+        # after a blank line is a code block, not a heading — so "## Price"
+        # there is an example, not the required level-2 Price section.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "    ## Price\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok)
+            self.assertTrue(any("Price" in m for m in missing), missing)
+
+    def test_a_real_section_after_an_indented_code_block_still_counts(self):
+        # The indented block ends at the first non-blank line indented by
+        # fewer than four spaces, so a real "## Price" heading after it
+        # is still the required section.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "    ## Price\n## Price\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertTrue(ok, missing)
+
     def test_an_inline_backtick_span_does_not_open_a_code_block(self):
         # CommonMark 0.31.2 section 4.5: a backtick fence's info string
         # must not contain a backtick, so a line like ```example``` is
