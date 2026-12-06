@@ -521,6 +521,7 @@ def _screenshots(task_id: int, value: Any) -> list[str]:
     target = screenshot_dir(task_id)
     target.mkdir(parents=True, exist_ok=True)
     kept: list[str] = []
+    used: set[str] = set()
     for raw in value:
         given = Path(raw)
         resolved = (given if given.is_absolute() else root / given).resolve()
@@ -535,7 +536,16 @@ def _screenshots(task_id: int, value: Any) -> list[str]:
             raise hand.Refused("a screenshot is over 5 MB", rule="screenshot_size", path=raw)
         dest = resolved if resolved.parent == target.resolve() else target / resolved.name
         if dest != resolved:
+            # Two pictures may share a file name (one per folder): a second
+            # copy over the first would lose the first and list one path
+            # twice, so a taken name gets a number.
+            stem, suffix = resolved.stem, resolved.suffix
+            n = 2
+            while dest.name in used or (dest.exists() and dest.resolve() != resolved):
+                dest = target / f"{stem}-{n}{suffix}"
+                n += 1
             shutil.copyfile(resolved, dest)
+        used.add(dest.name)
         kept.append(str(dest.relative_to(root)))
     return kept
 
