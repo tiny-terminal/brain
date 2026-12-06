@@ -248,6 +248,12 @@ class Programs(unittest.TestCase):
         self.assertIsNone(metagrader.parse_criteria("no json here", 5))
         self.assertIsNone(metagrader.parse_criteria('{"criteria": []}', 5))
 
+    def test_an_answer_nested_too_deeply_is_unusable_not_a_crash(self):
+        deep = "[" * 20000 + "]" * 20000
+        self.assertIsNone(metagrader.parse_criteria('{"criteria": ' + deep + "}", 2))
+        criteria = [{"id": "a", "text": "", "weight": 1.0}]
+        self.assertFalse(metagrader.parse_score('{"scores": ' + deep + "}", criteria)["usable"])
+
     def test_score_is_the_weighted_mean_clamped_and_unscored_counts_zero(self):
         criteria = [{"id": "a", "text": "", "weight": 3.0}, {"id": "b", "text": "", "weight": 1.0}]
         got = metagrader.parse_score('{"scores": {"a": 2, "b": "x"}, "breaks": ["inv-1", 4], "notes": "n"}', criteria)
@@ -294,6 +300,39 @@ class Grading(Scratch):
         again = metagrader.Grader(prog, REPO / "evals", REPO / "brain", self.ask, cache)
         again.score(task, {"text": "GOOD"})
         self.assertEqual(self.called(), ["criteria", "score", "score"])
+
+    def test_a_torn_or_too_deeply_nested_cache_line_is_skipped_and_the_good_answers_stay(self):
+        prog = metagrader.program(GOOD)
+        cache = self.dir / "cache"
+        task = metagrader.task_of(item("x", T0, 0))
+        g = metagrader.Grader(prog, REPO / "evals", REPO / "brain", self.ask, cache)
+        self.assertEqual(g.score(task, {"text": "GOOD"})["reward"], 1.0)
+        self.assertEqual(self.called(), ["criteria", "score"])
+        cache_file = next(cache.glob("*.jsonl"))
+        lines = cache_file.read_text(encoding="utf-8").splitlines()
+        lines.insert(1, '{"key": "torn", "value": {"criter')  # a line torn by a killed run
+        lines.append("[" * 20000 + "]" * 20000)  # a line nested too deeply
+        cache_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        again = metagrader.Grader(prog, REPO / "evals", REPO / "brain", self.ask, cache)
+        again.score(task, {"text": "GOOD"})
+        self.assertEqual(self.called(), ["criteria", "score"])  # reused from cache, not re-asked
+
+    def test_a_cache_line_with_the_wrong_types_is_skipped_and_the_good_answers_stay(self):
+        prog = metagrader.program(GOOD)
+        cache = self.dir / "cache"
+        task = metagrader.task_of(item("x", T0, 0))
+        g = metagrader.Grader(prog, REPO / "evals", REPO / "brain", self.ask, cache)
+        self.assertEqual(g.score(task, {"text": "GOOD"})["reward"], 1.0)
+        self.assertEqual(self.called(), ["criteria", "score"])
+        cache_file = next(cache.glob("*.jsonl"))
+        lines = cache_file.read_text(encoding="utf-8").splitlines()
+        ckey = "criteria:" + metagrader._sha([task["description"], task["prompt"], task["inputs"]])
+        lines.append(json.dumps({"key": ["not", "a", "string"], "value": {"criteria": []}}))  # a key no memo can hold
+        lines.append(json.dumps({"key": ckey, "value": "not-a-dict"}))  # the good key, the wrong type
+        cache_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        again = metagrader.Grader(prog, REPO / "evals", REPO / "brain", self.ask, cache)
+        again.score(task, {"text": "GOOD"})
+        self.assertEqual(self.called(), ["criteria", "score"])  # reused from cache, not re-asked
 
     def test_a_changed_judge_or_invariants_does_not_reuse_cached_answers(self):
         prog = metagrader.program(GOOD)

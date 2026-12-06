@@ -301,7 +301,7 @@ def _json(answer: str):
         return None
     try:
         value, _ = json.JSONDecoder().raw_decode(text[start:])
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         return None
     return value
 
@@ -415,8 +415,12 @@ class Grader:
         if cache is not None and (cache / f"{self.key}.jsonl").is_file():
             for line in (cache / f"{self.key}.jsonl").read_text(encoding="utf-8").splitlines():
                 if line.strip():
-                    row = json.loads(line)
-                    self.memo[row["key"]] = row["value"]
+                    try:
+                        row = json.loads(line)
+                    except (json.JSONDecodeError, RecursionError):
+                        continue  # a line torn by a killed run, or nested too deeply
+                    if isinstance(row, dict) and isinstance(row.get("key"), str) and isinstance(row.get("value"), dict):
+                        self.memo[row["key"]] = row["value"]
 
     def _keep(self, key: str, value: dict) -> dict:
         with self.lock:
