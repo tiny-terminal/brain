@@ -326,6 +326,30 @@ class FailureTest(Base):
             with self.subTest(body=body), self.assertRaises(oc.SourceError):
                 oc.read_cli(str(cli), "head.json")
 
+    def test_a_broker_answer_whose_text_is_not_text_is_a_source_error(self):
+        # read_cli already refuses a refused answer, a bad HTTP status and a
+        # truncated page — but a "text" that is a number, a list or an object
+        # sailed through, and load() then crashed on text.splitlines() with
+        # an AttributeError traceback instead of the documented exit 3.
+        cli = Path(self.tmp.name) / "teeny"
+
+        def answer(body):
+            cli.write_text("#!/bin/sh\ncat <<'EOF'\n" + json.dumps(body) + "\nEOF\n")
+            cli.chmod(cli.stat().st_mode | stat.S_IXUSR)
+
+        for text in (123, ["not", "a", "string"], {"lines": []}):
+            with self.subTest(text=text):
+                answer({"status": "ok", "http": 200, "text": text, "truncated": False})
+                with self.assertRaises(oc.SourceError) as caught:
+                    oc.read_cli(str(cli), "head.json")
+                self.assertIn("not a string", str(caught.exception))
+        # End to end: the run fails the documented way (exit 3), not a traceback.
+        answer({"status": "ok", "http": 200, "text": ["not", "a", "string"], "truncated": False})
+        code, out, _ = self.run_tool("days=1", read=lambda rel: '{"seq": 4}' if rel == "head.json"
+                                      else oc.read_cli(str(cli), rel))
+        self.assert_source_failed(code, out)
+        self.assertIn("not a string", out["error"])
+
 
     def test_a_broker_answer_nested_too_deeply_is_a_source_error(self):
         # json.loads recurses per nesting level, so a broker answer nested
