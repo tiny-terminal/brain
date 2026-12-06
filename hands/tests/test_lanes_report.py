@@ -66,6 +66,12 @@ class LanesReportTest(unittest.TestCase):
         self.assertEqual((top["agent:x-reply:x:1"]["tokens"], top["agent:x-reply:x:1"]["peak_day"]), (500, 400))
         self.assertEqual(top["agent:x-reply:x:1"]["days_over"], ["2026-11-27"])
 
+    def test_a_line_nested_too_deeply_is_skipped_like_a_torn_line(self):
+        deep = "[" * 20000 + "]" * 20000
+        self.day("2026-11-28", row("locked", "agent:x-reply:x:1", 400), deep, row("locked", "agent:x-reply:x:2", 700))
+        out = lanes_report.report(self.toml, self.ledger, 1, today=TODAY)
+        self.assertEqual((out["lanes"]["locked"]["tokens"], out["lanes"]["locked"]["calls"]), (1100, 2))
+
     def test_a_session_that_changes_lanes_is_counted_separately_in_each(self):
         self.day("2026-11-28", row("wake", "agent:x-reply:x:1", 900), row("locked", "agent:x-reply:x:1", 350))
         out = lanes_report.report(self.toml, self.ledger, 1, today=TODAY)
