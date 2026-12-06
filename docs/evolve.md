@@ -3186,6 +3186,7 @@ does. Now every proposal carries a `check` the code can count
 | `hand_used` | `hand` | ok runs of `bin/act` playbooks that call `hands/<hand>` (`state/act/<playbook>/runs.jsonl`): a playbook whose input runs it counts every ok run; one that only has `output = "hand:<hand> <verb>"` counts the ok runs whose answer took the hand action (`actions` holds `{action: "hand", status: "done"}`). A failed run and one with a `skipped` key (the daily budget, the studio) are left out |
 | `judged` | `surface`, `kind_of?`, `contains?` | the fallback: a judge turn on samples of what Teeny sent |
 | `reach` | `surface` (x), `measure`, `source?` | a share of Teeny's own X items settled 6 hours before the window's end (`bin/lib/evolve_reach.py`): `new`, posts that drew a new account; `nobody`, posts that drew no reply, like, repost or quote; `answered`, replies the account answered back. `source` is a format (`take`, `proof`, `studio`, ...) or `reply-own-thread` / `reply-their-thread`. Scored as a share, not a count (below) |
+| `tool` | `cmd`, `field`, `direction`, `target?` | a number read from one of Teeny's own tools (`bin/lib/evolve_outcomes.py`, `tool_cmd_argv`): `cmd` runs with no shell, from ROOT, 60 seconds; `field` is a dotted path into the JSON it prints; `target` is the number the reading should reach, taken from the check or the goal. Scored from the reading itself, not a count (below) |
 
 Every kind but `judged` takes a `direction`: `fall`, `rise` or `zero`. The
 check is validated against the candidate's own tree (so a playbook the
@@ -3219,6 +3220,26 @@ through lane 2 is countable; a proposer of lane 1 who checks a hand that only
 a beat uses would get `no-effect` wrongly. `Sources` gained an optional
 `tree` (the checkout whose playbooks say who calls a hand; none means the one
 `evolve_outcomes.py` is in).
+
+**`tool`** (since 2026-12-06) is what a change to Teeny's own tools ships
+with: a check the code cannot count, because the number lives inside a tool's
+output, not in a ledger. `cmd` is the tool's own command
+(`home/tools/<tool>/run.py <args>`), run with no shell from ROOT, 60 seconds
+(`CYCLE_TOOL_TIMEOUT` overrides it), and `field` is a dotted path into the
+JSON it prints; a tool that cannot run, times out, exits non-zero, or prints
+no number at that field is `unmeasured`, with `why` saying which — never a
+count of zero. The reading is scored against the goal's `target` and
+`baseline`: the target met is `worked`; a reading short of the target that
+moved the right way from the baseline is `no-effect`; one that moved the
+wrong way is `hurt`. Without a baseline number the grade comes from the
+target alone — `worked` or `no-effect`, never `hurt` — so a change with no
+measured before still grades honestly. The command is validated against the
+candidate's own tree (a tool the change adds counts); `..`, absolute paths,
+`~`, `$` and shell metacharacters are refused, and a command that would leave
+the tree — `home/..`, say — is refused too. Two daily grades never run at
+once: `grade` holds `state/cycles/check/grades.lock` (a second run exits
+without writing), and the lock is released when the holder exits, so a
+crashed run never blocks the next one.
 
 **Normalised, not sent back** (since 2026-11-17, gen 16: candidate 2 on m25
 spent two of its three rounds on `direction` added to a `judged` check, and
