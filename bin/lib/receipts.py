@@ -295,6 +295,14 @@ def gather(conn: sqlite3.Connection) -> tuple[list[Action], dict[str, int]]:
     def add(kind: str, at: Any, row: sqlite3.Row, build: Callable[[], Json], key: str | None = None) -> None:
         try:
             ref = build()
+            # A ref shaped like a credential never reaches the staged diff:
+            # the secret gate would refuse the whole run for it, and the row
+            # stays fresh, so one such row wedges the job on every run after.
+            # Withhold just this receipt, as with any row that may not be
+            # published. A value that really is a secret still refuses the
+            # run whole at the gate.
+            if KEY_SHAPES.search(canonical(ref)):
+                raise Withheld
             when = float(at)
         except (Withheld, TypeError, ValueError):
             withheld[kind] = withheld.get(kind, 0) + 1

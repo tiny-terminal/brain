@@ -477,6 +477,26 @@ class ReceiptsTest(ReceiptsCase):
         self.assertEqual((code, out["refused"]), (2, "the receipts carry a secret, nothing committed"), out)
         self.assertFalse((self.clone(bare) / "head.json").exists())
 
+    def test_a_row_shaped_like_a_key_withholds_only_that_receipt(self):
+        # A Moltbook id shaped like a GitHub token used to refuse the whole
+        # run at the secret gate, and the row stayed fresh, so every run
+        # after exited 2 and nothing ever published again.
+        bare = self.remote()
+        self.live(bare)
+        self.sql("INSERT INTO x_posts VALUES ('888', 'post', 'a good post', NULL, NULL, '[]', ?)", AT)
+        self.sql("INSERT INTO moltbook_posts (post_id, at, submolt, title, status) VALUES (?, ?, 'general',"
+                 " 'shaped like a key', 'posted')", "ghp_" + "A1b2C3d4E5" * 4, AT)
+        code, out = self.run_receipts()
+        self.assertEqual((code, out["ok"], out["issued"], out["pushed"]), (0, True, 1, 1), out)
+        self.assertEqual(out["withheld"], {"moltbook.post": 1}, out)
+        published = self.clone(bare)
+        self.assertEqual(receipts.verify_chain(published)[0], 1)
+        self.assertNotIn("A1b2C3d4E5", self.published_text(published))
+        # The shaped row stays withheld on the next run too; the job keeps working.
+        code, again = self.run_receipts()
+        self.assertEqual((code, again["issued"], again["pushed"]), (0, 0, 0), again)
+        self.assertEqual(again["withheld"], {"moltbook.post": 1}, again)
+
     def test_live_ignores_the_boxs_git_config_and_hooks(self):
         hooks = self.scratch / "hooks"
         hooks.mkdir()
