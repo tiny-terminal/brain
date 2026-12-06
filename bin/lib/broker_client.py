@@ -454,7 +454,10 @@ def _fail(message: str) -> int:
 
 
 def _object(text: str) -> dict:
-    value = json.loads(text)
+    try:
+        value = json.loads(text)
+    except RecursionError:
+        raise ValueError("too deeply nested to read") from None
     if not isinstance(value, dict):
         raise ValueError("not a JSON object")
     return value
@@ -497,6 +500,8 @@ def _call(path: str, body: dict) -> dict:
         answer = json.loads(raw)
     except ValueError:
         return {"status": "error", "error": "the broker's answer is not JSON"}
+    except RecursionError:
+        return {"status": "error", "error": "the broker's answer is nested too deeply to read"}
     return answer if isinstance(answer, dict) else {"status": "error", "error": "the broker's answer is not an object"}
 
 
