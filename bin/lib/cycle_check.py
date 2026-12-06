@@ -51,7 +51,9 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import fcntl
 import json
+import math
 import os
 import re
 import sqlite3
@@ -1103,6 +1105,92 @@ def _spikes_said(seen: Mapping[str, Any]) -> list[str]:
     return out
 
 
+# --- the tool check ------------------------------------------------------------------------------------------
+
+#: A tool check's command runs with this timeout (seconds); CYCLE_TOOL_TIMEOUT
+#: overrides it (the tests' clock is EVOLVE_NOW, not this).
+TOOL_TIMEOUT = 60.0
+
+
+def _tool_timeout() -> float:
+    try:
+        return float(os.environ.get("CYCLE_TOOL_TIMEOUT") or TOOL_TIMEOUT)
+    except ValueError:
+        return TOOL_TIMEOUT
+
+
+def _float(value: Any) -> float | None:
+    """A number from a metric's baseline/target (stored as text), else None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if math.isfinite(value) else None
+    if isinstance(value, str):
+        try:
+            got = float(value.strip())
+        except ValueError:
+            return None
+        return got if math.isfinite(got) else None
+    return None
+
+
+def grade_tool(check: Mapping[str, Any], root: Path | None = None) -> tuple[float | None, str | None]:
+    """(value, why) of a tool check: run its cmd from ROOT with no shell and
+    read its field. value None means unmeasured, with why saying what went
+    wrong (docs/evolve.md, "Outcomes")."""
+    argv = eo.tool_cmd_argv(check.get("cmd"))
+    if argv is None:
+        return None, "cmd not allowed"
+    field = check.get("field")
+    if not isinstance(field, str) or not field:
+        return None, "field missing"
+    root = root or evolve.root()
+    try:
+        done = subprocess.run(argv, cwd=root, capture_output=True, text=True, timeout=_tool_timeout())
+    except subprocess.TimeoutExpired:
+        return None, "timeout"
+    except OSError as exc:
+        return None, f"tool did not run ({exc.strerror or exc})"
+    if done.returncode != 0:
+        return None, f"tool exit {done.returncode}"
+    try:
+        got = json.loads(done.stdout)
+    except ValueError:
+        return None, f"field {field} missing"
+    value: Any = got
+    for part in field.split("."):
+        if not isinstance(value, dict) or part not in value:
+            return None, f"field {field} missing"
+        value = value[part]
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None, f"field {field} missing"
+    return float(value), None
+
+
+def tool_verdict(direction: str, value: float, baseline: float | None, target: float) -> str:
+    """worked / no-effect / hurt for one tool reading: the target met, the
+    reading moved the wrong way, or anything else. Without a baseline number
+    the grade comes from the target alone: worked or no-effect, never hurt."""
+    met = value <= target if direction == "fall" else value >= target
+    if met:
+        return "worked"
+    if baseline is None:
+        return "no-effect"
+    wrong = value > baseline if direction == "fall" else value < baseline
+    return "hurt" if wrong else "no-effect"
+
+
+@contextlib.contextmanager
+def grades_lock():
+    """Hold the grades lock (check_dir()/grades.lock) while grading: a second
+    run exits without writing (grade, below). The lock is released when the
+    holder exits, so a crashed run never blocks the next one."""
+    check_dir().mkdir(parents=True, exist_ok=True)
+    with (check_dir() / "grades.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
 # --- the daily grades ----------------------------------------------------------------------------------------
 
 GRADES = ("worked", "no-effect", "hurt", "too-early", "no-data", "unmeasured")
@@ -1128,6 +1216,31 @@ def grade_one(ecfg: evolve.Config, cand: Mapping[str, Any], goal: Mapping[str, A
         rec["ready"] = iso(t + days * DAY)
         if span < DAY:
             return rec
+    if check.get("kind") == "tool":
+        direction = check.get("direction")
+        if direction not in ("fall", "rise"):
+            return {**rec, "grade": "unmeasured",
+                    "why": f"the tool check's direction is fall or rise, not {str(direction)[:20]!r}"}
+        target = check.get("target")
+        if isinstance(target, bool) or not isinstance(target, (int, float)) or not math.isfinite(target):
+            target = _float(goal.get("target"))
+        if target is None:
+            return {**rec, "grade": "unmeasured", "why": "the tool check needs a numeric target"}
+        baseline = _float(goal.get("baseline"))
+        value, why = grade_tool(check)
+        rec["value"] = value
+        rec["baseline"] = baseline
+        rec["target"] = float(target)
+        if value is None:
+            verdict = "unmeasured"
+            rec["why"] = why
+        else:
+            verdict = tool_verdict(direction, value, baseline, float(target))
+        if rec.get("grade") == "too-early":
+            rec["so_far"] = verdict
+            return rec
+        rec["grade"] = verdict
+        return rec
     src = evolve.outcome_sources(ecfg)
     p, least = ecfg["EVOLVE_OUTCOME_P"], ecfg["EVOLVE_OUTCOME_MIN_EVENTS"]
     got = evolve_worse.compare(check, src, (t - span, t), (t, t + span), p, least)
@@ -1163,8 +1276,15 @@ def grade(gh: Gh = cycle_file.gh_cli, dry: bool = False, publisher: Any = None, 
     dry = dry or evolve.dry_run()
     if dry:
         os.environ["DRY_RUN"] = "1"
-    with host_ledgers(merges is None):
-        return _grade(gh, dry, publisher, merges, cfg, ecfg, state, now)
+    if dry:
+        with host_ledgers(merges is None):
+            return _grade(gh, dry, publisher, merges, cfg, ecfg, state, now)
+    try:
+        with grades_lock():
+            with host_ledgers(merges is None):
+                return _grade(gh, dry, publisher, merges, cfg, ecfg, state, now)
+    except BlockingIOError:
+        return {"at": iso(now), "dry_run": dry, "grades": [], "skipped": "grades lock held"}
 
 
 def _grade(gh: Gh, dry: bool, publisher: Any, merges: list[Json] | None, cfg: Settings, ecfg: evolve.Config,
