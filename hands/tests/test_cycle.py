@@ -808,6 +808,24 @@ class GatherTest(unittest.TestCase):
             self.assertEqual(cycle_gather.last_cycle(cycles, "2026-11-30")["cycle"], "2026-11-29")
             self.assertIsNone(cycle_gather.last_cycle(cycles, "2026-11-28")["cycle"])
 
+    def test_a_transcript_event_nested_too_deeply_is_skipped_not_a_crash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            db = state / "openclaw" / "agents" / "mind" / "agent" / "openclaw-agent.sqlite"
+            db.parent.mkdir(parents=True)
+            con = sqlite3.connect(db)
+            con.execute("CREATE TABLE transcript_events (session_id TEXT, event_json TEXT, created_at TEXT, seq INTEGER)")
+            deep = "[" * 20000 + "]" * 20000
+            con.executemany("INSERT INTO transcript_events VALUES (?,?,?,?)", [
+                ("s1", '{"type": "x", "model": "m1"}', "2026-11-30T00:00:00Z", 1),
+                ("s1", deep, "2026-11-30T00:01:00Z", 2),
+                ("s1", '{"type": "y", "model": "m1"}', "2026-11-30T00:02:00Z", 3)])
+            con.commit()
+            con.close()
+            got = cycle_gather.mind(state, NOW)
+            self.assertEqual(got["wakes"], 1)
+            self.assertEqual(got["sessions"][0]["events"], 2)
+
 
 class PromptsTest(unittest.TestCase):
     def test_the_plan_is_told_it_has_no_tools(self):

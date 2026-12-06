@@ -128,7 +128,7 @@ def mind(state: Path, now: float) -> Json:
             continue
         try:
             event = json.loads(raw)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
             continue
         s = sessions.setdefault(sid, {"events": 0, "tool_calls": 0, "errors": 0, "models": set(),
                                       "first": created, "last": created})
@@ -464,7 +464,7 @@ def tried_before(state: Path, today: str) -> Json:
             for line in fh:
                 try:
                     rec = json.loads(line)
-                except ValueError:
+                except (ValueError, RecursionError):
                     continue
                 if isinstance(rec, dict) and isinstance(rec.get("id"), str):
                     entries[rec["id"]] = {**entries.get(rec["id"], {}), **rec}

@@ -233,6 +233,22 @@ class TriedBeforeTest(Tmp):
         self.assertNotIn("private words", json.dumps(got))
         self.assertEqual(got["evolve_failed"][0]["id"], "g16c2")  # newest generation first
 
+    def test_a_deeply_nested_archive_line_is_skipped_not_a_crash(self):
+        archive = self.state / "evolve" / "archive.jsonl"
+        archive.parent.mkdir(parents=True)
+        deep = "[" * 20000 + "]" * 20000
+        rows = [
+            {"id": "g4c1", "gen": 4, "verdict": "pending", "title": "start the arc"},
+            {"id": "g4c1", "verdict": "rejected"},  # the latest line wins
+            {"id": "g6c1", "gen": 6, "verdict": "lost", "title": "bias the noon post"},
+        ]
+        archive.write_text("".join(json.dumps(r) + "\n" for r in rows[:1]) + deep + "\n"
+                           + "".join(json.dumps(r) + "\n" for r in rows[1:]))
+        got = cycle_gather.tried_before(self.state, "2026-12-03")
+        by = {e["id"]: e for e in got["evolve_failed"]}
+        self.assertEqual(sorted(by), ["g4c1", "g6c1"])
+        self.assertEqual(by["g4c1"]["verdict"], "rejected")
+
 
 class GatherSectionsTest(Tmp):
     def test_each_new_section_fails_on_its_own(self):
