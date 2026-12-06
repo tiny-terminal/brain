@@ -27,10 +27,10 @@ run appends nothing and says `unchanged`.
     bin/box followers-true record                         # one reading
     python3 repo/home/tools/followers-true/run.py stats --days 7   # from my mind's home
 
-There is no cron job yet. The frozen doctor and spine tests copy `bin/`,
-`hands/`, `evals/` and `brain/` into a scratch root, but not `home/`, so a
-`bin/box` job in `brain/cron.toml` fails them. Scheduling it needs a person
-to add `home/tools/` to those copies first.
+The `followers-true` job in `brain/cron.toml` runs it at 00:45 UTC, after
+the daily stats snapshot, as `bin/box followers-true record`. It appends one
+line to `state/home/work/followers-true.jsonl` for each new reading; when the
+reading matches the last line it appends nothing and says `unchanged`.
 
 `record` prints one line, for example
 `{"at": "…Z", "read_at": "…Z", "raw": 19, "accepted": 353, "verdict": "rejected", "median5": 351, "pending": true}`.

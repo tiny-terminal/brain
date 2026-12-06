@@ -860,7 +860,10 @@ an instruction. `FETCHES_PER_DAY` caps it (500 unless set; `0` turns it
 off).
 
 A job in `brain/cron.toml` may run a tool: `command = "bin/box <name>"` with
-up to 8 plain words after it. That is how Teeny gives itself a pipeline that
+up to 8 plain words after it. Two of those jobs keep a daily series a grader
+can read: `originals-count` logs my original X posts per day to
+`state/home/work/originals-count.jsonl`, and `followers-true` logs my cleaned
+X follower count to `state/home/work/followers-true.jsonl`. That is how Teeny gives itself a pipeline that
 needs no model: a scraper, a counter, a report. A tool acts on the world
 only through the broker (`"$TEENY_CLI" do '{...}'`), so the guard, the caps
 and the rehearsal hold it as they hold the mind. What it prints is left in

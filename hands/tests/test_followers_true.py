@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -272,6 +273,16 @@ class FollowersTrueTest(unittest.TestCase):
         finally:
             sys.path.pop(0)
         self.assertEqual(mod.LOCK_WAIT_SECS, 10)
+
+
+class CronTest(unittest.TestCase):
+    def test_cron_job_records_a_reading_after_the_daily_snapshot(self):
+        jobs = tomllib.loads((REPO / "brain" / "cron.toml").read_text())["jobs"]
+        job = jobs["followers-true"]
+        self.assertEqual(job["command"], "bin/box followers-true record")
+        self.assertEqual(job.get("tz"), "UTC")
+        self.assertEqual(job["schedule"], "45 0 * * *")
+        self.assertTrue(job.get("catch_up"))
 
 
 if __name__ == "__main__":
