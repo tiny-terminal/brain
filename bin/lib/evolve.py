@@ -1612,6 +1612,12 @@ def apply_edits(tree: Path, edits: Any, notes: list[str] | None = None) -> list[
     replaces the one occurrence of OLD in PATH, and an empty OLD creates PATH,
     which must not exist yet. Refused whole when any one does not apply.
 
+    A file that is not text I can read as UTF-8 (a binary asset under an
+    editable root), or a new text I cannot write as UTF-8 (a lone surrogate
+    a model answer smuggled in), is refused the same way, before anything is
+    written: either would otherwise raise out of here and end the whole
+    generation as crashed, instead of sending the builder back a round.
+
     An OLD found nowhere as written is matched once more with every run of
     whitespace as one space and quote and dash forms as the plain ones
     (gens 16 and 17: the file's own words with its line wraps joined); one
@@ -1633,10 +1639,19 @@ def apply_edits(tree: Path, edits: Any, notes: list[str] | None = None) -> list[
             raise EvolveError(f"{path.relative_to(tree)} is runtime output git ignores (written on the box, never "
                               f"committed, like the chronicle); an edit may not write it")
         old, new = edit.get("old", ""), edit["new"]
+        try:
+            new.encode("utf-8")
+        except UnicodeEncodeError:
+            raise EvolveError(f"the new text for {path.relative_to(tree)} is not text I can write as UTF-8, "
+                              f"so the edits do not apply") from None
         total += len(new)
         current = planned.get(path)
         if current is None and path.is_file():
-            current = path.read_text(encoding="utf-8")
+            try:
+                current = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                raise EvolveError(f"{path.relative_to(tree)} is not a text file I can read as UTF-8, "
+                                  f"so no edit to it applies") from None
         if old == "":
             if current is not None:
                 raise EvolveError(f"{path.relative_to(tree)} exists; edit it with old and new")
