@@ -7996,9 +7996,11 @@ def _private_json(path: Path, value: Any) -> None:
 
 
 def _watch_state() -> Json:
+    # A state nested too deeply is unreadable, not a crash: the watch runs
+    # on with no remembered state, the same degraded read as a torn file.
     try:
         value = json.loads((watch_dir() / "state.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return value if isinstance(value, dict) else {}
 
@@ -9189,9 +9191,12 @@ def credit(cfg: Config, publisher: Publisher | None = None) -> Json:
 
 def last_crash() -> Json | None:
     """state/evolve/last-crash.json (report_crash), or None."""
+    # A crash report nested too deeply is unreadable, not a crash of its
+    # own: the status reads as no crash, the same degraded read as a torn
+    # file.
     try:
         got = json.loads(last_crash_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     return got if isinstance(got, dict) else None
 

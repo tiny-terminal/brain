@@ -1178,6 +1178,49 @@ class AnswersThatDoNotParse(unittest.TestCase):
         self.assertIn("Unterminated string", str(err.exception))
 
 
+class WatchStateThatDoesNotParse(unittest.TestCase):
+    """evolve._watch_state / last_crash: a file nested too deeply reads as
+    no state / no crash, not a RecursionError out of the watch — the same
+    defect class as first_json / run_json: a JSON reader that only catches
+    ValueError on a value the system itself produces."""
+
+    def setUp(self):
+        self.saved = {k: os.environ.get(k) for k in ("TEENY_ROOT", "TEENY_STATE", "TEENY_SECRETS")}
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        (root / "state" / "evolve").mkdir(parents=True)
+        (root / "secrets").mkdir()
+        os.environ.update(TEENY_ROOT=str(root), TEENY_STATE=str(root / "state"),
+                          TEENY_SECRETS=str(root / "secrets"))
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        self.tmp.cleanup()
+
+    def test_a_watch_state_nested_too_deeply_is_empty_not_a_crash(self):
+        nested = "[" * 200_000 + "]" * 200_000
+        with self.assertRaises(RecursionError):
+            json.loads(nested)
+        (Path(os.environ["TEENY_SECRETS"]) / "evolve-watch").mkdir(parents=True, exist_ok=True)
+        (Path(os.environ["TEENY_SECRETS"]) / "evolve-watch" / "state.json").write_text(nested)
+        self.assertEqual(evolve._watch_state(), {})
+
+    def test_a_last_crash_nested_too_deeply_is_none_not_a_crash(self):
+        nested = "[" * 200_000 + "]" * 200_000
+        (Path(os.environ["TEENY_STATE"]) / "evolve" / "last-crash.json").write_text(nested)
+        self.assertIsNone(evolve.last_crash())
+
+    def test_clean_files_still_read(self):
+        (Path(os.environ["TEENY_SECRETS"]) / "evolve-watch").mkdir(parents=True, exist_ok=True)
+        (Path(os.environ["TEENY_SECRETS"]) / "evolve-watch" / "state.json").write_text('{"a": 1}')
+        (Path(os.environ["TEENY_STATE"]) / "evolve" / "last-crash.json").write_text('{"kind": "x"}')
+        self.assertEqual(evolve._watch_state(), {"a": 1})
+        self.assertEqual(evolve.last_crash(), {"kind": "x"})
+
 
 class Credit(EvolveCase):
     def history(self, points):
