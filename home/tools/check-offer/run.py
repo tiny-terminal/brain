@@ -11,6 +11,7 @@ JSON object: {"ok": true|false, "missing": [...]}.
 """
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -29,6 +30,31 @@ REQUIRED_SECTIONS = (
     "## How to order",
     "[order]",
 )
+
+
+def _list_content_indent(expanded, indent, blank):
+    """Content indent of a list item starting at `indent`, or None.
+
+    CommonMark 0.31.2 section 5.2: the content starts after the marker
+    plus one to four spaces (five or more spaces count as one), or one
+    past the marker for an empty item. An ordered item may only interrupt
+    a paragraph when it starts at 1.
+    """
+    rest = expanded[indent:]
+    match = re.match(r"([-+*]|\d{1,9}[.)])", rest)
+    if match is None:
+        return None
+    after = rest[match.end():]
+    if after == "":
+        return indent + match.end() + 1
+    spaces = len(after) - len(after.lstrip(" "))
+    if spaces == 0:
+        return None
+    if not blank and match.group(1)[0].isdigit():
+        number = match.group(1)[:-1]
+        if int(number) != 1:
+            return None
+    return indent + match.end() + (spaces if spaces <= 4 else 1)
 
 
 def _visible_lines(page):
@@ -57,30 +83,52 @@ def _visible_lines(page):
     like ```), and after a paragraph line it is a continuation of the
     paragraph. Treating it as a fence would swallow every real section
     after it.
+
+    Indentation is measured against the enclosing list item, if any
+    (CommonMark 0.31.2 section 5.2): a line indented to the item's
+    content column is a paragraph of the item, not indented code, and
+    a fence indented to that column is a real fence. So the four-space
+    rules above apply to the indent relative to the content column,
+    not to the raw indent.
     """
     lines = []
     fence_char = None
     fence_len = 0
     indented = False
     blank = True  # the start of the page counts as a blank line before it
+    list_stack = []  # content indents of open list items, innermost last
     for line in page.splitlines():
         stripped = line.strip()
         if fence_char is None:
             if not stripped:
-                # A blank line ends the paragraph but not an indented block.
+                # A blank line ends the paragraph but not an indented block
+                # or a list item.
                 blank = True
                 lines.append(line)
                 continue
             expanded = line.expandtabs(4)
             indent = len(expanded) - len(expanded.lstrip(" "))
+            # A line less indented than a list item's content column
+            # ends that item (and any item nested in it).
+            while list_stack and list_stack[-1] > indent:
+                list_stack.pop()
             if indented:
-                if indent >= 4:
+                effective = indent - list_stack[-1] if list_stack else indent
+                if effective >= 4:
                     continue
                 indented = False
-            elif indent >= 4 and blank:
+            # The effective indent of this line is measured against its
+            # enclosing list item, before this line opens a new one.
+            effective = indent - list_stack[-1] if list_stack else indent
+            if effective >= 4 and blank:
                 indented = True
                 continue
-            if indent < 4 and stripped[0] in "`~":
+            content = _list_content_indent(expanded, indent, blank)
+            if content is not None:
+                while list_stack and list_stack[-1] >= content:
+                    list_stack.pop()
+                list_stack.append(content)
+            if effective < 4 and stripped[0] in "`~":
                 run = len(stripped) - len(stripped.lstrip(stripped[0]))
                 if run >= 3 and not (stripped[0] == "`" and "`" in stripped[run:]):
                     fence_char, fence_len = stripped[0], run

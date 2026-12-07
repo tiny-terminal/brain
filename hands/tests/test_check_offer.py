@@ -69,12 +69,15 @@ class CheckOfferTest(unittest.TestCase):
 
     def test_a_section_inside_an_indented_code_block_is_not_the_required_section(self):
         # CommonMark 0.31.2 section 4.4: a line indented by four spaces
-        # after a blank line is a code block, not a heading — so "## Price"
-        # there is an example, not the required level-2 Price section.
+        # after a blank line is an indented code block, so a "## Price"
+        # line in one is an example, not the required section. The
+        # thematic break first closes the list the shipped page's
+        # previous section ends in: without it the indented line would
+        # be a heading inside that list item (section 5.2), not code.
         with tempfile.TemporaryDirectory() as tmp:
             page, readme = self._copy_page(tmp, "## Price")
             page.write_text(page.read_text(encoding="utf-8").replace(
-                "REMOVED", "    ## Price\n"), encoding="utf-8")
+                "REMOVED", "---\n\n    ## Price\n"), encoding="utf-8")
             ok, missing = check_offer.check_offer(page, readme)
             self.assertFalse(ok)
             self.assertTrue(any("Price" in m for m in missing), missing)
@@ -82,11 +85,13 @@ class CheckOfferTest(unittest.TestCase):
     def test_a_real_section_after_an_indented_code_block_still_counts(self):
         # The indented block ends at the first non-blank line indented by
         # fewer than four spaces, so a real "## Price" heading after it
-        # is still the required section.
+        # is still the required section. The thematic break first closes
+        # the list the shipped page's previous section ends in, so the
+        # indented line is code (section 5.2), not a list-item heading.
         with tempfile.TemporaryDirectory() as tmp:
             page, readme = self._copy_page(tmp, "## Price")
             page.write_text(page.read_text(encoding="utf-8").replace(
-                "REMOVED", "    ## Price\n## Price\n"), encoding="utf-8")
+                "REMOVED", "---\n\n    ## Price\n## Price\n"), encoding="utf-8")
             ok, missing = check_offer.check_offer(page, readme)
             self.assertTrue(ok, missing)
 
@@ -95,10 +100,12 @@ class CheckOfferTest(unittest.TestCase):
         # by fewer than four spaces, so a ``` line indented by four
         # inside an indented block is code content, not a fence opener;
         # treating it as one swallowed every real section after it.
+        # The thematic break first closes the list the shipped page's
+        # previous section ends in (section 5.2).
         with tempfile.TemporaryDirectory() as tmp:
             page, readme = self._copy_page(tmp, "## Price")
             page.write_text(page.read_text(encoding="utf-8").replace(
-                "REMOVED", "    example code\n    ```\n## Price\n"), encoding="utf-8")
+                "REMOVED", "---\n\n    example code\n    ```\n## Price\n"), encoding="utf-8")
             ok, missing = check_offer.check_offer(page, readme)
             self.assertTrue(ok, missing)
 
@@ -111,6 +118,30 @@ class CheckOfferTest(unittest.TestCase):
                 "REMOVED", "Some intro text\n    ```\n## Price\n"), encoding="utf-8")
             ok, missing = check_offer.check_offer(page, readme)
             self.assertTrue(ok, missing)
+
+    def test_a_list_item_continuation_paragraph_keeps_its_token(self):
+        # CommonMark 0.31.2 section 5.2: a line indented to the list
+        # item's content column is a paragraph of the item, not
+        # indented code, so the [order] token on it still counts.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "[order]")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "-   Order instructions\n\n    Use [order] in the issue title.\n"),
+                encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertTrue(ok, missing)
+
+    def test_a_fence_inside_a_list_item_still_hides_its_heading(self):
+        # CommonMark 0.31.2 sections 4.5 and 5.2: a fence indented to
+        # a list item's content column is a real fence, so a heading
+        # inside it is an example, not the required section.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "- item\n    ```\n    ## Price\n    ```\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok)
+            self.assertTrue(any("Price" in m for m in missing), missing)
 
     def test_an_inline_backtick_span_does_not_open_a_code_block(self):
         # CommonMark 0.31.2 section 4.5: a backtick fence's info string
