@@ -29,12 +29,29 @@ mkdir -p "$root/home/tools/fixture" "$root/home/tools/evil" "$root/state" "$root
 printf 'BOX=1\nDRY_RUN=0\n' >"$root/secrets/teeny.env"
 # A committed symlink at home/tools/<name>/run that points at /bin/sh.
 ln -s /bin/sh "$root/home/tools/evil/run"
+# A linked tool folder: the box refuses it, so validation must too.
+ln -s fixture "$root/home/tools/linked"
+# A folder with two entries: the box runs `run`, never `run.py`.
+mkdir -p "$root/home/tools/duo"
+cat >"$root/home/tools/duo/run" <<'DUO'
+#!/usr/bin/env python3
+import json
+print(json.dumps({"max_step": 12}))
+DUO
+cat >"$root/home/tools/duo/run.py" <<'DUO'
+#!/usr/bin/env python3
+import json
+print(json.dumps({"max_step": 99}))
+DUO
+chmod +x "$root/home/tools/duo/run.py"
+# `run` stays non-executable on purpose: the box then runs it through the
+# python shebang (bin/lib/box.py _argv), never /usr/bin/env under the jail.
 
 cat >"$root/home/tools/fixture/run.py" <<'TOOL'
 #!/usr/bin/env python3
 """A tool the grade reads: its JSON by its first argument (the box passes
 only plain words, so the mode rides on the command, never the environment)."""
-import json, sys, time
+import json, os, sys, time
 mode = sys.argv[1] if len(sys.argv) > 1 else "ok"
 if mode == "sleep":
     time.sleep(10)
@@ -52,6 +69,16 @@ elif mode == "touch":
     # The box runs the tool with its own folder as the working folder.
     open("sentinel", "w").write("ran")
     print(json.dumps({"max_step": 1}))
+elif mode == "orphan":
+    # Fork a child that writes after the grade's timeout, then sleep on:
+    # with the old SIGKILL timeout the child outlived the box and wrote;
+    # with SIGTERM the box reaps it first, so nothing is written.
+    if os.fork() == 0:
+        time.sleep(4)
+        open("orphan", "w").write("ran")
+        os._exit(0)
+    time.sleep(10)
+    print(json.dumps({"max_step": 12}))
 else:
     print(json.dumps({"max_step": 12}))
 TOOL
@@ -60,7 +87,8 @@ chmod +x "$root/home/tools/fixture/run.py"
 # The tests' clock: 2026-12-06 12:00 UTC, so a merge 8 days ago is due and
 # one 3 days ago is too-early on a 7 day goal.
 export TEENY_ROOT="$root" TEENY_STATE="$root/state" TEENY_SECRETS="$root/secrets" \
-  EVOLVE_NOW=1796558400 DRY_RUN=1 FIXTURE_SENTINEL="$root/state/box/tools/fixture/sentinel"
+  EVOLVE_NOW=1796558400 DRY_RUN=1 FIXTURE_SENTINEL="$root/state/box/tools/fixture/sentinel" \
+  ORPHAN_SENTINEL="$root/state/box/tools/fixture/orphan"
 
 driver="$scratch/driver.py"
 cat >"$driver" <<'PY'
@@ -112,7 +140,22 @@ elif case == "tool-disallowed":
     eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py ../../x")), (None, "cmd not allowed"), case)
     eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py --days 7")), (None, "cmd not allowed"), case)
     eq(cc.grade_tool(check(cmd="home/tools/evil/run")), (None, "cmd not allowed"), case)
+    eq(cc.grade_tool(check(cmd="home/tools/linked/run.py")), (None, "cmd not allowed"), case)
+    eq(cc.grade_tool(check(cmd="home/tools/1metric/run.py")), (None, "cmd not allowed"), case)
+    eq(cc.grade_tool(check(cmd="home/tools/abcdefghijklmnopqrstuvwxyz123456/run.py")),
+       (None, "cmd not allowed"), case)
     eq(cc.grade_tool(check(field="")), (None, "field missing"), case)
+elif case == "tool-entry-mismatch":
+    # The box runs the folder's `run`, never the `run.py` the check names.
+    eq(cc.grade_tool(check(cmd="home/tools/duo/run.py")), (None, "cmd not allowed"), case)
+    eq(cc.grade_tool(check(cmd="home/tools/duo/run")), (12.0, None), case)
+elif case == "tool-timeout-orphan":
+    os.environ["CYCLE_TOOL_TIMEOUT"] = "2"
+    t0 = time.time()
+    eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py orphan")), (None, "timeout"), case)
+    assert time.time() - t0 < 10, "timeout took too long"
+    time.sleep(5)
+    assert not os.path.exists(os.environ["ORPHAN_SENTINEL"]), "orphaned tool child wrote after the timeout"
 elif case == "tool-timeout":
     os.environ["CYCLE_TOOL_TIMEOUT"] = "2"
     t0 = time.time()
@@ -231,7 +274,7 @@ PY
 
 lib="$repo/bin/lib"
 for case in tool-ok tool-nested tool-exit3 tool-badjson tool-missing tool-nonnumber \
-    tool-disallowed tool-timeout verdicts grade-worked grade-hurt grade-noeffect \
+    tool-disallowed tool-entry-mismatch tool-timeout tool-timeout-orphan verdicts grade-worked grade-hurt grade-noeffect \
     grade-nobaseline grade-tooearly grade-tooearly-norun grade-baddirection \
     grade-notarget grade-badcmd lock-blocked grade-lock-nondry regression-oldkind; do
   check "$case" python3 "$driver" "$lib" "$case"

@@ -56,6 +56,7 @@ import json
 import math
 import os
 import re
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -1150,14 +1151,29 @@ def grade_tool(check: Mapping[str, Any], root: Path | None = None) -> tuple[floa
     name = argv[0].split("/")[2]
     box = Path(__file__).resolve().parent / "box.py"
     try:
-        done = subprocess.run([sys.executable, str(box), "run", name, *argv[1:]],
-                              cwd=root, capture_output=True, text=True, timeout=_tool_timeout())
-    except subprocess.TimeoutExpired:
-        return None, "timeout"
+        proc = subprocess.Popen([sys.executable, str(box), "run", name, *argv[1:]],
+                                cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     except OSError as exc:
         return None, f"tool did not run ({exc.strerror or exc})"
     try:
-        answer = json.loads(done.stdout)
+        out, _ = proc.communicate(timeout=_tool_timeout())
+    except subprocess.TimeoutExpired:
+        # SIGTERM, not SIGKILL: the box's _stop handler runs _reap_all, so
+        # the tool and whatever it started are gone before the grade
+        # returns. A SIGKILL would skip the box's cleanup and leave the
+        # tool and its descendants running past the timeout.
+        proc.send_signal(signal.SIGTERM)
+        try:
+            proc.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            try:
+                proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass  # an orphan still holds the pipe; the grade is a timeout either way
+        return None, "timeout"
+    try:
+        answer = json.loads(out)
     except ValueError:
         return None, "box did not answer"
     if not isinstance(answer, dict) or not answer.get("ok"):
@@ -1166,7 +1182,7 @@ def grade_tool(check: Mapping[str, Any], root: Path | None = None) -> tuple[floa
             return None, f"box refused: {why}"
         if isinstance(answer, dict) and isinstance(answer.get("exit"), int):
             return None, f"tool exit {answer['exit']}"
-        return None, f"box exit {done.returncode}"
+        return None, f"box exit {proc.returncode}"
     try:
         got = json.loads(answer.get("output") or "")
     except ValueError:

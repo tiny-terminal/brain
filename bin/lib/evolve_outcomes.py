@@ -50,6 +50,7 @@ import math
 import re
 import shlex
 import sqlite3
+import stat
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -100,7 +101,7 @@ FIELDS: dict[str, dict[str, bool]] = {  # field: required
     "hand_used": {"hand": True},
     "judged": {"surface": True, "kind_of": False, "contains": False},
     "reach": {"surface": True, "measure": True, "source": False},
-    "tool": {"cmd": True, "field": True, "target": True},
+    "tool": {"cmd": True, "field": True, "target": False},
 }
 DIRECTIONS = ("fall", "rise", "zero")
 #: Plain words for a direction, read as the direction they name.
@@ -128,7 +129,9 @@ DROPPABLE = ("note", "notes", "why", "reason", "description", "label", "name", "
 #: the arguments are the box's plain words (bin/lib/box.py TOOL_ARG, at most
 #: MAX_ARGS): a check the box would refuse is refused here, at proposal time,
 #: instead of grading unmeasured.
-_TOOL_CMD = re.compile(r"^home/tools/[a-z0-9-]+/run(\.py|\.sh)?$")
+#: The same name restriction as bin/lib/box.py TOOL_NAME: a tool the box
+#: would refuse must not pass proposal validation either.
+_TOOL_CMD = re.compile(r"^home/tools/[a-z][a-z0-9-]{0,30}/run(\.py|\.sh)?$")
 _TOOL_META = frozenset(";|&$`<>\n\r")
 #: bin/lib/box.py's plain-word argument, and how many a tool takes.
 _TOOL_ARG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._=:,@-]{0,63}")
@@ -159,14 +162,31 @@ def tool_cmd_argv(cmd: Any, root: Path | None = None) -> list[str] | None:
     entry = root / parts[0]
     if entry.is_symlink():
         return None
+    folder = root / "home" / "tools" / parts[0].split("/")[2]
+    if folder.is_symlink():
+        # Resolving both paths would make the parent comparison below
+        # succeed for a linked folder, but the box refuses it outright
+        # (bin/lib/box.py entry), so the check would grade unmeasured.
+        return None
     try:
         resolved = entry.resolve(strict=True)
     except OSError:
         return None
-    folder = (root / "home" / "tools" / parts[0].split("/")[2]).resolve()
+    folder = folder.resolve()
     if not resolved.is_file() or resolved.parent != folder:
         return None
-    return parts
+    # The box runs the first of run/run.py/run.sh in the folder, not the
+    # file the check names (bin/lib/box.py entry): the named entry must be
+    # the one the box would pick, or the grade would read a different
+    # tool's number.
+    for candidate in ("run", "run.py", "run.sh"):
+        try:
+            mode = (folder / candidate).lstat().st_mode
+        except OSError:
+            continue
+        if stat.S_ISREG(mode):
+            return parts if candidate == entry.name else None
+    return None
 VERDICTS = ("worked", "no-effect", "hurt", "no-data")
 #: What a candidate with no check, or not yet scored, shows.
 NO_CHECK, PENDING = "no-check", "pending"
@@ -322,8 +342,9 @@ def validate(check: Any, tree: Path, dropped: list[str] | None = None) -> Json:
             raise BadCheck("a tool check's `field` is a dotted path like max_step or summary.max_step")
         if tool_cmd_argv(out["cmd"], tree) is None:
             raise BadCheck("a tool check's cmd runs home/tools/<name>/run(.py|.sh)? with plain arguments "
-                           "only, no shell metacharacters, and the entry is a real file in the tool's own "
-                           "folder (never a link out of it)")
+                           "only, no shell metacharacters, and the entry is the one the box runs (the first "
+                           "of run/run.py/run.sh in the folder), a real file in the tool's own folder "
+                           "(never a link out of it)")
 
     book = out.get("playbook")
     if book is not None:
@@ -938,10 +959,16 @@ def score(entry: Mapping[str, Any], days: int, entries: Mapping[str, Json], src:
         # baseline). Imported here, not at the top: cycle_check imports this
         # module. An entry carries no baseline (the daily grade reads the
         # issue's), so without one the verdict is worked or no-effect, never
-        # hurt; the daily grade is where a tool hurt is decided.
+        # hurt; the daily grade is where a tool hurt is decided. The target
+        # likewise comes from the check or the goal (docs/evolve.md,
+        # "Outcomes"): the hourly score reads what the entry recorded, the
+        # way it reads the baseline below, and the daily grade reads the
+        # issue's goal target.
         import cycle_check  # noqa: E402  (local: the import cycle)
 
         target = _tool_number(check.get("target"))
+        if target is None:
+            target = _tool_number(entry.get("target"))
         direction = check.get("direction")
         if target is None or direction not in ("fall", "rise"):
             return {**out, "verdict": "no-data",
