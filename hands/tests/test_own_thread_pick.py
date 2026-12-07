@@ -82,6 +82,16 @@ class PickTests(Base):
         self.assertEqual(code, 0)
         self.assertEqual(result["skip"][0]["why"], "too_short")
 
+    def test_query_string_link_does_not_count_as_a_question(self):
+        # A promo link with a query string: 5 words, no question outside the
+        # URL, no shared word — 0, not the +3 the "?" in the URL used to give.
+        code, result = self.run_tool(
+            payload([reply("r1", "gm fam check my coin https://pump.fun/coin?ref=abc")]))
+        self.assertEqual(code, 0)
+        self.assertEqual(result["answer"], [])
+        self.assertEqual(result["skip"],
+                         [{"id": "r1", "score": 0, "why": "below_threshold"}])
+
     def test_five_worth_answering_under_one_post_returns_three(self):
         replies = [reply(f"r{i}", GOOD_QUESTION, at=f"2026-12-06T08:0{i}:00Z")
                    for i in range(1, 6)]
@@ -179,13 +189,17 @@ class PickTests(Base):
 
 
 class WiringTests(Base):
-    def test_context_carries_the_quoted_line(self):
+    def test_context_does_not_tell_a_tool_less_agent_to_run_the_tool(self):
+        # CONTEXT.md reaches only the tool-less SPEAKING agents, and the
+        # frozen x-replies pass cannot run a tool either: the line telling
+        # a turn to write notes/own-thread.json and run this tool must not
+        # be there, or a turn that cannot run anything is told to run it.
         line = ("Before I answer replies under my own X posts, I write them "
                 "to `notes/own-thread.json` and run "
                 "`home/tools/own-thread-pick/run.py notes/own-thread.json`, "
                 "and I answer only the ids in `answer`, in that order.")
         context = (REPO / "brain" / "CONTEXT.md").read_text(encoding="utf-8")
-        self.assertIn(line, context)
+        self.assertNotIn(line, context)
 
     def test_docs_describes_the_tool_and_its_scores(self):
         docs = (REPO / "docs" / "x.md").read_text(encoding="utf-8")

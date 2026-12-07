@@ -26,8 +26,8 @@ and exits 0. A missing or malformed input exits 2 and prints
 keeps anyone's text beyond the one call: it only returns ids and scores.
 
 Scores, per reply:
-  +3  it asks something: it contains "?", or it starts with who/what/why/
-      how/when/where/can/do/does/is/are/will (case-insensitive)
+  +3  it asks something: it contains "?" outside a URL, or it starts with
+      who/what/why/how/when/where/can/do/does/is/are/will (case-insensitive)
   +2  it has at least 8 words
   +1  it shares a word of 5 or more letters with my parent post
       (case-folded, URLs stripped)
@@ -81,7 +81,7 @@ def is_only_link(text: str) -> bool:
 
 
 def asks_something(text: str) -> bool:
-    if "?" in text:
+    if "?" in strip_urls(text):
         return True
     found = words(text)
     return bool(found) and found[0].casefold() in QUESTION_STARTERS

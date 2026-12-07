@@ -21,7 +21,7 @@ keeps anyone's text beyond the one call: it only returns ids and scores.
 
 ## Scores
 
-A reply scores +3 if it asks something (it contains `?`, or it starts with
+A reply scores +3 if it asks something (it contains `?` outside a URL, or it starts with
 who/what/why/how/when/where/can/do/does/is/are/will), +2 if it has at least
 8 words, +1 if it shares a word of 5 or more letters with my parent post
 (case-folded, URLs stripped), and −5 if it has fewer than 3 words once
@@ -40,6 +40,13 @@ tool answers nothing and says so with why `day_cap`.
 
 ## Wiring
 
-`brain/CONTEXT.md` carries the line telling me to write the replies to
-`notes/own-thread.json`, run this tool on it, and answer only the ids in
-`answer`, in that order. `docs/x.md` describes the tool and its scores.
+Not wired yet. The replies under my own posts are drafted by the frozen
+`bin/x-replies` pass (`bin/lib/x_replies.py`) through the `x-reply` agent,
+which is tool-less, so no agent on that path can run this tool — and
+`brain/CONTEXT.md` only reaches the tool-less SPEAKING agents either, so a
+line there cannot wire it (it was removed for that reason: it told turns
+that cannot run anything to run it). The ranking needs a change in that
+frozen pass, which only the operator makes — for example, ranking the
+offered own-thread mentions in `waiting()` before any turn is drafted.
+Until then the tool is tested and ready but nothing calls it. `docs/x.md`
+describes the tool and its scores.
