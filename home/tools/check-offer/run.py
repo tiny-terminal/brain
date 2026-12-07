@@ -71,11 +71,12 @@ def _visible_lines(page):
 
     Indented code block rules follow CommonMark 0.31.2 section 4.4: a
     line indented by four or more spaces (a tab counts as four) starts
-    a code block when it follows a blank line or the start of the page,
-    and the block runs until a non-blank line indented by fewer than
-    four spaces. A blank line inside the block does not end it, and a
-    four-space line straight after a paragraph line is a continuation
-    of the paragraph, not code.
+    a code block when it does not interrupt a paragraph, and the block
+    runs until a non-blank line indented by fewer than four spaces. A
+    blank line inside the block does not end it, and a four-space line
+    straight after a paragraph line is a continuation of the paragraph,
+    not code. A heading or any other block start ends the paragraph,
+    so a four-space line after one is code.
 
     A fence is indented by fewer than four spaces (CommonMark 0.31.2
     section 4.5), so a line of four or more spaces is never a fence:
@@ -96,6 +97,11 @@ def _visible_lines(page):
     fence_len = 0
     indented = False
     blank = True  # the start of the page counts as a blank line before it
+    # True only when the previous non-blank line is paragraph text: an
+    # indented code block cannot interrupt a paragraph (CommonMark 0.31.2
+    # section 4.4), but a heading or any other block start ends one, so
+    # a four-space line after a heading is code, not a continuation.
+    paragraph = False
     list_stack = []  # content indents of open list items, innermost last
     for line in page.splitlines():
         stripped = line.strip()
@@ -104,6 +110,7 @@ def _visible_lines(page):
                 # A blank line ends the paragraph but not an indented block
                 # or a list item.
                 blank = True
+                paragraph = False
                 lines.append(line)
                 continue
             expanded = line.expandtabs(4)
@@ -120,7 +127,7 @@ def _visible_lines(page):
             # The effective indent of this line is measured against its
             # enclosing list item, before this line opens a new one.
             effective = indent - list_stack[-1] if list_stack else indent
-            if effective >= 4 and blank:
+            if effective >= 4 and not paragraph:
                 indented = True
                 continue
             content = _list_content_indent(expanded, indent, blank)
@@ -133,8 +140,12 @@ def _visible_lines(page):
                 if run >= 3 and not (stripped[0] == "`" and "`" in stripped[run:]):
                     fence_char, fence_len = stripped[0], run
                     blank = False
+                    paragraph = False
                     continue
             blank = False
+            # A list item's content is a paragraph; a heading or a
+            # thematic break is a block start that ends one.
+            paragraph = content is not None or not _is_block_start(stripped)
             lines.append(line)
         elif stripped and set(stripped) == {fence_char} and len(stripped) >= fence_len:
             fence_char = None
@@ -142,7 +153,17 @@ def _visible_lines(page):
             # A fenced block is not a paragraph, so an indented block
             # may start straight after it.
             blank = True
+            paragraph = False
     return lines
+
+
+def _is_block_start(stripped):
+    """True when a non-blank line starts a block other than a paragraph:
+    an ATX heading, or a thematic break (which a setext underline shares
+    its shape with, and which also ends a paragraph)."""
+    if re.match(r"#{1,6}(?:[ \t]|$)", stripped):
+        return True
+    return re.match(r"([-*_])(?:[ \t]*\1){2,}[ \t]*$", stripped) is not None
 
 
 def check_offer(page_path, readme_path):

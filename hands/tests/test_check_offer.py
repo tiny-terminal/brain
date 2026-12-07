@@ -109,6 +109,30 @@ class CheckOfferTest(unittest.TestCase):
             ok, missing = check_offer.check_offer(page, readme)
             self.assertTrue(ok, missing)
 
+    def test_a_section_after_a_heading_in_an_indented_code_block_is_not_the_required_section(self):
+        # CommonMark 0.31.2 section 4.4: an indented code block cannot
+        # interrupt a paragraph, but a heading ends one, so a "## Price"
+        # line indented by four spaces straight after a heading is an
+        # indented code block, not the required section.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "# Offer\n    ## Price\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok)
+            self.assertTrue(any("Price" in m for m in missing), missing)
+
+    def test_a_fence_line_indented_after_a_heading_is_not_a_fence(self):
+        # The same four-space line straight after a heading is indented
+        # code, not a fence opener: the indentation check comes before
+        # fence detection, so a real "## Price" after it still counts.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "# Offer\n    ```\n## Price\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertTrue(ok, missing)
+
     def test_a_fence_line_indented_after_a_paragraph_is_not_a_fence(self):
         # The same four-space line straight after a paragraph line is
         # a continuation of the paragraph, not a fence opener either.
