@@ -50,6 +50,13 @@ def _visible_lines(page):
     four spaces. A blank line inside the block does not end it, and a
     four-space line straight after a paragraph line is a continuation
     of the paragraph, not code.
+
+    A fence is indented by fewer than four spaces (CommonMark 0.31.2
+    section 4.5), so a line of four or more spaces is never a fence:
+    inside an indented block it is code content (even when it looks
+    like ```), and after a paragraph line it is a continuation of the
+    paragraph. Treating it as a fence would swallow every real section
+    after it.
     """
     lines = []
     fence_char = None
@@ -59,13 +66,6 @@ def _visible_lines(page):
     for line in page.splitlines():
         stripped = line.strip()
         if fence_char is None:
-            if stripped and stripped[0] in "`~":
-                run = len(stripped) - len(stripped.lstrip(stripped[0]))
-                if run >= 3 and not (stripped[0] == "`" and "`" in stripped[run:]):
-                    fence_char, fence_len = stripped[0], run
-                    indented = False
-                    blank = False
-                    continue
             if not stripped:
                 # A blank line ends the paragraph but not an indented block.
                 blank = True
@@ -80,6 +80,12 @@ def _visible_lines(page):
             elif indent >= 4 and blank:
                 indented = True
                 continue
+            if indent < 4 and stripped[0] in "`~":
+                run = len(stripped) - len(stripped.lstrip(stripped[0]))
+                if run >= 3 and not (stripped[0] == "`" and "`" in stripped[run:]):
+                    fence_char, fence_len = stripped[0], run
+                    blank = False
+                    continue
             blank = False
             lines.append(line)
         elif stripped and set(stripped) == {fence_char} and len(stripped) >= fence_len:

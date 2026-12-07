@@ -90,6 +90,28 @@ class CheckOfferTest(unittest.TestCase):
             ok, missing = check_offer.check_offer(page, readme)
             self.assertTrue(ok, missing)
 
+    def test_a_fence_line_inside_an_indented_code_block_is_not_a_fence(self):
+        # CommonMark 0.31.2 sections 4.4 and 4.5: a fence is indented
+        # by fewer than four spaces, so a ``` line indented by four
+        # inside an indented block is code content, not a fence opener;
+        # treating it as one swallowed every real section after it.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "    example code\n    ```\n## Price\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertTrue(ok, missing)
+
+    def test_a_fence_line_indented_after_a_paragraph_is_not_a_fence(self):
+        # The same four-space line straight after a paragraph line is
+        # a continuation of the paragraph, not a fence opener either.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "Some intro text\n    ```\n## Price\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertTrue(ok, missing)
+
     def test_an_inline_backtick_span_does_not_open_a_code_block(self):
         # CommonMark 0.31.2 section 4.5: a backtick fence's info string
         # must not contain a backtick, so a line like ```example``` is
