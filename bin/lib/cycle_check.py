@@ -1140,13 +1140,13 @@ def grade_tool(check: Mapping[str, Any], root: Path | None = None) -> tuple[floa
     field from what the box kept of the tool's output. value None means
     unmeasured, with why saying what went wrong (docs/evolve.md,
     "Outcomes")."""
+    root = root or evolve.root()
     argv = eo.tool_cmd_argv(check.get("cmd"), root)
     if argv is None:
         return None, "cmd not allowed"
     field = check.get("field")
     if not isinstance(field, str) or not field:
         return None, "field missing"
-    root = root or evolve.root()
     name = argv[0].split("/")[2]
     box = Path(__file__).resolve().parent / "box.py"
     try:
