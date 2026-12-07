@@ -93,6 +93,13 @@ class WhatMayTrain(unittest.TestCase):
         self.assertIsNone(clean.keep("it costs $12,34 today"))
         self.assertIsNone(clean.keep("sold for $1,2345"))
 
+    def test_a_grouped_price_followed_by_a_letter_is_still_a_price(self):
+        # The grouped whole-dollar branch ended in \b, so a letter straight
+        # after the amount ($10,000s, $1,000,000x) did not match and the
+        # post could train. Only a digit after the amount may refuse it.
+        self.assertEqual(clean.keep("spent $10,000s on ads"), "price")
+        self.assertEqual(clean.keep("$1,000,000x"), "price")
+
 
 class ChatEmbryo(unittest.TestCase):
     def test_my_system_line_replaces_smollms(self):
