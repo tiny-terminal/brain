@@ -1135,26 +1135,36 @@ def _float(value: Any) -> float | None:
 
 
 def grade_tool(check: Mapping[str, Any], root: Path | None = None) -> tuple[float | None, str | None]:
-    """(value, why) of a tool check: run its cmd from ROOT with no shell and
-    read its field. value None means unmeasured, with why saying what went
-    wrong (docs/evolve.md, "Outcomes")."""
-    argv = eo.tool_cmd_argv(check.get("cmd"))
+    """(value, why) of a tool check: run its cmd jailed through bin/box
+    (bin/lib/box.py: the files-only jail, BOX=1, BOX_TIMEOUT) and read its
+    field from what the box kept of the tool's output. value None means
+    unmeasured, with why saying what went wrong (docs/evolve.md,
+    "Outcomes")."""
+    argv = eo.tool_cmd_argv(check.get("cmd"), root)
     if argv is None:
         return None, "cmd not allowed"
     field = check.get("field")
     if not isinstance(field, str) or not field:
         return None, "field missing"
     root = root or evolve.root()
+    name = argv[0].split("/")[2]
+    box = Path(__file__).resolve().parent / "box.py"
     try:
-        done = subprocess.run(argv, cwd=root, capture_output=True, text=True, timeout=_tool_timeout())
+        done = subprocess.run([sys.executable, str(box), "run", name, *argv[1:]],
+                              cwd=root, capture_output=True, text=True, timeout=_tool_timeout())
     except subprocess.TimeoutExpired:
         return None, "timeout"
     except OSError as exc:
         return None, f"tool did not run ({exc.strerror or exc})"
-    if done.returncode != 0:
-        return None, f"tool exit {done.returncode}"
     try:
-        got = json.loads(done.stdout)
+        answer = json.loads(done.stdout)
+    except ValueError:
+        return None, "box did not answer"
+    if not isinstance(answer, dict) or not answer.get("ok"):
+        why = answer.get("skipped") or answer.get("error") if isinstance(answer, dict) else None
+        return None, f"box refused: {why}" if why else f"box exit {done.returncode}"
+    try:
+        got = json.loads(answer.get("output") or "")
     except ValueError:
         return None, f"field {field} missing"
     value: Any = got
@@ -1167,17 +1177,30 @@ def grade_tool(check: Mapping[str, Any], root: Path | None = None) -> tuple[floa
     return float(value), None
 
 
+#: How far past the baseline one tool reading may land the wrong way
+#: before it counts as `hurt`: 10% of the improvement the change promised
+#: (baseline to target). A tool whose number moves around from run to run
+#: must not revert its merge on one slightly-off reading. With no promised
+#: improvement (baseline == target) any wrong-way move is hurt.
+TOOL_NOISE = 0.1
+
+
 def tool_verdict(direction: str, value: float, baseline: float | None, target: float) -> str:
     """worked / no-effect / hurt for one tool reading: the target met, the
-    reading moved the wrong way, or anything else. Without a baseline number
-    the grade comes from the target alone: worked or no-effect, never hurt."""
+    reading moved the wrong way past the noise margin, or anything else.
+    Without a baseline number the grade comes from the target alone: worked
+    or no-effect, never hurt."""
     met = value <= target if direction == "fall" else value >= target
     if met:
         return "worked"
     if baseline is None:
         return "no-effect"
     wrong = value > baseline if direction == "fall" else value < baseline
-    return "hurt" if wrong else "no-effect"
+    if not wrong:
+        return "no-effect"
+    margin = TOOL_NOISE * abs(baseline - target)
+    past = value - baseline if direction == "fall" else baseline - value
+    return "hurt" if past > margin else "no-effect"
 
 
 @contextlib.contextmanager
@@ -1279,12 +1302,22 @@ def grade(gh: Gh = cycle_file.gh_cli, dry: bool = False, publisher: Any = None, 
     if dry:
         with host_ledgers(merges is None):
             return _grade(gh, dry, publisher, merges, cfg, ecfg, state, now)
+    lock = grades_lock()
     try:
-        with grades_lock():
-            with host_ledgers(merges is None):
-                return _grade(gh, dry, publisher, merges, cfg, ecfg, state, now)
+        lock.__enter__()
     except BlockingIOError:
-        return {"at": iso(now), "dry_run": dry, "grades": [], "skipped": "grades lock held"}
+        # The lock is held: return the shape _grade returns, so stage_grade
+        # (which reads got["counts"] and got["acted"] outside its try block)
+        # skips instead of raising KeyError. Only the flock can raise here;
+        # a BlockingIOError raised while grading is a real error, not a held
+        # lock, and now propagates instead of being misreported as one.
+        return {"at": iso(now), "dry_run": dry, "grades": [], "acted": [], "counts": {},
+                "skipped": "grades lock held"}
+    try:
+        with host_ledgers(merges is None):
+            return _grade(gh, dry, publisher, merges, cfg, ecfg, state, now)
+    finally:
+        lock.__exit__(None, None, None)
 
 
 def _grade(gh: Gh, dry: bool, publisher: Any, merges: list[Json] | None, cfg: Settings, ecfg: evolve.Config,
@@ -1324,10 +1357,18 @@ def _grade(gh: Gh, dry: bool, publisher: Any, merges: list[Json] | None, cfg: Se
             reason = (f"its own goal, #{goal.get('issue')}'s metric ({rec.get('check')}), got worse over the "
                       f"{rec['days']} days after the merge"
                       + (f": {evolve_worse.said(worse)}" if worse else ""))
+            before = (share.get("before") or {}).get("events")
+            if before is None:
+                before = (rec.get("count") or {}).get("before")
+            if before is None:
+                before = rec.get("baseline")  # a tool grade has no share or count
+            after = (share.get("after") or {}).get("events")
+            if after is None:
+                after = (rec.get("count") or {}).get("after")
+            if after is None:
+                after = rec.get("value")
             outcome = {"check": rec.get("check"), "verdict": "hurt", "days": rec["days"],
-                       "before": (share.get("before") or {}).get("events", (rec.get("count") or {}).get("before")),
-                       "after": (share.get("after") or {}).get("events", (rec.get("count") or {}).get("after")),
-                       "p": share.get("p")}
+                       "before": before, "after": after, "p": share.get("p")}
             got = undo_one(ecfg, cand, [reason], {"outcome": outcome, "worse": worse, "hours": None},
                            None, state, publisher, dry, cfg, "graded hurt")
             out["acted"].append({"undo": int(n), **{k: v for k, v in got.items() if k != "reasons"}})

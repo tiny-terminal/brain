@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Tests for the `tool` outcome check (bin/lib/cycle_check.py, bin/lib/evolve_outcomes.py;
 # docs/evolve.md, "Outcomes"), offline: a scratch root with a fixture tool that
-# prints JSON by FIXTURE_MODE, and the real cycle_check graded against it.
+# prints JSON by its first argument, and the real cycle_check graded against it.
 # The logic is exercised through the real module, not a copy: grade_tool runs
-# the fixture with no shell, tool_verdict scores one reading, grade_one grades
-# a merged change on it, and grades_lock keeps two daily grades from running
-# at once. An old-kind check in an empty state still grades no-data.
+# the fixture jailed through bin/box (BOX=1 in the scratch secrets), tool_verdict
+# scores one reading with its noise margin, grade_one grades a merged change on
+# it, grades_lock keeps two daily grades from running at once, and a lock-held
+# grade out of dry-run returns the caller's shape. An old-kind check in an empty
+# state still grades no-data.
 #
 #   bin/test/grade_tool_check_test.sh
 set -euo pipefail
@@ -22,14 +24,18 @@ fail() { printf 'FAIL %s\n' "$1" >&2; failures=$((failures + 1)); }
 check() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then pass "$name"; else fail "$name"; fi; }
 
 root="$scratch/root"
-mkdir -p "$root/home/tools/fixture" "$root/state" "$root/secrets"
+mkdir -p "$root/home/tools/fixture" "$root/home/tools/evil" "$root/state" "$root/secrets"
 : >"$root/secrets/evolve.env"
+printf 'BOX=1\nDRY_RUN=0\n' >"$root/secrets/teeny.env"
+# A committed symlink at home/tools/<name>/run that points at /bin/sh.
+ln -s /bin/sh "$root/home/tools/evil/run"
 
 cat >"$root/home/tools/fixture/run.py" <<'TOOL'
 #!/usr/bin/env python3
-"""A tool the grade reads: its JSON by FIXTURE_MODE."""
-import json, os, sys, time
-mode = os.environ.get("FIXTURE_MODE", "ok")
+"""A tool the grade reads: its JSON by its first argument (the box passes
+only plain words, so the mode rides on the command, never the environment)."""
+import json, sys, time
+mode = sys.argv[1] if len(sys.argv) > 1 else "ok"
 if mode == "sleep":
     time.sleep(10)
 elif mode == "exit3":
@@ -43,7 +49,8 @@ elif mode == "nonnumber":
 elif mode == "nested":
     print(json.dumps({"summary": {"max_step": 9}}))
 elif mode == "touch":
-    open(os.environ["FIXTURE_SENTINEL"], "w").write("ran")
+    # The box runs the tool with its own folder as the working folder.
+    open("sentinel", "w").write("ran")
     print(json.dumps({"max_step": 1}))
 else:
     print(json.dumps({"max_step": 12}))
@@ -53,7 +60,7 @@ chmod +x "$root/home/tools/fixture/run.py"
 # The tests' clock: 2026-12-06 12:00 UTC, so a merge 8 days ago is due and
 # one 3 days ago is too-early on a 7 day goal.
 export TEENY_ROOT="$root" TEENY_STATE="$root/state" TEENY_SECRETS="$root/secrets" \
-  EVOLVE_NOW=1796558400 DRY_RUN=1
+  EVOLVE_NOW=1796558400 DRY_RUN=1 FIXTURE_SENTINEL="$root/state/box/tools/fixture/sentinel"
 
 driver="$scratch/driver.py"
 cat >"$driver" <<'PY'
@@ -67,7 +74,7 @@ now = evolve.now()
 DAY = 86400.0
 
 def check(**over):
-    got = {"kind": "tool", "cmd": "home/tools/fixture/run.py stats --days 7",
+    got = {"kind": "tool", "cmd": "home/tools/fixture/run.py",
            "field": "max_step", "direction": "fall", "target": 30}
     got.update(over)
     return got
@@ -90,34 +97,32 @@ case = sys.argv[2]
 if case == "tool-ok":
     eq(cc.grade_tool(check()), (12.0, None), case)
 elif case == "tool-nested":
-    os.environ["FIXTURE_MODE"] = "nested"
-    eq(cc.grade_tool(check(field="summary.max_step")), (9.0, None), case)
+    eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py nested", field="summary.max_step")), (9.0, None), case)
 elif case == "tool-exit3":
-    os.environ["FIXTURE_MODE"] = "exit3"
-    eq(cc.grade_tool(check()), (None, "tool exit 3"), case)
+    eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py exit3")), (None, "tool exit 3"), case)
 elif case == "tool-badjson":
-    os.environ["FIXTURE_MODE"] = "badjson"
-    eq(cc.grade_tool(check()), (None, "field max_step missing"), case)
+    eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py badjson")), (None, "field max_step missing"), case)
 elif case == "tool-missing":
-    os.environ["FIXTURE_MODE"] = "missing"
-    eq(cc.grade_tool(check()), (None, "field max_step missing"), case)
+    eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py missing")), (None, "field max_step missing"), case)
 elif case == "tool-nonnumber":
-    os.environ["FIXTURE_MODE"] = "nonnumber"
-    eq(cc.grade_tool(check()), (None, "field max_step missing"), case)
+    eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py nonnumber")), (None, "field max_step missing"), case)
 elif case == "tool-disallowed":
     eq(cc.grade_tool(check(cmd="/bin/sh -c 'id'")), (None, "cmd not allowed"), case)
     eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py a; id")), (None, "cmd not allowed"), case)
     eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py ../../x")), (None, "cmd not allowed"), case)
+    eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py --days 7")), (None, "cmd not allowed"), case)
+    eq(cc.grade_tool(check(cmd="home/tools/evil/run")), (None, "cmd not allowed"), case)
     eq(cc.grade_tool(check(field="")), (None, "field missing"), case)
 elif case == "tool-timeout":
     os.environ["CYCLE_TOOL_TIMEOUT"] = "2"
-    os.environ["FIXTURE_MODE"] = "sleep"
     t0 = time.time()
-    eq(cc.grade_tool(check()), (None, "timeout"), case)
+    eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py sleep")), (None, "timeout"), case)
     assert time.time() - t0 < 10, "timeout took too long"
 elif case == "verdicts":
     eq(cc.tool_verdict("fall", 12, 47, 30), "worked", case)
     eq(cc.tool_verdict("fall", 40, 47, 30), "no-effect", case)
+    eq(cc.tool_verdict("fall", 48, 47, 30), "no-effect", case)
+    eq(cc.tool_verdict("fall", 49, 47, 30), "hurt", case)
     eq(cc.tool_verdict("fall", 50, 47, 30), "hurt", case)
     eq(cc.tool_verdict("rise", 40, 10, 30), "worked", case)
     eq(cc.tool_verdict("rise", 20, 10, 30), "no-effect", case)
@@ -145,10 +150,8 @@ elif case == "grade-tooearly":
     eq((r["grade"], r.get("so_far")), ("too-early", "worked"), case)
 elif case == "grade-tooearly-norun":
     # Merged half a day ago: too-early with no span yet, so the tool never runs.
-    os.environ["FIXTURE_MODE"] = "touch"
-    os.environ["FIXTURE_SENTINEL"] = os.environ["TEENY_ROOT"] + "/sentinel"
     c = {"pr_number": 1, "merged_at": evolve.iso(now - 12 * 3600)}
-    r = cc.grade_one(ecfg, c, goal(check=check(cmd="home/tools/fixture/run.py")), now)
+    r = cc.grade_one(ecfg, c, goal(check=check(cmd="home/tools/fixture/run.py touch")), now)
     eq(r["grade"], "too-early", case)
     assert "so_far" not in r, r
     assert not os.path.exists(os.environ["FIXTURE_SENTINEL"]), "tool ran too early"
@@ -187,6 +190,31 @@ elif case == "lock-blocked":
             pass
     finally:
         holder.terminate()
+elif case == "grade-lock-nondry":
+    # Out of dry-run, a lock-held grade returns the caller's shape
+    # (stage_grade reads counts/acted outside its try block), not a dict
+    # without them. The shell exports DRY_RUN=1; the scratch secrets say
+    # DRY_RUN=0, so dropping it from the environment is enough.
+    holder = subprocess.Popen(
+        [sys.executable, "-c",
+         "\n".join([
+             "import sys, time",
+             "sys.path.insert(0, sys.argv[1])",
+             "import cycle_check as cc",
+             "with cc.grades_lock():",
+             "    time.sleep(10)",
+         ]),
+         sys.argv[1]])
+    try:
+        time.sleep(2)
+        os.environ.pop("DRY_RUN", None)
+        got = cc.grade(dry=False)
+        eq(got.get("skipped"), "grades lock held", case)
+        eq(got.get("grades"), [], case)
+        eq(got.get("acted"), [], case)
+        eq(got.get("counts"), {}, case)
+    finally:
+        holder.terminate()
 elif case == "regression-oldkind":
     # An outbound check in an empty state still grades no-data, not unmeasured.
     old = {"issue": 100, "metric": "x posts", "baseline": "10", "target": "5", "days": 7,
@@ -205,7 +233,7 @@ lib="$repo/bin/lib"
 for case in tool-ok tool-nested tool-exit3 tool-badjson tool-missing tool-nonnumber \
     tool-disallowed tool-timeout verdicts grade-worked grade-hurt grade-noeffect \
     grade-nobaseline grade-tooearly grade-tooearly-norun grade-baddirection \
-    grade-notarget grade-badcmd lock-blocked regression-oldkind; do
+    grade-notarget grade-badcmd lock-blocked grade-lock-nondry regression-oldkind; do
   check "$case" python3 "$driver" "$lib" "$case"
 done
 
