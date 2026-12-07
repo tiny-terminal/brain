@@ -84,6 +84,15 @@ class WhatMayTrain(unittest.TestCase):
         self.assertEqual(clean.keep("market cap is up"), "price")
         self.assertEqual(clean.keep("$1 by december, mark it"), "dated_prophecy")
 
+    def test_a_malformed_grouping_is_not_a_price(self):
+        # A trailing group that is not three digits: the grouped match must
+        # not swallow the valid prefix and call it a price.
+        self.assertIsNone(clean.keep("it costs $1,234,56 today"))
+        self.assertIsNone(clean.keep("sold for $1,234,567,89"))
+        self.assertIsNone(clean.keep("it costs $1,234.56,78 today"))
+        self.assertIsNone(clean.keep("it costs $12,34 today"))
+        self.assertIsNone(clean.keep("sold for $1,2345"))
+
 
 class ChatEmbryo(unittest.TestCase):
     def test_my_system_line_replaces_smollms(self):
