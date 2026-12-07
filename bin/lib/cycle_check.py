@@ -1162,7 +1162,11 @@ def grade_tool(check: Mapping[str, Any], root: Path | None = None) -> tuple[floa
         return None, "box did not answer"
     if not isinstance(answer, dict) or not answer.get("ok"):
         why = answer.get("skipped") or answer.get("error") if isinstance(answer, dict) else None
-        return None, f"box refused: {why}" if why else f"box exit {done.returncode}"
+        if why:
+            return None, f"box refused: {why}"
+        if isinstance(answer, dict) and isinstance(answer.get("exit"), int):
+            return None, f"tool exit {answer['exit']}"
+        return None, f"box exit {done.returncode}"
     try:
         got = json.loads(answer.get("output") or "")
     except ValueError:
