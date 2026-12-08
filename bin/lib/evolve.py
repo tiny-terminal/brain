@@ -3025,10 +3025,17 @@ def pending_research(gdir: Path, i: int, learning: Mapping[str, Any]) -> Json:
     and the searches run on them ({} when there is none)."""
     try:
         saved = json.loads((gdir / f"cand-{i}.research.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
+    # A research file nested too deeply to parse raises RecursionError, not
+    # ValueError; and a learning that is not an object (a list, a string)
+    # dies on .get below. Either way there is no pending research to reuse:
+    # the research turn runs again instead of the run crashing.
+    learned = saved.get("learning") if isinstance(saved, dict) else {}
+    if not isinstance(learned, dict):
+        learned = {}
     if (isinstance(saved, dict) and isinstance(saved.get("pending"), dict)
-            and (saved.get("learning") or {}).get("hash") == learning.get("hash")):
+            and learned.get("hash") == learning.get("hash")):
         return saved["pending"]
     return {}
 
@@ -3038,10 +3045,13 @@ def saved_research(gdir: Path, i: int, learning: Mapping[str, Any]) -> Json | No
     learning's text."""
     try:
         saved = json.loads((gdir / f"cand-{i}.research.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
+    learned = saved.get("learning") if isinstance(saved, dict) else {}
+    if not isinstance(learned, dict):
+        learned = {}
     if (isinstance(saved, dict) and isinstance(saved.get("research"), dict)
-            and (saved.get("learning") or {}).get("hash") == learning.get("hash")):
+            and learned.get("hash") == learning.get("hash")):
         return saved["research"]
     return None
 

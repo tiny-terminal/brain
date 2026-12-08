@@ -1179,6 +1179,42 @@ class AnswersThatDoNotParse(unittest.TestCase):
 
 
 
+class SavedResearch(EvolveCase):
+    """evolve.pending_research / saved_research: a cand-<i>.research.json
+    I cannot read as research for this learning (nested too deeply, or its
+    learning not an object) is no saved research, not a crash out of the
+    run — the same defect class as the generation files (#1135), in the
+    readers research_one reaches before every research turn."""
+
+    def _plant(self, content: bytes) -> Path:
+        gdir = evolve.gen_dir(8)
+        gdir.mkdir(parents=True)
+        (gdir / "cand-0.research.json").write_bytes(content)
+        return gdir
+
+    def test_a_research_file_nested_too_deeply_is_no_saved_research(self):
+        learning = {"id": "l1", "hash": "h"}
+        self._plant(('{"learning": {"hash": "h"}, "pending": {"queries": '
+                     + "[" * 1_000_000 + "]" * 1_000_000 + "}}").encode())
+        self.assertEqual(evolve.pending_research(evolve.gen_dir(8), 0, learning), {})
+        self.assertIsNone(evolve.saved_research(evolve.gen_dir(8), 0, learning))
+
+    def test_a_research_file_whose_learning_is_not_an_object_is_no_saved_research(self):
+        learning = {"id": "l1", "hash": "h"}
+        self._plant(json.dumps({"learning": ["h"], "pending": {"queries": {}},
+                                "research": {"verdict": "build"}}).encode())
+        self.assertEqual(evolve.pending_research(evolve.gen_dir(8), 0, learning), {})
+        self.assertIsNone(evolve.saved_research(evolve.gen_dir(8), 0, learning))
+
+    def test_a_readable_research_file_is_still_returned(self):
+        learning = {"id": "l1", "hash": "h"}
+        gdir = self._plant(json.dumps({"learning": {"id": "l1", "hash": "h"},
+                                       "pending": {"queries": {"sent": []}, "web": []},
+                                       "research": {"verdict": "build"}}).encode())
+        self.assertEqual(evolve.pending_research(gdir, 0, learning), {"queries": {"sent": []}, "web": []})
+        self.assertEqual(evolve.saved_research(gdir, 0, learning), {"verdict": "build"})
+
+
 class Credit(EvolveCase):
     def history(self, points):
         path = self.root / "history.json"
