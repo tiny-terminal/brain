@@ -734,6 +734,34 @@ class Wired(EvolveCase):
         self.assertTrue(out["ok"])
         self.assertNotIn("outcomes", out)
         self.assertEqual(evolve.status()["outcomes"]["no-check"], 1)
+class JsonlTest(unittest.TestCase):
+    def test_a_torn_line_and_a_line_of_the_wrong_shape_are_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "log.jsonl"
+            path.write_bytes(b'{"id": 1}\nnot json\n[1, 2]\n{"id": 2}\n')
+            self.assertEqual(eo._jsonl(path), [{"id": 1}, {"id": 2}])
+
+    def test_a_non_utf8_byte_is_skipped_not_a_crash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "log.jsonl"
+            path.write_bytes(b'{"id": 1}\n\xff\xfe\n{"id": 2}\n')
+            self.assertEqual(eo._jsonl(path), [{"id": 1}, {"id": 2}])
+
+    def test_a_deeply_nested_line_is_skipped_not_a_crash(self):
+        try:
+            json.loads("[" * 20000 + "]" * 20000)
+        except RecursionError:
+            pass
+        else:
+            self.skipTest("this Python's json parses a 20000-deep document")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "log.jsonl"
+            path.write_text('{"id": 1}\n' + "[" * 20000 + "]" * 20000 + '\n{"id": 2}\n')
+            self.assertEqual(eo._jsonl(path), [{"id": 1}, {"id": 2}])
+
+    def test_a_missing_log_is_no_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(eo._jsonl(Path(tmp) / "nope.jsonl"), [])
 
 
 if __name__ == "__main__":

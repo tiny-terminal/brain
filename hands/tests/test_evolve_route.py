@@ -13,6 +13,7 @@ import json
 import os
 import sqlite3
 import sys
+import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -350,6 +351,37 @@ class Families(unittest.TestCase):
         import re
         self.assertRegex(evolve_route.want_id("refusals:moltbook:duplicate"), r"^w:[a-z0-9:_-]{1,60}$")
         self.assertTrue(re.fullmatch(r"w:[a-z0-9:_-]{1,60}", evolve_route.want_id("act_failed:" + "x" * 80)))
+class ReadLogTest(unittest.TestCase):
+    def test_a_torn_line_and_a_line_of_the_wrong_shape_are_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "log.jsonl"
+            path.write_bytes(b'{"family": "x", "issue": 1}\nnot json\n[1, 2]\n{"family": "z"}\n')
+            self.assertEqual(evolve_route.read_log(path),
+                             [{"family": "x", "issue": 1}, {"family": "z"}])
+
+    def test_a_non_utf8_byte_is_skipped_not_a_crash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "log.jsonl"
+            path.write_bytes(b'{"family": "x", "issue": 1}\n\xff\xfe{"family": "y"}\n{"family": "z"}\n')
+            self.assertEqual(evolve_route.read_log(path),
+                             [{"family": "x", "issue": 1}, {"family": "z"}])
+
+    def test_a_deeply_nested_line_is_skipped_not_a_crash(self):
+        try:
+            json.loads("[" * 20000 + "]" * 20000)
+        except RecursionError:
+            pass
+        else:
+            self.skipTest("this Python's json parses a 20000-deep document")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "log.jsonl"
+            path.write_text('{"family": "x"}\n' + "[" * 20000 + "]" * 20000 + '\n{"family": "z"}\n')
+            self.assertEqual(evolve_route.read_log(path),
+                             [{"family": "x"}, {"family": "z"}])
+
+    def test_a_missing_log_is_no_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(evolve_route.read_log(Path(tmp) / "nope.jsonl"), [])
 
 
 if __name__ == "__main__":

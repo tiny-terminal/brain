@@ -414,11 +414,11 @@ def _jsonl(path: Path) -> list[Json]:
     """A run log's records; a missing log is no runs."""
     out = []
     try:
-        with open(path, encoding="utf-8") as fh:
-            for line in fh:
+        with open(path, "rb") as fh:
+            for raw in fh:
                 try:
-                    value = json.loads(line)
-                except ValueError:
+                    value = json.loads(raw)
+                except (ValueError, RecursionError):
                     continue
                 if isinstance(value, dict):
                     out.append(value)

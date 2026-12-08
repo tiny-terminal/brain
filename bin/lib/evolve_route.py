@@ -484,13 +484,14 @@ class Cause:
 def read_log(path: Path) -> list[Json]:
     out = []
     try:
-        for line in path.read_text(encoding="utf-8").splitlines():
-            try:
-                value = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(value, dict):
-                out.append(value)
+        with open(path, "rb") as fh:
+            for raw in fh:
+                try:
+                    value = json.loads(raw)
+                except (ValueError, RecursionError):
+                    continue
+                if isinstance(value, dict):
+                    out.append(value)
     except OSError:
         pass
     return out
