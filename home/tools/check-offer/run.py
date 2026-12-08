@@ -144,8 +144,13 @@ def _visible_lines(page):
                     continue
             blank = False
             # A list item's content is a paragraph; a heading or a
-            # thematic break is a block start that ends one.
-            paragraph = content is not None or not _is_block_start(stripped)
+            # thematic break is a block start that ends one — but only
+            # when it can actually start one. A line indented four
+            # spaces or more cannot be a heading or a thematic break,
+            # so after paragraph text it is a continuation of the
+            # paragraph, not a block start; clearing `paragraph` for it
+            # would misread the next indented line as code.
+            paragraph = content is not None or effective >= 4 or not _is_block_start(stripped)
             lines.append(line)
         elif stripped and set(stripped) == {fence_char} and len(stripped) >= fence_len:
             fence_char = None

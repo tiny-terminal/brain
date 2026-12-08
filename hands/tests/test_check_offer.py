@@ -155,6 +155,38 @@ class CheckOfferTest(unittest.TestCase):
             ok, missing = check_offer.check_offer(page, readme)
             self.assertTrue(ok, missing)
 
+    def test_an_indented_heading_like_line_after_a_paragraph_keeps_its_token(self):
+        # CommonMark 0.31.2 section 4.4: an indented code block cannot
+        # interrupt a paragraph, so the four-space "# Example" continues
+        # the paragraph instead of ending it as a heading — and the
+        # [order] token on the line after it still counts, instead of
+        # being discarded as code. The scenario is appended at the end
+        # of the page, at the top level, so no list item's content
+        # column changes the effective indent.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "[order]")
+            text = "".join(line for line in page.read_text(encoding="utf-8").splitlines(keepends=True)
+                           if "REMOVED" not in line)
+            text += "\nOrdering instructions\n    # Example\n    Use [order] here.\n"
+            page.write_text(text, encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertTrue(ok, missing)
+
+    def test_a_genuine_unindented_heading_still_ends_a_paragraph(self):
+        # The fix above must not swallow real headings: an unindented
+        # "# Example" after a paragraph still ends it, so a [order]
+        # token on the four-space line after it is indented code, not a
+        # continuation, and the checker still reports it missing.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "[order]")
+            text = "".join(line for line in page.read_text(encoding="utf-8").splitlines(keepends=True)
+                           if "REMOVED" not in line)
+            text += "\nOrdering instructions\n# Example\n    Use [order] here.\n"
+            page.write_text(text, encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok)
+            self.assertTrue(any("[order]" in m for m in missing), missing)
+
     def test_a_fence_inside_a_list_item_still_hides_its_heading(self):
         # CommonMark 0.31.2 sections 4.5 and 5.2: a fence indented to
         # a list item's content column is a real fence, so a heading
