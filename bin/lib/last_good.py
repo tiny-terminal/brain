@@ -84,6 +84,10 @@ def fallback(root: Path, state: Path, reason: str) -> tuple[bool, str]:
     done = _read(state / "spine-fallback.json")
     if done and done.get("to") == good["commit"]:
         return False, "already fell back to last-good once"
+    if done is None and (state / "spine-fallback.json").exists():
+        # A record that exists but cannot be read is not "never fell back":
+        # falling back again would overwrite the only record of the first one.
+        return False, "state/spine-fallback.json cannot be read; not falling back again"
     dirty = _git(root, "status", "--porcelain", "--untracked-files=no")
     if dirty.returncode != 0 or dirty.stdout.strip():
         return False, "the checkout has tracked edits; not throwing them away"

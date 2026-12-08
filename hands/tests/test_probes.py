@@ -4,12 +4,14 @@ dicts, and the checkout is a scratch repository."""
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -183,6 +185,24 @@ class LastGood(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("no state/last-good", why)
         self.assertEqual(git(self.root, "rev-parse", "HEAD"), self.bad)
+
+    def test_a_spine_fallback_record_nested_too_deeply_blocks_a_second_fallback(self):
+        # A valid last-good with HEAD moved off it, and a spine-fallback.json
+        # nested too deeply to parse: the record exists but cannot be read,
+        # so it does not count as "never fell back" — falling back again
+        # would overwrite the only record of the first fallback.
+        last_good.record(self.root, self.state, self.good, "gen-1")
+        (self.state / "spine-fallback.json").write_text("[" * 10_000 + "]" * 10_000, encoding="utf-8")
+        before = (self.state / "spine-fallback.json").read_bytes()
+        ok, why = last_good.fallback(self.root, self.state, "the doctor failed")
+        self.assertFalse(ok)
+        self.assertIn("cannot be read", why)
+        self.assertEqual(git(self.root, "rev-parse", "HEAD"), self.bad)
+        self.assertEqual((self.state / "spine-fallback.json").read_bytes(), before)
+        # The status command reads the same record as no fallback, not a crash.
+        with unittest.mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(last_good.main(["status", str(self.state)]), 0)
+        self.assertIsNone(json.loads(out.getvalue())["fallback"])
 
     def test_without_last_good_nothing_falls_back(self):
         ok, why = last_good.fallback(self.root, self.state, "the doctor failed")
