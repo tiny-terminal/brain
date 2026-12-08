@@ -61,10 +61,12 @@ class ProbeError(Exception):
 def _load(path: Path) -> list[Json]:
     try:
         doc = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError, RecursionError) as exc:
+    except (OSError, tomllib.TOMLDecodeError, RecursionError, UnicodeDecodeError) as exc:
         # A probe file nested too deeply to parse raises RecursionError,
         # not TOMLDecodeError: it is a bad probe file all the same, so it
-        # is a ProbeError, not a traceback out of the run.
+        # is a ProbeError, not a traceback out of the run. A byte that is
+        # not valid UTF-8 raises UnicodeDecodeError, which is a ValueError,
+        # not an OSError: it is unreadable the same way.
         raise ProbeError(f"{path.name}: {exc}") from None
     questions = doc.get("question")
     if not isinstance(questions, list) or not questions:
@@ -247,7 +249,9 @@ def _judged(raw: str, key: str) -> Any:
         return None
     try:
         value, _ = json.JSONDecoder().raw_decode(text[start:])
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
+        # A judge reply nested too deeply raises RecursionError, not
+        # JSONDecodeError: it is no score, not a traceback out of the run.
         return None
     return value.get(key) if isinstance(value, dict) else None
 
