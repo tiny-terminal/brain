@@ -3296,7 +3296,7 @@ class FileReviewer:
             if path.is_file():
                 try:
                     return json.loads(path.read_text(encoding="utf-8"))
-                except (OSError, ValueError) as exc:
+                except (OSError, ValueError, RecursionError) as exc:
                     raise EvolveError(f"{path}: {exc}") from None
         return {"verdict": "approve", "findings": [], "note": "the operator's own proposal: no reviewer turn"}
 
