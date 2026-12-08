@@ -910,5 +910,21 @@ class PromptsTest(unittest.TestCase):
                     self.assertIn("{{" + key + "}}", text)
 
 
+class ReadJson(unittest.TestCase):
+    def test_a_file_nested_too_deeply_reads_as_its_default_not_a_crash(self):
+        # The cycle reads its facts and plans through read_json; nested too
+        # deeply a file raises RecursionError, not the ValueError the read
+        # already turns into the default, and the cycle dies on a raw
+        # traceback instead of reading the file as missing.
+        with tempfile.TemporaryDirectory() as td:
+            deep = Path(td) / "deep.json"
+            deep.write_text("[" * 20000 + "]" * 20000)
+            self.assertIsNone(cycle.read_json(deep))
+            self.assertEqual(cycle.read_json(deep, {"missing": True}), {"missing": True})
+            good = Path(td) / "good.json"
+            good.write_text('{"to": "abc"}')
+            self.assertEqual(cycle.read_json(good), {"to": "abc"})
+
+
 if __name__ == "__main__":
     unittest.main()

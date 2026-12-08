@@ -157,7 +157,9 @@ def write_json(path: Path, data: Any) -> None:
 def read_json(path: Path, default: Any = None) -> Any:
     try:
         return json.loads(path.read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
+        # A file nested too deeply raises RecursionError, not ValueError:
+        # it is an unreadable file, not a traceback out of the cycle.
         return default
 
 

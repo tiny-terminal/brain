@@ -13,6 +13,7 @@ import json
 import os
 import sqlite3
 import sys
+import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -398,6 +399,22 @@ class Heartbeats(CheckCase):
         self.assertIn("daily 27.0 h old (over 26 h)", detail)
         (cycle_beat.cycles_dir() / "STOP").touch()
         self.assertEqual(cycle_beat.alarm(T0 + 27 * HOUR)[0], "warn")
+
+
+class ReadJson(unittest.TestCase):
+    def test_a_file_nested_too_deeply_reads_as_its_default_not_a_crash(self):
+        # The cycle check reads the spine-fallback marker through read_json
+        # for the boot check; nested too deeply it raises RecursionError,
+        # not the ValueError the read already turns into the default, and
+        # the check dies while blaming a boot instead of reading no fallback.
+        with tempfile.TemporaryDirectory() as td:
+            deep = Path(td) / "deep.json"
+            deep.write_text("[" * 20000 + "]" * 20000)
+            self.assertIsNone(cycle_check.read_json(deep))
+            self.assertEqual(cycle_check.read_json(deep, {"missing": True}), {"missing": True})
+            good = Path(td) / "good.json"
+            good.write_text('{"to": "abc"}')
+            self.assertEqual(cycle_check.read_json(good), {"to": "abc"})
 
 
 if __name__ == "__main__":

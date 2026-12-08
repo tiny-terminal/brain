@@ -190,6 +190,17 @@ class LastGood(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("already at last-good", why)
 
+    def test_a_fallback_marker_nested_too_deeply_is_no_marker_not_a_crash(self):
+        # state/spine-fallback.json is read on every fallback; nested too
+        # deeply it raises RecursionError, not the ValueError _read already
+        # turns into no marker, and the spine dies on a raw traceback
+        # instead of falling back to last-good once.
+        last_good.record(self.root, self.state, self.good, "gen-1")
+        (self.state / "spine-fallback.json").write_text("[" * 20000 + "]" * 20000)
+        ok, _ = last_good.fallback(self.root, self.state, "bin/doctor failed")
+        self.assertTrue(ok)
+        self.assertEqual(git(self.root, "rev-parse", "HEAD"), self.good)
+
     def test_tracked_edits_are_never_thrown_away(self):
         last_good.record(self.root, self.state, self.good)
         (self.root / "f").write_text("an operator's edit\n")
