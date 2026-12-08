@@ -961,6 +961,32 @@ class GatherTest(unittest.TestCase):
                 (cycles / d / "filed.json").write_text(json.dumps({"tracking": 1, "issues": []}))
             self.assertEqual(cycle_gather.last_cycle(cycles, "2026-11-30")["cycle"], "2026-11-29")
             self.assertIsNone(cycle_gather.last_cycle(cycles, "2026-11-28")["cycle"])
+class StatusTest(unittest.TestCase):
+    def test_a_filed_json_that_is_not_an_object_says_no_tracking(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            day = Path(tmp) / "2026-12-03"
+            day.mkdir()
+            (day / "filed.json").write_text("[1, 2]")
+            with unittest.mock.patch.object(cycle, "CYCLES", Path(tmp)):
+                got = cycle.status()
+            self.assertEqual(got["latest"], "2026-12-03")
+            self.assertIsNone(got["tracking"])
+
+    def test_a_deeply_nested_filed_json_says_no_tracking(self):
+        try:
+            json.loads("[" * 20000 + "]" * 20000)
+        except RecursionError:
+            pass
+        else:
+            self.skipTest("this Python's json parses a 20000-deep document")
+        with tempfile.TemporaryDirectory() as tmp:
+            day = Path(tmp) / "2026-12-03"
+            day.mkdir()
+            (day / "filed.json").write_text("[" * 20000 + "]" * 20000)
+            with unittest.mock.patch.object(cycle, "CYCLES", Path(tmp)):
+                got = cycle.status()
+            self.assertEqual(got["latest"], "2026-12-03")
+            self.assertIsNone(got["tracking"])
 
     def test_last_cycle_skips_a_filing_nested_too_deeply(self):
         with tempfile.TemporaryDirectory() as tmp:

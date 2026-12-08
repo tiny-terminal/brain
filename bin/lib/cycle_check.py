@@ -158,7 +158,9 @@ def write_json(path: Path, value: Any) -> None:
 def read_json(path: Path, default: Any = None) -> Any:
     try:
         return json.loads(path.read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
+        # RecursionError is not a ValueError: a state file nested too deeply
+        # to parse is unreadable state, not a reason to crash the caller.
         return default
 
 
@@ -427,9 +429,13 @@ def filed_issues() -> dict[int, Json]:
     """Every issue my cycles filed (state/cycles/<date>/filed.json), by number."""
     out: dict[int, Json] = {}
     for path in sorted(cycles_dir().glob("*/filed.json")):
-        for rec in (read_json(path, {}) or {}).get("issues") or []:
-            if isinstance(rec, dict) and isinstance(rec.get("number"), int):
-                out[rec["number"]] = {**rec, "cycle": path.parent.name}
+        filed = read_json(path, {})
+        if not isinstance(filed, dict):
+            continue
+        for rec in filed.get("issues") or []:
+            n = rec.get("number") if isinstance(rec, dict) else None
+            if isinstance(n, int) and not isinstance(n, bool):
+                out[n] = {**rec, "cycle": path.parent.name}
     return out
 
 

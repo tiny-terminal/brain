@@ -450,6 +450,18 @@ class StageTest(LedgerCase):
                                                       created="2026-11-01T06:40:00Z")], "2026-12-04T06:30:00Z")
         self.assertEqual(got["left"], [{"issue": 901, "why": "its cycle's plan.json or filed.json is gone"}])
 
+    def test_a_filed_json_that_is_not_an_object_waits_and_says_so(self):
+        self.file()
+        (self.day / "filed.json").write_text("[1, 2]")
+        got = self.implement("2026-12-04", [open_issue(901)], "2026-12-04T06:30:00Z")
+        self.assertEqual(got["left"], [{"issue": 901, "why": "its cycle's plan.json or filed.json is gone"}])
+
+    def test_filed_issues_of_the_wrong_shape_wait_and_say_so(self):
+        self.file()
+        (self.day / "filed.json").write_text(json.dumps({"issues": "oops"}))
+        got = self.implement("2026-12-04", [open_issue(901)], "2026-12-04T06:30:00Z")
+        self.assertEqual(got["left"], [{"issue": 901, "why": "its cycle's plan.json or filed.json is gone"}])
+
     def test_the_hourly_check_hands_over_within_the_hour(self):
         from test_cycle import FakeGh
 

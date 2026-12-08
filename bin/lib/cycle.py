@@ -158,7 +158,9 @@ def write_json(path: Path, data: Any) -> None:
 def read_json(path: Path, default: Any = None) -> Any:
     try:
         return json.loads(path.read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
+        # RecursionError is not a ValueError: a state file nested too deeply
+        # to parse is unreadable state, not a reason to crash the caller.
         return default
 
 
@@ -787,8 +789,10 @@ def hand_over_due(date: str, ctx: Json) -> Json:
         if not why:
             # The brief is the item as it was filed: revised, and naming what to build on, when the check was on.
             plan = plan_to_file(CYCLES / filed_in)[0] if filed_in else None
-            record = next((r for r in (read_json(CYCLES / filed_in / "filed.json", {}) or {}).get("issues", [])
-                           if r.get("number") == n), None) if filed_in else None
+            filed = read_json(CYCLES / filed_in / "filed.json", {})
+            issues = filed.get("issues", []) if isinstance(filed, dict) else []
+            record = next((r for r in issues if isinstance(r, dict) and r.get("number") == n),
+                          None) if filed_in else None
             why = None if plan and record else "its cycle's plan.json or filed.json is gone"
         if why:
             out["left"].append({"issue": n, "why": why})
@@ -895,6 +899,7 @@ def status() -> Json:
     if not days:
         return {"cycles": 0, "cost_read_error": False}
     day = days[-1]
+
     costs: list[Json] = []
     cost_read_error = False
     try:
@@ -928,12 +933,15 @@ def status() -> Json:
     # as zero rather than crashing the report.
     if not math.isfinite(total):
         total = 0.0
+    filed = read_json(day / "filed.json", {})
     return {"cycles": len(days), "latest": day.name,
             "stages": {s: (day / OUTPUT[s]).exists() for s in STAGES},
             "error": read_json(day / "error.json"),
             "cost_usd": round(total, 2),
             "cost_read_error": cost_read_error,
-            "tracking": (read_json(day / "filed.json", {}) or {}).get("tracking"),
+            # A filing that is not an object has no tracking: read_json
+            # returns it as parsed, and .get on a list would crash.
+            "tracking": filed.get("tracking") if isinstance(filed, dict) else None,
             "stopped": (CYCLES / "STOP").exists()}
 
 

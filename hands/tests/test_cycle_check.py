@@ -13,6 +13,7 @@ import json
 import os
 import sqlite3
 import sys
+import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -398,6 +399,44 @@ class Heartbeats(CheckCase):
         self.assertIn("daily 27.0 h old (over 26 h)", detail)
         (cycle_beat.cycles_dir() / "STOP").touch()
         self.assertEqual(cycle_beat.alarm(T0 + 27 * HOUR)[0], "warn")
+class FiledIssuesShape(unittest.TestCase):
+    def _filed(self, tmp, text):
+        day = Path(tmp) / "cycles" / "2026-11-09"
+        day.mkdir(parents=True)
+        (day / "filed.json").write_text(text)
+        return tmp
+
+    def test_a_filed_json_that_is_not_an_object_is_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._filed(tmp, "[1, 2]")
+            with unittest.mock.patch.dict(os.environ, {"TEENY_STATE": tmp}):
+                self.assertEqual(cycle_check.filed_issues(), {})
+
+    def test_issues_of_the_wrong_shape_are_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._filed(tmp, json.dumps({"issues": "oops"}))
+            with unittest.mock.patch.dict(os.environ, {"TEENY_STATE": tmp}):
+                self.assertEqual(cycle_check.filed_issues(), {})
+
+    def test_a_boolean_number_is_not_an_issue_number(self):
+        # True is an int in Python: without the exclusion it files as issue 1.
+        with tempfile.TemporaryDirectory() as tmp:
+            self._filed(tmp, json.dumps({"issues": [{"number": True, "title": "yes"},
+                                                     {"number": 690, "title": "Cap mention age"}]}))
+            with unittest.mock.patch.dict(os.environ, {"TEENY_STATE": tmp}):
+                self.assertEqual(sorted(cycle_check.filed_issues()), [690])
+
+    def test_a_deeply_nested_filed_json_is_skipped(self):
+        try:
+            json.loads("[" * 20000 + "]" * 20000)
+        except RecursionError:
+            pass
+        else:
+            self.skipTest("this Python's json parses a 20000-deep document")
+        with tempfile.TemporaryDirectory() as tmp:
+            self._filed(tmp, "[" * 20000 + "]" * 20000)
+            with unittest.mock.patch.dict(os.environ, {"TEENY_STATE": tmp}):
+                self.assertEqual(cycle_check.filed_issues(), {})
 
     def test_a_heartbeat_from_the_future_is_not_fresh(self):
         cycle_beat.write(True, {"ok": True})
