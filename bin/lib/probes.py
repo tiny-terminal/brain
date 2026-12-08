@@ -61,7 +61,10 @@ class ProbeError(Exception):
 def _load(path: Path) -> list[Json]:
     try:
         doc = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, tomllib.TOMLDecodeError, RecursionError) as exc:
+        # A probe file nested too deeply to parse raises RecursionError,
+        # not TOMLDecodeError: it is a bad probe file all the same, so it
+        # is a ProbeError, not a traceback out of the run.
         raise ProbeError(f"{path.name}: {exc}") from None
     questions = doc.get("question")
     if not isinstance(questions, list) or not questions:
@@ -350,7 +353,10 @@ def baseline_path(evolve_dir: Path) -> Path:
 def load_baseline(evolve_dir: Path) -> Json | None:
     try:
         value = json.loads(baseline_path(evolve_dir).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
+        # A baseline nested too deeply to parse is no baseline, not a
+        # traceback out of the run: the file is read on every run that
+        # scores probes, so it must fail the same way a torn one does.
         return None
     return value if isinstance(value, dict) and isinstance(value.get("persona"), dict) else None
 
