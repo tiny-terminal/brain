@@ -1010,6 +1010,41 @@ class GatherTest(unittest.TestCase):
             self.assertEqual(got["cycle"], "2026-11-29")
             self.assertEqual([i["number"] for i in got["issues"]], ["abc"])
             self.assertIsNone(got["issues"][0]["state"])
+    def test_last_cycle_with_a_torn_filed_json_says_no_issues(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cycles = Path(tmp)
+            (cycles / "2026-11-29").mkdir()
+            (cycles / "2026-11-29" / "filed.json").write_bytes(b'{"tracking": 1, "issues": [')
+            got = cycle_gather.last_cycle(cycles, "2026-11-30")
+            self.assertEqual(got["cycle"], "2026-11-29")
+            self.assertIsNone(got["tracking"])
+            self.assertEqual(got["issues"], [])
+
+    def test_last_cycle_with_a_non_utf8_filed_json_says_no_issues(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cycles = Path(tmp)
+            (cycles / "2026-11-29").mkdir()
+            (cycles / "2026-11-29" / "filed.json").write_bytes(b'\xff\xfe{"tracking": 1}')
+            got = cycle_gather.last_cycle(cycles, "2026-11-30")
+            self.assertEqual(got["cycle"], "2026-11-29")
+            self.assertIsNone(got["tracking"])
+            self.assertEqual(got["issues"], [])
+
+    def test_last_cycle_with_a_deeply_nested_filed_json_says_no_issues(self):
+        try:
+            json.loads("[" * 20000 + "]" * 20000)
+        except RecursionError:
+            pass
+        else:
+            self.skipTest("this Python's json parses a 20000-deep document")
+        with tempfile.TemporaryDirectory() as tmp:
+            cycles = Path(tmp)
+            (cycles / "2026-11-29").mkdir()
+            (cycles / "2026-11-29" / "filed.json").write_text("[" * 20000 + "]" * 20000)
+            got = cycle_gather.last_cycle(cycles, "2026-11-30")
+            self.assertEqual(got["cycle"], "2026-11-29")
+            self.assertIsNone(got["tracking"])
+            self.assertEqual(got["issues"], [])
 
 
 class PromptsTest(unittest.TestCase):

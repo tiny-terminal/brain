@@ -234,6 +234,18 @@ class TriedBeforeTest(Tmp):
         by = {i["issue"]: i for i in got["cycle_issues"]}
         self.assertEqual(sorted(by), [690])
 
+    def test_a_junk_number_is_skipped_not_a_crash(self):
+        # Infinity crashes int() with OverflowError; True coerces to 1 and
+        # 690.9 to 690, picking up another issue's grade. Only a real int counts.
+        self.day("2026-11-29", filed_json={"issues": [{"number": float("inf"), "title": "Infinity"},
+                                                     {"number": True, "title": "Boolean"},
+                                                     {"number": 690.9, "title": "Float"},
+                                                     {"number": "690", "title": "String"},
+                                                     {"number": 690, "title": "Cap mention age"}]})
+        got = cycle_gather.tried_before(self.state, "2026-11-30")
+        by = {i["issue"]: i for i in got["cycle_issues"]}
+        self.assertEqual(sorted(by), [690])
+
     def test_evolve_changes_that_failed_and_only_those(self):
         archive = self.state / "evolve" / "archive.jsonl"
         archive.parent.mkdir(parents=True)

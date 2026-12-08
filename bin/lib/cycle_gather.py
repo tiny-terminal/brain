@@ -470,12 +470,9 @@ def tried_before(state: Path, today: str) -> Json:
             if not isinstance(item, dict):
                 continue
             n = item.get("number")
-            if not n:
+            if not isinstance(n, int) or isinstance(n, bool) or not n:
                 continue
-            try:
-                num = int(n)
-            except (ValueError, TypeError):
-                continue
+            num = n
             metric = item.get("metric") if isinstance(item.get("metric"), dict) else {}
             issues.append({"issue": n, "cycle": day.name, "title": _short(item.get("title"), MAX_TRIED_CHARS),
                            "frozen": bool(item.get("frozen")),
