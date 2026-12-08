@@ -172,6 +172,18 @@ class LastGood(unittest.TestCase):
             os.environ["SPINE_LAB"] = self.saved
         self.tmp.cleanup()
 
+    def test_a_last_good_state_nested_too_deeply_is_no_state_not_a_crash(self):
+        # A state/last-good file nested too deeply to parse (a corrupted or
+        # hostile write) must read as "no state", like any other unreadable
+        # state — not kill the fallback with a raw RecursionError. json.loads
+        # raises RecursionError, not ValueError, for deep nesting.
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "last-good").write_text("[" * 10_000 + "]" * 10_000, encoding="utf-8")
+        ok, why = last_good.fallback(self.root, self.state, "the doctor failed")
+        self.assertFalse(ok)
+        self.assertIn("no state/last-good", why)
+        self.assertEqual(git(self.root, "rev-parse", "HEAD"), self.bad)
+
     def test_without_last_good_nothing_falls_back(self):
         ok, why = last_good.fallback(self.root, self.state, "the doctor failed")
         self.assertFalse(ok)

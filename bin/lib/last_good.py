@@ -53,7 +53,9 @@ def _write(path: Path, value: dict) -> None:
 def _read(path: Path) -> dict | None:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
+        # RecursionError is not a ValueError: a state file nested too deeply
+        # to parse is unreadable state, not a reason to crash the fallback.
         return None
     return value if isinstance(value, dict) else None
 
