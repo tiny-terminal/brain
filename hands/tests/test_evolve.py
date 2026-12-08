@@ -1613,6 +1613,60 @@ class EvalStateReportNestedTooDeeply(unittest.TestCase):
 
 
 
+class OperatorFilesWithLoneSurrogates(unittest.TestCase):
+    # An operator file is often a model answer saved verbatim, which is how a
+    # lone-surrogate escape gets into it; read back, it used to crash the run
+    # in write_json/append_jsonl (strict UTF-8), the same crash as #1131's
+    # model answers. The file is now unusable (EvolveError), so the candidate
+    # parks as no-proposal instead.
+    def write(self, folder, name, value):
+        (folder / name).write_text(json.dumps(value, ensure_ascii=True), encoding="utf-8")
+
+    def test_a_proposal_file_with_a_lone_surrogate_is_unusable(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            self.write(folder, "cand-1.json", {"title": "t" + chr(0xD800), "component": "attention",
+                                               "expected_move": "up", "hypothesis": "h"})
+            with self.assertRaises(evolve.EvolveError) as err:
+                evolve.FileProposer(folder).propose({"cand": 1, "round": 1})
+            self.assertIn("lone surrogate", str(err.exception))
+
+    def test_a_fix_file_with_a_lone_surrogate_is_unusable(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            self.write(folder, "fix-some-family.json", {"title": "t" + chr(0xD800), "why": "w", "edits": []})
+            with self.assertRaises(evolve.EvolveError) as err:
+                evolve.FileProposer(folder).fix({"slug": "some-family"})
+            self.assertIn("lone surrogate", str(err.exception))
+
+    def test_a_research_file_with_a_lone_surrogate_is_unusable(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            self.write(folder, "cand-1.research.json", {"why": "x" + chr(0xD800)})
+            with self.assertRaises(evolve.EvolveError) as err:
+                evolve.FileProposer(folder).research({"cand": 1})
+            self.assertIn("lone surrogate", str(err.exception))
+
+    def test_a_review_file_with_a_lone_surrogate_is_unusable(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            self.write(folder, "cand-1.review.json", {"verdict": "approve", "findings": [],
+                                                      "note": "n" + chr(0xDFFF)})
+            with self.assertRaises(evolve.EvolveError) as err:
+                evolve.FileReviewer(folder).review({"cand": 1, "round": 1})
+            self.assertIn("lone surrogate", str(err.exception))
+
+    def test_clean_operator_files_still_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            self.write(folder, "cand-1.json", {"title": "t", "component": "attention",
+                                               "expected_move": "up", "hypothesis": "h"})
+            self.write(folder, "cand-1.review.json", {"verdict": "approve", "findings": []})
+            self.assertEqual(evolve.FileProposer(folder).propose({"cand": 1, "round": 1})["title"], "t")
+            self.assertEqual(evolve.FileReviewer(folder).review({"cand": 1, "round": 1})["verdict"], "approve")
+
+
+
 class Credit(EvolveCase):
     def history(self, points):
         path = self.root / "history.json"

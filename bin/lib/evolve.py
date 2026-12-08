@@ -452,6 +452,7 @@ def _carries_lone_surrogate(value: Any) -> bool:
     """Whether VALUE, or a string nested in it (keys included), holds a lone
     surrogate: a `\\ud800`-`\\udfff` a model's JSON escape can carry, which
     strict UTF-8 cannot encode, so no file, prompt or pull request of it can
+
     be written. Iterative: the walk keeps its own stack on the heap, so
     checking a deeply nested value cannot itself overflow the
     interpreter's stack. A value nested past the stack never reaches this
@@ -468,6 +469,24 @@ def _carries_lone_surrogate(value: Any) -> bool:
         elif isinstance(item, list):
             stack.extend(item)
     return False
+
+
+
+def _read_operator_json(path: Path) -> Any:
+    """A JSON file the operator wrote beforehand: parsed, or EvolveError.
+    A lone surrogate in it is unusable, not a crash: strict UTF-8 cannot
+    write it back (see first_json), so the candidate is parked instead of
+    the run crashing in write_json/append_jsonl. Operator files are often a
+    model answer saved verbatim, which is how the escape gets in."""
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except RecursionError:
+        raise EvolveError(f"{path}: nested too deeply") from None
+    except (OSError, ValueError) as exc:
+        raise EvolveError(f"{path}: {exc}") from None
+    if _carries_lone_surrogate(value):
+        raise EvolveError(f"{path}: a lone surrogate (\\ud800-\\udfff): text strict UTF-8 cannot write")
+    return value
 
 
 def first_json(text: str) -> Any:
@@ -1938,22 +1957,12 @@ class FileProposer:
         path = self.folder / f"cand-{request['cand']}.round-{request.get('round') or 1}.json"
         if not path.is_file():
             path = self.folder / f"cand-{request['cand']}.json"
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except RecursionError:
-            raise EvolveError(f"{path}: nested too deeply") from None
-        except (OSError, ValueError) as exc:
-            raise EvolveError(f"{path}: {exc}") from None
+
+        return _read_operator_json(path)
 
     def fix(self, request: Json) -> Any:
         """DIR/fix-<family slug>.json: a frozen fix written beforehand."""
-        path = self.folder / f"fix-{request['slug']}.json"
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except RecursionError:
-            raise EvolveError(f"{path}: nested too deeply") from None
-        except (OSError, ValueError) as exc:
-            raise EvolveError(f"{path}: {exc}") from None
+        return _read_operator_json(self.folder / f"fix-{request['slug']}.json")
 
     def research(self, request: Json) -> Any:
         """DIR/cand-<i>.research.json when it is there; without it the
@@ -1961,12 +1970,8 @@ class FileProposer:
         path = self.folder / f"cand-{request['cand']}.research.json"
         if not path.is_file():
             return None
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except RecursionError:
-            raise EvolveError(f"{path}: nested too deeply") from None
-        except (OSError, ValueError) as exc:
-            raise EvolveError(f"{path}: {exc}") from None
+
+        return _read_operator_json(path)
 
 
 class EvolverProposer:
@@ -3360,12 +3365,8 @@ class FileReviewer:
         for name in (f"cand-{request['cand']}.review-{request['round']}.json", f"cand-{request['cand']}.review.json"):
             path = self.folder / name
             if path.is_file():
-                try:
-                    return json.loads(path.read_text(encoding="utf-8"))
-                except RecursionError:
-                    raise EvolveError(f"{path}: nested too deeply") from None
-                except (OSError, ValueError) as exc:
-                    raise EvolveError(f"{path}: {exc}") from None
+
+                return _read_operator_json(path)
         return {"verdict": "approve", "findings": [], "note": "the operator's own proposal: no reviewer turn"}
 
 
