@@ -2922,6 +2922,13 @@ def web_search(query: str) -> Json:
     for r in got["results"][:SEARCH_RESULTS]:
         if not isinstance(r, Mapping):
             continue
+        # A page's text can carry a lone-surrogate escape, which json.loads
+        # reads without complaint but strict UTF-8 cannot write: such a
+        # result would crash the run in write_json (research_one saves it)
+        # and in fit_request (its message is sized by .encode("utf-8")).
+        # It is dropped; the other results stand.
+        if _carries_lone_surrogate(r):
+            continue
         text = " ".join(str(r.get("text") or "").split())
         results.append({"title": str(r.get("title") or "untitled")[:200], "url": str(r.get("url") or "")[:300],
                         **({"published": str(r["published"])[:10]} if r.get("published") else {}),

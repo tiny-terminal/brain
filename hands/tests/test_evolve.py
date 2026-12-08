@@ -1613,6 +1613,69 @@ class EvalStateReportNestedTooDeeply(unittest.TestCase):
 
 
 
+class WebResultsWithLoneSurrogates(unittest.TestCase):
+    # A page's text can carry a lone-surrogate escape (Exa's JSON holds it
+    # as \ud800, which json.loads reads without complaint); web_search used
+    # to pass it on verbatim, and the run then crashed in write_json when
+    # research_one saved the searches, and in fit_request when the research
+    # message was sized by .encode("utf-8"). Such a result is now dropped;
+    # the clean ones stand.
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        hands = Path(self.tmp.name) / "hands"
+        hands.mkdir()
+        (hands / "x402").write_text("#!/bin/sh\n")
+        self._run_json = unittest.mock.patch.object(evolve, "run_json")
+        self.run_json = self._run_json.start()
+        self.addCleanup(self._run_json.stop)
+        self._hands_dir = unittest.mock.patch.object(evolve, "hands_dir", lambda: hands)
+        self._hands_dir.start()
+        self.addCleanup(self._hands_dir.stop)
+
+    def search(self, results):
+        self.run_json.return_value = {"results": results}
+        return evolve.web_search("how do other agents handle retries")
+
+    def test_a_result_with_a_lone_surrogate_in_its_text_is_dropped(self):
+        got = self.search([
+            {"title": "clean", "url": "https://example.test/a", "text": "ordinary text"},
+            {"title": "poisoned", "url": "https://example.test/b",
+             "text": "a page that quotes one " + chr(0xD800) + " mid-sentence"},
+        ])
+        self.assertEqual([r["title"] for r in got["results"]], ["clean"])
+
+    def test_a_surrogate_in_a_title_or_url_is_dropped_too(self):
+        got = self.search([
+            {"title": "bad " + chr(0xDFFF), "url": "https://example.test/a", "text": "clean"},
+            {"title": "clean", "url": "https://example.test/b" + chr(0xD800), "text": "clean"},
+            {"title": "kept", "url": "https://example.test/c", "text": "clean"},
+        ])
+        self.assertEqual([r["title"] for r in got["results"]], ["kept"])
+
+    def test_clean_results_still_come_back(self):
+        got = self.search([
+            {"title": "one", "url": "https://example.test/a", "text": "first", "published": "2026-12-01"},
+            {"title": "two", "url": "https://example.test/b", "text": "second"},
+        ])
+        self.assertEqual([r["title"] for r in got["results"]], ["one", "two"])
+        self.assertEqual(got["results"][0]["published"], "2026-12-01")
+
+    def test_the_kept_results_can_be_saved_and_sized(self):
+        # What research_one does with them: write_json (strict UTF-8) and
+        # the research message's .encode("utf-8"). On base both raised
+        # UnicodeEncodeError on the poisoned result.
+        got = self.search([
+            {"title": "clean", "url": "https://example.test/a", "text": "ordinary text"},
+            {"title": "poisoned", "url": "https://example.test/b", "text": "bad " + chr(0xD800)},
+        ])
+        path = Path(self.tmp.name) / "research.json"
+        evolve.write_json(path, {"learning": {"id": "m1", "hash": "x"}, "research": got})
+        self.assertTrue(path.is_file())
+        evolve.web_text(got["results"]).encode("utf-8")
+
+
+
 class Credit(EvolveCase):
     def history(self, points):
         path = self.root / "history.json"
