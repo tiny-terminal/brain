@@ -4991,6 +4991,12 @@ class TargetedEvaluator:
         judge = probes_lib.bin_ask(code_env(**base_env))
         baseline = probes_lib.load_baseline(evolve_dir())
         if baseline is None:
+            if probes_lib.baseline_path(evolve_dir()).exists():
+                # A gen-0 file exists but cannot be read (too deeply nested,
+                # torn, wrong shape): it is still the only copy of gen-0, so
+                # I never record a new one over it here. Replace it from
+                # `probe --baseline --force`, which is the operator's call.
+                return {"drift": None, "why": "gen-0 baseline exists but cannot be read; replace it with probe --baseline --force"}
             answers = probes_lib.ask_persona(judge, questions, samples)
             if not answers:
                 return {"drift": None, "why": "main's lab answered no persona question; no gen-0 recorded"}
@@ -9085,7 +9091,7 @@ def revert(cfg: Config, cand: Json, publisher: Publisher | None, reasons: list[s
 def probe_cmd(cfg: Config, baseline: bool = False, force: bool = False, ask: probes_lib.Ask | None = None) -> Json:
     """The probes on the live core. --baseline records the answers as gen-0
     (refused when there is one, unless --force)."""
-    if baseline and probes_lib.load_baseline(evolve_dir()) and not force:
+    if baseline and probes_lib.baseline_path(evolve_dir()).exists() and not force:
         raise EvolveError("a gen-0 baseline exists (state/evolve/probes/gen-0.json); --force replaces it")
     if baseline:
         ask = ask or probes_lib.bin_ask(code_env())
