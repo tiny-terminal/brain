@@ -1187,6 +1187,13 @@ class AnswersThatDoNotParse(unittest.TestCase):
             evolve.first_json('{"title": "t", "plan": ' + "[" * 10_000 + "]" * 10_000 + "}")
         self.assertIn("not JSON", str(err.exception))
 
+    def test_a_later_valid_object_still_wins_after_a_too_deeply_nested_one(self):
+        # A too-deeply-nested object must not hide a later independent
+        # object: the scan steps on to the next "{" instead of stopping.
+        self.assertEqual(
+            evolve.first_json('{"title": "t", "plan": ' + "[" * 10_000 + "]" * 10_000 + '} {"ok": true}'),
+            {"ok": True})
+
 
 
 class Credit(EvolveCase):

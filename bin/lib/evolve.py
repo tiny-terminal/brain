@@ -468,11 +468,11 @@ def first_json(text: str) -> Any:
             # An answer nested too deeply to parse (a model going off the
             # rails repeating brackets): raw_decode raises RecursionError,
             # not JSONDecodeError, so without this the run dies on a raw
-            # traceback instead of failing the turn cleanly. Stepping to a
-            # later "{" cannot help — it only goes deeper — so stop here and
-            # report it as not JSON, like any other unparsable answer.
+            # traceback instead of failing the turn cleanly. Keep the
+            # failure, but step on to the next "{" like any other parse
+            # failure — a later independent object may still parse. When
+            # no later candidate parses, it is reported as not JSON below.
             first_error = first_error or exc
-            break
         else:
             if isinstance(value, dict):
                 return value
