@@ -962,6 +962,7 @@ class GatherTest(unittest.TestCase):
             self.assertEqual(cycle_gather.last_cycle(cycles, "2026-11-30")["cycle"], "2026-11-29")
             self.assertIsNone(cycle_gather.last_cycle(cycles, "2026-11-28")["cycle"])
 
+
     def test_last_cycle_skips_a_filing_nested_too_deeply(self):
         with tempfile.TemporaryDirectory() as tmp:
             cycles = Path(tmp)
@@ -978,6 +979,37 @@ class GatherTest(unittest.TestCase):
             (cycles / "2026-11-29").mkdir()
             (cycles / "2026-11-29" / "filed.json").write_text("[" * 20000 + "]" * 20000)
             self.assertIsNone(cycle_gather.last_cycle(cycles, "2026-11-30")["cycle"])
+
+    def test_last_cycle_with_a_filing_that_is_not_an_object_says_no_issues(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cycles = Path(tmp)
+            (cycles / "2026-11-29").mkdir()
+            (cycles / "2026-11-29" / "filed.json").write_text("[1, 2]")
+            got = cycle_gather.last_cycle(cycles, "2026-11-30")
+            self.assertEqual(got["cycle"], "2026-11-29")
+            self.assertEqual(got["issues"], [])
+
+    def test_last_cycle_with_issues_of_the_wrong_shape_says_no_issues(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cycles = Path(tmp)
+            (cycles / "2026-11-29").mkdir()
+            (cycles / "2026-11-29" / "filed.json").write_text(json.dumps({"tracking": 1, "issues": "oops"}))
+            got = cycle_gather.last_cycle(cycles, "2026-11-30")
+            self.assertEqual(got["cycle"], "2026-11-29")
+            self.assertEqual(got["issues"], [])
+
+    def test_last_cycle_skips_an_issue_that_is_not_an_object(self):
+        # 42 is skipped; {"number": "abc"} is kept: its gh lookup fails and
+        # the existing per-issue catch records it with no state, no crash.
+        with tempfile.TemporaryDirectory() as tmp:
+            cycles = Path(tmp)
+            (cycles / "2026-11-29").mkdir()
+            (cycles / "2026-11-29" / "filed.json").write_text(
+                json.dumps({"tracking": 1, "issues": [42, {"number": "abc", "title": "Not a number"}]}))
+            got = cycle_gather.last_cycle(cycles, "2026-11-30")
+            self.assertEqual(got["cycle"], "2026-11-29")
+            self.assertEqual([i["number"] for i in got["issues"]], ["abc"])
+            self.assertIsNone(got["issues"][0]["state"])
 
 
 class PromptsTest(unittest.TestCase):

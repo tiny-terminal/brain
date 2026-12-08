@@ -250,7 +250,10 @@ def last_cycle(cycles: Path, today: str) -> Json:
     if filed is None:
         return {"cycle": None}
     issues = []
-    for item in filed.get("issues", []):
+    filed_issues = filed.get("issues", []) if isinstance(filed, dict) else []
+    for item in filed_issues if isinstance(filed_issues, list) else []:
+        if not isinstance(item, dict):
+            continue
         n = item.get("number")
         if not n:
             continue
@@ -265,7 +268,8 @@ def last_cycle(cycles: Path, today: str) -> Json:
                        "closed_at": now.get("closedAt"), "prs": prs,
                        "assignees": [a.get("login") for a in now.get("assignees") or []],
                        "comments": len(now.get("comments") or [])})
-    return {"cycle": prev.name, "tracking": filed.get("tracking"), "issues": issues}
+    return {"cycle": prev.name, "tracking": filed.get("tracking") if isinstance(filed, dict) else None,
+            "issues": issues}
 
 
 # --- the evidence bin/evolve drew from ------------------------------------------------------
@@ -459,16 +463,25 @@ def tried_before(state: Path, today: str) -> Json:
             filed = json.loads((day / "filed.json").read_text())
         except (OSError, ValueError, RecursionError):
             continue
-        for item in filed.get("issues") or []:
+        if not isinstance(filed, dict):
+            continue
+        filed_issues = filed.get("issues") or []
+        for item in filed_issues if isinstance(filed_issues, list) else []:
+            if not isinstance(item, dict):
+                continue
             n = item.get("number")
             if not n:
+                continue
+            try:
+                num = int(n)
+            except (ValueError, TypeError):
                 continue
             metric = item.get("metric") if isinstance(item.get("metric"), dict) else {}
             issues.append({"issue": n, "cycle": day.name, "title": _short(item.get("title"), MAX_TRIED_CHARS),
                            "frozen": bool(item.get("frozen")),
                            "metric": {k: _short(metric.get(k), 160) for k in ("name", "baseline", "target")
                                       if metric.get(k)},
-                           **(grades.get(int(n)) or {"verdict": "ungraded"})})
+                           **(grades.get(num) or {"verdict": "ungraded"})})
     entries: dict[str, Json] = {}
     try:
         with open(state / "evolve" / "archive.jsonl", encoding="utf-8") as fh:
@@ -566,9 +579,12 @@ def compact(facts: Path, budget: int, first: tuple[str, ...] = EVIDENCE_SECTIONS
     (longest lists first) to fit its share."""
     index = {}
     try:
-        index = json.loads((facts / "index.json").read_text()).get("sections", {})
+        parsed = json.loads((facts / "index.json").read_text())
+        index = parsed.get("sections", {}) if isinstance(parsed, dict) else {}
     except (OSError, ValueError, RecursionError):
         pass
+    if not isinstance(index, dict):
+        index = {}
     names = [n for n in first if (facts / f"{n}.json").is_file()]
     names += sorted(p.stem for p in facts.glob("*.json") if p.stem not in names and p.stem != "index")
     data, sizes = {}, {}
