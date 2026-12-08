@@ -15,7 +15,9 @@ babysitter are fences and stay as they are."""
 from __future__ import annotations
 
 import json
+import os
 import sys
+import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -296,6 +298,112 @@ class LinkScreened(EvolveCase):
         self.assertIn(f"hold {hold['id']}", entry["pr_error"])
         self.assertIn("evil.com is not on the link allowlist", entry["pr_error"])
         self.assertEqual(entry["pr_hold"]["id"], hold["id"])
+
+
+class RewordWithoutAProposal(unittest.TestCase):
+    """pr_words_screened rewords the candidate's own fields when the saved
+    proposal cannot be read, and leaves HYPOTHESIS.md alone: the file is
+    rewritten only from a proposal I actually have, never from an empty one.
+    A saved proposal file that is missing, corrupt, or not an object used to
+    end with the real hypothesis paragraphs replaced by "an untitled change",
+    component None and check none."""
+
+    HELD_TITLE = "stop the retard stale job"
+    CLEAN_TITLE = "stop the stale job quietly"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.state = self.root / "state"
+        self._old = {k: os.environ.get(k) for k in
+                     ("TEENY_ROOT", "TEENY_STATE", "TEENY_SECRETS", "EVOLVE_DOCTOR")}
+        os.environ["TEENY_ROOT"] = str(self.root)
+        os.environ["TEENY_STATE"] = str(self.state)
+        os.environ["TEENY_SECRETS"] = str(self.root / "secrets")
+        os.environ["EVOLVE_DOCTOR"] = "/bin/true"
+
+    def tearDown(self):
+        for key, value in self._old.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.tmp.cleanup()
+
+    def _write(self, rel, text):
+        path = evolve.evolve_dir() / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def _hypothesis(self):
+        text = ("# refused comments name their cause\n\n"
+                "- W component: attention\n\n"
+                "- expected move: refused comments name their cause\n\n"
+                "- check: the count of refused comments\n\n"
+                "Real hypothesis paragraphs here.\n")
+        return self._write("1/cand-1.HYPOTHESIS.md", text), text
+
+    def _cand(self):
+        return {"gen": 1, "cand": 1, "title": self.HELD_TITLE,
+                "expected_move": "refused comments name their cause",
+                "hypothesis": "1/cand-1.HYPOTHESIS.md",
+                "learning": {"id": "m1", "section": "attention", "text": "pacing"},
+                "research": {"why": "the wording misses a case.", "plan": "add one plain line."}}
+
+    def _proposer(self):
+        class Proposer:
+            name = "teeny"
+
+            def repair(self, request):
+                return {"title": RewordWithoutAProposal.CLEAN_TITLE}
+
+        return Proposer()
+
+    def _screen(self, cand, proposer):
+        # The pull request text itself is not under test here: the title
+        # carries the held word, the body is plain.
+        with unittest.mock.patch.object(evolve, "pr_text",
+                                        return_value=(self.HELD_TITLE, "a plain body")):
+            return evolve.pr_words_screened(cand, proposer)
+
+    def test_a_missing_proposal_leaves_the_hypothesis_file_alone(self):
+        path, text = self._hypothesis()
+        cand = self._cand()
+        self._screen(cand, self._proposer())
+        self.assertEqual(cand["title"], self.CLEAN_TITLE)  # the reword still applied
+        self.assertEqual(path.read_text(encoding="utf-8"), text)
+
+    def test_a_proposal_file_that_is_not_an_object_leaves_the_hypothesis_file_alone(self):
+        path, text = self._hypothesis()
+        self._write("1/cand-1.proposal.json", "[1, 2]")
+        cand = self._cand()
+        self._screen(cand, self._proposer())
+        self.assertEqual(cand["title"], self.CLEAN_TITLE)
+        self.assertEqual(path.read_text(encoding="utf-8"), text)
+
+    def test_a_proposal_that_is_not_an_object_leaves_the_hypothesis_file_alone(self):
+        path, text = self._hypothesis()
+        self._write("1/cand-1.proposal.json", json.dumps({"proposal": "oops"}))
+        cand = self._cand()
+        self._screen(cand, self._proposer())
+        self.assertEqual(cand["title"], self.CLEAN_TITLE)
+        self.assertEqual(path.read_text(encoding="utf-8"), text)
+
+    def test_a_readable_proposal_still_rewords_the_hypothesis_file(self):
+        path, text = self._hypothesis()
+        self._write("1/cand-1.proposal.json", json.dumps({
+            "proposal": {"title": self.HELD_TITLE, "component": "attention",
+                         "expected_move": "refused comments name their cause",
+                         "check": CHECK,
+                         "hypothesis": "the change: stop the retard stale job, so a refused comment says why."}}))
+        cand = self._cand()
+        self._screen(cand, self._proposer())
+        got = path.read_text(encoding="utf-8")
+        self.assertNotEqual(got, text)
+        self.assertIn("- W component: attention", got)
+        self.assertIn("the change: stop the retard stale job", got)
+        self.assertNotIn("Real hypothesis paragraphs here.", got)
 
 
 if __name__ == "__main__":

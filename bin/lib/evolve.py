@@ -7142,9 +7142,12 @@ def pr_words_screened(cand: Json, proposer: Proposer | None) -> tuple[str, str]:
     asked for again (the proposer's
     `repair` turn, at most MAX_REWORDS), only those fields taken back, and
     HYPOTHESIS.md and the saved proposal rewritten from them: same patch,
-    same eval, no new round. Still matching after the cap (or no proposer
-    that can, or the word in text that is not the proposer's), it opens as
-    it is and the babysitter asks the operator; `pr_screen` on the
+    same eval, no new round. A saved proposal I cannot read is no proposal:
+    the reword still applies to the candidate's own fields, but HYPOTHESIS.md
+    is left alone rather than rewritten from an empty proposal, which would
+    lose its paragraphs, its component and its check. Still matching after
+    the cap (or no proposer that can, or the word in text that is not the
+    proposer's), it opens as it is and the babysitter asks the operator; `pr_screen` on the
     candidate names the category and term, never the text around it."""
     title, body = pr_text(cand)
     gdir = gen_dir(cand["gen"])
@@ -7159,7 +7162,11 @@ def pr_words_screened(cand: Json, proposer: Proposer | None) -> tuple[str, str]:
             saved = json.loads(saved_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             saved = {}
-        proposal = dict(saved.get("proposal") or {})
+        if not isinstance(saved, dict):
+            saved = {}
+        proposal = saved.get("proposal")
+        proposal = dict(proposal) if isinstance(proposal, Mapping) else {}
+        have_proposal = bool(proposal)
         held = {k: v for k, v in _pr_fields(cand, proposal).items() if pr_held(v) is not None}
         if ask is None or not held:
             break
@@ -7190,7 +7197,7 @@ def pr_words_screened(cand: Json, proposer: Proposer | None) -> tuple[str, str]:
         proposal.update(title=cand.get("title"), expected_move=cand.get("expected_move"))
         if saved:
             write_json(saved_path, {**saved, "proposal": proposal})
-        if cand.get("hypothesis"):
+        if have_proposal and cand.get("hypothesis"):
             (evolve_dir() / cand["hypothesis"]).write_text(hypothesis_text(proposal, cand.get("learning")),
                                                           encoding="utf-8")
         title, body = pr_text(cand)
