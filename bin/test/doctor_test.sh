@@ -825,6 +825,32 @@ fresh
 OPENHUMAN_CORE_BIN="$scratch/no-such-core" fails "a missing core binary fails the doctor" "core runtime"
 check "and says where it looked" grep -q "no executable core at $scratch/no-such-core" "$scratch/doctor.log"
 check "the lockdown script itself refuses a config it cannot read" bash -c "! python3 '$repo/bin/lib/gateway_check.py' lockdown '$scratch/none.json' >/dev/null"
+# A config nested too deeply is unreadable, not a crash: json.load refuses it,
+# and a config that parses but nests too deeply for the lockdown walk
+# (_secret_keys recurses) is refused the same clean way.
+python3 -c "print('{\"a\":' * 20000 + '1' + '}' * 20000)" >"$scratch/deep-config.json"
+if python3 "$repo/bin/lib/gateway_check.py" lockdown "$scratch/deep-config.json" >"$scratch/deep-lockdown.out" 2>"$scratch/deep-lockdown.err"; then
+  fail "a config nested too deeply fails the lockdown (it passed)"
+elif grep -q "cannot be read" "$scratch/deep-lockdown.out" && test ! -s "$scratch/deep-lockdown.err"; then
+  pass "a config nested too deeply fails the lockdown cleanly, not with a traceback"
+else
+  fail "a config nested too deeply fails the lockdown cleanly, not with a traceback"
+fi
+python3 -c "print('{\"plugins\": {\"slots\": {\"memory\": \"teeny-cortexdb\"}, \"allow\": [\"teeny-cortexdb\"], \"load\": {\"paths\": [\"core/plugins/teeny-cortexdb\"]}, \"entries\": {\"memory-core\": {\"enabled\": false}, \"teeny-cortexdb\": {\"enabled\": true, \"config\": {\"url\": \"https://example.invalid\", \"deep\": ' + '{\"a\":' * 1500 + '1' + '}' * 1500 + '}}}}}')" >"$scratch/deep-plugin-config.json"
+if python3 "$repo/bin/lib/gateway_check.py" lockdown "$scratch/deep-plugin-config.json" >"$scratch/deep-plugin-lockdown.out" 2>"$scratch/deep-plugin-lockdown.err"; then
+  fail "a plugin config nested too deeply fails the lockdown (it passed)"
+elif grep -q "cannot be read" "$scratch/deep-plugin-lockdown.out" && test ! -s "$scratch/deep-plugin-lockdown.err"; then
+  pass "a plugin config nested too deeply fails the lockdown cleanly, not with a traceback"
+else
+  fail "a plugin config nested too deeply fails the lockdown cleanly, not with a traceback"
+fi
+if python3 "$repo/bin/lib/gateway_check.py" audit <"$scratch/deep-config.json" >"$scratch/deep-audit.out" 2>"$scratch/deep-audit.err"; then
+  fail "an audit nested too deeply fails (it passed)"
+elif grep -q "^fail the audit printed JSON that does not parse" "$scratch/deep-audit.out" && test ! -s "$scratch/deep-audit.err"; then
+  pass "an audit nested too deeply fails cleanly, not with a traceback"
+else
+  fail "an audit nested too deeply fails cleanly, not with a traceback"
+fi
 
 # --- TEENY_INBOX=core: this core has no inbound queue -----------------------------------
 fresh

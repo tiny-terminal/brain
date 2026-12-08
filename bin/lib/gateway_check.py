@@ -202,7 +202,7 @@ def audit(text: str) -> tuple[str, str]:
         return "fail", "the audit printed no JSON: " + (text.strip()[:200] or "nothing")
     try:
         report = json.JSONDecoder().raw_decode(text[start:])[0]
-    except ValueError:
+    except (ValueError, RecursionError):
         return "fail", "the audit printed JSON that does not parse"
     findings = report.get("findings") if isinstance(report, dict) else None
     if not isinstance(findings, list):
@@ -227,10 +227,13 @@ def main(argv: list[str]) -> int:
         try:
             with open(argv[2], encoding="utf-8") as fh:
                 doc = json.load(fh)
-        except (OSError, ValueError) as exc:
+            # lockdown() walks the config itself (_secret_keys recurses), so a
+            # config that parses but nests too deeply for the walk is just as
+            # unreadable as one json.load cannot parse.
+            wrong = lockdown(doc)
+        except (OSError, ValueError, RecursionError) as exc:
             print(f"the OpenClaw config cannot be read: {exc}")
             return 1
-        wrong = lockdown(doc)
         if wrong:
             print("; ".join(wrong))
             return 1
