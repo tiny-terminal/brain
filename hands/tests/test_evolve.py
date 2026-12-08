@@ -1177,6 +1177,16 @@ class AnswersThatDoNotParse(unittest.TestCase):
             evolve.first_json('{"title": "t", "hypothesis": "it stops he')
         self.assertIn("Unterminated string", str(err.exception))
 
+    def test_an_answer_nested_too_deeply_fails_saying_so_instead_of_crashing(self):
+        # A model going off the rails repeating brackets (10k deep) makes
+        # raw_decode raise RecursionError, not JSONDecodeError: first_json
+        # must answer EvolveError like any other unparsable answer, so the
+        # build turn fails cleanly (and _json_turn asks once more) instead
+        # of the run dying on a raw traceback.
+        with self.assertRaises(evolve.EvolveError) as err:
+            evolve.first_json('{"title": "t", "plan": ' + "[" * 10_000 + "]" * 10_000 + "}")
+        self.assertIn("not JSON", str(err.exception))
+
 
 
 class Credit(EvolveCase):
