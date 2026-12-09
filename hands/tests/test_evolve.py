@@ -2290,5 +2290,59 @@ class ProposerPromptFitsTheScreenTest(unittest.TestCase):
 
 
 
+class RestartSavedFilesDeep(EvolveCase):
+    """The restart reads: pending_research / saved_research (cand-<i>.research.json),
+    _saved_proposal (cand-<i>.proposal.json) and load_rounds (cand-<i>.rounds.json)
+    re-read what a run before a restart saved, and fall back to absent on
+    (OSError, ValueError) — but a file nested too deeply raises RecursionError
+    out of json.loads, not ValueError, so the resumed run dies on a raw
+    traceback instead of paying for the turn again."""
+
+    def _gdir(self):
+        gdir = self.root / "gen-1"
+        gdir.mkdir()
+        return gdir
+
+    def test_research_nested_too_deeply_is_no_pending_research_not_a_crash(self):
+        gdir = self._gdir()
+        deep = "[" * 20000 + "]" * 20000
+        (gdir / "cand-1.research.json").write_text(
+            '{"learning": {"hash": "h1"}, "pending": {"q": 1}, "deep": ' + deep + "}", encoding="utf-8")
+        self.assertEqual(evolve.pending_research(gdir, 1, {"hash": "h1"}), {})
+
+    def test_research_nested_too_deeply_is_no_saved_research_not_a_crash(self):
+        gdir = self._gdir()
+        deep = "[" * 20000 + "]" * 20000
+        (gdir / "cand-1.research.json").write_text(
+            '{"learning": {"hash": "h1"}, "research": {"verdict": "ok"}, "deep": ' + deep + "}",
+            encoding="utf-8")
+        self.assertIsNone(evolve.saved_research(gdir, 1, {"hash": "h1"}))
+
+    def test_a_proposal_nested_too_deeply_is_no_saved_proposal_not_a_crash(self):
+        gdir = self._gdir()
+        deep = "[" * 20000 + "]" * 20000
+        (gdir / "cand-1.proposal.json").write_text(
+            '{"learning": {"hash": "h1"}, "proposal": {"title": "t"}, "deep": ' + deep + "}",
+            encoding="utf-8")
+        self.assertIsNone(evolve._saved_proposal(gdir, 1, {"hash": "h1"}))
+
+    def test_rounds_nested_too_deeply_are_no_rounds_not_a_crash(self):
+        gdir = self._gdir()
+        deep = "[" * 20000 + "]" * 20000
+        (gdir / "cand-1.rounds.json").write_text(
+            '{"learning": {"hash": "h1"}, "rounds": [{"round": 1}], "deep": ' + deep + "}",
+            encoding="utf-8")
+        self.assertEqual(evolve.load_rounds(gdir, 1, {"hash": "h1"}), [])
+
+    def test_readable_saved_research_still_comes_back(self):
+        gdir = self._gdir()
+        (gdir / "cand-1.research.json").write_text(
+            json.dumps({"learning": {"hash": "h1"}, "pending": {"q": 1},
+                        "research": {"verdict": "ok"}}), encoding="utf-8")
+        self.assertEqual(evolve.pending_research(gdir, 1, {"hash": "h1"}), {"q": 1})
+        self.assertEqual(evolve.saved_research(gdir, 1, {"hash": "h1"}), {"verdict": "ok"})
+
+
+
 if __name__ == "__main__":
     unittest.main()

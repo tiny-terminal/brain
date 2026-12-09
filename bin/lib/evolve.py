@@ -3030,7 +3030,7 @@ def pending_research(gdir: Path, i: int, learning: Mapping[str, Any]) -> Json:
     and the searches run on them ({} when there is none)."""
     try:
         saved = json.loads((gdir / f"cand-{i}.research.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     if (isinstance(saved, dict) and isinstance(saved.get("pending"), dict)
             and (saved.get("learning") or {}).get("hash") == learning.get("hash")):
@@ -3043,7 +3043,7 @@ def saved_research(gdir: Path, i: int, learning: Mapping[str, Any]) -> Json | No
     learning's text."""
     try:
         saved = json.loads((gdir / f"cand-{i}.research.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     if (isinstance(saved, dict) and isinstance(saved.get("research"), dict)
             and (saved.get("learning") or {}).get("hash") == learning.get("hash")):
@@ -6212,7 +6212,7 @@ def _saved_proposal(gdir: Path, i: int, learning: Mapping[str, Any]) -> Json | N
     was for this learning's text."""
     try:
         saved = json.loads((gdir / f"cand-{i}.proposal.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(saved, dict) or not isinstance(saved.get("proposal"), dict):
         return None
@@ -6233,7 +6233,7 @@ def load_rounds(gdir: Path, i: int, learning: Mapping[str, Any]) -> list[Json]:
     cand-<i>.proposal.json: that is round 1."""
     try:
         saved = json.loads(rounds_path(gdir, i).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         saved = None
     if isinstance(saved, dict) and isinstance(saved.get("rounds"), list):
         if (saved.get("learning") or {}).get("hash") == learning.get("hash"):
