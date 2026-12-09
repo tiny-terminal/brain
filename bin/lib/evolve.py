@@ -7516,7 +7516,7 @@ def resumable() -> int | None:
             meta = json.loads((gen_dir(gen) / "generation.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             meta = {}
-        if resume_gen is None and isinstance(meta.get("learnings"), list):
+        if resume_gen is None and isinstance(meta, dict) and isinstance(meta.get("learnings"), list):
             resume_gen = gen
             continue
         write_json(gen_dir(gen) / "result.json", {"gen": gen, "interrupted": True, "at": iso(now()),

@@ -1792,6 +1792,56 @@ class AskProposerTurn(EvolveCase):
 
 
 
+class ResumableNonObjectGeneration(unittest.TestCase):
+    """evolve.resumable: a generation.json that parses to a list, a string
+    or a number is no generation to resume, not a crash before a restarted
+    run starts — the same defect class as the deep-nesting read #1166
+    guards, one level up: json.loads succeeds, so only the .get call
+    falls over."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self._old = {k: os.environ.get(k) for k in
+                     ("TEENY_ROOT", "TEENY_STATE", "TEENY_SECRETS", "EVOLVE_DOCTOR")}
+        os.environ["TEENY_ROOT"] = str(self.root)
+        os.environ["TEENY_STATE"] = str(self.root / "state")
+        os.environ["TEENY_SECRETS"] = str(self.root / "secrets")
+        os.environ["EVOLVE_DOCTOR"] = "/bin/true"
+
+    def tearDown(self):
+        for key, value in self._old.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.tmp.cleanup()
+
+    def _write_gen(self, gen, text):
+        path = evolve.gen_dir(gen) / "generation.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_a_list_generation_is_interrupted_not_a_crash(self):
+        gen8 = self._write_gen(8, "[1, 2, 3]").parent
+        self.assertIsNone(evolve.resumable())
+        self.assertTrue(json.loads((gen8 / "result.json").read_text())["interrupted"])
+
+    def test_a_string_and_a_number_generation_are_interrupted_not_a_crash(self):
+        gen8 = self._write_gen(8, '"just a string"').parent
+        gen9 = self._write_gen(9, "42").parent
+        self.assertIsNone(evolve.resumable())
+        for gdir in (gen8, gen9):
+            self.assertTrue(json.loads((gdir / "result.json").read_text())["interrupted"])
+
+    def test_a_newer_resumable_generation_still_wins_over_a_non_object_one(self):
+        self._write_gen(8, "[1, 2, 3]")
+        self._write_gen(9, json.dumps({"gen": 9, "learnings": ["m1"]}))
+        self.assertEqual(evolve.resumable(), 9)
+        self.assertTrue(json.loads((evolve.gen_dir(8) / "result.json").read_text())["interrupted"])
+
+
 class CrashedGenerations(EvolveCase):
     """A generation that raises before it writes result.json is resumed by
     the next run, which raises again, so no other learning ever gets a turn.
