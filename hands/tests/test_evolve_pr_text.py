@@ -453,6 +453,47 @@ class RewordWithoutAProposal(unittest.TestCase):
         self.assertIn("the change: stop the retard stale job", got)
         self.assertNotIn("Real hypothesis paragraphs here.", got)
 
+    def test_an_empty_first_repair_preserves_the_proposal_through_both_rewords(self):
+        # CodeRabbit on #1142: the proposal-less tests clear the screen on the
+        # first repair, so the second reword turn is never exercised. Here the
+        # first repair returns {} (nothing to take back), the screen still
+        # matches, and the second turn rewords the title. Both turns rewrite
+        # the saved proposal and HYPOTHESIS.md from the proposal: an empty
+        # repair must not wipe either.
+        path, _ = self._hypothesis()
+        proposal = {"title": self.HELD_TITLE, "component": "attention",
+                    "expected_move": "refused comments name their cause",
+                    "check": CHECK,
+                    "hypothesis": "the change: quiet the stale job, so a refused comment says why."}
+        self._write("1/cand-1.proposal.json", json.dumps({"proposal": proposal}))
+        cand = self._real_cand()
+        calls = []
+        clean = self.CLEAN_TITLE
+
+        class Proposer:
+            name = "teeny"
+
+            def repair(self, request):
+                calls.append(request)
+                return {} if len(calls) == 1 else {"title": clean}
+
+        title, body = evolve.pr_words_screened(cand, Proposer())
+        self.assertEqual(len(calls), 2)  # both reword turns ran
+        self.assertEqual(cand["title"], self.CLEAN_TITLE)
+        self.assertIsNone(cand.get("pr_screen"))
+        self.assertNotIn("retard", title)
+        self.assertNotIn("retard", body)
+        saved = json.loads((evolve.evolve_dir() / "1/cand-1.proposal.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["proposal"]["title"], self.CLEAN_TITLE)
+        self.assertEqual(saved["proposal"]["hypothesis"], proposal["hypothesis"])
+        self.assertEqual(saved["proposal"]["component"], "attention")
+        self.assertEqual(saved["proposal"]["check"], CHECK)
+        self.assertEqual(saved["proposal"]["expected_move"], proposal["expected_move"])
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.splitlines()[0], f"# {self.CLEAN_TITLE}")
+        self.assertIn("the change: quiet the stale job, so a refused comment says why.", got)
+        self.assertIn("- W component: attention", got)
+
 
 if __name__ == "__main__":
     unittest.main()
