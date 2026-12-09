@@ -789,7 +789,11 @@ def hand_over_due(date: str, ctx: Json) -> Json:
         if not why:
             # The brief is the item as it was filed: revised, and naming what to build on, when the check was on.
             plan = plan_to_file(CYCLES / filed_in)[0] if filed_in else None
-            filed = read_json(CYCLES / filed_in / "filed.json", {})
+            # No cycle date on the issue means no cycle folder to read from:
+            # skip the read, the same as the plan above. (My e0e50c0
+            # restructure moved this read out of the old `... if filed_in
+            # else None` record expression and it crashed on CYCLES / None.)
+            filed = read_json(CYCLES / filed_in / "filed.json", {}) if filed_in else {}
             issues = filed.get("issues") if isinstance(filed, dict) else None
             if not isinstance(issues, list):
                 # A filed.json whose issues are not a list is no filing, not a

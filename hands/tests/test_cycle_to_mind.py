@@ -483,6 +483,18 @@ class StageTest(LedgerCase):
         self.assertEqual(got["handed"], [])
         self.assertEqual(got["left"], [{"issue": 1, "why": "its cycle's plan.json or filed.json is gone"}])
 
+    def test_an_issue_with_no_cycle_date_label_waits_and_says_so(self):
+        # An old issue labelled evolve:cycle but with no cycle:YYYY-MM-DD
+        # label has filed_in None: the filed.json read must be skipped, not
+        # crash the hand-over on CYCLES / None. My e0e50c0 restructure moved
+        # that read out of the `... if filed_in else None` record expression,
+        # so it now runs unguarded when the claim window has passed.
+        got = self.implement("2026-12-04", [open_issue(901, cycle_date=None,
+                                                      created="2026-11-01T06:40:00Z")],
+                             "2026-12-04T06:30:00Z")
+        self.assertEqual(got["handed"], [])
+        self.assertEqual(got["left"], [{"issue": 901, "why": "its cycle's plan.json or filed.json is gone"}])
+
     def test_the_hourly_check_hands_over_within_the_hour(self):
         from test_cycle import FakeGh
 
