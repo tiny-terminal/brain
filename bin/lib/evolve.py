@@ -4673,8 +4673,11 @@ def _ran(run: Path, tasks: list[str], samples: int, key: str) -> bool:
         return False
     if not isinstance(marker, dict):
         return False
+    tasks_seen = marker.get("tasks")
+    if not isinstance(tasks_seen, list) or not all(isinstance(t, str) for t in tasks_seen):
+        return False
     return (marker.get("samples") == samples and marker.get("key") == key
-            and set(tasks) <= set(marker.get("tasks") or []))
+            and set(tasks) <= set(tasks_seen))
 
 
 #: Most samples one task is drafted, however few tasks a change reaches.

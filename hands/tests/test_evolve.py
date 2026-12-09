@@ -2354,6 +2354,18 @@ class EvalSavedStateDeep(EvolveCase):
         (run / "evolve-run.json").write_text("[1, 2]")
         self.assertFalse(evolve._ran(run, ["t1"], 2, "default"))
 
+    def test_a_run_marker_with_a_non_list_tasks_is_not_a_run(self):
+        run = self._run_dir()
+        (run / "evolve-run.json").write_text(json.dumps({"samples": 2, "key": "default",
+                                                         "tasks": 123}))
+        self.assertFalse(evolve._ran(run, ["t1"], 2, "default"))
+
+    def test_a_run_marker_with_a_nested_tasks_list_is_not_a_run(self):
+        run = self._run_dir()
+        (run / "evolve-run.json").write_text(json.dumps({"samples": 2, "key": "default",
+                                                         "tasks": [["t1"]]}))
+        self.assertFalse(evolve._ran(run, ["t1"], 2, "default"))
+
     def test_a_good_run_marker_is_a_run(self):
         run = self._run_dir()
         (run / "evolve-run.json").write_text(json.dumps({"samples": 2, "key": "default",
