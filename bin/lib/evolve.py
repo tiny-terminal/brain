@@ -7135,6 +7135,28 @@ def screened_pr_text(cand: Json, proposer: Proposer | None) -> tuple[str, str]:
     return linked_pr_text(cand, title, body)
 
 
+def _reword_hypothesis_head(path: Path, cand: Json) -> None:
+    """A HYPOTHESIS.md whose saved proposal cannot be read, reworded only
+    where the candidate's own fields name it: its heading (`# <title>`) and
+    its `- expected move:` line, from the candidate. The paragraphs, the
+    component and the check stay as they are: without the proposal there is
+    nothing to rewrite them from. A file I cannot read is left alone
+    (review on #1142)."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return
+    title = (cand.get("title") or "").strip()
+    if lines and lines[0].startswith("# ") and title:
+        lines[0] = f"# {title}"
+    expected = (cand.get("expected_move") or "").strip()
+    for i, line in enumerate(lines):
+        if line.startswith("- expected move:"):
+            lines[i] = f"- expected move: {expected}"
+            break
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def pr_words_screened(cand: Json, proposer: Proposer | None) -> tuple[str, str]:
     """pr_text(CAND), screened as the babysitter will screen it. While a
     word the guard holds on sight matches (`pr_held`: never a `judged`
@@ -7143,9 +7165,10 @@ def pr_words_screened(cand: Json, proposer: Proposer | None) -> tuple[str, str]:
     `repair` turn, at most MAX_REWORDS), only those fields taken back, and
     HYPOTHESIS.md and the saved proposal rewritten from them: same patch,
     same eval, no new round. A saved proposal I cannot read is no proposal:
-    the reword still applies to the candidate's own fields, but HYPOTHESIS.md
-    is left alone rather than rewritten from an empty proposal, which would
-    lose its paragraphs, its component and its check. Still matching after
+    the reword still applies to the candidate's own fields, and HYPOTHESIS.md
+    is reworded only where those fields name it — its heading and its
+    expected-move line — rather than rewritten from an empty proposal, which
+    would lose its paragraphs, its component and its check. Still matching after
     the cap (or no proposer that can, or the word in text that is not the
     proposer's), it opens as it is and the babysitter asks the operator; `pr_screen` on the
     candidate names the category and term, never the text around it."""
@@ -7195,11 +7218,14 @@ def pr_words_screened(cand: Json, proposer: Proposer | None) -> tuple[str, str]:
                                                        else {}),
                                 **({"plan": new["research_plan"][:500]} if "research_plan" in new else {})}
         proposal.update(title=cand.get("title"), expected_move=cand.get("expected_move"))
-        if saved:
+        if have_proposal:
             write_json(saved_path, {**saved, "proposal": proposal})
-        if have_proposal and cand.get("hypothesis"):
-            (evolve_dir() / cand["hypothesis"]).write_text(hypothesis_text(proposal, cand.get("learning")),
-                                                          encoding="utf-8")
+        if cand.get("hypothesis"):
+            hyp_path = evolve_dir() / cand["hypothesis"]
+            if have_proposal:
+                hyp_path.write_text(hypothesis_text(proposal, cand.get("learning")), encoding="utf-8")
+            else:
+                _reword_hypothesis_head(hyp_path, cand)
         title, body = pr_text(cand)
     hit = pr_held(title) or pr_held(body)
     if hit is not None:

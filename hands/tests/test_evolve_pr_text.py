@@ -302,14 +302,16 @@ class LinkScreened(EvolveCase):
 
 class RewordWithoutAProposal(unittest.TestCase):
     """pr_words_screened rewords the candidate's own fields when the saved
-    proposal cannot be read, and leaves HYPOTHESIS.md alone: the file is
-    rewritten only from a proposal I actually have, never from an empty one.
-    A saved proposal file that is missing, corrupt, or not an object used to
-    end with the real hypothesis paragraphs replaced by "an untitled change",
-    component None and check none."""
+    proposal cannot be read, and rewords HYPOTHESIS.md only where those
+    fields name it — its heading and its expected-move line — never from an
+    empty proposal. A saved proposal file that is missing, corrupt, or not
+    an object used to end with the real hypothesis paragraphs replaced by
+    "an untitled change", component None and check none."""
 
     HELD_TITLE = "stop the retard stale job"
     CLEAN_TITLE = "stop the stale job quietly"
+    HELD_MOVE = "stop the retard stale job"
+    CLEAN_MOVE = "refused comments name their cause"
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -336,27 +338,38 @@ class RewordWithoutAProposal(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
-    def _hypothesis(self):
-        text = ("# refused comments name their cause\n\n"
+    def _hypothesis(self, heading="refused comments name their cause",
+                    move="refused comments name their cause"):
+        text = (f"# {heading}\n\n"
                 "- W component: attention\n\n"
-                "- expected move: refused comments name their cause\n\n"
+                f"- expected move: {move}\n\n"
                 "- check: the count of refused comments\n\n"
                 "Real hypothesis paragraphs here.\n")
         return self._write("1/cand-1.HYPOTHESIS.md", text), text
 
-    def _cand(self):
+    def _cand(self, expected_move="refused comments name their cause"):
         return {"gen": 1, "cand": 1, "title": self.HELD_TITLE,
-                "expected_move": "refused comments name their cause",
+                "expected_move": expected_move,
                 "hypothesis": "1/cand-1.HYPOTHESIS.md",
                 "learning": {"id": "m1", "section": "attention", "text": "pacing"},
                 "research": {"why": "the wording misses a case.", "plan": "add one plain line."}}
 
-    def _proposer(self):
+    def _real_cand(self):
+        # Everything the real pr_text reads: id, parent, diff, gate, eval.
+        cand = self._cand()
+        cand.update({"id": "teeny/gen-1-c1", "parent": "abc",
+                     "diff_stats": {"files": 1, "added": 1, "removed": 0}, "diff_hash": "abc123",
+                     "gate": {"checks": []}, "eval": {"verdict": "pass", "tasks": []}})
+        return cand
+
+    def _proposer(self, fields=None):
+        fields = fields if fields is not None else {"title": self.CLEAN_TITLE}
+
         class Proposer:
             name = "teeny"
 
             def repair(self, request):
-                return {"title": RewordWithoutAProposal.CLEAN_TITLE}
+                return dict(fields)
 
         return Proposer()
 
@@ -367,28 +380,63 @@ class RewordWithoutAProposal(unittest.TestCase):
                                         return_value=(self.HELD_TITLE, "a plain body")):
             return evolve.pr_words_screened(cand, proposer)
 
-    def test_a_missing_proposal_leaves_the_hypothesis_file_alone(self):
+    def test_a_missing_proposal_rewords_only_the_heading(self):
         path, text = self._hypothesis()
         cand = self._cand()
         self._screen(cand, self._proposer())
         self.assertEqual(cand["title"], self.CLEAN_TITLE)  # the reword still applied
-        self.assertEqual(path.read_text(encoding="utf-8"), text)
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.splitlines()[0], f"# {self.CLEAN_TITLE}")
+        self.assertEqual(got.splitlines()[1:], text.splitlines()[1:])
 
-    def test_a_proposal_file_that_is_not_an_object_leaves_the_hypothesis_file_alone(self):
+    def test_a_proposal_file_that_is_not_an_object_rewords_only_the_heading(self):
         path, text = self._hypothesis()
         self._write("1/cand-1.proposal.json", "[1, 2]")
         cand = self._cand()
         self._screen(cand, self._proposer())
         self.assertEqual(cand["title"], self.CLEAN_TITLE)
-        self.assertEqual(path.read_text(encoding="utf-8"), text)
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.splitlines()[0], f"# {self.CLEAN_TITLE}")
+        self.assertEqual(got.splitlines()[1:], text.splitlines()[1:])
 
-    def test_a_proposal_that_is_not_an_object_leaves_the_hypothesis_file_alone(self):
+    def test_a_proposal_that_is_not_an_object_rewords_only_the_heading(self):
         path, text = self._hypothesis()
         self._write("1/cand-1.proposal.json", json.dumps({"proposal": "oops"}))
         cand = self._cand()
         self._screen(cand, self._proposer())
         self.assertEqual(cand["title"], self.CLEAN_TITLE)
-        self.assertEqual(path.read_text(encoding="utf-8"), text)
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.splitlines()[0], f"# {self.CLEAN_TITLE}")
+        self.assertEqual(got.splitlines()[1:], text.splitlines()[1:])
+
+    def test_a_held_expected_move_is_reworded_in_the_hypothesis_file(self):
+        path, text = self._hypothesis(move=self.HELD_MOVE)
+        cand = self._cand(expected_move=self.HELD_MOVE)
+        self._screen(cand, self._proposer({"title": self.CLEAN_TITLE,
+                                           "expected_move": self.CLEAN_MOVE}))
+        self.assertEqual(cand["expected_move"], self.CLEAN_MOVE)
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.splitlines()[0], f"# {self.CLEAN_TITLE}")
+        self.assertIn(f"- expected move: {self.CLEAN_MOVE}", got)
+        self.assertIn("Real hypothesis paragraphs here.", got)
+        self.assertIn("- check: the count of refused comments", got)
+
+    def test_a_missing_proposal_clears_the_screen_through_the_real_pr_text(self):
+        # The maintainer's example, end to end: no proposal file, the title
+        # and the HYPOTHESIS.md heading both carry the held word, and the
+        # proposer rewords the title. The real pr_text runs (not a patch),
+        # and the screen clears: no pr_screen, clean title and body.
+        path, _ = self._hypothesis(heading=self.HELD_TITLE)
+        cand = self._real_cand()
+        title, body = evolve.pr_words_screened(cand, self._proposer())
+        self.assertIsNone(cand.get("pr_screen"))
+        self.assertIsNone(evolve.pr_held(title))
+        self.assertIsNone(evolve.pr_held(body))
+        self.assertNotIn("retard", title)
+        self.assertNotIn("retard", body)
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.splitlines()[0], f"# {self.CLEAN_TITLE}")
+        self.assertIn("Real hypothesis paragraphs here.", got)
 
     def test_a_readable_proposal_still_rewords_the_hypothesis_file(self):
         path, text = self._hypothesis()
