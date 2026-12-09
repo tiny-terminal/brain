@@ -787,23 +787,15 @@ class AppendCostRowTest(unittest.TestCase):
 
 
 class DeepReadsTest(unittest.TestCase):
-    """A cycle state file, cost row or agent answer nested too deeply reads
-    as its fallback, not a crash: the state read returns its default, the
-    cost row is skipped, and the answer falls through to the next JSON."""
+    """A cost row or agent answer nested too deeply reads
+    as its fallback, not a crash: the cost row is skipped, and the answer
+    falls through to the next JSON."""
 
     def _deep(self):
         text = "[" * 20000 + "]" * 20000
         with self.assertRaises(RecursionError):
             json.loads(text)
         return text
-
-    def test_a_state_file_nested_too_deeply_reads_as_its_default(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "filed.json"
-            path.write_text(self._deep())
-            self.assertEqual(cycle.read_json(path, {}), {})
-            path.write_text(json.dumps({"tracking": 1}))
-            self.assertEqual(cycle.read_json(path, {}), {"tracking": 1})
 
     def test_a_cost_row_nested_too_deeply_is_skipped(self):
         with tempfile.TemporaryDirectory() as tmp:
