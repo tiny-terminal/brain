@@ -4003,9 +4003,33 @@ def reach_power(cfg: Config, check: Mapping[str, Any]) -> Json:
 def check_power(cfg: Config, check: Any, tree: Path, base: str) -> Json:
     """Whether CHECK, on the change in TREE, can prove it: its count over
     the first outcome horizon before now, from the box's own ledgers
-    (outcome_sources, with TREE's playbooks for a hand's callers)."""
+    (outcome_sources, with TREE's playbooks for a hand's callers) — or, for
+    a `tool` check, one successful current reading of the tool, which
+    counts nothing in a ledger."""
     days = min(outcome_horizons(cfg))
     before = None
+    if isinstance(check, Mapping) and check.get("kind") == "tool":
+        # A tool check counts nothing in a ledger, so `count` cannot power
+        # it (it falls through to the hands.db block and returns None, and
+        # the candidate is held back for a reason that is not true). Its
+        # power is one successful current reading: run the tool once,
+        # jailed through bin/box on the candidate's tree (a tool the change
+        # adds counts), the way the daily grade does. A tool that cannot be
+        # read now is unpowered, with the read's own reason — never the
+        # ledger's. One run at proposal time, like the daily grade's and
+        # the watch's reads.
+        import cycle_check  # noqa: E402  (local: cycle_check imports this module)
+
+        try:
+            value, why = cycle_check.grade_tool(check, root=tree)
+        except Exception as exc:  # noqa: BLE001 - an unreadable tool is an unpowered check, never a crash
+            say(f"the check's tool could not be read: {str(exc)[:160]}")
+            return {"days": days, "powered": False, "why": "the tool check cannot be read now"}
+        if value is None:
+            return {"days": days, "powered": False,
+                    "why": f"the tool check cannot be read now ({why})"}
+        return {"days": days, "powered": True,
+                "why": f"the tool reads {value} now, so its outcome can be scored"}
     if isinstance(check, Mapping) and check.get("kind") == "reach":
         try:
             got = reach_power(cfg, check)

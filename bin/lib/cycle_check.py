@@ -1121,31 +1121,54 @@ def _tool_timeout() -> float:
 
 
 def _last_json(text: str) -> Any:
-    """The JSON value in TEXT: the whole of it, else its last JSON value (a
-    tool may log to stderr, which the box mixes into the output, so the
-    JSON it prints is the last thing in it, not the only thing — the tool
-    prints its JSON last, docs/evolve.md, "Outcomes")."""
+    """The last JSON object in TEXT: the whole of it, else the last
+    top-level JSON object in it (a tool may log to stderr, which the box
+    mixes into the output, so the JSON it prints is the last thing in it,
+    not the only thing — the tool prints its JSON last, docs/evolve.md,
+    "Outcomes"). Scanning forward, not back: decoding from the last
+    `{`/`[` gives back the innermost or last *nested* value, not the last
+    top-level one, so a tool whose JSON holds a nested object or array was
+    read wrong — `{"max_step": 12, "detail": {"max_step": 99}}` came back
+    as `{"max_step": 99}` (and graded `hurt` against baseline 47, target
+    30), and `{"summary": {"max_step": 9}}` as `{"max_step": 9}` (so the
+    field lookup failed). Only an object is kept: the reading is an object
+    the field is looked up in, so a log line after the JSON holding `[3]`
+    or `[]` is not the reading either."""
     try:
-        return json.loads(text)
+        got = json.loads(text)
+        if isinstance(got, dict):
+            return got
     except ValueError:
         pass
     decoder = json.JSONDecoder()
-    for i in reversed([i for i, ch in enumerate(text) if ch in "{["]):
+    last: Any = None
+    i = 0
+    while i < len(text):
+        while i < len(text) and text[i] not in "{[":
+            i += 1
+        if i >= len(text):
+            break
         try:
-            value, _ = decoder.raw_decode(text[i:])
+            value, end = decoder.raw_decode(text[i:])
         except ValueError:
+            i += 1
             continue
-        return value
-    raise ValueError("no JSON value in the tool's output")
+        if isinstance(value, dict):
+            last = value
+        i += end
+    if last is None:
+        raise ValueError("no JSON value in the tool's output")
+    return last
 
 
 def grade_tool(check: Mapping[str, Any], root: Path | None = None) -> tuple[float | None, str | None]:
     """(value, why) of a tool check: run its cmd jailed through bin/box
     (bin/lib/box.py: the files-only jail, BOX=1, BOX_TIMEOUT) and read its
-    field from the last JSON value in what the box kept of the tool's
-    output (the tool prints its JSON last; a log line before it is not
-    the reading). value None means unmeasured, with why saying what went
-    wrong (docs/evolve.md, "Outcomes")."""
+    field from the last JSON object in what the box kept of the tool's
+    output (the tool prints its JSON last; a log line before it, or a
+    bare `[3]` after it, is not the reading). value None means
+    unmeasured, with why saying what went wrong (docs/evolve.md,
+    "Outcomes")."""
     root = root or evolve.root()
     argv = eo.tool_cmd_argv(check.get("cmd"), root)
     if argv is None:
@@ -1220,27 +1243,50 @@ def _tool_read_transient(why: str | None) -> bool:
 #: How far past the baseline one tool reading may land the wrong way
 #: before it counts as `hurt`: 10% of the improvement the change promised
 #: (baseline to target). A tool whose number moves around from run to run
-#: must not revert its merge on one slightly-off reading. With no promised
-#: improvement (baseline == target) any wrong-way move is hurt.
+#: must not revert its merge on one slightly-off reading.
 TOOL_NOISE = 0.1
+#: The smallest noise margin: with no promised improvement (baseline ==
+#: target) the gap is 0, so without a floor any jitter past the baseline
+#: grades `hurt` and reverts the merge. The floor is 1% of the target's
+#: magnitude — a reading 0.01 off a target of 30 is jitter, not a
+#: regression — and 0.01 in the reading's own units for a target of 0.
+TOOL_MIN_MARGIN = 0.01
+TOOL_MIN_FRACTION = 0.01
 
 
 def tool_verdict(direction: str, value: float, baseline: float | None, target: float) -> str:
     """worked / no-effect / hurt for one tool reading: the target met, the
     reading moved the wrong way past the noise margin, or anything else.
     Without a baseline number the grade comes from the target alone: worked
-    or no-effect, never hurt."""
+    or no-effect, never hurt. When the baseline already meets the target
+    the reading is graded against the baseline first: a worse reading is
+    not `worked` just because it still meets the target (fall, baseline
+    20, target 30, reading 29 is `hurt`, not `worked`), and at or better
+    than the baseline is `worked`."""
+    if baseline is None:
+        return "worked" if (value <= target if direction == "fall" else value >= target) else "no-effect"
+    baseline_met = baseline <= target if direction == "fall" else baseline >= target
+    if baseline_met:
+        better = value <= baseline if direction == "fall" else value >= baseline
+        if better:
+            return "worked"
+        past = value - baseline if direction == "fall" else baseline - value
+        return "hurt" if past > _tool_margin(baseline, target) else "no-effect"
     met = value <= target if direction == "fall" else value >= target
     if met:
         return "worked"
-    if baseline is None:
-        return "no-effect"
     wrong = value > baseline if direction == "fall" else value < baseline
     if not wrong:
         return "no-effect"
-    margin = TOOL_NOISE * abs(baseline - target)
     past = value - baseline if direction == "fall" else baseline - value
-    return "hurt" if past > margin else "no-effect"
+    return "hurt" if past > _tool_margin(baseline, target) else "no-effect"
+
+
+def _tool_margin(baseline: float, target: float) -> float:
+    """The noise margin for one reading: 10% of the promised improvement,
+    never below 1% of the target's magnitude (nor 0.01 absolute, for a
+    target of 0)."""
+    return max(TOOL_NOISE * abs(baseline - target), TOOL_MIN_FRACTION * abs(target), TOOL_MIN_MARGIN)
 
 
 @contextlib.contextmanager

@@ -2638,7 +2638,10 @@ So a candidate is published only when one of these holds
    reading samples) and its stream held at least `need` events over the
    first outcome horizon (`EVOLVE_OUTCOME_DAYS`, 2) before the proposal,
    counted on the box's own ledgers by `evolve_outcomes.count`, exactly as
-   the outcome will be. `need` is the largest of `EVOLVE_POWER_MIN_EVENTS`
+   the outcome will be. A `tool` check counts nothing in a ledger, so it
+   is powered by one successful current reading instead: `check_power`
+   runs the tool once, jailed, on the candidate's tree, and a tool that
+   cannot be read now is unpowered with the read's own reason. `need` is the largest of `EVOLVE_POWER_MIN_EVENTS`
    (4), `EVOLVE_OUTCOME_MIN_EVENTS` (4) and the fewest events whose whole
    fall passes the outcome test at `EVOLVE_OUTCOME_P` (the least n with
    2^-n < p: 4 at 0.1, 5 at 0.0625). Fewer and history says the verdict would be `no-data`, and the
@@ -3186,7 +3189,7 @@ does. Now every proposal carries a `check` the code can count
 | `hand_used` | `hand` | ok runs of `bin/act` playbooks that call `hands/<hand>` (`state/act/<playbook>/runs.jsonl`): a playbook whose input runs it counts every ok run; one that only has `output = "hand:<hand> <verb>"` counts the ok runs whose answer took the hand action (`actions` holds `{action: "hand", status: "done"}`). A failed run and one with a `skipped` key (the daily budget, the studio) are left out |
 | `judged` | `surface`, `kind_of?`, `contains?` | the fallback: a judge turn on samples of what Teeny sent |
 | `reach` | `surface` (x), `measure`, `source?` | a share of Teeny's own X items settled 6 hours before the window's end (`bin/lib/evolve_reach.py`): `new`, posts that drew a new account; `nobody`, posts that drew no reply, like, repost or quote; `answered`, replies the account answered back. `source` is a format (`take`, `proof`, `studio`, ...) or `reply-own-thread` / `reply-their-thread`. Scored as a share, not a count (below) |
-| `tool` | `cmd`, `field`, `direction`, `target` | a number read from one of Teeny's own tools (`bin/lib/evolve_outcomes.py`, `tool_cmd_argv`): `cmd` runs jailed through `bin/box` (60 seconds, `CYCLE_TOOL_TIMEOUT` overrides it); `field` is a dotted path into the last JSON value in the output (the tool prints its JSON last); `target` is the number the reading should reach, named in the check — validation requires it, an evolve candidate has no goal to take one from (the daily grade still falls back to the issue's goal target for a check the issue itself names). Scored from the reading itself, not a count (below) |
+| `tool` | `cmd`, `field`, `direction`, `target` | a number read from one of Teeny's own tools (`bin/lib/evolve_outcomes.py`, `tool_cmd_argv`): `cmd` runs jailed through `bin/box` (60 seconds, `CYCLE_TOOL_TIMEOUT` overrides it); `field` is a dotted path into the last JSON object in the output (the tool prints its JSON last — a log line before it, or a bare `[3]` after it, is not the reading); `target` is the number the reading should reach, named in the check — validation requires it, an evolve candidate has no goal to take one from (the daily grade still falls back to the issue's goal target for a check the issue itself names). Scored from the reading itself, not a count (below) |
 
 Every kind but `judged` takes a `direction`: `fall`, `rise` or `zero`. The
 check is validated against the candidate's own tree (so a playbook the
@@ -3227,8 +3230,12 @@ output, not in a ledger. `cmd` is the tool's own command
 (`home/tools/<tool>/run.py <args>`), run jailed through `bin/box` — the
 files-only jail, `BOX=1` and `BOX_TIMEOUT` — in 60 seconds
 (`CYCLE_TOOL_TIMEOUT` overrides it), and `field` is a dotted path into the
-JSON it prints — the last JSON value in its output, so a tool that logs to
-stderr still grades; the tool prints its JSON last. A check that is badly
+JSON it prints — the last JSON object in its output, read by scanning
+forward past each top-level value (decoding from the last `{`/`[` gives
+the innermost nested value, not the last top-level one), so a tool that
+logs to stderr still grades, even when its JSON holds a nested object or
+array, and a log line after it holding `[3]` is not the reading; the tool
+prints its JSON last. A check that is badly
 formed (a command that may not run, a field the tool's JSON never carries,
 a bad direction, no target) is `unmeasured`, final, with `why` saying
 which — never a count of zero. A read that fails on something temporary
@@ -3243,9 +3250,13 @@ back to the issue's goal target for a check the issue itself names. The
 reading is scored against the `target` and `baseline`: the target met is
 `worked`; a reading short of the target that moved the right way from the
 baseline is `no-effect`; one that moved the wrong way past a noise margin
-— 10% of the baseline-to-target gap — is `hurt`, and a reading only
-slightly past the baseline is `no-effect`, so a tool whose number moves
-around from run to run does not revert its merge on one reading. Without a
+— 10% of the baseline-to-target gap, never below 1% of the target's
+magnitude (0.01 absolute for a target of 0) — is `hurt`, and a reading only slightly past the
+baseline is `no-effect`, so a tool whose number moves around from run to
+run does not revert its merge on one reading. When the baseline already
+meets the target the reading is graded against the baseline first: a worse
+reading is not `worked` just because it still meets the target, and a
+reading at or better than the baseline is `worked`. Without a
 baseline number the grade comes from the target alone — `worked` or
 `no-effect`, never `hurt` — so a change with no measured before still
 grades honestly. A `hurt` grade's undo record keeps the reading: `before`

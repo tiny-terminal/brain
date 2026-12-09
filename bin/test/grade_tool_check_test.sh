@@ -7,11 +7,14 @@
 # scores one reading with its noise margin, grade_one grades a merged change on
 # it, grades_lock keeps two daily grades from running at once, and a lock-held
 # grade out of dry-run returns the caller's shape. A tool that logs to stderr
-# still grades (its JSON is the last value in the output); a read that fails
+# still grades (its JSON is the last object in the output, even nested, and a
+# log line holding `[3]` after it is not the reading); a read that fails
 # on something temporary stays non-final until the grace limit, then no-data,
 # while a badly-formed check grades unmeasured, final; a dry run never runs
 # the tool; and the hourly watch reads a failing tool at most once a day per
-# entry. An old-kind check in an empty state still grades no-data.
+# entry. A tool check is powered by one successful current reading, and
+# `validate`'s tool branch is covered too. An old-kind check in an empty
+# state still grades no-data.
 #
 #   bin/test/grade_tool_check_test.sh
 set -euo pipefail
@@ -82,6 +85,22 @@ elif mode == "multiline":
     # Pretty-printed JSON over several lines: the last JSON value, not the
     # last non-empty line (which is just "}").
     print(json.dumps({"max_step": 12}, indent=2))
+elif mode == "warn-nested":
+    # A log line on stderr, then nested JSON: the whole object, not the
+    # innermost value — the old backward scan gave back {"max_step": 99}.
+    print("DeprecationWarning: this tool is old", file=sys.stderr)
+    print(json.dumps({"max_step": 12, "detail": {"max_step": 99}}))
+elif mode == "warn-nested-summary":
+    # The same, with the field one level down: the whole object, so
+    # summary.max_step reads 9 — the old scan gave back {"max_step": 9}
+    # and the field lookup failed.
+    print("starting the tool", file=sys.stderr)
+    print(json.dumps({"summary": {"max_step": 9}}))
+elif mode == "warn-brackets":
+    # The JSON first, a log line holding [3] after it: the object, not
+    # the brackets.
+    print(json.dumps({"max_step": 12}))
+    print("counts: [3] seen", file=sys.stderr)
 elif mode == "touch":
     # The box runs the tool with its own folder as the working folder.
     open("sentinel", "w").write("ran")
@@ -160,6 +179,16 @@ elif case == "tool-stderr":
     eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py warn")), (12.0, None), case)
     eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py warn-after")), (12.0, None), case)
     eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py multiline")), (12.0, None), case)
+elif case == "tool-stderr-nested":
+    # Nested JSON beside a log line: the last top-level *object*, not the
+    # innermost nested value — the old backward scan read {"max_step": 99}
+    # out of the first (and graded `hurt` against baseline 47, target 30),
+    # {"max_step": 9} out of the second (so the field lookup failed), and
+    # [3] out of the third.
+    eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py warn-nested")), (12.0, None), case)
+    eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py warn-nested-summary",
+                           field="summary.max_step")), (9.0, None), case)
+    eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py warn-brackets")), (12.0, None), case)
 elif case == "tool-disallowed":
     eq(cc.grade_tool(check(cmd="/bin/sh -c 'id'")), (None, "cmd not allowed"), case)
     eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py a; id")), (None, "cmd not allowed"), case)
@@ -199,6 +228,65 @@ elif case == "verdicts":
     eq(cc.tool_verdict("fall", 12, None, 30), "worked", case)
     eq(cc.tool_verdict("fall", 40, None, 30), "no-effect", case)
     eq(cc.tool_verdict("rise", 5, None, 30), "no-effect", case)
+    # The baseline already meets the target: the reading is graded against
+    # the baseline, not the target — a worse reading is not `worked` just
+    # because it still meets the target, and at or better is `worked`.
+    eq(cc.tool_verdict("fall", 29, 20, 30), "hurt", case)
+    eq(cc.tool_verdict("fall", 20, 20, 30), "worked", case)
+    eq(cc.tool_verdict("fall", 20.5, 20, 30), "no-effect", case)
+    eq(cc.tool_verdict("rise", 31, 40, 30), "hurt", case)
+    eq(cc.tool_verdict("rise", 40, 40, 30), "worked", case)
+    eq(cc.tool_verdict("rise", 39.5, 40, 30), "no-effect", case)
+    # No promised improvement (baseline == target): the margin has a
+    # floor, so jitter grades `no-effect`, not `hurt` — but a real move
+    # past it still does.
+    eq(cc.tool_verdict("fall", 30.01, 30, 30), "no-effect", case)
+    eq(cc.tool_verdict("fall", 30.5, 30, 30), "hurt", case)
+    eq(cc.tool_verdict("rise", 29.99, 30, 30), "no-effect", case)
+    eq(cc.tool_verdict("rise", 29.5, 30, 30), "hurt", case)
+elif case == "validate-tool":
+    # evolve_outcomes.validate's tool branch: a missing or non-numeric
+    # target, a `zero` direction, and the field's shape are all sent back
+    # at proposal time, and a well-formed tool check passes.
+    from pathlib import Path as _Path
+    tree = _Path(os.environ["TEENY_ROOT"])
+    base = check()
+    for bad, why in (
+            ({**base, "target": None}, "target"),
+            ({"kind": "tool", "cmd": base["cmd"], "field": "max_step", "target": "thirty",
+              "direction": "fall"}, "target"),
+            ({**base, "target": True}, "target"),
+            ({**base, "direction": "zero"}, "direction"),
+            ({**base, "field": "max-step"}, "field"),
+            ({**base, "field": "a..b"}, "field")):
+        try:
+            eo.validate(bad, tree)
+        except eo.BadCheck as exc:
+            assert why in str(exc), (bad, str(exc))
+        else:
+            print(f"{case}: validate accepted {bad!r}", file=sys.stderr)
+            sys.exit(1)
+    got = eo.validate(base, tree)
+    eq(got["kind"], "tool", case)
+    eq(got["target"], 30, case)
+    eq(got["direction"], "fall", case)
+elif case == "check-power-tool":
+    # A tool check is powered by one successful current reading: the tool
+    # runs once, jailed, on the candidate's tree — and a tool that cannot
+    # be read now is unpowered with the read's own reason, never the
+    # ledger's. With a powered check the candidate is no longer unproven.
+    from pathlib import Path as _Path
+    import evolve_selection as _sel
+    tree = _Path(os.environ["TEENY_ROOT"])
+    got = evolve.check_power(ecfg, check(), tree, "main")
+    eq(got["powered"], True, case)
+    assert "reads 12.0 now" in got["why"], got["why"]
+    got = evolve.check_power(ecfg, check(cmd="/bin/sh -c id"), tree, "main")
+    eq(got["powered"], False, case)
+    assert "cmd not allowed" in got["why"], got["why"]
+    assert "ledger" not in got["why"], got["why"]
+    got = evolve.check_power(ecfg, check(), tree, "main")
+    eq(_sel.unproven({"verdict": "pass", "signal": "same"}, got), None, case)
 elif case == "grade-worked":
     r = cc.grade_one(ecfg, cand(8), goal(), now)
     eq((r["grade"], r["value"], r["baseline"], r["target"]), ("worked", 12.0, 47.0, 30.0), case)
@@ -351,7 +439,8 @@ PY
 
 lib="$repo/bin/lib"
 for case in tool-ok tool-nested tool-exit3 tool-badjson tool-missing tool-nonnumber \
-    tool-stderr tool-disallowed tool-entry-mismatch tool-timeout tool-timeout-orphan verdicts grade-worked grade-hurt grade-noeffect \
+    tool-stderr tool-stderr-nested tool-disallowed tool-entry-mismatch tool-timeout tool-timeout-orphan verdicts \
+    validate-tool check-power-tool grade-worked grade-hurt grade-noeffect \
     grade-nobaseline grade-tooearly grade-tooearly-norun grade-baddirection \
     grade-notarget grade-badcmd grade-field-missing grade-transient-retry grade-transient-grace-over grade-dry-norun \
     score-throttle lock-blocked grade-lock-nondry regression-oldkind; do
