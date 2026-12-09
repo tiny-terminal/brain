@@ -2640,7 +2640,11 @@ So a candidate is published only when one of these holds
    counted on the box's own ledgers by `evolve_outcomes.count`, exactly as
    the outcome will be. A `tool` check counts nothing in a ledger, so it
    is powered by one successful current reading instead: `check_power`
-   runs the tool once, jailed, on the candidate's tree, and a tool that
+   runs the tool once, jailed, on the candidate's tree — the box runs the
+   candidate tree's copy of the tool (`TEENY_CODE_ROOT`), not the live
+   checkout's, so a tool the change adds runs and a live tool of the same
+   name is not read instead — while the run still writes to the live state
+   and reads the operator's configuration. A tool that
    cannot be read now is unpowered with the read's own reason. `need` is the largest of `EVOLVE_POWER_MIN_EVENTS`
    (4), `EVOLVE_OUTCOME_MIN_EVENTS` (4) and the fewest events whose whole
    fall passes the outcome test at `EVOLVE_OUTCOME_P` (the least n with
@@ -3235,7 +3239,14 @@ forward past each top-level value (decoding from the last `{`/`[` gives
 the innermost nested value, not the last top-level one), so a tool that
 logs to stderr still grades, even when its JSON holds a nested object or
 array, and a log line after it holding `[3]` is not the reading; the tool
-prints its JSON last. A check that is badly
+prints its JSON last. The box keeps only the last 16 KiB of what a
+tool prints, so a tool whose output runs past that is read as
+`unmeasured`, final, with `why` `box output truncated` — the tail of a
+longer output can hold a nested object of a JSON value the tool never
+finished printing, and the grade must not read it as the tool's number
+(the review's example reads 99 out of a 20 000-character padding string,
+where the complete object grades `worked`). Keep a tool's output short
+and its JSON last. A check that is badly
 formed (a command that may not run, a field the tool's JSON never carries,
 a bad direction, no target) is `unmeasured`, final, with `why` saying
 which — never a count of zero. A read that fails on something temporary

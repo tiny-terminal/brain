@@ -13,7 +13,11 @@
 # while a badly-formed check grades unmeasured, final; a dry run never runs
 # the tool; and the hourly watch reads a failing tool at most once a day per
 # entry. A tool check is powered by one successful current reading, and
-# `validate`'s tool branch is covered too. An old-kind check in an empty
+# `validate`'s tool branch is covered too. A tool whose output the box
+# truncates (past 16 KiB) is rejected, final — its tail can hold a nested
+# object of a JSON value the tool never finished printing. The box runs the
+# candidate tree's copy of a tool (TEENY_CODE_ROOT), not the live
+# checkout's, so a tool a change adds runs. An old-kind check in an empty
 # state still grades no-data.
 #
 #   bin/test/grade_tool_check_test.sh
@@ -79,7 +83,9 @@ elif mode == "warn":
     print(json.dumps({"max_step": 12}))
 elif mode == "warn-after":
     # The JSON first, a log line after it: still the last JSON value.
-    print(json.dumps({"max_step": 12}))
+    # flush: stdout is buffered, so without it the stderr log reaches the
+    # pipe first and the case stops testing a trailing log line.
+    print(json.dumps({"max_step": 12}), flush=True)
     print("done, logged after the JSON", file=sys.stderr)
 elif mode == "multiline":
     # Pretty-printed JSON over several lines: the last JSON value, not the
@@ -99,8 +105,24 @@ elif mode == "warn-nested-summary":
 elif mode == "warn-brackets":
     # The JSON first, a log line holding [3] after it: the object, not
     # the brackets.
-    print(json.dumps({"max_step": 12}))
+    # flush: stdout is buffered, so without it the stderr log reaches the
+    # pipe first and the case stops testing a trailing [3].
+    print(json.dumps({"max_step": 12}), flush=True)
     print("counts: [3] seen", file=sys.stderr)
+elif mode == "padded":
+    # The CodeRabbit example: a 20 000-character string inside the JSON
+    # pushes the output past the box's 16 KiB tail, so the tail holds only
+    # the nested {"max_step": 99} — the grade rejects the read instead of
+    # recording 99 and undoing the merge.
+    print(json.dumps({"max_step": 12, "padding": "x" * 20000, "detail": {"max_step": 99}}))
+elif mode == "chatty":
+    # Twenty KiB of log lines before a small JSON: the JSON itself is whole
+    # in the tail, but the grade cannot know that from the tail alone — the
+    # box only kept the tail — so it is rejected all the same. Keep a
+    # tool's output short and its JSON last.
+    for i in range(400):
+        print(f"log line {i}: " + "y" * 48, file=sys.stderr)
+    print(json.dumps({"max_step": 12}))
 elif mode == "touch":
     # The box runs the tool with its own folder as the working folder.
     open("sentinel", "w").write("ran")
@@ -189,6 +211,44 @@ elif case == "tool-stderr-nested":
     eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py warn-nested-summary",
                            field="summary.max_step")), (9.0, None), case)
     eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py warn-brackets")), (12.0, None), case)
+elif case == "tool-truncated":
+    # The box keeps only the last 16 KiB of what a tool prints: the
+    # review's example — a JSON holding a 20 000-character string — comes
+    # back from the truncated tail as its nested {"max_step": 99}, and with
+    # direction fall, baseline 47, target 30 the daily grade would record
+    # `hurt` and undo the merge. The reading is rejected instead, final:
+    # a tool that prints past the tail must print less, not be re-read.
+    eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py padded")), (None, "box output truncated"), case)
+    # Twenty KiB of log lines before a small JSON: the JSON itself is whole
+    # in the tail, but the grade cannot know the reading is complete — the
+    # box only kept the tail — so it is rejected all the same.
+    eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py chatty")), (None, "box output truncated"), case)
+elif case == "grade-truncated":
+    # A truncated read is unmeasured, final — the tool's output does not
+    # shrink on retry, so tomorrow would read the same tail.
+    r = cc.grade_one(ecfg, cand(8), goal(check=check(cmd="home/tools/fixture/run.py padded")), now)
+    eq(r["grade"], "unmeasured", case)
+    assert "box output truncated" in r["why"], r["why"]
+elif case == "tool-candidate-root":
+    # The box must run the candidate tree's copy of the tool, not the live
+    # checkout's: the live root's fixture prints 12, the candidate's prints
+    # 7 — and a tool only the candidate has runs at all. Before this fix
+    # grade_tool set only the working directory, and the box resolved the
+    # tool through the live TEENY_ROOT, so a tool the change adds came back
+    # "no tool" (or the live version's number, when the name matched).
+    from pathlib import Path as _Path
+    cand = _Path(os.environ["TEENY_ROOT"]).parent / "cand"
+    (cand / "home" / "tools" / "fixture").mkdir(parents=True, exist_ok=True)
+    (cand / "home" / "tools" / "candonly").mkdir(parents=True, exist_ok=True)
+    (cand / "home" / "tools" / "fixture" / "run.py").write_text(
+        "#!/usr/bin/env python3\nimport json\nprint(json.dumps({\"max_step\": 7}))\n")
+    (cand / "home" / "tools" / "candonly" / "run.py").write_text(
+        "#!/usr/bin/env python3\nimport json\nprint(json.dumps({\"max_step\": 5}))\n")
+    eq(cc.grade_tool(check(), root=cand), (7.0, None), case)
+    eq(cc.grade_tool(check(cmd="home/tools/candonly/run.py"), root=cand), (5.0, None), case)
+    got = evolve.check_power(ecfg, check(), cand, "main")
+    eq(got["powered"], True, case)
+    assert "reads 7.0 now" in got["why"], got["why"]
 elif case == "tool-disallowed":
     eq(cc.grade_tool(check(cmd="/bin/sh -c 'id'")), (None, "cmd not allowed"), case)
     eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py a; id")), (None, "cmd not allowed"), case)
@@ -440,6 +500,7 @@ PY
 lib="$repo/bin/lib"
 for case in tool-ok tool-nested tool-exit3 tool-badjson tool-missing tool-nonnumber \
     tool-stderr tool-stderr-nested tool-disallowed tool-entry-mismatch tool-timeout tool-timeout-orphan verdicts \
+    tool-truncated grade-truncated tool-candidate-root \
     validate-tool check-power-tool grade-worked grade-hurt grade-noeffect \
     grade-nobaseline grade-tooearly grade-tooearly-norun grade-baddirection \
     grade-notarget grade-badcmd grade-field-missing grade-transient-retry grade-transient-grace-over grade-dry-norun \

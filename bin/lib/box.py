@@ -45,7 +45,10 @@ DRY_RUN hold it exactly as they hold the mind. It holds no account.
                       left its session included, before the lock is let go
   the result          only the last 16 KiB of what it printed is kept: it
                       goes to stdout and, as data, to the mind's inbox
-                      (notes/inbox/tool-<name>.md); one line per run in
+                      (notes/inbox/tool-<name>.md); the answer says
+                      `truncated` when the output ran past it, so a caller
+                      grading the number does not read a cut-off tail as
+                      the tool's JSON; one line per run in
                       state/box/ledger.jsonl. One file a tool writes is at
                       most 256 MiB
 
@@ -105,8 +108,20 @@ DEFAULT_BROKER_PORT = 7790
 CLOSED = ("secrets", ".git")
 
 
+def code_root() -> Path:
+    """The checkout the tools run from: TEENY_CODE_ROOT when a caller
+    grades a candidate tree, else the live root. A caller that grades a
+    candidate (bin/lib/cycle_check.py, grade_tool) sets it to the
+    candidate's tree, so a tool the change adds runs and the live
+    checkout's copy of the same name is not read instead. Only where the
+    tools come from moves: state, secrets and the operator's
+    configuration still come from the live root (hand.root())."""
+    env = os.environ.get("TEENY_CODE_ROOT")
+    return Path(env) if env else hand.root()
+
+
 def tools_dir() -> Path:
-    return hand.root() / "home" / "tools"
+    return code_root() / "home" / "tools"
 
 
 def enabled() -> bool:
@@ -175,16 +190,25 @@ def _note(name: str, argv: list[str], code: int | str | None, tail: str) -> None
 
 
 def protected() -> list[Path]:
-    """What no grant of the jail may hold (bin/lib/jail.py, check_grants)."""
+    """What no grant of the jail may hold (bin/lib/jail.py, check_grants):
+    the keys, git's own folder and the state, of the live root — and of
+    the code root too, when a candidate tree is being graded, so a
+    candidate's secrets or .git are never granted either."""
     root = hand.root()
-    return [root / name for name in CLOSED] + [hand.state_dir()]
+    code = code_root()
+    closed = [root / name for name in CLOSED] + [hand.state_dir()]
+    if code != root:
+        closed += [code / name for name in CLOSED]
+    return closed
 
 
 def code_folders() -> list[Path]:
     """What a tool may read of the checkout: everything in it but CLOSED and
     state/. Teeny's code is public; the jail is against the secrets and the
-    state that holds keys, not against reading itself."""
-    root = hand.root()
+    state that holds keys, not against reading itself. The checkout is the
+    code root (code_root), so a candidate's tool reads the candidate's
+    code, not the live checkout's."""
+    root = code_root()
     skip = {*CLOSED, hand.state_dir().name}
     try:
         entries = sorted(root.iterdir())
@@ -382,7 +406,8 @@ def run(name: str, args: list[str]) -> tuple[int, Json]:
             _note(name, args, code, tail.text())
             for sig, handler in old.items():
                 signal.signal(sig, handler)
-    answer: Json = {"ok": code == 0, "tool": name, "exit": code, "secs": secs, "output": tail.text()}
+    answer: Json = {"ok": code == 0, "tool": name, "exit": code, "secs": secs, "output": tail.text(),
+                "truncated": tail.size > TAIL_BYTES}
     if code is None:
         answer["error"] = f"timed out after {limit}s"
     elif code == "stopped":

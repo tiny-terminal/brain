@@ -4005,7 +4005,9 @@ def check_power(cfg: Config, check: Any, tree: Path, base: str) -> Json:
     the first outcome horizon before now, from the box's own ledgers
     (outcome_sources, with TREE's playbooks for a hand's callers) — or, for
     a `tool` check, one successful current reading of the tool, which
-    counts nothing in a ledger."""
+    counts nothing in a ledger — read from TREE's copy of the tool, while
+    the run still writes to the live state and reads the operator's
+    configuration."""
     days = min(outcome_horizons(cfg))
     before = None
     if isinstance(check, Mapping) and check.get("kind") == "tool":
@@ -4013,8 +4015,10 @@ def check_power(cfg: Config, check: Any, tree: Path, base: str) -> Json:
         # it (it falls through to the hands.db block and returns None, and
         # the candidate is held back for a reason that is not true). Its
         # power is one successful current reading: run the tool once,
-        # jailed through bin/box on the candidate's tree (a tool the change
-        # adds counts), the way the daily grade does. A tool that cannot be
+        # jailed through bin/box on the candidate's tree — grade_tool passes
+        # the tree to the box as TEENY_CODE_ROOT, so a tool the change adds
+        # runs and the live checkout's copy of the same name is not read
+        # instead — the way the daily grade does. A tool that cannot be
         # read now is unpowered, with the read's own reason — never the
         # ledger's. One run at proposal time, like the daily grade's and
         # the watch's reads.

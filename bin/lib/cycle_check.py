@@ -1166,7 +1166,14 @@ def grade_tool(check: Mapping[str, Any], root: Path | None = None) -> tuple[floa
     (bin/lib/box.py: the files-only jail, BOX=1, BOX_TIMEOUT) and read its
     field from the last JSON object in what the box kept of the tool's
     output (the tool prints its JSON last; a log line before it, or a
-    bare `[3]` after it, is not the reading). value None means
+    bare `[3]` after it, is not the reading). The box runs the tool from
+    ROOT — the candidate's tree at proposal time, the live checkout at
+    grade time — passed explicitly as TEENY_CODE_ROOT, so a tool the
+    change adds runs and the live checkout's copy of the same name is
+    not read instead; the run still writes to the live state and reads
+    the operator's configuration from it. An output the box truncated
+    (past 16 KiB) is not read at all: its tail can hold a nested object
+    of a JSON value the tool never finished printing. value None means
     unmeasured, with why saying what went wrong (docs/evolve.md,
     "Outcomes")."""
     root = root or evolve.root()
@@ -1179,8 +1186,15 @@ def grade_tool(check: Mapping[str, Any], root: Path | None = None) -> tuple[floa
     name = argv[0].split("/")[2]
     box = Path(__file__).resolve().parent / "box.py"
     try:
+        # The box resolves its tools through the live root (TEENY_ROOT or
+        # the checkout the box is in), so the candidate tree is passed
+        # explicitly: TEENY_CODE_ROOT moves only where the tools come
+        # from — the run still writes to the live state and reads the
+        # operator's configuration from it.
+        env = {**os.environ, "TEENY_CODE_ROOT": str(root)}
         proc = subprocess.Popen([sys.executable, str(box), "run", name, *argv[1:]],
-                                cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                                cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                env=env)
     except OSError as exc:
         return None, f"tool did not run ({exc.strerror or exc})"
     try:
@@ -1211,6 +1225,15 @@ def grade_tool(check: Mapping[str, Any], root: Path | None = None) -> tuple[floa
         if isinstance(answer, dict) and isinstance(answer.get("exit"), int):
             return None, f"tool exit {answer['exit']}"
         return None, f"box exit {proc.returncode}"
+    if answer.get("truncated"):
+        # The box kept only the last 16 KiB of what the tool printed, so
+        # the tail may hold a nested object of a JSON value the tool never
+        # finished printing — the review's example reads 99 out of a
+        # 20 000-character padding string, and with direction fall,
+        # baseline 47, target 30 the grade would record `hurt` and undo
+        # the merge. Reject the reading: the tool's output does not
+        # shrink on retry, so it is final (BAD_TOOL_READ, below).
+        return None, "box output truncated"
     try:
         got = _last_json(answer.get("output") or "")
     except ValueError:
@@ -1230,8 +1253,9 @@ def grade_tool(check: Mapping[str, Any], root: Path | None = None) -> tuple[floa
 #: unmeasured, final. Any other failure — the box was busy or off, the run
 #: timed out, the box itself failed, the tool exited — may go away on its
 #: own, so the grade stays non-final until the grace limit, then no-data
-#: (grade_one, below).
-BAD_TOOL_READ = ("cmd not allowed", "field ")
+#: (grade_one, below). A truncated output is the tool's own size, not
+#: something temporary, so it is final too.
+BAD_TOOL_READ = ("cmd not allowed", "field ", "box output truncated")
 
 
 def _tool_read_transient(why: str | None) -> bool:
