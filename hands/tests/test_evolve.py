@@ -1186,6 +1186,54 @@ class AnswersThatDoNotParse(unittest.TestCase):
         self.assertIn("nested too deeply", str(err.exception))
 
 
+class FileTurnsDeep(unittest.TestCase):
+    """A file proposer's or reviewer's turn whose file is nested too deeply
+    fails as an EvolveError, the way an unreadable or malformed file does —
+    so the candidate fails cleanly instead of the run crashing on a raw
+    RecursionError."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _deep(self):
+        text = "[" * 20000 + "]" * 20000
+        with self.assertRaises(RecursionError):
+            json.loads(text)
+        return text
+
+    def test_a_proposal_nested_too_deeply_fails_saying_so(self):
+        (self.folder / "cand-1.json").write_text(self._deep())
+        with self.assertRaises(evolve.EvolveError) as err:
+            evolve.FileProposer(self.folder).propose({"cand": 1})
+        self.assertIn("cand-1.json", str(err.exception))
+
+    def test_a_proposal_that_parses_still_reads(self):
+        (self.folder / "cand-1.json").write_text(json.dumps({"title": "t"}))
+        self.assertEqual(evolve.FileProposer(self.folder).propose({"cand": 1}), {"title": "t"})
+
+    def test_a_fix_nested_too_deeply_fails_saying_so(self):
+        (self.folder / "fix-some-family.json").write_text(self._deep())
+        with self.assertRaises(evolve.EvolveError):
+            evolve.FileProposer(self.folder).fix({"slug": "some-family"})
+
+    def test_a_research_file_nested_too_deeply_fails_saying_so(self):
+        (self.folder / "cand-1.research.json").write_text(self._deep())
+        with self.assertRaises(evolve.EvolveError):
+            evolve.FileProposer(self.folder).research({"cand": 1})
+        self.assertIsNone(evolve.FileProposer(self.folder).research({"cand": 2}))
+
+    def test_a_review_nested_too_deeply_fails_saying_so(self):
+        (self.folder / "cand-1.review.json").write_text(self._deep())
+        with self.assertRaises(evolve.EvolveError):
+            evolve.FileReviewer(self.folder).review({"cand": 1, "round": 1})
+        self.assertEqual(evolve.FileReviewer(self.folder).review({"cand": 2, "round": 1})["verdict"],
+                         "approve")
+
+
 class RunJsonThatDoesNotParse(unittest.TestCase):
     """evolve.run_json: a hand answer nested too deeply is no answer, not a
     crash — the same defect class as first_json above."""

@@ -1885,7 +1885,7 @@ class FileProposer:
             path = self.folder / f"cand-{request['cand']}.json"
         try:
             return json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             raise EvolveError(f"{path}: {exc}") from None
 
     def fix(self, request: Json) -> Any:
@@ -1893,7 +1893,7 @@ class FileProposer:
         path = self.folder / f"fix-{request['slug']}.json"
         try:
             return json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             raise EvolveError(f"{path}: {exc}") from None
 
     def research(self, request: Json) -> Any:
@@ -1904,7 +1904,7 @@ class FileProposer:
             return None
         try:
             return json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             raise EvolveError(f"{path}: {exc}") from None
 
 
@@ -3301,7 +3301,7 @@ class FileReviewer:
             if path.is_file():
                 try:
                     return json.loads(path.read_text(encoding="utf-8"))
-                except (OSError, ValueError) as exc:
+                except (OSError, ValueError, RecursionError) as exc:
                     raise EvolveError(f"{path}: {exc}") from None
         return {"verdict": "approve", "findings": [], "note": "the operator's own proposal: no reviewer turn"}
 
