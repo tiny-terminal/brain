@@ -550,7 +550,14 @@ def _oh(method: str, params: Json) -> Any:
                           timeout=OH_TIMEOUT_SECS)
     if proc.returncode != 0:
         raise RuntimeError(f"the core's {method} failed: {proc.stderr.strip()[-300:] or f'exit {proc.returncode}'}")
-    return json.loads(proc.stdout) if proc.stdout.strip() else None
+    try:
+        return json.loads(proc.stdout) if proc.stdout.strip() else None
+    except (ValueError, RecursionError) as exc:
+        # json recurses per level: an answer nested too deeply is a
+        # RecursionError, not a ValueError, and a huge integer is a plain
+        # ValueError — either way the core's answer is unreadable, which is
+        # a core failure like a nonzero exit, not a raw traceback.
+        raise RuntimeError(f"the core's {method} failed: its answer is not JSON ({exc})") from exc
 
 
 def _wakes() -> list[Json]:
