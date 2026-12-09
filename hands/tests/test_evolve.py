@@ -1506,13 +1506,14 @@ class Halts(EvolveCase):
 
 
 class PreconditionsDeepReads(EvolveCase):
-    """preconditions reads two state files of its own (state/doctor-red.json,
-    state/spine-fallback.json) that no earlier deep-nesting fix covers: the
-    last-good read in bin/lib/last_good.py is a different site, and the
-    fallback read in watch already catches RecursionError while these two do
-    not. A file nested too deeply raises RecursionError out of json.loads,
-    not the ValueError the suppress already turns into the fallback, and the
-    run dies on a raw traceback instead of skipping or filing its problem."""
+    """preconditions reads three state files of its own (state/doctor.json
+    through doctor_red, state/doctor-red.json, state/spine-fallback.json)
+    that no earlier deep-nesting fix covers: the last-good read in
+    bin/lib/last_good.py is a different site, and the fallback read in watch
+    already catches RecursionError while these do not. A file nested too
+    deeply raises RecursionError out of json.loads, not the ValueError the
+    suppress already turns into the fallback, and the run dies on a raw
+    traceback instead of skipping or filing its problem."""
 
     def test_a_last_good_fallback_nested_too_deeply_is_a_problem_not_a_crash(self):
         # A fallback file that parses would name where it booted from; a
@@ -1550,6 +1551,23 @@ class PreconditionsDeepReads(EvolveCase):
         self.assertEqual(problems, [])
         stamp = json.loads((evolve.evolve_dir() / "doctor-red.json").read_text(encoding="utf-8"))
         self.assertEqual(set(stamp), {"at"})
+
+    def test_a_doctor_report_nested_too_deeply_is_no_red_not_a_crash(self):
+        # preconditions calls doctor_red() before either read this PR guards,
+        # and doctor_red() parses state/doctor.json under (OSError, ValueError)
+        # alone: a report nested too deeply raised RecursionError out of
+        # preconditions before the stamp or fallback reads were reached. An
+        # unreadable report is no red, the same as a missing one, so the run
+        # goes on instead of dying on a traceback.
+        path = self.root / "h.json"
+        path.write_text(json.dumps([{"at": T0 - DAY, "J": 1.0}]))
+        os.environ["FAKE_HISTORY"] = str(path)
+        deep = "[" * 20000 + "]" * 20000
+        (self.root / "state" / "doctor.json").write_text(
+            '{"ok": false, "checks": [{"check": "disk", "status": "fail"}], "deep": ' + deep + "}",
+            encoding="utf-8")
+        skips, problems = evolve.preconditions(evolve.load_config())
+        self.assertEqual((skips, problems), ([], []))
 
 
 class HeldOut(EvolveCase):

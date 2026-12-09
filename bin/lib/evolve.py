@@ -5281,7 +5281,7 @@ def doctor_red() -> str | None:
     green, or None when it is or there is none."""
     try:
         report = json.loads((state_dir() / "doctor.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(report, dict) or report.get("ok") is not False:
         return None
