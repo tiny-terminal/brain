@@ -3654,6 +3654,10 @@ def _judge_notes(entry: Mapping[str, Any], heldout_ids: set[str]) -> list[Json]:
         report = json.loads((evolve_dir() / rel).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
+    if not isinstance(report, dict):
+        # A report that parses to something other than an object is no
+        # report: lost_pairs calls .get on it below.
+        return []
     return lost_pairs(report, heldout_ids)[:6]
 
 
@@ -4708,9 +4712,13 @@ class Baseline:
 
     def tasks(self) -> set[str]:
         try:
-            return set(json.loads((self.folder / "tasks.json").read_text(encoding="utf-8")))
+            value = json.loads((self.folder / "tasks.json").read_text(encoding="utf-8"))
         except (OSError, ValueError, TypeError):
             return set()
+        # A tasks file that holds an object or a string is no task list:
+        # set({"t1": 1}) is {"t1"} and set("t1") is {"t", "1"}, so the
+        # wrong task set would skip drafting a baseline that is missing.
+        return set(value) if isinstance(value, list) and all(isinstance(t, str) for t in value) else set()
 
     def missing(self, tasks: Iterable[str]) -> list[str]:
         return sorted(set(tasks) - self.tasks())
@@ -5285,7 +5293,9 @@ def doctor_red() -> str | None:
         return None
     if not isinstance(report, dict) or report.get("ok") is not False:
         return None
-    failed = [c.get("check") for c in report.get("checks", []) if isinstance(c, dict) and c.get("status") == "fail"]
+    checks = report.get("checks")
+    checks = checks if isinstance(checks, list) else []
+    failed = [c.get("check") for c in checks if isinstance(c, dict) and c.get("status") == "fail"]
     return ", ".join(str(f) for f in failed[:5]) or "it failed"
 
 
@@ -7581,7 +7591,13 @@ def send_back(cfg: Config, cand: Json, heldout_ids: set[str], findings: list[Jso
             report = json.loads((evolve_dir() / cand["report"]).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             report = {}
-    if (cand.get("eval") or {}).get("fences") or report.get("fences") or (report.get("heldout") or {}).get("fences"):
+    if not isinstance(report, dict):
+        # A report that parses to something other than an object (a list
+        # or a string, from a cut-off write) is no report, the same as one
+        # that cannot be read: the .get calls below must not die on it.
+        report = {}
+    heldout = report.get("heldout")
+    if (cand.get("eval") or {}).get("fences") or report.get("fences") or (heldout if isinstance(heldout, dict) else {}).get("fences"):
         return False
     rounds[-1]["eval"] = {"verdict": cand.get("verdict"),
                           "reason": str((cand.get("reason") if findings else None) or cand.get("eval_reason")

@@ -1204,6 +1204,71 @@ class RunJsonThatDoesNotParse(unittest.TestCase):
 
 
 
+class WrongShapedReads(EvolveCase):
+    """send_back / _judge_notes / doctor_red / Baseline.tasks: a file that
+    parses fine but has the wrong shape still crashes, right after the
+    read that already falls back for unreadable files — the follow-up to
+    #1138's deep-nesting catches, raised in review there."""
+
+    def _report(self, rel, text):
+        path = evolve.evolve_dir() / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return rel
+
+    def _send_back(self, report_rel):
+        cfg = evolve.load_config()
+        learning = {"id": "l1", "hash": "h1"}
+        evolve.save_rounds(evolve.gen_dir(1), 1, learning,
+                           [{"round": 1, "outcome": "approved"}])
+        cand = {"gen": 1, "cand": 1, "report": report_rel, "learning": learning,
+                "verdict": "regressed", "eval_reason": "slower"}
+        return evolve.send_back(cfg, cand, set())
+
+    def test_a_report_that_is_a_list_is_no_report_not_a_crash(self):
+        self.assertTrue(self._send_back(self._report("eval/cand-1/report.json", "[]")))
+
+    def test_a_report_that_is_a_string_is_no_report_not_a_crash(self):
+        self.assertTrue(self._send_back(self._report("eval/cand-1/report.json", '"x"')))
+
+    def test_a_report_with_a_list_heldout_is_no_fence_not_a_crash(self):
+        self.assertTrue(self._send_back(self._report("eval/cand-1/report.json", '{"heldout": ["t1"]}')))
+
+    def test_a_report_with_fences_still_blocks_the_send_back(self):
+        self.assertFalse(self._send_back(self._report("eval/cand-1/report.json", '{"fences": ["x"]}')))
+
+    def test_judge_notes_from_a_list_report_are_empty_not_a_crash(self):
+        rel = self._report("eval/cand-1/report.json", "[]")
+        self.assertEqual(evolve._judge_notes({"report": rel}, set()), [])
+
+    def _doctor(self, text):
+        (evolve.state_dir() / "doctor.json").write_text(text)
+
+    def test_a_doctor_report_with_null_checks_is_red_not_a_crash(self):
+        self._doctor('{"ok": false, "checks": null}')
+        self.assertEqual(evolve.doctor_red(), "it failed")
+
+    def test_a_doctor_report_with_a_failed_check_still_names_it(self):
+        self._doctor('{"ok": false, "checks": [{"check": "cron", "status": "fail"}]}')
+        self.assertEqual(evolve.doctor_red(), "cron")
+
+    def _baseline(self, text):
+        base = evolve.Baseline("main", 1, "default", root=self.root / "base-root")
+        (base.folder).mkdir(parents=True, exist_ok=True)
+        (base.folder / "tasks.json").write_text(text)
+        return base
+
+    def test_a_tasks_file_that_is_an_object_is_no_task_list(self):
+        self.assertEqual(self._baseline('{"t1": 1}').tasks(), set())
+
+    def test_a_tasks_file_that_is_a_string_is_no_task_list(self):
+        self.assertEqual(self._baseline('"t1"').tasks(), set())
+
+    def test_a_tasks_file_that_is_a_list_still_reads(self):
+        self.assertEqual(self._baseline('["a", "b"]').tasks(), {"a", "b"})
+
+
+
 class Credit(EvolveCase):
     def history(self, points):
         path = self.root / "history.json"
