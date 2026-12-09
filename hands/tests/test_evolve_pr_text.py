@@ -479,6 +479,23 @@ class RewordWithoutAProposal(unittest.TestCase):
         self.assertIn("- check: the count of refused comments", got)
         self.assertIn("Real hypothesis paragraphs here.", got)
 
+    def test_a_move_with_a_check_continuation_is_not_split(self):
+        # maharanikeyylla re-review on #1142: the old move value itself can
+        # contain a `- check:` continuation, and the scan stopped at the
+        # FIRST `- check:` line — the continuation — so the new move landed
+        # ahead of a spurious `- check: note` line and the orphaned
+        # `second line`. The block ends at the LAST `- check:` line: the
+        # real check follows the move in every file hypothesis_text writes.
+        path, text = self._hypothesis(move="first line\n- check: note\nsecond line")
+        cand = self._cand(expected_move="first line\n- check: note\nsecond line")
+        self._screen(cand, self._proposer())
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.count("second line"), 1)
+        self.assertEqual(got.count("- check:"), 2)
+        self.assertIn("- expected move: first line\n- check: note\nsecond line", got)
+        self.assertIn("- check: the count of refused comments", got)
+        self.assertIn("Real hypothesis paragraphs here.", got)
+
     def test_a_changed_move_with_a_blank_line_inside_replaces_the_whole_old_move(self):
         # The move itself is reworded here, not just the title: the whole
         # old value goes, blank line and second line included, and the new

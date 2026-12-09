@@ -7157,12 +7157,17 @@ def _reword_hypothesis_head(path: Path, cand: Json) -> None:
             # starting with `- `. It runs to the `- check:` line that
             # follows it in every file hypothesis_text writes, so that is
             # the block's end (a file with no check line falls back to the
-            # blank line or the next `- ` item). Replace the whole value,
-            # not only its first line, or the old continuation lines stay
-            # behind and the move reads twice. An unchanged move is left
-            # alone. The check and the paragraphs after it are untouched.
+            # blank line or the next `- ` item). The boundary is the LAST
+            # `- check:` line: the move value itself may contain a
+            # `- check:` continuation, and stopping at the first one would
+            # leave that continuation and the rest of the old move behind
+            # (review on #1142). Replace the whole value, not only its
+            # first line, or the old continuation lines stay behind and
+            # the move reads twice. An unchanged move is left alone. The
+            # check and the paragraphs after it are untouched.
             new_block = f"- expected move: {expected}".splitlines()
-            j = next((k for k in range(i + 1, len(lines)) if lines[k].startswith("- check:")), None)
+            check_lines = [k for k in range(i + 1, len(lines)) if lines[k].startswith("- check:")]
+            j = check_lines[-1] if check_lines else None
             if j is None:
                 j = i + 1
                 while j < len(lines) and lines[j] and not lines[j].startswith("- "):
