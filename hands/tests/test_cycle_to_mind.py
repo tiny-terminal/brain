@@ -462,6 +462,27 @@ class StageTest(LedgerCase):
         got = self.implement("2026-12-04", [open_issue(901)], "2026-12-04T06:30:00Z")
         self.assertEqual(got["left"], [{"issue": 901, "why": "its cycle's plan.json or filed.json is gone"}])
 
+    def test_filed_issues_that_are_a_number_wait_and_say_so(self):
+        self.file()
+        (self.day / "filed.json").write_text(json.dumps({"issues": 5}))
+        got = self.implement("2026-12-04", [open_issue(901)], "2026-12-04T06:30:00Z")
+        self.assertEqual(got["left"], [{"issue": 901, "why": "its cycle's plan.json or filed.json is gone"}])
+
+    def test_filed_issues_that_are_null_wait_and_say_so(self):
+        self.file()
+        (self.day / "filed.json").write_text(json.dumps({"issues": None}))
+        got = self.implement("2026-12-04", [open_issue(901)], "2026-12-04T06:30:00Z")
+        self.assertEqual(got["left"], [{"issue": 901, "why": "its cycle's plan.json or filed.json is gone"}])
+
+    def test_a_boolean_number_is_not_the_filing_record(self):
+        # True is an int in Python: without the exclusion it files as issue 1
+        # and the hand-over proceeds on the bogus record instead of waiting.
+        self.file()
+        (self.day / "filed.json").write_text(json.dumps({"issues": [{"number": True, "title": "bogus"}]}))
+        got = self.implement("2026-12-04", [open_issue(1)], "2026-12-04T06:30:00Z")
+        self.assertEqual(got["handed"], [])
+        self.assertEqual(got["left"], [{"issue": 1, "why": "its cycle's plan.json or filed.json is gone"}])
+
     def test_the_hourly_check_hands_over_within_the_hour(self):
         from test_cycle import FakeGh
 

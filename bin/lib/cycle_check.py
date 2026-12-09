@@ -432,7 +432,11 @@ def filed_issues() -> dict[int, Json]:
         filed = read_json(path, {})
         if not isinstance(filed, dict):
             continue
-        for rec in filed.get("issues") or []:
+        issues = filed.get("issues")
+        if not isinstance(issues, list):
+            # A filed.json whose issues are not a list files nothing, not a crash.
+            continue
+        for rec in issues:
             n = rec.get("number") if isinstance(rec, dict) else None
             if isinstance(n, int) and not isinstance(n, bool):
                 out[n] = {**rec, "cycle": path.parent.name}

@@ -790,8 +790,15 @@ def hand_over_due(date: str, ctx: Json) -> Json:
             # The brief is the item as it was filed: revised, and naming what to build on, when the check was on.
             plan = plan_to_file(CYCLES / filed_in)[0] if filed_in else None
             filed = read_json(CYCLES / filed_in / "filed.json", {})
-            issues = filed.get("issues", []) if isinstance(filed, dict) else []
-            record = next((r for r in issues if isinstance(r, dict) and r.get("number") == n),
+            issues = filed.get("issues") if isinstance(filed, dict) else None
+            if not isinstance(issues, list):
+                # A filed.json whose issues are not a list is no filing, not a
+                # reason to crash the hand-over (null, a number, a string).
+                issues = []
+            record = next((r for r in issues if isinstance(r, dict)
+                           and isinstance(r.get("number"), int)
+                           and not isinstance(r.get("number"), bool)
+                           and r.get("number") == n),
                           None) if filed_in else None
             why = None if plan and record else "its cycle's plan.json or filed.json is gone"
         if why:

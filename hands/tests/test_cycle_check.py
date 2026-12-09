@@ -426,6 +426,20 @@ class FiledIssuesShape(unittest.TestCase):
             with unittest.mock.patch.dict(os.environ, {"TEENY_STATE": tmp}):
                 self.assertEqual(sorted(cycle_check.filed_issues()), [690])
 
+    def test_a_nonzero_integer_issues_collection_is_skipped(self):
+        # A truthy non-list survives `or []`: without the shape check the
+        # reader crashes iterating the number.
+        with tempfile.TemporaryDirectory() as tmp:
+            self._filed(tmp, json.dumps({"issues": 5}))
+            with unittest.mock.patch.dict(os.environ, {"TEENY_STATE": tmp}):
+                self.assertEqual(cycle_check.filed_issues(), {})
+
+    def test_a_null_issues_collection_is_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._filed(tmp, json.dumps({"issues": None}))
+            with unittest.mock.patch.dict(os.environ, {"TEENY_STATE": tmp}):
+                self.assertEqual(cycle_check.filed_issues(), {})
+
     def test_a_deeply_nested_filed_json_is_skipped(self):
         try:
             json.loads("[" * 20000 + "]" * 20000)
