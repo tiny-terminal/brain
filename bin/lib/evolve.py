@@ -2834,7 +2834,7 @@ class SearchBudget:
     def used(self) -> int:
         try:
             value = json.loads(self.path.read_text(encoding="utf-8")).get("used")
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError, RecursionError, AttributeError):
             return 0
         return value if isinstance(value, int) else 0
 
@@ -5231,7 +5231,7 @@ def generations_today(scheduled: bool = True) -> int:
     for meta in evolve_dir().glob("*/generation.json"):
         try:
             got = json.loads(meta.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             continue
         if not isinstance(got, dict) or (got.get("trigger", SCHEDULED) == SCHEDULED) != scheduled:
             continue
@@ -5244,7 +5244,7 @@ def _cut_off(gdir: Path) -> bool:
     try:
         result = json.loads((gdir / "result.json").read_text(encoding="utf-8"))
         return bool(result.get("interrupted") or result.get("crashed"))
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, RecursionError, AttributeError):
         return False
 
 
@@ -7514,7 +7514,7 @@ def resumable() -> int | None:
     for gen in reversed(cut):
         try:
             meta = json.loads((gen_dir(gen) / "generation.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             meta = {}
         if resume_gen is None and isinstance(meta.get("learnings"), list):
             resume_gen = gen
@@ -8010,7 +8010,7 @@ def _private_json(path: Path, value: Any) -> None:
 def _watch_state() -> Json:
     try:
         value = json.loads((watch_dir() / "state.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return value if isinstance(value, dict) else {}
 
@@ -9203,7 +9203,7 @@ def last_crash() -> Json | None:
     """state/evolve/last-crash.json (report_crash), or None."""
     try:
         got = json.loads(last_crash_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     return got if isinstance(got, dict) else None
 

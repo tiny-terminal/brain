@@ -2205,6 +2205,68 @@ class ScheduledCap(EvolveCase):
         self.assertEqual(json.loads((evolve.gen_dir(1) / "generation.json").read_text())["trigger"], "scheduled")
 
 
+class SavedStateDeep(EvolveCase):
+    """A saved state file nested too deeply reads as its fallback, not a
+    crash: the generation count, the cut-off check, the resume scan, the
+    search budget, the watch state and the last crash all read files a
+    restart or a torn write may have left behind."""
+
+    def _deep(self):
+        text = "[" * 20000 + "]" * 20000
+        with self.assertRaises(RecursionError):
+            json.loads(text)
+        return text
+
+    def _generation(self, gen, started=True, interrupted=False):
+        folder = evolve.gen_dir(gen)
+        folder.mkdir(parents=True)
+        (folder / "generation.json").write_text(json.dumps(
+            {"gen": gen, "started_at": evolve.iso(T0), "base": "abc", "learnings": []}))
+        if interrupted:
+            (folder / "result.json").write_text(json.dumps({"gen": gen, "interrupted": True}))
+        return folder
+
+    def test_a_generation_json_nested_too_deeply_is_not_counted(self):
+        deep = evolve.gen_dir(1)
+        deep.mkdir(parents=True)
+        (deep / "generation.json").write_text(self._deep())
+        self._generation(2)
+        self.assertEqual(evolve.generations_today(), 1)
+
+    def test_a_result_json_nested_too_deeply_is_not_cut_off(self):
+        folder = self._generation(2)
+        (folder / "result.json").write_text(self._deep())
+        self.assertFalse(evolve._cut_off(folder))
+        self.assertEqual(evolve.generations_today(), 1)
+
+    def test_a_cut_off_generation_spends_no_run(self):
+        self._generation(2, interrupted=True)
+        self.assertEqual(evolve.generations_today(), 0)
+
+    def test_an_unfinished_generation_nested_too_deeply_is_not_resumed(self):
+        folder = evolve.gen_dir(9)
+        folder.mkdir(parents=True)
+        (folder / "generation.json").write_text(self._deep())
+        self.assertIsNone(evolve.resumable())
+
+    def test_a_search_budget_nested_too_deeply_is_zero(self):
+        folder = evolve.gen_dir(1)
+        folder.mkdir(parents=True)
+        (folder / "searches.json").write_text(self._deep())
+        self.assertEqual(evolve.SearchBudget(folder).used(), 0)
+        (folder / "searches.json").write_text(json.dumps({"used": 3}))
+        self.assertEqual(evolve.SearchBudget(folder).used(), 3)
+
+    def test_a_watch_state_nested_too_deeply_is_empty(self):
+        (evolve.watch_dir() / "state.json").write_text(self._deep())
+        self.assertEqual(evolve._watch_state(), {})
+
+    def test_a_last_crash_nested_too_deeply_is_none(self):
+        evolve.last_crash_path().parent.mkdir(parents=True, exist_ok=True)
+        evolve.last_crash_path().write_text(self._deep())
+        self.assertIsNone(evolve.last_crash())
+
+
 class ProposerPromptFitsTheScreenTest(unittest.TestCase):
     """The core's prompt screen holds any input over 64 KiB as
     `input.oversized`, so a proposer turn whose message is bigger never runs
