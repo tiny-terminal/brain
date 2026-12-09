@@ -223,6 +223,28 @@ class StageTest(unittest.TestCase):
         (self.co.day / "filed.json").write_text("{}")
         self.assertIn("skipped", self.stage("on"))
 
+    def test_a_partial_filed_with_issues_that_are_a_number_is_not_a_crash(self):
+        # A filed.partial.json whose issues are a number (a torn or
+        # hand-edited partial) must read as no filing, not crash the exists
+        # stage on iterating it — the crash stops the whole cycle run before
+        # the file stage.
+        (self.co.day / "filed.partial.json").write_text(json.dumps({"issues": 5}))
+        got = self.stage("on")
+        self.assertEqual(got["mode"], "on")
+        self.assertEqual(got["items"][0]["exists"], "no")
+
+    def test_a_partial_filed_with_issues_that_are_a_string_is_not_a_crash(self):
+        (self.co.day / "filed.partial.json").write_text(json.dumps({"issues": "oops"}))
+        got = self.stage("on")
+        self.assertEqual(got["mode"], "on")
+        self.assertEqual(got["items"][0]["exists"], "no")
+
+    def test_a_partial_filed_that_is_not_an_object_is_not_a_crash(self):
+        (self.co.day / "filed.partial.json").write_text("[1, 2]")
+        got = self.stage("on")
+        self.assertEqual(got["mode"], "on")
+        self.assertEqual(got["items"][0]["exists"], "no")
+
     def test_it_never_stops_the_cycle(self):
         with unittest.mock.patch.object(cycle_exists, "check_plan", side_effect=RuntimeError("no claude")):
             got = self.stage("on")
