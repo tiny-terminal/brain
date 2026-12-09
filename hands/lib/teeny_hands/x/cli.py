@@ -11,6 +11,8 @@ and are safe to expose to a drafting agent; acting verbs (A) only go through
   R  links                  today's link posts against X_LINK_POSTS_MAX_PER_DAY: {cap, sent_today, left}
   R  slot [--quote]         whether an original post (a quote, with --quote) would pass its lane's gap and the
                             day's cap now: {open: true} or {why}
+  R  reply-cap              today's replies against the cap and the cold-reply share: {cap, reserve,
+                            cold_ceiling, replies_today, cold_open} (reads the ledger only)
   R  peers [--max-age-hours H] [--per-peer N] [--skip-quoted] [--reuse-hours H]
                             the newest original posts of the accounts in brain/x-peers.txt, screened; with
                             --reuse-hours, a search younger than H hours is answered from its kept posts
@@ -121,6 +123,10 @@ def _links(args: argparse.Namespace, _: Any) -> Mapping[str, Any]:
 
 def _slot(args: argparse.Namespace, _: Any) -> Mapping[str, Any]:
     return publish.slot(quote=args.quote)
+
+
+def _reply_cap(args: argparse.Namespace, _: Any) -> Mapping[str, Any]:
+    return publish.reply_cap_status()
 
 
 def _post(args: argparse.Namespace, body: Any) -> Mapping[str, Any]:
@@ -308,6 +314,8 @@ def parser() -> argparse.ArgumentParser:
     verb("links", _links, "today's link posts against the daily cap (reads the ledger only)")
     verb("slot", _slot, "whether an original post (or a quote) would pass its lane's gap and cap now (reads the ledger only)"
          ).add_argument("--quote", action="store_true", help="the quote lane, not the original posts'")
+    verb("reply-cap", _reply_cap,
+         "today's replies against the cap and the cold-reply share (reads the ledger only)")
     reading = verb("peers", _peers, "the newest posts of the accounts in brain/x-peers.txt")
     reading.add_argument("--max-age-hours", type=_hours, default=8.0)
     reading.add_argument("--per-peer", type=_per_peer, default=2)

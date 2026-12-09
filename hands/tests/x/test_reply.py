@@ -304,9 +304,9 @@ class ColdReplyReserveTest(Replying):
         self.assertEqual(publish.reply("34", {"text": "the old behaviour"})["id"], "99")
         self.assertEqual(len(self.posted()), 1)
 
-    def test_default_reserve_is_twenty_and_never_exceeds_the_total_cap(self):
+    def test_default_reserve_is_thirty_five_and_never_exceeds_the_total_cap(self):
         self.configure(X_REPLIES_MAX_PER_DAY=None, X_REPLY_RESERVE=None)
-        self.assertEqual((posting_rules.reply_cap(), posting_rules.reply_reserve()), (50, 20))
+        self.assertEqual((posting_rules.reply_cap(), posting_rules.reply_reserve()), (50, 35))
         self.configure(X_REPLIES_MAX_PER_DAY="4", X_REPLY_RESERVE="99")
         self.assertEqual(posting_rules.reply_reserve(), 4)
 

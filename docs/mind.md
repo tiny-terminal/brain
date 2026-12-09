@@ -170,7 +170,7 @@ one author a UTC day (`PER_AUTHOR_PER_DAY`), and nothing once the day's
 replies reach the hand's `X_REPLIES_MAX_PER_DAY` (50). A two-week backlog had
 gone out at 129 replies before 10:00Z that day, 27 of them to one account.
 
-Since #880, the last `X_REPLY_RESERVE` of those daily slots (20 by default,
+Since #880, the last `X_REPLY_RESERVE` of those daily slots (35 by default,
 clamped to the total cap; `0` disables the reserve) are for people already
 talking to the account. A cold mention in somebody else's thread is refused
 at cap minus reserve (`rule: cold_reply_share`); a direct mention, a reply

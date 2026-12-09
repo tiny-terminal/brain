@@ -18,7 +18,7 @@ guard and before DRY_RUN; nothing else in the hand posts.
   `reply_cap`). On 2026-11-29 a two-week backlog of mentions went out at
   129 replies before 10:00Z, against 17-50 a day the week before, and that
   many replies reads as a bot. The last `X_REPLY_RESERVE` of those slots
-  (20 by default) are for people already talking to the account: a cold
+  (35 by default) are for people already talking to the account: a cold
   mention in somebody else's thread is refused at cap minus reserve
   (`cold_reply_share`), without reducing the total cap for a conversation
   with the account.
@@ -110,9 +110,9 @@ DEFAULT_POST_MIN_GAP_HOURS = 5.0
 DEFAULT_QUOTES_MAX_PER_DAY = 2
 DEFAULT_REPLIES_MAX_PER_DAY = 50
 #: Slots at the end of the reply cap kept for conversations with the account.
-#: A cold mention in somebody else's thread cannot spend them (#880): 20 of
-#: the default 50 leaves cold traffic at most 60% of the daily cap.
-DEFAULT_REPLY_RESERVE = 20
+#: A cold mention in somebody else's thread cannot spend them (#880): 35 of
+#: the default 50 leaves cold traffic at most 30% of the daily cap.
+DEFAULT_REPLY_RESERVE = 35
 DEFAULT_QUOTE_MIN_GAP_HOURS = 3.0
 DEFAULT_QUOTE_AFTER_POST_MINUTES = 45.0
 #: The ledger kinds of each lane: a thread's head is kind `post`; its
@@ -418,6 +418,51 @@ def link_budget(conn: sqlite3.Connection) -> dict[str, Any]:
     return {"cap": cap, "sent_today": sent, "left": max(0, cap - sent), "resets_at": iso(day_start + 86400.0)}
 
 
+def reply_cap_status(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Today's replies against the cap and the cold-reply share: {day, cap,
+    reserve, reserve_source, env_raw, clamped, cold_ceiling, replies_today,
+    cold_open}. What `check_reply_cap` refuses on, and what `hands/x
+    reply-cap` reads out, so an audit can tell "didn't work" from "never
+    shipped" (#1081). A read of the ledger: it writes nothing and calls no
+    one. `reserve_source` is `default` or `env`; `clamped` says the env
+    value was an integer outside 0..cap and `reply_reserve()` moved it into
+    range. A ledger that cannot be read is an error, never a guessed count.
+    `day` and `replies_today` come from one clock read, so a UTC-midnight
+    straddle cannot label yesterday's count with today's date.
+    """
+    now = hand.now()
+    try:
+        cap = reply_cap()
+        reserve = reply_reserve()
+        sent = replies_today(conn, now=now)
+    except sqlite3.Error as exc:
+        raise hand.HandError(f"reply ledger could not be read: {exc}") from exc
+    raw = hand.setting("X_REPLY_RESERVE")
+    source = "default"
+    clamped = False
+    if raw is not None:
+        try:
+            value = float(raw)
+        except ValueError:
+            value = None
+        if value is not None and value == value:  # NaN is not a setting
+            source = "env"
+            clamped = value < 0 or value > cap
+    day = datetime.fromtimestamp(now, tz=timezone.utc).strftime("%Y-%m-%d")
+    cold_ceiling = cap - reserve
+    return {
+        "day": day,
+        "cap": cap,
+        "reserve": reserve,
+        "reserve_source": source,
+        "env_raw": raw,
+        "clamped": clamped,
+        "cold_ceiling": cold_ceiling,
+        "replies_today": sent,
+        "cold_open": sent < cold_ceiling,
+    }
+
+
 def quote_words(text: str, quote_of: str | None) -> str:
     """A quote's words without the quoted post's address at their end: how
     a quote of somebody else's post goes out since 2026-11-23 (`publish.post`).
@@ -522,9 +567,10 @@ def quotes_today(conn: sqlite3.Connection) -> int:
                             (now - (now % 86400.0),)).fetchone()[0])
 
 
-def replies_today(conn: sqlite3.Connection) -> int:
-    """Replies in the own-post ledger this UTC day."""
-    now = hand.now()
+def replies_today(conn: sqlite3.Connection, now: float | None = None) -> int:
+    """Replies in the own-post ledger this UTC day. `now` is one shared clock
+    read when the caller already took one (`reply_cap_status`); otherwise now."""
+    now = hand.now() if now is None else now
     return int(conn.execute("SELECT count(*) FROM x_posts WHERE kind = 'reply' AND created_at >= ?",
                             (now - (now % 86400.0),)).fetchone()[0])
 
@@ -537,7 +583,7 @@ def reply_cap() -> int:
 def reply_reserve() -> int:
     """How many of today's reply slots a cold reply cannot spend.
 
-    `X_REPLY_RESERVE`, default 20, clamped to the total cap. 0 turns the
+    `X_REPLY_RESERVE`, default 35, clamped to the total cap. 0 turns the
     reserve off. This is a ceiling on cold replies, not a second reply cap:
     people already talking to the account can still use all `reply_cap()`.
     """
