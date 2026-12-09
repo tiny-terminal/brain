@@ -31,11 +31,16 @@ Scores, per reply:
   +2  it has at least 8 words
   +1  it shares a word of 5 or more letters with my parent post
       (case-folded, URLs stripped)
-  -5  it has fewer than 3 words once emoji and handles are stripped, or
-      it is only a link
+  -5  it has fewer than 3 words once emoji and handles are stripped and
+      HTML entities (`&amp;`, `&lt;`, `&gt;`) are unescaped, or it is only
+      a link
 A link is https?://..., www...., or a bare domain with a path or query
 (pump.fun/coin?ref=abc — the / or ? must follow a hostname, so an ellipsis
-is not a link); a contraction counts as one word (What's).
+is not a link); a contraction counts as one word (What's). A `?` (or `!`,
+`.`, `,`) that ends the sentence right after a link is the sentence's
+punctuation, not part of the link, so `Any update on v1.5?` still asks
+something; a `?` with something non-space after it stays a query
+delimiter, and the whole link is stripped.
 Worth answering means a score of 3 or more. At most 3 answers per parent
 post, at most 12 answers a day under my own posts in total; ties go to the
 older reply (a reply whose created_at will not parse sorts last among
@@ -45,6 +50,7 @@ answered_today counts as 12, so the day is already spent.
 """
 from __future__ import annotations
 
+import html
 import json
 import math
 import re
@@ -71,8 +77,25 @@ HANDLE_RE = re.compile(r"@[A-Za-z0-9_]+")
 WORD_RE = re.compile(r"[^\W\d_]+(?:['\u2019][^\W\d_]+)*", re.UNICODE)
 
 
+#: Sentence punctuation at the end of a link match is the sentence's, not
+#: the link's: `Any update on v1.5?` ends with a question, and so does
+#: `Did you see https://x.com/a?` — the bare-domain branch takes `?` as a
+#: query delimiter even with nothing after it, and the scheme branch eats
+#: it with the URL, so without this the question is stripped along with
+#: the link and the reply scores 0 instead of 3.
+_SENTENCE_END = "?!.,"
+
+
 def strip_urls(text: str) -> str:
-    return URL_RE.sub("", text)
+    def _drop(match: re.Match[str]) -> str:
+        link = match.group(0)
+        tail = ""
+        while link and link[-1] in _SENTENCE_END:
+            tail = link[-1] + tail
+            link = link[:-1]
+        return tail
+
+    return URL_RE.sub(_drop, text)
 
 
 def strip_handles(text: str) -> str:
@@ -84,9 +107,11 @@ def words(text: str) -> list[str]:
 
     A contraction stays one word (What's, not what + s), so a two-word
     "What's up?" is too short. Emoji are not letters, so they never count
-    as words.
+    as words. The X API escapes `&`, `<`, `>` as `&amp;`, `&lt;`, `&gt;`,
+    and WORD_RE would count `amp`, `lt`, `gt` as words (`gm &amp; gn`
+    is 2 words, not 3), so the text is unescaped first.
     """
-    return WORD_RE.findall(strip_handles(strip_urls(text)))
+    return WORD_RE.findall(strip_handles(strip_urls(html.unescape(text))))
 
 
 def is_only_link(text: str) -> bool:
@@ -255,7 +280,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         result = pick(data)
-    except (TypeError, ValueError, AttributeError):
+    except (TypeError, ValueError, AttributeError, OverflowError):
+        # OverflowError: math.isfinite on a very large JSON integer (a
+        # 400-digit answered_today in parse_input, or created_at in
+        # _created_ts) raises instead of returning False — the input is
+        # unreadable, not a crash (exit 2 with JSON, never a traceback).
         print(json.dumps({"error": "input_unreadable"}))
         return 2
     print(json.dumps(result, ensure_ascii=False))

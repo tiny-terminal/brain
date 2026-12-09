@@ -103,6 +103,47 @@ class PickTests(Base):
         self.assertEqual(result["skip"],
                          [{"id": "r1", "score": 0, "why": "below_threshold"}])
 
+    def test_trailing_question_mark_after_a_link_is_kept(self):
+        # The maintainer's example: `v1.5?` ends the sentence with a
+        # question, and so does a link that ends in `?` — the bare-domain
+        # branch takes `?` as a query delimiter even with nothing after
+        # it, and the scheme branch eats it with the URL, so both used to
+        # strip the `?` along with the link and score 0 (below_threshold)
+        # instead of 3. `did` is not a question-word starter, so the `?`
+        # is the whole +3 in the second case.
+        for text in ("Any update on v1.5?",
+                     "Did you see https://x.com/a?"):
+            code, result = self.run_tool(payload([reply("r1", text)]))
+            self.assertEqual(code, 0, text)
+            self.assertEqual(result["answer"],
+                             [{"id": "r1", "parent_id": "p1", "score": 3}],
+                             text)
+            self.assertEqual(result["skip"], [], text)
+
+    def test_html_entities_are_not_words(self):
+        # The X API escapes & as &amp;, and WORD_RE used to count `amp`
+        # as a word, so `gm &amp; gn` was 3 words and not too_short.
+        code, result = self.run_tool(payload([reply("r1", "gm &amp; gn")]))
+        self.assertEqual(code, 0)
+        self.assertEqual(result["answer"], [])
+        self.assertEqual(result["skip"],
+                         [{"id": "r1", "score": -5, "why": "too_short"}])
+
+    def test_huge_int_values_are_input_unreadable(self):
+        # A 400-digit JSON integer: math.isfinite raises OverflowError
+        # instead of returning False, in parse_input (answered_today) and
+        # in _created_ts (created_at) alike — main() turns both into
+        # input_unreadable (exit 2 with JSON), never a traceback.
+        huge = int("9" * 400)
+        code, result = self.run_tool(
+            payload([reply("r1", GOOD_QUESTION)], answered_today=huge))
+        self.assertEqual(code, 2)
+        self.assertEqual(result, {"error": "input_unreadable"})
+        code, result = self.run_tool(
+            payload([reply("r1", GOOD_QUESTION, at=huge)]))
+        self.assertEqual(code, 2)
+        self.assertEqual(result, {"error": "input_unreadable"})
+
     def test_ellipsis_is_not_a_link(self):
         # An ellipsis is not a URL: `interesting...?` keeps its word and
         # its question mark, so this is a 3-word question (+3), not a
