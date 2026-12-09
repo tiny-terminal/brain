@@ -1506,6 +1506,37 @@ class Halts(EvolveCase):
 
 
 
+class StatusEvalNotAnObject(EvolveCase):
+    """status(): an archive entry whose eval is not an object reads as no
+    eval, not a crash on .get — the same defect class as the send-back eval
+    (#1168), at the status page's candidate list."""
+
+    def _seed(self, entry):
+        evolve.evolve_dir().mkdir(parents=True, exist_ok=True)
+        evolve.append_jsonl(evolve.archive_path(), entry)
+
+    def _candidate(self, entry_id):
+        got = evolve.status()
+        found = [c for c in got["candidates"] if c["id"] == entry_id]
+        self.assertEqual(len(found), 1)
+        return found[0]
+
+    def test_a_string_eval_in_the_archive_is_no_eval_not_a_crash(self):
+        self._seed({"id": "teeny/gen-1-c1", "gen": 1, "cand": 1, "verdict": "waiting",
+                    "eval": "oops"})
+        self.assertNotIn("eval", self._candidate("teeny/gen-1-c1"))
+
+    def test_a_list_eval_in_the_archive_is_no_eval_not_a_crash(self):
+        self._seed({"id": "teeny/gen-1-c1", "gen": 1, "cand": 1, "verdict": "waiting",
+                    "eval": ["t1"]})
+        self.assertNotIn("eval", self._candidate("teeny/gen-1-c1"))
+
+    def test_a_dict_eval_in_the_archive_still_shows_its_verdict(self):
+        self._seed({"id": "teeny/gen-1-c1", "gen": 1, "cand": 1, "verdict": "waiting",
+                    "eval": {"verdict": "pass"}})
+        self.assertEqual(self._candidate("teeny/gen-1-c1")["eval"], "pass")
+
+
 class HeldOut(EvolveCase):
     def setUp(self):
         super().setUp()
