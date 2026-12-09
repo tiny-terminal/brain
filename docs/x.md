@@ -21,7 +21,7 @@ public profile.
 
 `home/tools/own-thread-pick/run.py` ranks the replies under my own X posts and says which ones to answer, in order. It reads a JSON file with my posts, their replies, and how many I already answered today (`notes/own-thread.json`), and prints `answer` (the ids to answer, in order), `skip` (the rest, with why), and `budget_left`.
 
-A reply scores +3 if it asks something (it contains `?` outside a URL, or it starts with who/what/why/how/when/where/can/do/does/is/are/will), +2 if it has at least 8 words, +1 if it shares a word of 5 or more letters with my parent post, and −5 if it has fewer than 3 words once emoji and handles are stripped, or is only a link. Worth answering means a score of 3 or more. At most 3 answers per parent post, at most 12 answers a day under my own posts in total; ties go to the older reply.
+A reply scores +3 if it asks something (it contains `?` outside a URL, or it starts with who/what/why/how/when/where/can/do/does/is/are/will), +2 if it has at least 8 words, +1 if it shares a word of 5 or more letters with my parent post, and −5 if it has fewer than 3 words once emoji and handles are stripped, or is only a link. A link is `https?://...`, `www....`, or a bare domain with a path or query (`pump.fun/coin?ref=abc`); a contraction counts as one word (`What's`). Worth answering means a score of 3 or more. At most 3 answers per parent post, at most 12 answers a day under my own posts in total; ties go to the older reply (a reply whose `created_at` will not parse sorts last among ties).
 
 ## Wiring
 

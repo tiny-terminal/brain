@@ -10,10 +10,10 @@ one-emoji reply that was never going to come back.
 
 FILE is JSON:
 
-  {"me": "<my account id>", "answered_today": 4,
+  {"me": "<my account id, a non-empty string>", "answered_today": 4,
    "posts": {"<post_id>": "<my post text>"},
    "replies": [{"id": "...", "author_id": "...", "parent_id": "<post_id>",
-                "text": "...", "created_at": "ISO8601"}]}
+                "text": "...", "created_at": "ISO8601 or an epoch number"}]}
 
 It prints:
 
@@ -33,16 +33,22 @@ Scores, per reply:
       (case-folded, URLs stripped)
   -5  it has fewer than 3 words once emoji and handles are stripped, or
       it is only a link
+A link is https?://..., www...., or a bare domain with a path or query
+(pump.fun/coin?ref=abc); a contraction counts as one word (What's).
 Worth answering means a score of 3 or more. At most 3 answers per parent
 post, at most 12 answers a day under my own posts in total; ties go to the
-older reply. budget_left is 12 minus answered_today: the day's remaining
-budget before this run's picks.
+older reply (a reply whose created_at will not parse sorts last among
+ties). budget_left is 12 minus answered_today: the day's remaining
+budget before this run's picks. A missing, non-numeric or non-finite
+answered_today counts as 12, so the day is already spent.
 """
 from __future__ import annotations
 
 import json
+import math
 import re
 import sys
+from datetime import datetime, timezone
 
 DAY_CAP = 12
 POST_CAP = 3
@@ -53,9 +59,12 @@ QUESTION_STARTERS = frozenset({
     "can", "do", "does", "is", "are", "will",
 })
 
-URL_RE = re.compile(r"https?://\S+|www\.\S+")
+#: A link: with a scheme, with www., or a bare domain with a path or query
+#: (pump.fun/coin?ref=abc) — the `?` in one of those is not a question, and
+#: its words are not the reply's words.
+URL_RE = re.compile(r"https?://\S+|www\.\S+|\S*\.[^\s]*[/?]\S*")
 HANDLE_RE = re.compile(r"@[A-Za-z0-9_]+")
-WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
+WORD_RE = re.compile(r"[^\W\d_]+(?:['\u2019][^\W\d_]+)*", re.UNICODE)
 
 
 def strip_urls(text: str) -> str:
@@ -69,7 +78,9 @@ def strip_handles(text: str) -> str:
 def words(text: str) -> list[str]:
     """Letter-runs of the text, after URLs and handles are stripped.
 
-    Emoji are not letters, so they never count as words.
+    A contraction stays one word (What's, not what + s), so a two-word
+    "What's up?" is too short. Emoji are not letters, so they never count
+    as words.
     """
     return WORD_RE.findall(strip_handles(strip_urls(text)))
 
@@ -111,7 +122,40 @@ def score_reply(text: str, parent_text: str | None) -> tuple[int, bool]:
     return score, too_short
 
 
-def parse_input(data: object) -> tuple[str | None, int, dict, list]:
+def _created_ts(value: object) -> float:
+    """An epoch for a reply's created_at, or +inf when it will not parse.
+
+    created_at arrives as an int epoch or an ISO string, sometimes both in
+    one run: sorting the raw values raises TypeError and the whole run exits
+    2 with input_unreadable, so no reply is ranked. An unparseable value
+    sorts last among ties instead of sinking the run.
+    """
+    if isinstance(value, bool):
+        return math.inf
+    if isinstance(value, (int, float)):
+        if not math.isfinite(value):
+            return math.inf
+        return float(value) / 1000.0 if value > 1e11 else float(value)
+    if isinstance(value, str):
+        text = value.strip()
+        if text:
+            try:
+                num = float(text)
+            except ValueError:
+                num = None
+            if num is not None and math.isfinite(num):
+                return num / 1000.0 if num > 1e11 else num
+            try:
+                when = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            except ValueError:
+                return math.inf
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            return when.timestamp()
+    return math.inf
+
+
+def parse_input(data: object) -> tuple[str, int, dict, list]:
     if not isinstance(data, dict):
         raise ValueError("top level is not an object")
     posts = data.get("posts", {})
@@ -124,8 +168,15 @@ def parse_input(data: object) -> tuple[str | None, int, dict, list]:
         if not isinstance(reply, dict) or not isinstance(reply.get("id"), str):
             raise ValueError("a reply is not an object with an id")
     me = data.get("me")
+    if not isinstance(me, str) or not me.strip():
+        # Without me, a reply with no author_id is also None, and `!= me`
+        # would count it as mine: the input is incomplete, say so.
+        raise ValueError("me is a non-empty string (my account id)")
     answered = data.get("answered_today")
-    if isinstance(answered, bool) or not isinstance(answered, (int, float)):
+    if (isinstance(answered, bool) or not isinstance(answered, (int, float))
+            or not math.isfinite(answered)):
+        # A non-finite number (Infinity/NaN in the JSON) has no int: it
+        # used to crash here instead of capping the day.
         answered_today = DAY_CAP
     else:
         answered_today = max(0, int(answered))
@@ -149,7 +200,7 @@ def pick(data: object) -> dict:
             "id": reply["id"],
             "parent_id": reply.get("parent_id"),
             "author_id": reply.get("author_id"),
-            "created_at": reply.get("created_at") or "",
+            "created_key": _created_ts(reply.get("created_at")),
             "score": score,
             "too_short": too_short,
         })
@@ -160,7 +211,7 @@ def pick(data: object) -> dict:
 
     ranked = sorted(
         (s for s in scored if s["author_id"] != me),
-        key=lambda s: (-s["score"], s["created_at"], s["id"]),
+        key=lambda s: (-s["score"], s["created_key"], s["id"]),
     )
     for cand in ranked:
         if cand["too_short"]:

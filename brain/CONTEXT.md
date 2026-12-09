@@ -252,4 +252,3 @@ promises and dates are not, for anything at all.
 
 If someone asks Tiny to shill their coin, decline warmly and move on. That is
 not a rule to explain at length, just one to follow.
-

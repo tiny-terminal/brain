@@ -92,6 +92,68 @@ class PickTests(Base):
         self.assertEqual(result["skip"],
                          [{"id": "r1", "score": 0, "why": "below_threshold"}])
 
+    def test_schemeless_link_does_not_count_as_a_question(self):
+        # The maintainer's example, without a scheme: the `?` survives
+        # strip_urls unless a bare domain with a path or query counts as a
+        # link too. 5 words, no question outside the URL, no shared word.
+        code, result = self.run_tool(
+            payload([reply("r1", "gm fam check my coin pump.fun/coin?ref=abc")]))
+        self.assertEqual(code, 0)
+        self.assertEqual(result["answer"], [])
+        self.assertEqual(result["skip"],
+                         [{"id": "r1", "score": 0, "why": "below_threshold"}])
+
+    def test_contraction_counts_as_one_word(self):
+        # "What's up?" is 2 words, not 3: the apostrophe stays inside the
+        # word, so it is too_short (-5) despite the "?" (+3).
+        self.assertEqual(otp.words("What's up?"), ["What's", "up"])
+        code, result = self.run_tool(payload([reply("r1", "What's up?")]))
+        self.assertEqual(code, 0)
+        self.assertEqual(result["answer"], [])
+        self.assertEqual(result["skip"],
+                         [{"id": "r1", "score": -2, "why": "too_short"}])
+
+    def test_mixed_created_at_sorts_without_crashing(self):
+        # An int epoch and an ISO string in one run used to raise TypeError
+        # in the sort and exit 2 with input_unreadable. The int epoch
+        # (2024-12-06) is older than the ISO one, and a value that will not
+        # parse sorts last among ties.
+        replies = [reply("r-new", GOOD_QUESTION, parent="p2",
+                         at="2026-12-06T09:00:00Z"),
+                   reply("r-old", GOOD_QUESTION, parent="p2", at=1733472000),
+                   reply("r-bad", GOOD_QUESTION, parent="p2", at="not-a-date")]
+        code, result = self.run_tool(payload(replies))
+        self.assertEqual(code, 0)
+        self.assertEqual([a["id"] for a in result["answer"]],
+                         ["r-old", "r-new", "r-bad"])
+
+    def test_me_must_be_a_non_empty_string(self):
+        # Without me, a reply with no author_id is also None, and `!= me`
+        # would count it as mine: the input is incomplete, not a self-skip.
+        for bad_me in (None, "", "   ", 123):
+            code, result = self.run_tool(
+                payload([reply("r1", GOOD_QUESTION)], me=bad_me))
+            self.assertEqual(code, 2, bad_me)
+            self.assertEqual(result, {"error": "input_unreadable"})
+
+    def test_reply_without_author_is_not_mine_once_me_is_known(self):
+        code, result = self.run_tool(
+            payload([reply("r1", GOOD_QUESTION, author=None)]))
+        self.assertEqual(code, 0)
+        self.assertEqual(result["answer"],
+                         [{"id": "r1", "parent_id": "p1", "score": 6}])
+
+    def test_answered_today_nonfinite_means_day_cap(self):
+        # Infinity/NaN in the JSON used to crash int() with OverflowError
+        # (main catches ValueError, not OverflowError) instead of capping.
+        for bad in (float("inf"), float("nan")):
+            code, result = self.run_tool(
+                payload([reply("r1", GOOD_QUESTION)], answered_today=bad))
+            self.assertEqual(code, 0, bad)
+            self.assertEqual(result["answer"], [])
+            self.assertEqual(result["budget_left"], 0)
+            self.assertEqual(result["skip"][0]["why"], "day_cap")
+
     def test_five_worth_answering_under_one_post_returns_three(self):
         replies = [reply(f"r{i}", GOOD_QUESTION, at=f"2026-12-06T08:0{i}:00Z")
                    for i in range(1, 6)]
@@ -191,15 +253,12 @@ class PickTests(Base):
 class WiringTests(Base):
     def test_context_does_not_tell_a_tool_less_agent_to_run_the_tool(self):
         # CONTEXT.md reaches only the tool-less SPEAKING agents, and the
-        # frozen x-replies pass cannot run a tool either: the line telling
-        # a turn to write notes/own-thread.json and run this tool must not
-        # be there, or a turn that cannot run anything is told to run it.
-        line = ("Before I answer replies under my own X posts, I write them "
-                "to `notes/own-thread.json` and run "
-                "`home/tools/own-thread-pick/run.py notes/own-thread.json`, "
-                "and I answer only the ids in `answer`, in that order.")
+        # frozen x-replies pass cannot run a tool either: the tool must not
+        # be named there in any words, or a turn that cannot run anything
+        # is told to run it. (Checking one exact sentence would still pass
+        # if the instruction came back reworded.)
         context = (REPO / "brain" / "CONTEXT.md").read_text(encoding="utf-8")
-        self.assertNotIn(line, context)
+        self.assertNotIn("own-thread-pick", context)
 
     def test_docs_describes_the_tool_and_its_scores(self):
         docs = (REPO / "docs" / "x.md").read_text(encoding="utf-8")
