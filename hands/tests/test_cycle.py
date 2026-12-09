@@ -662,6 +662,47 @@ class RunTest(unittest.TestCase):
         self.assertEqual(self.ran, [])
 
 
+class StatusTest(unittest.TestCase):
+    """cycle.status reads the latest day's cost.jsonl with no guard at all:
+    one torn line (a crash cut the append short), one nested too deeply, or
+    one that is valid JSON but not an object kills the status with a
+    traceback instead of reporting the day's cost. A bad line is skipped the
+    same way the stream reader (_event) skips a bad line."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cycles = Path(self.tmp.name) / "cycles"
+        self.saved = cycle.CYCLES
+        cycle.CYCLES = self.cycles
+
+    def tearDown(self):
+        cycle.CYCLES = self.saved
+        self.tmp.cleanup()
+
+    def _day_with_costs(self, text):
+        day = self.cycles / "2026-12-09"
+        day.mkdir(parents=True)
+        (day / "cost.jsonl").write_text(text, encoding="utf-8")
+        return day
+
+    def test_a_torn_cost_line_is_skipped_not_a_crash(self):
+        self._day_with_costs('{"cost_usd": 0.5}\n{"cost_usd": 0.')
+        self.assertEqual(cycle.status()["cost_usd"], 0.5)
+
+    def test_a_deeply_nested_cost_line_is_skipped_not_a_crash(self):
+        deep = "[" * 20000 + "]" * 20000
+        self._day_with_costs('{"cost_usd": 0.5}\n' + deep)
+        self.assertEqual(cycle.status()["cost_usd"], 0.5)
+
+    def test_a_cost_line_that_is_not_an_object_is_skipped_not_a_crash(self):
+        self._day_with_costs('{"cost_usd": 0.5}\n[]')
+        self.assertEqual(cycle.status()["cost_usd"], 0.5)
+
+    def test_clean_cost_lines_still_add_up(self):
+        self._day_with_costs('{"cost_usd": 0.5}\n{"cost_usd": 0.25}\n')
+        self.assertEqual(cycle.status()["cost_usd"], 0.75)
+
+
 class SynthesizeTest(unittest.TestCase):
     def test_the_plan_is_read_from_a_fenced_or_bare_reply(self):
         plan = {"items": [item()]}

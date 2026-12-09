@@ -862,8 +862,24 @@ def status() -> Json:
     if not days:
         return {"cycles": 0}
     day = days[-1]
-    costs = [json.loads(l) for l in (day / "cost.jsonl").read_text().splitlines()] \
-        if (day / "cost.jsonl").exists() else []
+    costs: list[Json] = []
+    if (day / "cost.jsonl").exists():
+        try:
+            cost_lines = (day / "cost.jsonl").read_text(encoding="utf-8").splitlines()
+        except (OSError, ValueError):
+            # A cost file that cannot be read costs nothing on the status:
+            # the run still reports its stages instead of crashing.
+            cost_lines = []
+        for line in cost_lines:
+            try:
+                row = json.loads(line)
+            except (ValueError, RecursionError):
+                # A line torn by a partial write, or nested too deeply to
+                # parse, is skipped the same way the stream reader skips a
+                # bad line — it is one stage's cost, not the whole status.
+                continue
+            if isinstance(row, dict):
+                costs.append(row)
     return {"cycles": len(days), "latest": day.name,
             "stages": {s: (day / OUTPUT[s]).exists() for s in STAGES},
             "error": read_json(day / "error.json"),
