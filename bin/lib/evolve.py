@@ -7514,7 +7514,7 @@ def resumable() -> int | None:
     for gen in reversed(cut):
         try:
             meta = json.loads((gen_dir(gen) / "generation.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             meta = {}
         if resume_gen is None and isinstance(meta.get("learnings"), list):
             resume_gen = gen

@@ -728,6 +728,52 @@ class Restarts(EvolveCase):
         self.assertTrue(json.loads((old / "result.json").read_text())["interrupted"])
 
 
+class ResumableDeepGeneration(unittest.TestCase):
+    """evolve.resumable: a generation.json nested too deeply is no
+    generation to resume, not a crash before a restarted run starts — the
+    same defect class as the reads #1138 already guards, and the one its
+    review named as still open."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self._old = {k: os.environ.get(k) for k in
+                     ("TEENY_ROOT", "TEENY_STATE", "TEENY_SECRETS", "EVOLVE_DOCTOR")}
+        os.environ["TEENY_ROOT"] = str(self.root)
+        os.environ["TEENY_STATE"] = str(self.root / "state")
+        os.environ["TEENY_SECRETS"] = str(self.root / "secrets")
+        os.environ["EVOLVE_DOCTOR"] = "/bin/true"
+
+    def tearDown(self):
+        for key, value in self._old.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.tmp.cleanup()
+
+    def _write_gen(self, gen, text):
+        path = evolve.gen_dir(gen) / "generation.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_a_generation_nested_too_deeply_is_interrupted_not_a_crash(self):
+        nested = "[" * 200_000 + "]" * 200_000
+        with self.assertRaises(RecursionError):
+            json.loads(nested)
+        gen8 = evolve.gen_dir(8)
+        self._write_gen(8, nested)
+        self.assertIsNone(evolve.resumable())
+        self.assertTrue(json.loads((gen8 / "result.json").read_text())["interrupted"])
+
+    def test_a_newer_resumable_generation_still_wins_over_a_deep_one(self):
+        self._write_gen(8, "[" * 200_000 + "]" * 200_000)
+        self._write_gen(9, json.dumps({"gen": 9, "learnings": ["m1"]}))
+        self.assertEqual(evolve.resumable(), 9)
+        self.assertTrue(json.loads((evolve.gen_dir(8) / "result.json").read_text())["interrupted"])
+
+
 class NearDuplicates(EvolveCase):
     def test_changed_lines_ignore_context_order_and_whitespace(self):
         a = "--- a/x\n+++ b/x\n@@ -1,3 +1,4 @@\n ctx\n+new  line\n-old line\n"
