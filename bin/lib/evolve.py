@@ -5330,7 +5330,7 @@ def preconditions(cfg: Config, new_generation: bool = True,
     if red:
         skips.append(Skip("doctor", f"the last doctor report (state/doctor.json) is not green: {red}"))
         since = None
-        with contextlib.suppress(OSError, ValueError, AttributeError):
+        with contextlib.suppress(OSError, ValueError, AttributeError, RecursionError):
             since = _when_of(json.loads(doctor_red_path().read_text(encoding="utf-8")))
         if since is None:
             since = now()
@@ -5346,7 +5346,7 @@ def preconditions(cfg: Config, new_generation: bool = True,
         with contextlib.suppress(FileNotFoundError):
             doctor_red_path().unlink()
     fb = None
-    with contextlib.suppress(OSError, ValueError):
+    with contextlib.suppress(OSError, ValueError, RecursionError):
         fb = json.loads(fallback_path().read_text(encoding="utf-8"))
     if fallback_path().exists():
         fb = fb if isinstance(fb, dict) else {}

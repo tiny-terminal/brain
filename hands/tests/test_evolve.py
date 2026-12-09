@@ -1505,6 +1505,52 @@ class Halts(EvolveCase):
         self.assertEqual((cfg["EVOLVE_GENERATIONS_PER_DAY"], cfg["EVOLVE_MAX_OPEN_PRS"]), (2, 4))
 
 
+class PreconditionsDeepReads(EvolveCase):
+    """preconditions reads two state files of its own (state/doctor-red.json,
+    state/spine-fallback.json) that no earlier deep-nesting fix covers: the
+    last-good read in bin/lib/last_good.py is a different site, and the
+    fallback read in watch already catches RecursionError while these two do
+    not. A file nested too deeply raises RecursionError out of json.loads,
+    not the ValueError the suppress already turns into the fallback, and the
+    run dies on a raw traceback instead of skipping or filing its problem."""
+
+    def test_a_last_good_fallback_nested_too_deeply_is_a_problem_not_a_crash(self):
+        # A fallback file that parses would name where it booted from; a
+        # deeply nested one reads as no fallback (from '?'), and the run
+        # still files its last-good problem instead of crashing.
+        path = self.root / "h.json"
+        path.write_text(json.dumps([{"at": T0 - DAY, "J": 1.0}]))
+        os.environ["FAKE_HISTORY"] = str(path)
+        deep = "[" * 20000 + "]" * 20000
+        (self.root / "state" / "spine-fallback.json").write_text(
+            '{"from": "main@abc", "to": "last-good@def", "at": "2026-12-09T00:00:00Z", "deep": ' + deep + "}",
+            encoding="utf-8")
+        skips, problems = evolve.preconditions(evolve.load_config())
+        self.assertEqual(skips, [])
+        self.assertEqual([p.kind for p in problems], ["fallback"])
+        self.assertIn("from: `?`", problems[0].body)
+
+    def test_a_doctor_red_stamp_nested_too_deeply_falls_back_to_now_not_a_crash(self):
+        # The doctor is red, and the stamp that says since when is nested
+        # too deeply. A stamp that parsed would date the redness to 2026 and
+        # file a "red for a day" problem; an unreadable one falls back to
+        # now, so the run only skips on the doctor and files nothing — and
+        # the stamp is rewritten as a shallow {"at": ...} for the next run.
+        path = self.root / "h.json"
+        path.write_text(json.dumps([{"at": T0 - DAY, "J": 1.0}]))
+        os.environ["FAKE_HISTORY"] = str(path)
+        (self.root / "state" / "doctor.json").write_text(
+            json.dumps({"ok": False, "checks": [{"check": "disk", "status": "fail"}]}), encoding="utf-8")
+        deep = "[" * 20000 + "]" * 20000
+        evolve.evolve_dir().mkdir(parents=True, exist_ok=True)
+        (evolve.evolve_dir() / "doctor-red.json").write_text(
+            '{"at": "2026-01-01T00:00:00+00:00", "deep": ' + deep + "}", encoding="utf-8")
+        skips, problems = evolve.preconditions(evolve.load_config())
+        self.assertEqual([s.kind for s in skips], ["doctor"])
+        self.assertEqual(problems, [])
+        stamp = json.loads((evolve.evolve_dir() / "doctor-red.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(stamp), {"at"})
+
 
 class HeldOut(EvolveCase):
     def setUp(self):
