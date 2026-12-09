@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -342,6 +343,37 @@ class ProgramTest(unittest.TestCase):
         self.assertEqual(set(pieces), set(backroom.FORMATS))
         for fmt, piece in pieces.items():
             self.assertTrue(backroom.piece_md(fmt, piece), fmt)
+
+
+class ChanSparksTest(unittest.TestCase):
+    """chan_sparks: hands/chan answering too deeply nested is a BackroomError, not a raw crash.
+
+    json recurses per level, so an answer past the interpreter's limit is a
+    RecursionError — and chan_sparks catches OSError, TimeoutExpired and
+    ValueError but not RecursionError, so it used to surface as a raw
+    traceback out of --from-chan instead of the BackroomError a failed
+    hands/chan already gets.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "hands").mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _chan(self, text: str) -> None:
+        chan = self.root / "hands" / "chan"
+        chan.write_text(f"#!/usr/bin/env python3\nprint({text!r})\n", encoding="utf-8")
+        chan.chmod(0o755)
+
+    def test_a_chan_answer_nested_too_deeply_is_a_backroom_error(self):
+        self._chan("[" * 20000 + "]" * 20000)
+        sparks = backroom.chan_sparks(self.root, dict(os.environ))
+        with self.assertRaises(backroom.BackroomError) as ctx:
+            sparks(1, "seed")
+        self.assertIn("hands/chan could not be read", str(ctx.exception))
 
 
 if __name__ == "__main__":
