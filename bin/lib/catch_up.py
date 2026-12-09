@@ -545,7 +545,14 @@ def via_oh(method: str, params: Mapping[str, Any]) -> Any:
                           capture_output=True, text=True, timeout=120)
     if done.returncode != 0:
         raise hand.HandError((done.stderr or done.stdout).strip() or f"{method} failed")
-    return json.loads(done.stdout) if done.stdout.strip() else None
+    try:
+        return json.loads(done.stdout) if done.stdout.strip() else None
+    except (ValueError, RecursionError) as exc:
+        # json recurses per level: an answer nested too deeply is a
+        # RecursionError, not a ValueError, and a huge integer is a plain
+        # ValueError — either way the core's answer is unreadable, which is
+        # a core failure like a nonzero exit, not a raw traceback.
+        raise hand.HandError(f"the core's {method} failed: its answer is not JSON ({exc})") from exc
 
 
 def _names(text: str) -> list[str]:

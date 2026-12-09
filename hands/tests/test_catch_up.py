@@ -495,5 +495,45 @@ class CatchUpTest(unittest.TestCase):
         self.assertEqual(catch_up.run([SELF_IMPROVE], self.core)["caught_up"], [])
 
 
+class ViaOhTest(unittest.TestCase):
+    """via_oh: a core answer nested too deeply is a core failure, not a raw crash.
+
+    json recurses per level, so an answer past the interpreter's limit is a
+    RecursionError — and via_oh parses the core's answer with no try at all,
+    so it used to surface as a raw traceback out of bin/seed-cron instead of
+    the HandError a failed core call already gets (run()/rearm() catch it and
+    give the slot back for the next call).
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self._oh = os.environ.get("TEENY_OH")
+
+    def tearDown(self):
+        if self._oh is None:
+            os.environ.pop("TEENY_OH", None)
+        else:
+            os.environ["TEENY_OH"] = self._oh
+        self.tmp.cleanup()
+
+    def _stand_in(self, text: str) -> None:
+        oh = Path(self.tmp.name) / "fake-oh"
+        oh.write_text(f"#!/usr/bin/env python3\nprint({text!r})\n", encoding="utf-8")
+        oh.chmod(0o755)
+        os.environ["TEENY_OH"] = str(oh)
+
+    def test_a_core_answer_nested_too_deeply_is_a_core_failure(self):
+        self._stand_in("[" * 20000 + "]" * 20000)
+        with self.assertRaises(hand.HandError) as ctx:
+            catch_up.via_oh("cron_list", {})
+        self.assertIn("the core's cron_list failed", str(ctx.exception))
+
+    def test_a_core_answer_that_is_not_json_is_a_core_failure(self):
+        self._stand_in("not json")
+        with self.assertRaises(hand.HandError) as ctx:
+            catch_up.via_oh("cron_list", {})
+        self.assertIn("the core's cron_list failed", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
