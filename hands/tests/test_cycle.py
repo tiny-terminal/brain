@@ -823,6 +823,27 @@ class DeepReadsTest(unittest.TestCase):
             json.loads(deep)
         self.assertIsNone(cycle.last_json("prose " + deep + " then nothing"))
 
+    def test_a_valid_plan_nested_inside_an_over_deep_answer_is_still_found(self):
+        # CodeRabbit on #1181: bounding the rescans must not lose the valid
+        # plan nested inside a rejected over-deep candidate — the deep junk
+        # sits beside it as a sibling, so the nested plan still parses.
+        plan = {"items": [item()]}
+        deep = "{\"a\": " + "[" * 20000 + "]" * 20000 + "}"
+        text = "{\"outer\": " + json.dumps(plan) + ", \"junk\": " + deep + "}"
+        self.assertEqual(cycle.last_json(text), plan)
+
+    def test_an_over_deep_brace_nest_returns_no_plan_quickly(self):
+        # CodeRabbit on #1181: every nested `{` used to trigger a fresh
+        # full scan plus a json.loads attempt, so the work grew with the
+        # square of the nesting (depth 800 took 1.2s on this box, depth
+        # 2000 nearer 8s). One left-to-right pass bounds it: depth 1500
+        # answers in well under two seconds.
+        depth = 1500
+        text = "prose " + "{\"a\": " * depth + "1" + "}" * depth + " then nothing"
+        started = time.monotonic()
+        self.assertIsNone(cycle.last_json(text))
+        self.assertLess(time.monotonic() - started, 2.0)
+
 
 class SynthesizeTest(unittest.TestCase):
     def test_the_plan_is_read_from_a_fenced_or_bare_reply(self):
