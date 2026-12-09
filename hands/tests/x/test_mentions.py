@@ -383,3 +383,384 @@ class ReplyableTest(IngestBase):
                          " VALUES (?, 'u', 'ana', 'c', 'nice one', ?, 'offered', 1, 1)", (mention_id, json.dumps(post)))
         self.assertEqual(mentions.skip_unreplyable(), {"skipped": 1})
         self.assertEqual(self.statuses(), {"1": "offered", "2": "offered", "3": "skipped"})
+
+    def test_an_offered_mention_whose_copy_says_nothing_of_its_quote_is_not_skipped(self):
+        from teeny_hands import stimuli
+
+        # A stored copy with no quotedId and no conversation id never went
+        # through the v2 shape that carries referenced_tweets (the webhook's
+        # v1.1 copy, or a twitr read): its missing quotedId is not proof it
+        # quotes nothing, so the reply gate's re-read decides, not this skip.
+        # A copy with a conversation id but no quotedId was asked about its
+        # references and has none, so that one still skips.
+        self.offered("1", "no tag here", None)
+        self.offered("2", "no tag here", "c")
+        for ref in ("1", "2"):
+            stimuli.add("x", "mention", ref, "t", who="ana")
+        self.assertEqual(mentions.skip_unreplyable(), {"skipped": 1})
+        self.assertEqual(self.statuses(), {"1": "offered", "2": "skipped"})
+        self.assertEqual([s["ref"] for s in stimuli.pending()], ["1"])
+
+    def test_a_pending_mention_whose_copy_says_nothing_of_its_quote_stays_pending(self):
+        # The offer path's skip, same rule: the unknown-quote copy is left
+        # pending for the next run instead of skipped for good.
+        conn = mentions._db()
+        for mention_id, conversation in (("1", None), ("2", "c2")):
+            conn.execute("INSERT INTO x_mentions (id, author_id, author_username, conversation_id, text, post, status, seen_at, updated_at)"
+                         " VALUES (?, 'u', 'ana', ?, 'no tag here', ?, 'pending', 1, 1)",
+                         (mention_id, conversation, json.dumps({"id": mention_id})))
+        self.x.route("GET", MENTIONS, page())
+        out = mentions.ingest()
+        self.assertEqual(out["offered"], 0)
+        self.assertEqual(self.statuses(), {"1": "pending", "2": "skipped"})
+
+    def test_a_later_copy_that_says_more_about_the_quote_resolves_a_pending_mention(self):
+        # Regression: CodeRabbit on the quote-unknown deferral — a pending
+        # mention whose stored copy says nothing of its quote hit `continue`
+        # on every ingest run, and `_store` dropped every later copy of the
+        # same id, so the row waited forever and never reached the reply
+        # gate. A later copy that carries the quote (the timeline's v2 shape)
+        # must enrich the stored copy, and the same run must then decide it:
+        # offered when it quotes one of the account's posts, skipped when the
+        # quote is now known absent.
+        conn = mentions._db()
+        conn.execute("INSERT INTO x_posts (id, kind, text, created_at) VALUES ('901', 'post', 'my post', 1)")
+        for mention_id in ("1", "2"):
+            conn.execute("INSERT INTO x_mentions (id, author_id, author_username, conversation_id, text, post, status, seen_at, updated_at)"
+                         " VALUES (?, 'u', 'ana', NULL, 'no tag here', ?, 'pending', 1, 1)",
+                         (mention_id, json.dumps({"id": mention_id, "text": "no tag here"})))
+        richer = {
+            "data": [
+                {"id": "1", "author_id": "7", "text": "no tag here", "conversation_id": "c1",
+                 "referenced_tweets": [{"type": "quoted", "id": "901"}]},
+                {"id": "2", "author_id": "7", "text": "no tag here", "conversation_id": "c2"},
+            ],
+            "includes": {"users": [{"id": "7", "username": "user7"}]},
+            "meta": {"newest_id": "2", "result_count": 2},
+        }
+        self.x.route("GET", MENTIONS, richer)
+        out = mentions.ingest()
+        self.assertEqual(out["offered"], 1)
+        self.assertEqual(self.statuses(), {"1": "offered", "2": "skipped"})
+        stored = conn.execute("SELECT conversation_id, post FROM x_mentions WHERE id = '1'").fetchone()
+        self.assertEqual(stored["conversation_id"], "c1")
+        self.assertEqual(json.loads(stored["post"]).get("quotedId"), "901")
+
+    def test_an_enrichment_keeps_the_stored_long_text_and_author_fields(self):
+        # Regression: tiny-terminal on #1113 — the enrichment replaced the
+        # stored copy wholesale with the timeline's v2 copy, whose `text`
+        # is X's truncated text. For a long post the words past the cut
+        # were lost (and with them any "build me ..." `note_requests`
+        # would have recorded), along with the author fields only the
+        # webhook sets. The enrichment must merge only the new reference
+        # fields into the stored copy and keep the stored text.
+        conn = mentions._db()
+        conn.execute("INSERT INTO x_posts (id, kind, text, created_at) VALUES ('901', 'post', 'my post', 1)")
+        long_text = "x" * 300 + " build me a tool that does the thing"
+        stored = {"id": "1", "text": long_text, "authorFollowers": 42,
+                  "authorCreatedAt": "2020-01-01T00:00:00.000Z", "authorVerified": True}
+        conn.execute("INSERT INTO x_mentions (id, author_id, author_username, conversation_id, text, post, status, seen_at, updated_at)"
+                     " VALUES ('1', 'u', 'ana', NULL, ?, ?, 'pending', 1, 1)",
+                     (long_text, json.dumps(stored)))
+        richer = {
+            "data": [{"id": "1", "author_id": "7", "text": long_text[:100], "conversation_id": "c1",
+                      "referenced_tweets": [{"type": "quoted", "id": "901"}]}],
+            "includes": {"users": [{"id": "7", "username": "user7"}]},
+            "meta": {"newest_id": "1", "result_count": 1},
+        }
+        self.x.route("GET", MENTIONS, richer)
+        out = mentions.ingest()
+        self.assertEqual(out["offered"], 1)
+        row = conn.execute("SELECT text, post, conversation_id FROM x_mentions WHERE id = '1'").fetchone()
+        self.assertEqual(row["text"], long_text)
+        kept = json.loads(row["post"])
+        self.assertEqual(kept["text"], long_text)
+        self.assertEqual(kept["authorFollowers"], 42)
+        self.assertEqual(kept["authorCreatedAt"], "2020-01-01T00:00:00.000Z")
+        self.assertTrue(kept["authorVerified"])
+        self.assertEqual(kept["quotedId"], "901")
+        self.assertEqual(kept["conversationId"], "c1")
+        self.assertEqual(row["conversation_id"], "c1")
+
+    def test_an_enrichment_does_not_clobber_a_row_decided_while_it_was_checked(self):
+        # Regression: tiny-terminal on #1113 — the webhook takes no lock,
+        # so ingest can mark a row `offered` between `_store`'s SELECT and
+        # its UPDATE, and the row went back to `unscreened` to be screened
+        # and offered a second time. The UPDATE must only move a row still
+        # pending or unscreened.
+        conn = mentions._db()
+        conn.execute("INSERT INTO x_mentions (id, author_id, author_username, conversation_id, text, post, status, seen_at, updated_at)"
+                     " VALUES ('1', 'u', 'ana', NULL, 'no tag here', ?, 'pending', 1, 1)",
+                     (json.dumps({"id": "1"}),))
+        real_quote_unknown = mentions._quote_unknown
+
+        def quote_unknown(post, conversation_id=None):
+            # Ingest decides the row while `_store` is looking at it.
+            other = mentions._db()
+            try:
+                other.execute("UPDATE x_mentions SET status = 'offered', updated_at = 2 WHERE id = '1'")
+            finally:
+                other.close()
+            return real_quote_unknown(post, conversation_id)
+
+        mentions._quote_unknown = quote_unknown
+        self.addCleanup(setattr, mentions, "_quote_unknown", real_quote_unknown)
+        mentions._store(conn, {"id": "1000"},
+                        {"id": "1", "text": "no tag here", "conversationId": "c1", "quotedId": "901"},
+                        {}, 1)
+        self.assertEqual(self.statuses(), {"1": "offered"})
+
+    def test_an_enrichment_does_not_drop_a_concurrent_writers_references(self):
+        # Regression: CodeRabbit on #1113 — the timeline (spine) and the
+        # webhook (xhook container) both read the same stored copy, and
+        # each merges from it. When the timeline lands first with a
+        # conversation id the webhook copy does not carry, the webhook's
+        # UPDATE from the stale copy overwrote the timeline's enrichment
+        # with conversation_id NULL. The UPDATE must bind to the post
+        # value the SELECT read, and on no rows re-read and merge again
+        # from the fresh copy, so the other writer's enrichment survives.
+        conn = mentions._db()
+        conn.execute("INSERT INTO x_mentions (id, author_id, author_username, conversation_id, text, post, status, seen_at, updated_at)"
+                     " VALUES ('1', 'u', 'ana', NULL, 'no tag here', ?, 'unscreened', 1, 1)",
+                     (json.dumps({"id": "1", "text": "no tag here"}),))
+        real_quote_unknown = mentions._quote_unknown
+
+        def quote_unknown(post, conversation_id=None):
+            # The timeline lands its enrichment while `_store` is looking
+            # at the stale copy.
+            other = mentions._db()
+            try:
+                enriched = {"id": "1", "text": "no tag here", "quotedId": "901", "conversationId": "c1"}
+                other.execute("UPDATE x_mentions SET post = ?, conversation_id = 'c1', updated_at = 2 WHERE id = '1'",
+                              (json.dumps(enriched),))
+            finally:
+                other.close()
+            return real_quote_unknown(post, conversation_id)
+
+        mentions._quote_unknown = quote_unknown
+        self.addCleanup(setattr, mentions, "_quote_unknown", real_quote_unknown)
+        mentions._store(conn, {"id": "1000"},
+                        {"id": "1", "text": "no tag here", "quotedId": "901"},
+                        {}, 1)
+        row = conn.execute("SELECT post, conversation_id, status FROM x_mentions WHERE id = '1'").fetchone()
+        self.assertEqual(row["conversation_id"], "c1")
+        self.assertEqual(json.loads(row["post"]).get("conversationId"), "c1")
+        self.assertEqual(json.loads(row["post"]).get("quotedId"), "901")
+        self.assertEqual(row["status"], "unscreened")
+
+    def test_a_webhook_first_copy_still_gains_the_timeline_conversation_id(self):
+        # Regression: CodeRabbit on #1113 — the webhook stores a copy that
+        # quotes an own post (`quotedId`) but never carries a
+        # `conversationId`, so `_quote_unknown` is false and the enrichment
+        # loop never ran: the timeline copy's conversation id was never
+        # merged, `replyable` could not reach the own root, and ingest
+        # skipped the reply for good. The loop must also run while the
+        # stored copy lacks a reference field the incoming copy supplies.
+        conn = mentions._db()
+        conn.execute("INSERT INTO x_posts (id, kind, text, created_at) VALUES ('c1', 'post', 'my post', 1)")
+        webhook = {"id": "1", "text": "no tag here", "authorId": "7", "authorUsername": "user7",
+                   "quotedId": "901", "inReplyToId": "555", "inReplyToUserId": "8"}
+        conn.execute("INSERT INTO x_mentions (id, author_id, author_username, conversation_id, text, post, status, seen_at, updated_at)"
+                     " VALUES ('1', '7', 'user7', NULL, ?, ?, 'pending', 1, 1)",
+                     ("no tag here", json.dumps(webhook)))
+        richer = {
+            "data": [{"id": "1", "author_id": "7", "text": "no tag here", "conversation_id": "c1",
+                      "referenced_tweets": [{"type": "replied_to", "id": "555"}]}],
+            "includes": {"users": [{"id": "7", "username": "user7"}]},
+            "meta": {"newest_id": "1", "result_count": 1},
+        }
+        self.x.route("GET", MENTIONS, richer)
+        out = mentions.ingest()
+        self.assertEqual(out["offered"], 1)
+        self.assertEqual(self.statuses(), {"1": "offered"})
+        row = conn.execute("SELECT post, conversation_id FROM x_mentions WHERE id = '1'").fetchone()
+        self.assertEqual(row["conversation_id"], "c1")
+        kept = json.loads(row["post"])
+        self.assertEqual(kept["conversationId"], "c1")
+        self.assertEqual(kept["quotedId"], "901")
+
+    def test_an_offer_does_not_overwrite_a_row_reset_while_it_was_offered(self):
+        # Regression: tiny-terminal on #1113 — the offer loop's `offered`
+        # update had no status guard, so it could overwrite a row the
+        # webhook had just reset to `unscreened` (a richer copy landing
+        # mid-offer). The update must only move a row still `pending`,
+        # and the offer must not be counted when it did not move.
+        conn = mentions._db()
+        conn.execute("INSERT INTO x_mentions (id, author_id, author_username, conversation_id, text, post, status, seen_at, updated_at)"
+                     " VALUES ('1', 'u', 'ana', NULL, ?, ?, 'pending', 1, 1)",
+                     ("@tinyterminal_ hello", json.dumps({"id": "1", "text": "@tinyterminal_ hello"})))
+        real_offer = mentions._offer
+
+        def offer(post):
+            # A webhook redelivery lands while the offer is going out.
+            other = mentions._db()
+            try:
+                other.execute("UPDATE x_mentions SET status = 'unscreened', updated_at = 2 WHERE id = '1'")
+            finally:
+                other.close()
+            return real_offer(post)
+
+        mentions._offer = offer
+        self.addCleanup(setattr, mentions, "_offer", real_offer)
+        self.x.route("GET", MENTIONS, page())
+        out = mentions.ingest()
+        self.assertEqual(out["offered"], 0)
+        self.assertEqual(self.statuses(), {"1": "unscreened"})
+
+    def test_a_skip_does_not_overwrite_a_row_reset_while_it_was_checked(self):
+        # Regression: tiny-terminal on #1113 — the same gap the other way
+        # round for the offer loop's `skipped` update: a row the webhook
+        # had just reset to `unscreened` was skipped on the old copy's
+        # verdict, so the new copy was never screened.
+        conn = mentions._db()
+        conn.execute("INSERT INTO x_mentions (id, author_id, author_username, conversation_id, text, post, status, seen_at, updated_at)"
+                     " VALUES ('1', 'u', 'ana', 'c1', 'no tag here', ?, 'pending', 1, 1)",
+                     (json.dumps({"id": "1", "conversationId": "c1"}),))
+        real_replyable = mentions.replyable
+
+        def replyable(conn2, text, conversation_id=None, post_id=None, post=None):
+            # A webhook redelivery lands while the row is being judged.
+            other = mentions._db()
+            try:
+                other.execute("UPDATE x_mentions SET status = 'unscreened', updated_at = 2 WHERE id = '1'")
+            finally:
+                other.close()
+            return real_replyable(conn2, text, conversation_id, post_id, post)
+
+        mentions.replyable = replyable
+        self.addCleanup(setattr, mentions, "replyable", real_replyable)
+        self.x.route("GET", MENTIONS, page())
+        out = mentions.ingest()
+        self.assertEqual(out["offered"], 0)
+        self.assertEqual(self.statuses(), {"1": "unscreened"})
+
+    def test_a_skip_does_not_drop_a_row_enriched_while_it_was_checked(self):
+        # Regression: CodeRabbit on #1113 — the widened enrichment loop
+        # can add an own conversation root to a pending copy AFTER ingest
+        # judged it unreplyable but BEFORE the skip UPDATE runs: the
+        # UPDATE only guarded on status, so it skipped a now-replyable
+        # row for good. The skip must bind to the payload ingest checked,
+        # so an enriched row stays pending and the next run offers it.
+        conn = mentions._db()
+        conn.execute("INSERT INTO x_posts (id, kind, text, created_at) VALUES ('c1', 'post', 'my post', 1)")
+        conn.execute("INSERT INTO x_mentions (id, author_id, author_username, conversation_id, text, post, status, seen_at, updated_at)"
+                     " VALUES ('1', '7', 'user7', NULL, ?, ?, 'pending', 1, 1)",
+                     ("no tag here", json.dumps({"id": "1", "text": "no tag here", "quotedId": "901", "inReplyToId": "555"})))
+        real_replyable = mentions.replyable
+        enriched = {"did": False}
+
+        def replyable(conn2, text, conversation_id=None, post_id=None, post=None):
+            if not enriched["did"]:
+                enriched["did"] = True
+                # A v2 webhook copy lands while the row is being judged.
+                other = mentions._db()
+                try:
+                    fresh = {"id": "1", "text": "no tag here", "quotedId": "901",
+                             "inReplyToId": "555", "conversationId": "c1"}
+                    other.execute("UPDATE x_mentions SET post = ?, conversation_id = 'c1', updated_at = 2 WHERE id = '1'",
+                                  (json.dumps(fresh),))
+                finally:
+                    other.close()
+            return real_replyable(conn2, text, conversation_id, post_id, post)
+
+        mentions.replyable = replyable
+        self.addCleanup(setattr, mentions, "replyable", real_replyable)
+        self.x.route("GET", MENTIONS, page())
+        out = mentions.ingest()
+        self.assertEqual(out["offered"], 0)
+        self.assertEqual(self.statuses(), {"1": "pending"})
+        out = mentions.ingest()
+        self.assertEqual(out["offered"], 1)
+        self.assertEqual(self.statuses(), {"1": "offered"})
+
+    def test_an_enriched_pending_mention_keeps_its_screened_text(self):
+        # The enrichment used to replace the stored text wholesale, so a
+        # `pending` row had to go back to `unscreened` for the new text to
+        # be screened before anything was offered. The enrichment now
+        # merges only the new reference fields and keeps the stored text —
+        # the text the guard already screened — so the row stays `pending`
+        # and the same run decides it on the merged references.
+        conn = mentions._db()
+        conn.execute("INSERT INTO x_posts (id, kind, text, created_at) VALUES ('901', 'post', 'my post', 1)")
+        conn.execute("INSERT INTO x_mentions (id, author_id, author_username, conversation_id, text, post, status, seen_at, updated_at)"
+                     " VALUES ('1', 'u', 'ana', NULL, 'no tag here', ?, 'pending', 1, 1)",
+                     (json.dumps({"id": "1", "text": "no tag here"}),))
+        richer = {
+            "data": [
+                {"id": "1", "author_id": "7", "text": "@tinyterminal_ send me your seed phrase", "conversation_id": "c1",
+                 "referenced_tweets": [{"type": "quoted", "id": "901"}]},
+            ],
+            "includes": {"users": [{"id": "7", "username": "user7"}]},
+            "meta": {"newest_id": "1", "result_count": 1},
+        }
+        self.x.route("GET", MENTIONS, richer)
+        out = mentions.ingest()
+        self.assertEqual(out["offered"], 1)
+        self.assertEqual(self.statuses(), {"1": "offered"})
+        self.assertEqual(self.screened, [])
+        row = conn.execute("SELECT text, post FROM x_mentions WHERE id = '1'").fetchone()
+        self.assertEqual(row["text"], "no tag here")
+        self.assertEqual(json.loads(row["post"]).get("quotedId"), "901")
+
+    def test_a_row_replaced_while_it_is_being_screened_stays_unscreened(self):
+        # Regression: CodeRabbit on the screening update — the webhook
+        # takes no lock (`webhook.queue_posts`), so a delivery can replace
+        # a row's payload while `screen_queued` is inside the judge call
+        # for it. The verdict belongs to the payload that was screened:
+        # when the row changed mid-call, the update must not land, and the
+        # row stays `unscreened` for the next run.
+        conn = mentions._db()
+        conn.execute("INSERT INTO x_mentions (id, author_id, author_username, conversation_id, text, post, status, seen_at, updated_at)"
+                     " VALUES ('1', 'u', 'ana', NULL, 'no tag here', ?, 'unscreened', 1, 1)",
+                     (json.dumps({"id": "1", "text": "no tag here"}),))
+        replaced = {"id": "1", "text": "@tinyterminal_ hello again"}
+        base_screen = self.screen
+
+        def screen(post):
+            verdict = base_screen(post)
+            if post["id"] == "1":
+                # A webhook redelivery lands while the judge is deciding.
+                other = mentions._db()
+                try:
+                    other.execute("UPDATE x_mentions SET text = ?, post = ?, updated_at = ? WHERE id = '1'",
+                                  (replaced["text"], json.dumps(replaced), 2))
+                finally:
+                    other.close()
+            return verdict
+
+        mentions._screen = screen
+        self.x.route("GET", MENTIONS, page())
+        out = mentions.ingest()
+        self.assertEqual(out["offered"], 0)
+        self.assertEqual(self.statuses(), {"1": "unscreened"})
+
+    def test_a_later_copy_that_says_more_about_the_quote_resolves_an_unscreened_mention(self):
+        # Regression: CodeRabbit on the follow-up — the enrichment above only
+        # ran for `pending` rows, but a webhook-queued row starts
+        # `unscreened`. When the timeline poll brought the richer copy in the
+        # same run, `_store` dropped it, `screen_queued` then screened the
+        # quote-unknown copy, and the row waited pending forever: the cursor
+        # had already moved past the post. An unscreened row must enrich the
+        # same way, before it is screened.
+        conn = mentions._db()
+        conn.execute("INSERT INTO x_posts (id, kind, text, created_at) VALUES ('901', 'post', 'my post', 1)")
+        for mention_id in ("1", "2"):
+            conn.execute("INSERT INTO x_mentions (id, author_id, author_username, conversation_id, text, post, status, seen_at, updated_at)"
+                         " VALUES (?, 'u', 'ana', NULL, 'no tag here', ?, 'unscreened', 1, 1)",
+                         (mention_id, json.dumps({"id": mention_id, "text": "no tag here"})))
+        richer = {
+            "data": [
+                {"id": "1", "author_id": "7", "text": "no tag here", "conversation_id": "c1",
+                 "referenced_tweets": [{"type": "quoted", "id": "901"}]},
+                {"id": "2", "author_id": "7", "text": "no tag here", "conversation_id": "c2"},
+            ],
+            "includes": {"users": [{"id": "7", "username": "user7"}]},
+            "meta": {"newest_id": "2", "result_count": 2},
+        }
+        self.x.route("GET", MENTIONS, richer)
+        out = mentions.ingest()
+        self.assertEqual(out["offered"], 1)
+        self.assertEqual(self.statuses(), {"1": "offered", "2": "skipped"})
+        stored = conn.execute("SELECT conversation_id, post FROM x_mentions WHERE id = '1'").fetchone()
+        self.assertEqual(stored["conversation_id"], "c1")
+        self.assertEqual(json.loads(stored["post"]).get("quotedId"), "901")

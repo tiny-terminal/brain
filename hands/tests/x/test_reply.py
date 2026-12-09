@@ -11,6 +11,7 @@ import io
 import json
 import sqlite3
 import threading
+import unittest
 from unittest import mock
 
 from .support import HOUR, T0, Guard, Scratch, me
@@ -479,6 +480,19 @@ class EngagedFirstTest(Replying):
         publish.reply("21", {"text": "hi"})
         self.assertEqual(len(self.posted()), 1)
 
+    def test_a_tag_only_past_280_characters_in_the_full_text_is_refused(self):
+        # twitr.to_post prefers fullText, so a long post reaches the gate
+        # with its tag past char 280 in `text`; X counts only the first 280
+        # characters, so a reply would 403. The gate must refuse it before
+        # anything is sent, like a tag that is absent from `text` entirely.
+        self.stranger("21", "x" * 300 + " @tinyterminal_ what do you think")
+        with self.assertRaises(hand.Refused) as caught:
+            publish.reply("21", {"text": "hi"})
+        self.assertEqual(caught.exception.detail["rule"], "unsolicited")
+        self.assertIn("280", str(caught.exception))
+        self.assertEqual(self.posted(), [])
+        self.assertEqual(self.table("x_replies"), [])
+
     def test_a_stored_mention_tagged_only_past_the_long_post_cut_is_refused(self):
         # 2026-11-26/27: X's webhook sent these as mentions because the tag
         # sat in the long post's `note_tweet`, past the 280 characters `text`
@@ -684,3 +698,117 @@ class EngagedFirstTest(Replying):
             publish.reply("20", {"text": "we did the same with a ledger"}, approved=True)
         self.assertEqual(caught.exception.detail["rule"], "unsolicited")
         self.assertEqual(self.posted(), [])
+
+
+class TagsAccountWindowTest(unittest.TestCase):
+    """The 280-character window is a match on the full text, not a slice:
+    slicing first let a handle cut short by the slice match as a shorter
+    account (CodeRabbit on #1113)."""
+
+    def test_a_handle_cut_short_by_the_window_is_not_a_tag(self):
+        # "x"*265 + " @tinyterminal__fan": the old slice ended at
+        # "@tinyterminal_" and the lookahead at end-of-string let it match
+        # as if the post tagged @tinyterminal_, a different account.
+        self.assertFalse(posting_rules.tags_account("x" * 265 + " @tinyterminal__fan", "tinyterminal_"))
+        self.assertFalse(posting_rules.tags_account("x" * 265 + " @tinyterminal__fan", "tinyterminal__fan"))
+
+    def test_a_tag_ending_exactly_at_280_still_counts(self):
+        self.assertTrue(posting_rules.tags_account("x" * 265 + " @tinyterminal_", "tinyterminal_"))
+
+    def test_a_tag_straddling_the_window_does_not_count(self):
+        self.assertFalse(posting_rules.tags_account("x" * 270 + " @tinyterminal_ hi", "tinyterminal_"))
+
+    def test_a_tag_that_is_one_of_the_leading_reply_mentions_counts(self):
+        # Regression: tiny-terminal on #1113 — X does not count the
+        # auto-filled reply @mentions at the start of a reply toward 280,
+        # so in a busy thread the account's handle can sit past index 280
+        # in Python characters and still be a tag X counts.
+        prefix = " ".join(f"@user{i:02d}" for i in range(35))
+        self.assertTrue(posting_rules.tags_account(prefix + " @tinyterminal_ great point", "tinyterminal_", is_reply=True))
+
+    def test_a_tag_after_the_reply_mention_prefix_counts_within_280(self):
+        # Same rule, the tag after the prefix: only the words past the
+        # prefix count, so a tag past 280 raw characters still counts.
+        prefix = " ".join(f"@user{i:02d}" for i in range(35))
+        self.assertTrue(posting_rules.tags_account(prefix + " some words here @tinyterminal_", "tinyterminal_", is_reply=True))
+
+    def test_leading_mentions_count_on_an_original_post(self):
+        # Regression: CodeRabbit on #1113 — the leading-mention exclusion
+        # is only for replies, where X auto-fills them. On an original post
+        # a leading run of @mentions counts toward the 280, so the same
+        # text that counts as a tag in a reply does not count here.
+        prefix = " ".join(f"@user{i:02d}" for i in range(35))
+        self.assertFalse(posting_rules.tags_account(prefix + " @tinyterminal_ great point", "tinyterminal_"))
+        self.assertTrue(posting_rules.tags_account(prefix + " @tinyterminal_ great point", "tinyterminal_", is_reply=True))
+
+    def test_a_guillemet_before_the_tag_counts_as_one(self):
+        # Regression: CodeRabbit on #1113 — the emoji range U+00A9–U+00AE
+        # swept in « (U+00AB), which is not an emoji and weighs 1, so a
+        # post at exactly 280 lost its tag. Only © and ® weigh 2 there.
+        self.assertTrue(posting_rules.tags_account("x" * 264 + "« @tinyterminal_", "tinyterminal_"))
+        self.assertTrue(posting_rules.tags_account("x" * 264 + "ª @tinyterminal_", "tinyterminal_"))
+        self.assertTrue(posting_rules.tags_account("x" * 263 + "© @tinyterminal_", "tinyterminal_"))
+        self.assertFalse(posting_rules.tags_account("x" * 264 + "© @tinyterminal_", "tinyterminal_"))
+        self.assertTrue(posting_rules.tags_account("x" * 263 + "® @tinyterminal_", "tinyterminal_"))
+
+    def test_a_url_without_a_domain_counts_at_full_length(self):
+        # Regression: CodeRabbit on #1113 — "https://" + 260 characters
+        # with no dot is no URL, so X does not shorten it to 23; the gate
+        # counted 38 and admitted a post X weighs at 283.
+        self.assertFalse(posting_rules.tags_account("https://" + "x" * 260 + " @tinyterminal_", "tinyterminal_"))
+        self.assertTrue(posting_rules.tags_account("https://example.com/" + "x" * 260 + " @tinyterminal_", "tinyterminal_"))
+
+    def test_an_internationalized_domain_before_the_tag_counts_as_23(self):
+        # Regression: CodeRabbit on #1113 — the dotted-domain check only
+        # accepted ASCII labels, so a URL on an internationalized host
+        # counted at full length and its tag was refused; X shortens it
+        # to 23 like any other dotted-domain URL.
+        self.assertTrue(posting_rules.tags_account("https://例え.jp/" + "x" * 260 + " @tinyterminal_", "tinyterminal_"))
+        self.assertTrue(posting_rules.tags_account("https://example.日本/" + "x" * 260 + " @tinyterminal_", "tinyterminal_"))
+
+    def test_a_keycap_before_the_tag_counts_as_two(self):
+        # Regression: CodeRabbit on #1113 — a keycap ("1" + VS16 + U+20E3)
+        # is one emoji and weighs 2; the fallback counted its three code
+        # points separately, so a post at exactly 280 lost its tag. A
+        # plain digit still weighs 1.
+        self.assertTrue(posting_rules.tags_account("x" * 263 + "1\uFE0F\u20E3 @tinyterminal_", "tinyterminal_"))
+        self.assertTrue(posting_rules.tags_account("x" * 263 + "#\uFE0F\u20E3 @tinyterminal_", "tinyterminal_"))
+        self.assertTrue(posting_rules.tags_account("x" * 264 + "1 @tinyterminal_", "tinyterminal_"))
+        self.assertFalse(posting_rules.tags_account("x" * 265 + "1 @tinyterminal_", "tinyterminal_"))
+
+    def test_cjk_before_the_tag_counts_as_two(self):
+        # Regression: CodeRabbit on #1113 — X weighs every character
+        # outside its one-weight ranges as 2, so CJK text weighs double
+        # what the old count-one-each fallback said, and a tag past 280
+        # in X's count must not qualify.
+        self.assertFalse(posting_rules.tags_account("漢" * 134 + " @tinyterminal_", "tinyterminal_"))
+        self.assertTrue(posting_rules.tags_account("漢" * 132 + " @tinyterminal_", "tinyterminal_"))
+
+    def test_an_ampersand_entity_before_the_tag_counts_as_one_character(self):
+        # Regression: tiny-terminal on #1113 — v2 `text` is HTML-escaped,
+        # so `&` arrives as `&amp;`, five characters here and one for X.
+        # Sixty of them push the tag past 280 raw characters; X counts 253.
+        self.assertTrue(posting_rules.tags_account("a &amp; " * 60 + "@tinyterminal_", "tinyterminal_"))
+
+    def test_a_zwj_emoji_before_the_tag_counts_as_two(self):
+        # Regression: tiny-terminal on #1113 — a ZWJ emoji is several code
+        # points, and X weighs the whole sequence as 2. A hundred family
+        # emoji push the tag past 280 raw characters; X counts 214.
+        family = "\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466"
+        self.assertTrue(posting_rules.tags_account(family * 100 + " @tinyterminal_", "tinyterminal_"))
+
+    def test_a_long_url_before_the_tag_counts_as_23(self):
+        # X wraps every URL as t.co and counts it as 23 characters, so a
+        # long link before the tag must not push the tag out of the window.
+        text = "https://example.com/" + "x" * 81 + "y" * 170 + " @tinyterminal_"
+        self.assertTrue(posting_rules.tags_account(text, "tinyterminal_"))
+
+    def test_a_rejected_scheme_run_stops_counting_past_the_window(self):
+        # Regression: CodeRabbit on #1113 — a run of rejected schemes
+        # ("https://" * 3000) made the count rescan the same token to the
+        # next whitespace at every character, 36M scans for one post. The
+        # count stops as soon as it passes the window: the only caller
+        # asks whether the tag fits, so a longer count is never needed.
+        self.assertEqual(posting_rules._x_length("x" * 300, posting_rules.TAG_WINDOW), 281)
+        self.assertEqual(posting_rules._x_length("x" * 300), 300)
+        self.assertFalse(posting_rules.tags_account(("https://" * 3000) + " @tinyterminal_", "tinyterminal_"))
