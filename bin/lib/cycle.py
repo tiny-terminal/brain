@@ -158,7 +158,7 @@ def write_json(path: Path, data: Any) -> None:
 def read_json(path: Path, default: Any = None) -> Any:
     try:
         return json.loads(path.read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return default
 
 
@@ -305,7 +305,7 @@ def core_cost(started: float, ended: float, agent: str) -> Json:
     for line in lines:
         try:
             row = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(row, dict) and isinstance(row.get("ts"), (int, float)) \
                 and started * 1000 <= row["ts"] <= ended * 1000 + 5000:
@@ -421,7 +421,7 @@ def last_json(text: str) -> Any:
     for candidate in reversed(fenced):
         try:
             return json.loads(candidate)
-        except ValueError:
+        except (ValueError, RecursionError):
             pass
     for start in [i for i, c in enumerate(text) if c == "{"]:
         depth = 0
@@ -430,7 +430,7 @@ def last_json(text: str) -> Any:
             if depth == 0:
                 try:
                     obj = json.loads(text[start:j + 1])
-                except ValueError:
+                except (ValueError, RecursionError):
                     break
                 if isinstance(obj, dict) and "items" in obj:
                     return obj

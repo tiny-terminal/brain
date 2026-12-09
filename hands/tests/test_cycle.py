@@ -662,6 +662,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(self.ran, [])
 
 
+
 class StatusTest(unittest.TestCase):
     """status(): a torn, deeply nested or wrong-shaped cost line is skipped,
     not a crash — the ledger is append-only, and a run killed mid-write
@@ -783,6 +784,52 @@ class AppendCostRowTest(unittest.TestCase):
             log = Path(tmp) / "cost.jsonl"
             cycle._append_cost_row(log, {"stage": "audit", "cost_usd": 2.0})
             self.assertEqual(json.loads(log.read_text())["cost_usd"], 2.0)
+
+
+class DeepReadsTest(unittest.TestCase):
+    """A cycle state file, cost row or agent answer nested too deeply reads
+    as its fallback, not a crash: the state read returns its default, the
+    cost row is skipped, and the answer falls through to the next JSON."""
+
+    def _deep(self):
+        text = "[" * 20000 + "]" * 20000
+        with self.assertRaises(RecursionError):
+            json.loads(text)
+        return text
+
+    def test_a_state_file_nested_too_deeply_reads_as_its_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "filed.json"
+            path.write_text(self._deep())
+            self.assertEqual(cycle.read_json(path, {}), {})
+            path.write_text(json.dumps({"tracking": 1}))
+            self.assertEqual(cycle.read_json(path, {}), {"tracking": 1})
+
+    def test_a_cost_row_nested_too_deeply_is_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            (state / "openclaw").mkdir()
+            deep = self._deep()
+            good = json.dumps({"ts": NOW * 1000, "agent": "me", "costUsd": 0.5, "model": "m"})
+            (state / "openclaw" / "cost.jsonl").write_text(deep + "\n" + good + "\n")
+            with unittest.mock.patch.object(cycle, "STATE", state):
+                self.assertEqual(cycle.core_cost(NOW - 10, NOW + 10, "me"),
+                                 {"cost_usd": 0.5, "model": "m"})
+
+    def test_a_fenced_answer_nested_too_deeply_falls_through(self):
+        plan = {"items": [item()]}
+        # An object, so the fenced-block scan actually tries to parse it.
+        deep = "```json\n{\"a\": " + "[" * 20000 + "]" * 20000 + "}\n```"
+        with self.assertRaises(RecursionError):
+            json.loads("{\"a\": " + "[" * 20000 + "]" * 20000 + "}")
+        self.assertIsNone(cycle.last_json("Here:\n" + deep))
+        self.assertEqual(cycle.last_json("Here:\n" + deep + "\n```json\n" + json.dumps(plan) + "\n```"), plan)
+
+    def test_a_bare_answer_nested_too_deeply_is_no_plan(self):
+        deep = "{\"a\": " + "[" * 20000 + "]" * 20000 + "}"
+        with self.assertRaises(RecursionError):
+            json.loads(deep)
+        self.assertIsNone(cycle.last_json("prose " + deep + " then nothing"))
 
 
 class SynthesizeTest(unittest.TestCase):
