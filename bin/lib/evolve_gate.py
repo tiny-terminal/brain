@@ -89,11 +89,13 @@ import json
 import os
 import py_compile
 import re
+import select
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
@@ -107,6 +109,7 @@ SOUL_CONTEXT = ("brain/SOUL.md", "brain/CONTEXT.md")
 MAX_CHECK_DETAIL = 600
 HAND_TEST_SECS = 300
 HAND_PROBE_SECS = 30
+HAND_OUTPUT_MAX_BYTES = 1_000_000
 SHELLCHECK_SECS = 120
 DOCTOR_SECS = 600
 SEED_CRON_SECS = 60
@@ -657,21 +660,73 @@ def _bwrap_ready(copy: Path) -> bool:
         return False
 
 
+def _read_capped(proc: subprocess.Popen, limit: int,
+                 timeout: float) -> tuple[bytes, bytes, bool]:
+    """Read proc's stdout/stderr to EOF, at most LIMIT bytes from each stream.
+
+    Returns (stdout, stderr, over): over is True when a stream went past the
+    limit, in which case the process is killed and the streams are truncated
+    to the limit. Raises TimeoutExpired (process killed) on timeout.
+    Reads both pipes with select so a flood on one cannot deadlock the other.
+    """
+    out, err = bytearray(), bytearray()
+    streams = {proc.stdout: out, proc.stderr: err}
+    deadline = time.monotonic() + timeout
+    while streams:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            proc.kill()
+            proc.wait()
+            raise subprocess.TimeoutExpired(proc.args, timeout)
+        ready, _, _ = select.select(list(streams), [], [], remaining)
+        if not ready:
+            proc.kill()
+            proc.wait()
+            raise subprocess.TimeoutExpired(proc.args, timeout)
+        for stream in ready:
+            chunk = os.read(stream.fileno(), 65536)
+            if not chunk:
+                del streams[stream]
+                continue
+            buf = streams[stream]
+            buf += chunk
+            if len(buf) > limit:
+                del buf[limit:]
+                proc.kill()
+                proc.wait()
+                return bytes(out), bytes(err), True
+    proc.wait()
+    return bytes(out), bytes(err), False
+
+
 def _run_sandboxed(copy: Path, command: list[str], timeout: float,
                     sandbox: str) -> tuple[int | None, str, str, str | None]:
     """COMMAND on COPY, in bwrap when SANDBOX says so, else not at all:
     candidate code is never run unsandboxed. (returncode or None, stdout,
-    stderr, None or "timeout" or "no-sandbox")."""
+    stderr, None or "timeout" or "no-sandbox" or "too-large" or "not-utf8").
+    Stdout is decoded as strict UTF-8 and capped at HAND_OUTPUT_MAX_BYTES
+    per stream, so a hand that prints bytes that are not UTF-8, or floods
+    stdout or stderr, is a refusal, not a crash or unbounded memory.
+    Stderr is decoded with errors="replace": it is diagnostics only, and a
+    stray byte there must not refuse a hand whose stdout is clean."""
     if sandbox != "bwrap":
         return None, "", "", "no-sandbox"
     try:
-        proc = subprocess.run(_bwrap_argv(copy, command), capture_output=True, text=True,
-                              timeout=timeout, stdin=subprocess.DEVNULL)
-        return proc.returncode, proc.stdout, proc.stderr, None
-    except subprocess.TimeoutExpired:
-        return None, "", "", "timeout"
+        proc = subprocess.Popen(_bwrap_argv(copy, command), stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
     except OSError as exc:
         raise GateError(f"cannot run {' '.join(command[:2])} in bwrap: {exc}") from None
+    try:
+        out, err, over = _read_capped(proc, HAND_OUTPUT_MAX_BYTES, timeout)
+    except subprocess.TimeoutExpired:
+        return None, "", "", "timeout"
+    if over:
+        return None, "", "", "too-large"
+    try:
+        stdout = out.decode("utf-8")
+    except UnicodeDecodeError:
+        return None, "", "", "not-utf8"
+    return proc.returncode, stdout, err.decode(errors="replace"), None
 
 
 def check_cron(gate_root: Path, copy: Path, rules: BaseRules) -> Refusal | None:
@@ -911,6 +966,13 @@ def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
             refused.append(Refusal(RULE_HAND, f"new hand {name} did not answer in "
                                               f"{HAND_PROBE_SECS:g} s"))
             continue
+        if why == "too-large":
+            refused.append(Refusal(RULE_HAND, f"new hand {name} printed more than "
+                                              f"{HAND_OUTPUT_MAX_BYTES} bytes"))
+            continue
+        if why == "not-utf8":
+            refused.append(Refusal(RULE_HAND, f"new hand {name} did not print valid UTF-8"))
+            continue
         if code not in (0, 1, 2):
             refused.append(Refusal(RULE_HAND,
                                    f"new hand {name} exited {code} (the contract allows 0, 1, 2)"))
@@ -919,7 +981,7 @@ def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
             parsed = json.loads(stdout.strip())
             if not isinstance(parsed, dict):
                 raise ValueError("not an object")
-        except (json.JSONDecodeError, ValueError):
+        except (json.JSONDecodeError, ValueError, RecursionError):
             refused.append(Refusal(RULE_HAND,
                                    f"new hand {name} did not print exactly one JSON object"))
             continue
@@ -934,6 +996,15 @@ def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
         if why == "timeout":
             refused.append(Refusal(RULE_CHECKS,
                                    f"hand {name}'s tests did not finish in {HAND_TEST_SECS:g} s"))
+            continue
+        if why == "too-large":
+            refused.append(Refusal(RULE_CHECKS,
+                                   f"hand {name}'s tests printed more than "
+                                   f"{HAND_OUTPUT_MAX_BYTES} bytes"))
+            continue
+        if why == "not-utf8":
+            refused.append(Refusal(RULE_CHECKS,
+                                   f"hand {name}'s tests did not print valid UTF-8"))
             continue
         if code != 0:
             lines = [line for line in (stdout + stderr).splitlines()
