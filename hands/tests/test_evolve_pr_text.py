@@ -452,6 +452,49 @@ class RewordWithoutAProposal(unittest.TestCase):
         self.assertIn("- check: the count of refused comments", got)
         self.assertIn("Real hypothesis paragraphs here.", got)
 
+    def test_a_move_with_a_blank_line_inside_is_not_duplicated(self):
+        # CodeRabbit on #1142, second pass: check_proposal also accepts a
+        # move with a blank line inside it, and the first fix stopped the
+        # scan at that blank line, leaving the original second line behind.
+        # The move runs to the `- check:` line, blank line or not.
+        path, text = self._hypothesis(move="first line\n\nsecond line")
+        cand = self._cand(expected_move="first line\n\nsecond line")
+        self._screen(cand, self._proposer())
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.count("second line"), 1)
+        self.assertIn("- expected move: first line\n\nsecond line", got)
+        self.assertIn("- check: the count of refused comments", got)
+        self.assertIn("Real hypothesis paragraphs here.", got)
+
+    def test_a_move_with_a_dash_continuation_is_not_duplicated(self):
+        # CodeRabbit on #1142, second pass: the same for a continuation line
+        # starting with `- `, which the first fix read as the next metadata
+        # item instead of part of the move.
+        path, text = self._hypothesis(move="first line\n- second line")
+        cand = self._cand(expected_move="first line\n- second line")
+        self._screen(cand, self._proposer())
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.count("second line"), 1)
+        self.assertIn("- expected move: first line\n- second line", got)
+        self.assertIn("- check: the count of refused comments", got)
+        self.assertIn("Real hypothesis paragraphs here.", got)
+
+    def test_a_changed_move_with_a_blank_line_inside_replaces_the_whole_old_move(self):
+        # The move itself is reworded here, not just the title: the whole
+        # old value goes, blank line and second line included, and the new
+        # value lands once.
+        path, text = self._hypothesis(move="stop the retard stale job\n\nsecond line")
+        cand = self._cand(expected_move="stop the retard stale job\n\nsecond line")
+        self._screen(cand, self._proposer({"title": self.CLEAN_TITLE,
+                                           "expected_move": "stop the stale job quietly\n\nsecond line"}))
+        self.assertEqual(cand["expected_move"], "stop the stale job quietly\n\nsecond line")
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.count("second line"), 1)
+        self.assertIn("- expected move: stop the stale job quietly\n\nsecond line", got)
+        self.assertNotIn("retard", got)
+        self.assertIn("- check: the count of refused comments", got)
+        self.assertIn("Real hypothesis paragraphs here.", got)
+
     def test_an_unreadable_proposal_still_preserves_the_proposal_through_both_rewords(self):
         # CodeRabbit on #1142: the two-turn test above starts from a readable
         # proposal, so it passes even with the have_proposal write guard
