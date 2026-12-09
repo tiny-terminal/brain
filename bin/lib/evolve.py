@@ -7075,7 +7075,11 @@ def eval_text(cand: Mapping[str, Any]) -> str:
 
 
 def _eval_text(cand: Mapping[str, Any]) -> str:
-    ev = cand.get("eval") or {}
+    ev = cand.get("eval")
+    if not isinstance(ev, dict):
+        # A candidate whose eval is not an object carries no eval: the same
+        # fallback as no eval at all, not a crash on .get.
+        ev = {}
     if ev.get("verdict") == "unmeasurable":
         why = ev.get("why")
         return ("**Unmeasurable.** No eval task reaches this change (`bin/eval affected`"
@@ -7709,13 +7713,15 @@ def send_back(cfg: Config, cand: Json, heldout_ids: set[str], findings: list[Jso
     # A report that parses but is not an object (a list, a string) carries
     # no fences: it reads as empty, the same fallback as an unreadable one.
     # The held-out section is read the same way — a truthy non-object there
-    # has no fences either.
+    # has no fences either. A candidate whose eval is not an object carries
+    # no fences either, the same as one with no eval at all.
     if not isinstance(report, dict):
         report = {}
     heldout = report.get("heldout")
     if not isinstance(heldout, dict):
         heldout = {}
-    if (cand.get("eval") or {}).get("fences") or report.get("fences") or heldout.get("fences"):
+    ev = cand.get("eval")
+    if (ev if isinstance(ev, dict) else {}).get("fences") or report.get("fences") or heldout.get("fences"):
         return False
     rounds[-1]["eval"] = {"verdict": cand.get("verdict"),
                           "reason": str((cand.get("reason") if findings else None) or cand.get("eval_reason")
