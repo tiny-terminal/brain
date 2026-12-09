@@ -165,6 +165,36 @@ class PickTests(Base):
         self.assertEqual(result["skip"],
                          [{"id": "r1", "score": -2, "why": "too_short"}])
 
+    def test_contracted_question_starter_without_question_mark(self):
+        # The maintainer's examples (review on #1027): WORD_RE keeps a
+        # contraction as one word, so "What's" never matched
+        # QUESTION_STARTERS and a question that opens with a contracted
+        # starter and has no "?" lost its +3. "What's the plan for drops
+        # next week" shares "drops" with p1 (7 words, no "?") — 4, not 1
+        # — and is answered; the same for "How's the embryo model doing
+        # now" under p2 (shares "embryo" and "model").
+        code, result = self.run_tool(
+            payload([reply("r1", "What's the plan for drops next week")]))
+        self.assertEqual(code, 0)
+        self.assertEqual(result["answer"],
+                         [{"id": "r1", "parent_id": "p1", "score": 4}])
+        self.assertEqual(result["skip"], [])
+        code, result = self.run_tool(
+            payload([reply("r1", "How's the embryo model doing now", parent="p2")]))
+        self.assertEqual(code, 0)
+        self.assertEqual(result["answer"],
+                         [{"id": "r1", "parent_id": "p2", "score": 4}])
+        self.assertEqual(result["skip"], [])
+
+    def test_contracted_starter_matches_before_the_apostrophe(self):
+        # "Can't" is "can", "Who's" is "who", "Where's" is "where" — and
+        # a curly apostrophe (\u2019) splits the same way as a straight
+        # one, so the starter is found either way.
+        for text in ("Can't wait to see the drops ship soon",
+                     "Who's leading the drops work this week",
+                     "Where\u2019s the embryo model running now"):
+            self.assertTrue(otp.asks_something(text), text)
+
     def test_mixed_created_at_sorts_without_crashing(self):
         # An int epoch and an ISO string in one run used to raise TypeError
         # in the sort and exit 2 with input_unreadable. The int epoch

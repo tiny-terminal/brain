@@ -27,7 +27,8 @@ keeps anyone's text beyond the one call: it only returns ids and scores.
 
 Scores, per reply:
   +3  it asks something: it contains "?" outside a URL, or it starts with
-      who/what/why/how/when/where/can/do/does/is/are/will (case-insensitive)
+      who/what/why/how/when/where/can/do/does/is/are/will (case-insensitive;
+      a contracted starter counts as its word: What's, How's, Can't)
   +2  it has at least 8 words
   +1  it shares a word of 5 or more letters with my parent post
       (case-folded, URLs stripped)
@@ -124,7 +125,14 @@ def asks_something(text: str) -> bool:
     if "?" in strip_urls(text):
         return True
     found = words(text)
-    return bool(found) and found[0].casefold() in QUESTION_STARTERS
+    if not found:
+        return False
+    # A contraction stays one word (What's), so the first word may be a
+    # contracted starter: match the part before the apostrophe, straight
+    # or curly, so "What's the plan ..." still counts as starting with
+    # "what" (#1024) — and so do How's, Where's, Who's and Can't.
+    first = re.split(r"['\u2019]", found[0], 1)[0].casefold()
+    return first in QUESTION_STARTERS
 
 
 def shares_long_word(parent_text: str, reply_text: str) -> bool:
