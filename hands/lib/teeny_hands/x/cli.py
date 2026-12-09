@@ -240,6 +240,13 @@ def _per_peer(value: str) -> int:
     return number
 
 
+def _per_voice(value: str) -> int:
+    number = int(value)
+    if not 1 <= number <= 5:
+        raise argparse.ArgumentTypeError("--per-voice is 1..5")
+    return number
+
+
 def _days(value: str) -> int:
     number = int(value)
     if not 1 <= number <= 30:
@@ -317,7 +324,7 @@ def parser() -> argparse.ArgumentParser:
          ).add_argument("--quote", action="store_true", help="the quote lane, not the original posts'")
     voiced = verb("voices", _voices, "the newest posts of the well-known accounts in brain/x-voices.txt")
     voiced.add_argument("--max-age-hours", type=_hours, default=24.0)
-    voiced.add_argument("--per-voice", type=_per_peer, default=2)
+    voiced.add_argument("--per-voice", type=_per_voice, default=2)
     reading = verb("peers", _peers, "the newest posts of the accounts in brain/x-peers.txt")
     reading.add_argument("--max-age-hours", type=_hours, default=8.0)
     reading.add_argument("--per-peer", type=_per_peer, default=2)

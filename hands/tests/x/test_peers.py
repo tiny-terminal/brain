@@ -95,6 +95,12 @@ class VoicesTest(PeersBase):
         self.assertEqual(out["held"], 1)
         self.assertEqual(self.table("x_peer_reads"), [])  # not a read a suggestion may quote
 
+    def test_the_per_voice_flag_names_itself_when_it_is_out_of_range(self):
+        from teeny_hands.x import cli
+        with self.assertRaisesRegex(Exception, "--per-voice is 1..5"):
+            cli._per_voice("9")
+        self.assertEqual(cli._per_voice("3"), 3)
+
     def test_at_most_twenty_voices_are_read(self):
         self.voices_file("\n".join(f"voice{i}" for i in range(peers.VOICES_MAX + 2)))
         self.x.route("GET", SEARCH, found())

@@ -698,8 +698,12 @@ def feed(room: Any, slot_key: str | None, seed: int, desk: Json | None, n: int =
         candidates, no_claim = claims_only(candidates, tags)
         if "candidates" in notes.get("voice", {}):
             notes["voice"]["no_claim"] = no_claim
-    strange = strange_candidates(room.brain / STRANGE_FILE, now) if takes else []
-    cards = rank(candidates, tags, max(1, n - len(strange))) + [card(c, None, FLAT_HEAT["strange"]) for c in strange]
+    # The strange cards ride with the news, inside N and never alone: a takes
+    # slot with no news to take a side on gives no card, and the run skips.
+    strange = strange_candidates(room.brain / STRANGE_FILE, now, min(STRANGE_CARDS, max(0, n - 1))) if takes else []
+    cards = rank(candidates, tags, n - len(strange))
+    if cards:
+        cards += [card(c, None, FLAT_HEAT["strange"]) for c in strange]
     if takes:
         note["sources"]["strange"] = {"candidates": len(strange)}
     return cards, {**note, "cards": len(cards)}

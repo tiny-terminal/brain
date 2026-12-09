@@ -568,6 +568,15 @@ class FeedTest(unittest.TestCase):
         tomorrow = studio_feed.strange_candidates(brain / "strange.txt", NOW + 86400)
         self.assertEqual([c["headline"] for c in tomorrow], [f"memory {(day * 2 + 2 + i) % 5}" for i in range(2)])
         self.assertEqual(studio_feed.strange_candidates(brain / "none.txt", NOW), [])
+        # The strange cards count inside N, and never go out alone: no news, no card.
+        small = FeedRoom(self.state, answers(), tag=None)
+        small.brain = brain
+        two, _ = studio_feed.feed(small, None, 7, None, 2, now=NOW, takes=True)
+        self.assertEqual([c["source"] == "strange" for c in two], [False, True])
+        quiet = FeedRoom(self.state, {}, tag=None)
+        quiet.brain = brain
+        none, note = studio_feed.feed(quiet, None, 7, None, 8, now=NOW, takes=True)
+        self.assertEqual((none, note["cards"]), ([], 0))
         # Any other slot's feed reads no list.
         plain, note = studio_feed.feed(FeedRoom(self.state, answers(), tag=None), None, 7, None, 8, now=NOW)
         self.assertNotIn("strange", {c["source"] for c in plain} | set(note["sources"]))

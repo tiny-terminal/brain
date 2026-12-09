@@ -24,7 +24,7 @@ Run it from the repository root with your shell (exec) tool: `hands/x <verb> [fl
 - Acting (side effects in the world, each goes through the guard and the caps): peer-suggest; reply, post; post-thread; follow-up [--to ID]; upload [--alt TEXT]; like; unsay; dm-send
 - Job (writes state or calls the core): ingest [--max N] [--no-offer] [--poll]; mentions [--status S]; mark ID --status S [--note T]; requests [--max N]; metrics refresh; dms ingest [--poll]; dms [list] [--status S] [--limit N]; dms pending [--limit N]; dm-mark
 - Operator only (never call): twitr-connect HANDLE, twitr-accounts; subscribe --webhook-id ID [--confirm]; dm-connect [--redirect-uri U], dm-callback URL
-- Read only: get, thread, user, search, whoami; peers [--max-age-hours H] [--per-peer N] [--skip-quoted] [--reuse-hours H]; peers trending [--max-age-hours H] [--stories N] [--per-story N] [--skip-quoted]; peers quoted; peers suggestions [--days N]; peers report [--days N]; users --ids A,B,...; slot [--quote]; links; metrics list [--days N] [--format F]
+- Read only: get, thread, user, search, whoami; peers [--max-age-hours H] [--per-peer N] [--skip-quoted] [--reuse-hours H]; voices [--max-age-hours H] [--per-voice N]; peers trending [--max-age-hours H] [--stories N] [--per-story N] [--skip-quoted]; peers quoted; peers suggestions [--days N]; peers report [--days N]; users --ids A,B,...; slot [--quote]; links; metrics list [--days N] [--format F]
 
 ## Verbs
 
@@ -36,6 +36,7 @@ Run it from the repository root with your shell (exec) tool: `hands/x <verb> [fl
 | `requests [--max N]` | J | Reads the newest N (200) stored mentions, never X again, for asks to build something ("build me", "can you make", "make a tool that", "i wish there was a tool", ...) and records each in `build_requests` (source `x:mentions`, once per post id). |
 | `get`, `thread`, `user`, `search`, `whoami` | R | X reads through the read cache (posts 30 days; searches and threads 10 minutes). |
 | `peers [--max-age-hours H] [--per-peer N] [--skip-quoted] [--reuse-hours H]` | R | The newest original posts (8 hours, 2 a peer by default) of the accounts in `brain/x-peers.txt` (one handle a line, `#` comments, at most 20; the same parser as `brain/moltbook-peers.txt`, `teeny_hands/peerfile.py`). |
+| `voices [--max-age-hours H] [--per-voice N]` | R | The newest original posts (24 hours, 2 a voice by default) of the well-known accounts in `brain/x-voices.txt` (one handle a line, then the person's name as a post should say it; `#` comments; at most 20), with X's counters: what the studio's takes slot takes a position on. |
 | `peers trending [--max-age-hours H] [--stories N] [--per-story N] [--skip-quoted]` | R | Quotable posts beyond the peers: the X posts behind today's top-ranked AI and tech stories, read from `trend top` (Digg's ranked leaderboards: a real trend signal, never a keyword search; the first N stories, 4, and the first N X posts of each, 2). |
 | `peer-suggest` | A | stdin `{"candidates": [{quote_of, text, relevance 1-5, why, source?, format: quote\|bit\|meme\|visit}], "media_ids"?, "meme"?}`, 1 to 3 candidates (an `image` or `meme` on a candidate is accepted and ignored: `bin/act` makes the picture from the answer's `image` or `meme`). |
 | `peers quoted` | R | `{days: 7, handles}`: every handle (lowercase) quoted in the last 7 days, from a peer's touch, a suggestion that went out, or `x_posts.quote_handle` (the handle `post` keeps beside `quote_author` on every quote since 2026-11-23). |
@@ -63,8 +64,8 @@ Run it from the repository root with your shell (exec) tool: `hands/x <verb> [fl
 
 Kinds: R = read: no side effect beyond its read cache; A = acting: posts, sends, pays or opens something in the world; O = operator-only: the operator runs it, never you; J = job: writes state or calls the core, says nothing to anyone; scheduled jobs run it, you do not.
 
-Verbs named in the hand's source: `dm-callback`, `dm-connect`, `dm-mark`, `dm-send`, `dms`, `follow-up`, `get`, `ingest`, `like`, `links`, `mark`, `mentions`, `metrics`, `peer-suggest`, `peers`, `post`, `post-thread`, `quoted`, `reply`, `report`, `requests`, `search`, `skip-unreplyable`, `slot`, `subscribe`, `suggestions`, `thread`, `trending`, `twitr-accounts`, `twitr-connect`, `unsay`, `upload`, `user`, `users`, `whoami`.
+Verbs named in the hand's source: `dm-callback`, `dm-connect`, `dm-mark`, `dm-send`, `dms`, `follow-up`, `get`, `ingest`, `like`, `links`, `mark`, `mentions`, `metrics`, `peer-suggest`, `peers`, `post`, `post-thread`, `quoted`, `reply`, `report`, `requests`, `search`, `skip-unreplyable`, `slot`, `subscribe`, `suggestions`, `thread`, `trending`, `twitr-accounts`, `twitr-connect`, `unsay`, `upload`, `user`, `users`, `voices`, `whoami`.
 
-Flags named in the hand's source: `--alt`, `--confirm`, `--days`, `--file`, `--format`, `--ids`, `--limit`, `--max`, `--max-age-hours`, `--no-offer`, `--note`, `--per-peer`, `--per-story`, `--poll`, `--quote`, `--redirect-uri`, `--reuse-hours`, `--skip-quoted`, `--status`, `--stories`, `--to`, `--webhook-id`.
+Flags named in the hand's source: `--alt`, `--confirm`, `--days`, `--file`, `--format`, `--ids`, `--limit`, `--max`, `--max-age-hours`, `--no-offer`, `--note`, `--per-peer`, `--per-story`, `--per-voice`, `--poll`, `--quote`, `--redirect-uri`, `--reuse-hours`, `--skip-quoted`, `--status`, `--stories`, `--to`, `--webhook-id`.
 
 For one verb's exact flags, run `hands/x <verb> --help` (never put a VAR= in front of a command: the shell refuses it, and DRY_RUN is not yours to set). The full account is in docs/hands.md.
