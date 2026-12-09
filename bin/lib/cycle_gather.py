@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import re
 import sqlite3
@@ -430,6 +431,18 @@ def _latest_outcome(entry: Json) -> Json | None:
     return max(scored, key=lambda kv: kv[0])[1] if scored else None
 
 
+def _gen(value: Any) -> int | float:
+    """A generation as a number for sorting. The archive's own writer stores
+    an int, but a hand-edited or torn line may carry anything else, and
+    negating a string kills the sort below; bin/evolve guards the same field
+    with isinstance before int() in open_prs. A non-finite float (NaN from
+    a hand-edited archive line, inf from 1e999) compares False either way,
+    so it could sit ahead of genuinely newer generations; it sorts as 0."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else 0
+    return value if isinstance(value, int) else 0
+
+
 def tried_before(state: Path, today: str) -> Json:
     """What I already tried: each earlier cycle's issues with the verdict the
     cycles after it gave them, and bin/evolve's changes that failed
@@ -483,7 +496,7 @@ def tried_before(state: Path, today: str) -> Json:
                        "title": evolve_findings.scrub(e.get("title") or "", MAX_TRIED_CHARS),
                        **({"from": learning.get("id")} if learning.get("id") else {}),
                        **({"why": evolve_findings.scrub(why, MAX_TRIED_CHARS)} if why else {})})
-    failed.sort(key=lambda e: (-(e.get("gen") or 0), e["id"]))
+    failed.sort(key=lambda e: (-_gen(e.get("gen")), e["id"]))
     return {"cycle_issues": issues, "evolve_failed": failed[:40], "evolve_failed_count": len(failed),
             "how": "never file one of these again without saying what is different this time"}
 
@@ -491,19 +504,25 @@ def tried_before(state: Path, today: str) -> Json:
 # --- a compact rendering, for an audit with no tools ------------------------------------------------
 
 
+def _utf8(text: str) -> bytes:
+    """TEXT as UTF-8 bytes, never raising: a lone surrogate becomes '?',
+    the encoder's replacement."""
+    return text.encode("utf-8", "replace")
+
+
 def _fit(value: Any, limit: int) -> str:
     """VALUE as compact JSON of at most LIMIT bytes: its longest lists cut
     from the end first (evolve_evidence.fit), then the text itself."""
     import evolve_evidence
 
-    text = json.dumps(value, separators=(",", ":"), ensure_ascii=False, default=str)
-    if len(text.encode("utf-8")) <= limit:
+    text = _utf8(json.dumps(value, separators=(",", ":"), ensure_ascii=False, default=str)).decode("utf-8")
+    if len(_utf8(text)) <= limit:
         return text
     if isinstance(value, dict):
         fitted = evolve_evidence.fit(json.loads(json.dumps(value, default=str)), max(0, limit - 32))
-        text = json.dumps({**fitted, "cut_to_fit": "its longest lists lost their tails"}, separators=(",", ":"),
-                          ensure_ascii=False)
-    raw = text.encode("utf-8")
+        text = _utf8(json.dumps({**fitted, "cut_to_fit": "its longest lists lost their tails"}, separators=(",", ":"),
+                                 ensure_ascii=False)).decode("utf-8")
+    raw = _utf8(text)
     if len(raw) <= limit:
         return text
     return raw[: max(0, limit - 24)].decode("utf-8", "ignore") + " …(cut to fit)"
@@ -566,15 +585,15 @@ def compact(facts: Path, budget: int, first: tuple[str, ...] = EVIDENCE_SECTIONS
             data[name] = _brief(name, json.loads((facts / f"{name}.json").read_text()))
         except (OSError, ValueError) as exc:
             data[name] = f"(unreadable: {type(exc).__name__})"
-        sizes[name] = len(json.dumps(data[name], separators=(",", ":"), ensure_ascii=False,
-                                     default=str).encode("utf-8"))
+        sizes[name] = len(_utf8(json.dumps(data[name], separators=(",", ":"), ensure_ascii=False,
+                                           default=str)))
     failed = {k: v for k, v in index.items() if v != "ok"}
     head = "Sections that failed to load: " + json.dumps(failed) + "\n" if failed else ""
     try:
         tail = "\n## sources\n" + (facts / "sources.md").read_text()[:2000]
     except OSError:
         tail = ""
-    overhead = len((head + tail).encode("utf-8")) + sum(len(f"\n## {n}\n".encode("utf-8")) for n in names)
+    overhead = len(_utf8(head + tail)) + sum(len(f"\n## {n}\n".encode("utf-8")) for n in names)
     left = max(0, budget - overhead)
     weight = {n: 2 if n in first else 1 for n in names}
     shares: dict[str, int] = {}

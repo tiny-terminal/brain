@@ -285,6 +285,12 @@ class Outcomes(unittest.TestCase):
         self.assertLessEqual(len(json.dumps(cut).encode()), 5000)
         self.assertEqual(cut["b"], [1, 2])
 
+    def test_fit_never_raises_on_a_lone_surrogate(self):
+        big = {"a": [{"t": "\ud800" + "x" * 100} for _ in range(40)], "b": [1, 2]}
+        cut = ev.fit(big, 5000)
+        self.assertLessEqual(len(json.dumps(cut, ensure_ascii=False).encode("utf-8", "replace")), 5000)
+        self.assertEqual(cut["b"], [1, 2])
+
 
 if __name__ == "__main__":
     unittest.main()

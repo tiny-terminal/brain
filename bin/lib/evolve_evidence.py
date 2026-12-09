@@ -414,7 +414,7 @@ def fit(value: Json, limit: int = MAX_OUTCOMES_BYTES) -> Json:
     bytes or less."""
 
     def size(v: Any) -> int:
-        return len(json.dumps(v, ensure_ascii=False).encode("utf-8"))
+        return len(json.dumps(v, ensure_ascii=False).encode("utf-8", "replace"))
 
     def lists(v: Any) -> Iterable[list]:
         if isinstance(v, list):
