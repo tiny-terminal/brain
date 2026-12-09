@@ -7152,7 +7152,18 @@ def _reword_hypothesis_head(path: Path, cand: Json) -> None:
     expected = (cand.get("expected_move") or "").strip()
     for i, line in enumerate(lines):
         if line.startswith("- expected move:"):
-            lines[i] = f"- expected move: {expected}"
+            # The move is one metadata value, which may run over several
+            # physical lines: replace the whole value — the line plus its
+            # continuation lines, up to the blank line or the next `- ` item
+            # — not only its first line, or the old continuation lines stay
+            # behind and the move reads twice. An unchanged move is left
+            # alone. The check and the paragraphs after it are untouched.
+            new_block = f"- expected move: {expected}".splitlines()
+            j = i + 1
+            while j < len(lines) and lines[j] and not lines[j].startswith("- "):
+                j += 1
+            if lines[i:j] != new_block:
+                lines[i:j] = new_block
             break
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 

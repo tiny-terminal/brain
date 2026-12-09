@@ -438,6 +438,54 @@ class RewordWithoutAProposal(unittest.TestCase):
         self.assertEqual(got.splitlines()[0], f"# {self.CLEAN_TITLE}")
         self.assertIn("Real hypothesis paragraphs here.", got)
 
+    def test_a_multiline_expected_move_is_not_duplicated(self):
+        # CodeRabbit on #1142: _reword_hypothesis_head replaced only the
+        # first physical line of the `- expected move:` value, so a multiline
+        # move came back with its continuation lines twice — once from the
+        # rewrite, once left over from the original line.
+        path, text = self._hypothesis(move="first line\nsecond line")
+        cand = self._cand(expected_move="first line\nsecond line")
+        self._screen(cand, self._proposer())
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.count("second line"), 1)
+        self.assertIn("- expected move: first line\nsecond line", got)
+        self.assertIn("- check: the count of refused comments", got)
+        self.assertIn("Real hypothesis paragraphs here.", got)
+
+    def test_an_unreadable_proposal_still_preserves_the_proposal_through_both_rewords(self):
+        # CodeRabbit on #1142: the two-turn test above starts from a readable
+        # proposal, so it passes even with the have_proposal write guard
+        # removed. Here the saved proposal is not an object, the first repair
+        # returns {} and the second the clean title: both turns must leave
+        # the saved file alone and keep HYPOTHESIS.md whole.
+        path, text = self._hypothesis()
+        self._write("1/cand-1.proposal.json", json.dumps({"proposal": "oops"}))
+        cand = self._real_cand()
+        calls = []
+        clean = self.CLEAN_TITLE
+
+        class Proposer:
+            name = "teeny"
+
+            def repair(self, request):
+                calls.append(request)
+                return {} if len(calls) == 1 else {"title": clean}
+
+        title, body = evolve.pr_words_screened(cand, Proposer())
+        self.assertEqual(len(calls), 2)  # both reword turns ran
+        self.assertEqual(cand["title"], self.CLEAN_TITLE)
+        self.assertIsNone(cand.get("pr_screen"))
+        self.assertNotIn("retard", title)
+        self.assertNotIn("retard", body)
+        saved = json.loads((evolve.evolve_dir() / "1/cand-1.proposal.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved, {"proposal": "oops"})  # the saved file is untouched
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.splitlines()[0], f"# {self.CLEAN_TITLE}")
+        self.assertIn("- W component: attention", got)
+        self.assertIn("- check: the count of refused comments", got)
+        self.assertIn("- expected move: refused comments name their cause", got)
+        self.assertIn("Real hypothesis paragraphs here.", got)
+
     def test_a_readable_proposal_still_rewords_the_hypothesis_file(self):
         path, text = self._hypothesis()
         self._write("1/cand-1.proposal.json", json.dumps({
