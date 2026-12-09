@@ -580,17 +580,26 @@ def answered_author(conn: sqlite3.Connection, target: Mapping[str, Any]) -> bool
     ).fetchone() is not None
 
 
-def cold_reply(conn: sqlite3.Connection, target: Mapping[str, Any], account: Mapping[str, Any]) -> bool:
-    """Whether TARGET is a cold reply in somebody else's thread.
+def budgeted_reply(conn: sqlite3.Connection, target: Mapping[str, Any], account: Mapping[str, Any],
+                   root_author: str | None = None) -> bool:
+    """Whether TARGET sits in somebody else's thread, for the cold budget.
 
     A direct mention, a reply to one of my posts, or a post in a thread
-    rooted at one of mine is a conversation with the account, not cold
-    traffic. So is an author who answered one of my posts before. Only the
-    remaining case spends the unreserved part of the daily cap. This deliberately
-    uses the target X returned, not a model-supplied classification.
+    rooted at one of mine is a conversation with the account and never
+    spends the cold-reply budget (#984). Everything else goes through
+    the budget gate, which decides warmth on its own 30-day window: an
+    author who answered me once, long ago, is exempt from the cold
+    reserve below but not from the budget. This deliberately uses the
+    target X returned, not a model-supplied classification. `root_author`
+    is the thread root's author when the caller resolved it: the root
+    can be missing from both ledgers when recording my own post failed,
+    so the ledger alone cannot always tell my thread from somebody
+    else's, and a root the account wrote is never budgeted.
     """
     post_id = str(target.get("id") or "")
     me = str(account.get("id") or "")
+    if me and root_author == me:
+        return False
     if me and str(target.get("inReplyToUserId") or "") == me:
         return False
     parent = str(target.get("inReplyToId") or "")
@@ -598,16 +607,26 @@ def cold_reply(conn: sqlite3.Connection, target: Mapping[str, Any], account: Map
         # A post that answers nothing is a direct mention, even when this is
         # the author's first stored mention and the ledger has no history.
         return False
-    if answered_author(conn, target):
-        return False
     root = str(target.get("conversationId") or "")
-    if parent and conn.execute(
+    if conn.execute(
             "SELECT 1 FROM x_posts WHERE id = ? AND kind IN ('post', 'reply', 'quote', 'thread')", (parent,)).fetchone():
         return False
     if root and root != post_id and conn.execute(
             "SELECT 1 FROM x_posts WHERE id = ? AND kind IN ('post', 'quote', 'thread')", (root,)).fetchone():
         return False
     return True
+
+
+def cold_reply(conn: sqlite3.Connection, target: Mapping[str, Any], account: Mapping[str, Any],
+               root_author: str | None = None) -> bool:
+    """Whether TARGET is a cold reply in somebody else's thread.
+
+    A budgeted reply (above) from an author who never answered one of
+    my posts. An author who answered before, whenever that was, is a
+    conversation for the daily cap's reserve; only the remaining case
+    spends the unreserved part of the daily cap.
+    """
+    return budgeted_reply(conn, target, account, root_author) and not answered_author(conn, target)
 
 
 def check_reply_cap(conn: sqlite3.Connection, *, cold: bool = False) -> None:
