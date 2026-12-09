@@ -2854,9 +2854,11 @@ class ProposerPromptFitsTheScreenTest(unittest.TestCase):
 
 
 class EvalNotAnObject(EvolveCase):
-    """send_back / _eval_text: a candidate whose eval is not an object (a
-    string, a list) reads as no eval, not a crash on .get — the same defect
-    class as the wrong-shaped report reads, at the candidate's own eval."""
+    """send_back / _eval_text / eval_text: a candidate whose eval is not an
+    object (a string, a list) reads as no eval, not a crash on .get — the same
+    defect class as the wrong-shaped report reads, at the candidate's own eval.
+    eval_text is the real entry point: it calls proof_text before _eval_text,
+    so both reads must guard, not just the second."""
 
     def _send_back(self, cand_extra, report_text=None):
         cfg = evolve.load_config()
@@ -2882,6 +2884,12 @@ class EvalNotAnObject(EvolveCase):
 
     def test_a_string_eval_in_the_pr_text_is_no_eval_not_a_crash(self):
         self.assertIn("0 task(s)", evolve._eval_text({"eval": "oops"}))
+
+    def test_a_string_eval_in_the_pr_text_entry_point_is_no_eval_not_a_crash(self):
+        self.assertIn("0 task(s)", evolve.eval_text({"eval": "oops"}))
+
+    def test_a_list_eval_in_the_pr_text_entry_point_is_no_eval_not_a_crash(self):
+        self.assertIn("0 task(s)", evolve.eval_text({"eval": ["t1"]}))
 
     def test_a_list_report_is_no_fence_not_a_crash(self):
         self.assertTrue(self._send_back({}, report_text="[]"))
