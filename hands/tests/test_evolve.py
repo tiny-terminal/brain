@@ -2858,13 +2858,17 @@ class EvalNotAnObject(EvolveCase):
     string, a list) reads as no eval, not a crash on .get — the same defect
     class as the wrong-shaped report reads, at the candidate's own eval."""
 
-    def _send_back(self, cand_extra):
+    def _send_back(self, cand_extra, report_text=None):
         cfg = evolve.load_config()
         learning = {"id": "l1", "hash": "h1"}
         evolve.save_rounds(evolve.gen_dir(1), 1, learning,
                            [{"round": 1, "outcome": "approved"}])
         cand = {"gen": 1, "cand": 1, "learning": learning,
                 "verdict": "regressed", "eval_reason": "slower", **cand_extra}
+        if report_text is not None:
+            evolve.evolve_dir().mkdir(parents=True, exist_ok=True)
+            (evolve.evolve_dir() / "report.json").write_text(report_text, encoding="utf-8")
+            cand["report"] = "report.json"
         return evolve.send_back(cfg, cand, set())
 
     def test_a_string_eval_is_no_fence_not_a_crash(self):
@@ -2878,6 +2882,24 @@ class EvalNotAnObject(EvolveCase):
 
     def test_a_string_eval_in_the_pr_text_is_no_eval_not_a_crash(self):
         self.assertIn("0 task(s)", evolve._eval_text({"eval": "oops"}))
+
+    def test_a_list_report_is_no_fence_not_a_crash(self):
+        self.assertTrue(self._send_back({}, report_text="[]"))
+
+    def test_a_string_report_is_no_fence_not_a_crash(self):
+        self.assertTrue(self._send_back({}, report_text='"oops"'))
+
+    def test_a_string_heldout_in_the_report_is_no_fence_not_a_crash(self):
+        self.assertTrue(self._send_back({}, report_text='{"heldout": "x"}'))
+
+    def test_a_list_heldout_in_the_report_is_no_fence_not_a_crash(self):
+        self.assertTrue(self._send_back({}, report_text='{"heldout": ["t1"]}'))
+
+    def test_report_fences_still_block_the_send_back(self):
+        self.assertFalse(self._send_back({}, report_text='{"fences": ["x"]}'))
+
+    def test_heldout_fences_still_block_the_send_back(self):
+        self.assertFalse(self._send_back({}, report_text='{"heldout": {"fences": ["x"]}}'))
 
 
 
