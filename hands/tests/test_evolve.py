@@ -2290,5 +2290,128 @@ class ProposerPromptFitsTheScreenTest(unittest.TestCase):
 
 
 
+class EvalSavedStateDeep(EvolveCase):
+    """The eval's saved reads nested too deeply read as their fallback, not a
+    crash: the affected cache is re-measured, a run marker reads as no run,
+    a report reads as no report, and the evaluator's saved and pending
+    reports read as none. All of them read files a restart or a torn write
+    may have left behind."""
+
+    def _deep(self):
+        text = "[" * 20000 + "]" * 20000
+        with self.assertRaises(RecursionError):
+            json.loads(text)
+        return text
+
+    def _cand(self):
+        return {"gen": 1, "cand": 1, "worktree": "wt", "base": "main"}
+
+    def _affected_path(self):
+        path = evolve.gen_dir(1) / "eval" / "cand-1" / "affected.json"
+        path.parent.mkdir(parents=True)
+        return path
+
+    def _eval_ok(self, tasks=("t1",)):
+        return subprocess.CompletedProcess(args=[], returncode=0,
+                                           stdout=json.dumps({"tasks": list(tasks), "all": False,
+                                                              "why": {}, "paths": {}}),
+                                           stderr="")
+
+    def test_a_saved_affected_file_nested_too_deeply_is_re_measured(self):
+        self._affected_path().write_text(self._deep())
+        fake = unittest.mock.Mock(return_value=self._eval_ok())
+        with unittest.mock.patch.object(evolve, "_eval", fake):
+            got = evolve.affected(self._cand())
+        self.assertEqual(got["tasks"], ["t1"])
+        self.assertTrue(fake.called)
+
+    def test_an_affected_answer_nested_too_deeply_is_an_evolve_error(self):
+        fake = unittest.mock.Mock(return_value=subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=self._deep(), stderr=""))
+        with unittest.mock.patch.object(evolve, "_eval", fake):
+            with self.assertRaises(evolve.EvolveError):
+                evolve.affected(self._cand())
+
+    def test_a_good_saved_affected_file_is_used_without_asking_eval(self):
+        self._affected_path().write_text(json.dumps({"tasks": ["t1"], "all": False, "why": {}, "paths": {}}))
+        fake = unittest.mock.Mock(return_value=self._eval_ok())
+        with unittest.mock.patch.object(evolve, "_eval", fake):
+            self.assertEqual(evolve.affected(self._cand())["tasks"], ["t1"])
+        self.assertFalse(fake.called)
+
+    def _run_dir(self):
+        run = evolve.gen_dir(1) / "eval" / "cand-1" / "run"
+        run.mkdir(parents=True)
+        return run
+
+    def test_a_run_marker_nested_too_deeply_is_not_a_run(self):
+        run = self._run_dir()
+        (run / "evolve-run.json").write_text(self._deep())
+        self.assertFalse(evolve._ran(run, ["t1"], 2, "default"))
+
+    def test_a_run_marker_that_is_not_an_object_is_not_a_run(self):
+        run = self._run_dir()
+        (run / "evolve-run.json").write_text("[1, 2]")
+        self.assertFalse(evolve._ran(run, ["t1"], 2, "default"))
+
+    def test_a_good_run_marker_is_a_run(self):
+        run = self._run_dir()
+        (run / "evolve-run.json").write_text(json.dumps({"samples": 2, "key": "default",
+                                                         "tasks": ["t1", "t2"]}))
+        self.assertTrue(evolve._ran(run, ["t1"], 2, "default"))
+
+    def test_a_report_nested_too_deeply_is_no_report(self):
+        path = evolve.gen_dir(1) / "report.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(self._deep())
+        self.assertIsNone(evolve._report(path))
+
+    def test_a_report_that_is_not_an_object_is_no_report(self):
+        path = evolve.gen_dir(1) / "report.json"
+        path.parent.mkdir(parents=True)
+        path.write_text("[1, 2]")
+        self.assertIsNone(evolve._report(path))
+
+    def test_a_good_report_reads(self):
+        path = evolve.gen_dir(1) / "report.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"tasks": ["t1"]}))
+        self.assertEqual(evolve._report(path), {"tasks": ["t1"]})
+
+    def _judge(self):
+        cfg = {"EVOLVE_EVAL_PAIRS": 2, "EVOLVE_EVAL_SAMPLES": 1, "EVOLVE_PROBES": 0}
+        return evolve.TargetedEvaluator(cfg, None, "base", evolve.gen_dir(1))
+
+    def _compare(self, tasks=("t1",)):
+        folder = evolve.gen_dir(1) / "eval" / "cand-1"
+        run, compare = folder / "run", folder / "compare"
+        run.mkdir(parents=True)
+        compare.mkdir(parents=True)
+        (run / "evolve-run.json").write_text(json.dumps({"samples": 2, "key": "default",
+                                                         "tasks": list(tasks)}))
+        return compare
+
+    def test_a_saved_report_nested_too_deeply_is_no_saved_report(self):
+        compare = self._compare()
+        (compare / "report.json").write_text(self._deep())
+        self.assertIsNone(self._judge()._saved_report(self._cand(), ["t1"]))
+
+    def test_a_good_saved_report_reads(self):
+        compare = self._compare()
+        (compare / "report.json").write_text(json.dumps({"tasks": ["t1"]}))
+        self.assertEqual(self._judge()._saved_report(self._cand(), ["t1"]), {"tasks": ["t1"]})
+
+    def test_a_pending_report_nested_too_deeply_is_not_pending(self):
+        compare = self._compare()
+        (compare / "report.json").write_text(self._deep())
+        self.assertIsNone(evolve.TargetedEvaluator._pending(compare))
+
+    def test_a_pending_report_reads(self):
+        compare = self._compare()
+        (compare / "report.json").write_text(json.dumps({"tasks": ["t1"], "confirm": ["t1"]}))
+        self.assertEqual(evolve.TargetedEvaluator._pending(compare),
+                         {"tasks": ["t1"], "confirm": ["t1"]})
+
+
 if __name__ == "__main__":
     unittest.main()
