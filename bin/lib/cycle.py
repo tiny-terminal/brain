@@ -52,6 +52,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import json
+import math
 import os
 import re
 import shlex
@@ -857,6 +858,16 @@ def run(date: str, only: str | None = None, dry_run: bool = False, claude: Claud
     return {"ok": True, "cycle": date, "done": done}
 
 
+def _cost_of(row: Json) -> float:
+    """One cost row's dollars: a finite number only. A string, a bool, a
+    NaN or an Infinity is not a cost the run paid, so it counts as zero
+    instead of crashing the sum or poisoning the total."""
+    value = row.get("cost_usd") if isinstance(row, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return 0.0
+    return float(value)
+
+
 def status() -> Json:
     days = sorted(d for d in CYCLES.iterdir() if d.is_dir()) if CYCLES.is_dir() else []
     if not days:
@@ -865,12 +876,18 @@ def status() -> Json:
     costs: list[Json] = []
     if (day / "cost.jsonl").exists():
         try:
-            cost_lines = (day / "cost.jsonl").read_text(encoding="utf-8").splitlines()
-        except (OSError, ValueError):
+            cost_bytes = (day / "cost.jsonl").read_bytes()
+        except OSError:
             # A cost file that cannot be read costs nothing on the status:
             # the run still reports its stages instead of crashing.
-            cost_lines = []
-        for line in cost_lines:
+            cost_bytes = b""
+        for raw in cost_bytes.splitlines():
+            try:
+                line = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                # One line carrying bytes that are not UTF-8 is skipped on
+                # its own: the valid rows around it still count.
+                continue
             try:
                 row = json.loads(line)
             except (ValueError, RecursionError):
@@ -883,7 +900,7 @@ def status() -> Json:
     return {"cycles": len(days), "latest": day.name,
             "stages": {s: (day / OUTPUT[s]).exists() for s in STAGES},
             "error": read_json(day / "error.json"),
-            "cost_usd": round(sum(c.get("cost_usd") or 0 for c in costs), 2),
+            "cost_usd": round(sum(_cost_of(c) for c in costs), 2),
             "tracking": (read_json(day / "filed.json", {}) or {}).get("tracking"),
             "stopped": (CYCLES / "STOP").exists()}
 

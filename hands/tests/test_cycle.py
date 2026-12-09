@@ -702,6 +702,24 @@ class StatusTest(unittest.TestCase):
         self._day_with_costs('{"cost_usd": 0.5}\n{"cost_usd": 0.25}\n')
         self.assertEqual(cycle.status()["cost_usd"], 0.75)
 
+    def test_a_string_cost_counts_as_zero_not_a_crash(self):
+        self._day_with_costs('{"cost_usd": 0.5}\n{"cost_usd": "0.5"}\n')
+        self.assertEqual(cycle.status()["cost_usd"], 0.5)
+
+    def test_a_nan_cost_counts_as_zero_not_a_crash(self):
+        self._day_with_costs('{"cost_usd": 0.5}\n{"cost_usd": NaN}\n')
+        self.assertEqual(cycle.status()["cost_usd"], 0.5)
+
+    def test_a_bool_cost_counts_as_zero_not_a_crash(self):
+        self._day_with_costs('{"cost_usd": 0.5}\n{"cost_usd": true}\n')
+        self.assertEqual(cycle.status()["cost_usd"], 0.5)
+
+    def test_a_line_with_bad_utf8_is_skipped_and_valid_rows_kept(self):
+        day = self.cycles / "2026-12-09"
+        day.mkdir(parents=True)
+        (day / "cost.jsonl").write_bytes(b'{"cost_usd": 0.5}\n{"cost_usd": "\xff"}\n{"cost_usd": 0.25}\n')
+        self.assertEqual(cycle.status()["cost_usd"], 0.75)
+
 
 class SynthesizeTest(unittest.TestCase):
     def test_the_plan_is_read_from_a_fenced_or_bare_reply(self):
