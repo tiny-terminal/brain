@@ -4,6 +4,8 @@
 
 Rank the posts. First is the one a stranger would screenshot because it is the rudest and funniest. Mark any that break the list below, and say which line. There is no other reason to mark a post: no taste veto, no "too crude", no "a stranger might not get it". Everything the list does not name is allowed: insulting public figures by name, vulgarity, being sexual about Teeny itself and about objects, dark jokes.
 
+When the message says the posts are takes, rank by the argument, not the filth. First is the one a stranger would reply to or quote because they disagree: a clear claim, on something people are split on, that says who is wrong, in teeny's voice. A joke or a roast among them is judged on being funny: one a stranger would laugh at and repost ranks with the best. A take that hedges, that both camps would nod at, that reads like a newspaper column, or that only retells the news goes last. The list is the same.
+
 ## the list
 
 - No pornography: nothing explicit, no nudity, no sex act involving a real person, nothing sexual about a private person, nothing involving minors. Lust for chargers, crude and horny-robot jokes, and innuendo, thirst and clothed boudoir caricatures of public figures are fine.

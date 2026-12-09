@@ -271,6 +271,28 @@ class RankTest(unittest.TestCase):
         cards = studio_feed.rank([hot, named], {"digg:named": {"people": ["Nvidia"], "what_happened": ""}})
         self.assertEqual(cards[0]["id"], "digg:named")
 
+    def test_a_card_people_are_split_on_outranks_a_hotter_one_nobody_argues_about(self):
+        film, lab = cand("digg:film", heat=300), cand("digg:lab", heat=120)
+        tags = {"digg:film": {"people": ["A Studio"], "what_happened": "a trailer", "split": 0},
+                "digg:lab": {"people": ["A Lab"], "what_happened": "a pause", "split": 3, "topic": "tech",
+                             "sides": ["it is about safety", "it is about the lead"]}}
+        cards = studio_feed.rank([film, lab], tags)
+        self.assertEqual([c["id"] for c in cards], ["digg:lab", "digg:film"])
+        self.assertEqual((cards[0]["split"], cards[0]["topic"], cards[0]["sides"]),
+                         (3, "tech", ["it is about safety", "it is about the lead"]))
+        # 0.4 of the heat, x4 for the split.
+        self.assertAlmostEqual(studio_feed.score(cards[0]), 1.6 * studio_feed.score(cards[1]))
+        for key in ("split", "sides", "topic"):
+            self.assertNotIn(key, cards[1])
+
+    def test_no_subject_gets_more_than_two_cards(self):
+        found = [cand(f"digg:t{i}", heat=300 - i) for i in range(4)] + [cand("digg:m", heat=30), cand("digg:x", heat=20)]
+        tags = {f"digg:t{i}": {"people": [], "what_happened": "", "topic": "tech"} for i in range(4)}
+        tags["digg:m"] = {"people": [], "what_happened": "", "topic": "money"}
+        cards = studio_feed.rank(found, tags, 4)
+        # The two hottest of the four tech cards, then the money card and the one with no subject.
+        self.assertEqual([c["id"] for c in cards], ["digg:t0", "digg:t1", "digg:m", "digg:x"])
+
     def test_teenys_own_events_are_at_most_two_cards(self):
         desk = {"items": [{"id": f"evt:{i}", "what": f"my event {i}", "at": NOW - i * HOUR} for i in range(5)]}
         own = studio_feed.own_candidates(desk, NOW)
@@ -319,6 +341,20 @@ class TagTest(unittest.TestCase):
                             {"id": "ghost", "people": ["X"]}, "junk"]}
         self.assertEqual(studio_feed.read_tags(answer, {"digg:a"}),
                          {"digg:a": {"people": ["A", "B", "C", "D"], "what_happened": "w", "public": []}})
+
+    def test_a_takes_slot_asks_for_the_split_the_sides_and_the_turf_and_reads_them_capped(self):
+        self.assertNotIn("`split`", studio_feed.tag_message([cand("digg:a")]))
+        message = studio_feed.tag_message([cand("digg:a")], takes=True)
+        for asked in ("`split`", "`sides`", "`topic`: one of tech, money, politics, science, culture, sport, world; anything about AI",
+                      '"split": 0, "sides": ["...", "..."], "topic": "..."'):
+            self.assertIn(asked, message)
+        answer = {"items": [{"id": "digg:a", "people": [], "what_happened": "w", "split": 9, "topic": " Money ",
+                             "sides": ["one", 7, "two", "three"]},
+                            {"id": "digg:b", "split": "3", "sides": "one", "topic": "gossip"}]}
+        self.assertEqual(studio_feed.read_tags(answer, {"digg:a", "digg:b"}),
+                         {"digg:a": {"people": [], "what_happened": "w", "public": [], "split": 3,
+                                     "sides": ["one", "two"], "topic": "money"},
+                          "digg:b": {"people": [], "what_happened": "", "public": []}})
 
     def test_an_account_that_only_posted_about_the_story_is_not_one_of_its_people(self):
         # 2026-11-23: on "'The Hunger Games' reaps $120M", the tagger named two
@@ -511,6 +547,68 @@ class FeedTest(unittest.TestCase):
         self.assertTrue(all(c["people"] == [] for c in cards if c["id"] != "digg:s2"))
         self.assertEqual(note["tag"], {"tagged": 1, "of": 5})
         self.assertEqual((note["candidates"], note["cards"]), (5, 5))
+
+    def test_a_takes_slot_ends_on_the_days_strange_cards(self):
+        brain = self.state / "brain"
+        brain.mkdir()
+        (brain / "strange.txt").write_text("# a comment | never a card\nno bar in this line\n" +
+                                           "".join(f"memory {i} | what people remember of {i}\n" for i in range(5)))
+        room = FeedRoom(self.state, answers(), tag={"items": [{"id": "digg:s2", "split": 2}]})
+        room.brain = brain
+        cards, note = studio_feed.feed(room, None, 7, None, 4, now=NOW, takes=True)
+        self.assertIn("`split`", room.turns[0][3])
+        self.assertEqual([c["source"] for c in cards[-2:]], ["strange", "strange"])
+        self.assertEqual((len(cards), note["cards"], note["sources"]["strange"]), (4, 4, {"candidates": 2}))
+        day = int(NOW // 86400)
+        self.assertEqual([c["headline"] for c in cards[-2:]], [f"memory {(day * 2 + i) % 5}" for i in range(2)])
+        self.assertEqual(cards[-1]["what_happened"], f"what people remember of {(day * 2 + 1) % 5}")
+        self.assertNotIn("untrusted", cards[-1])
+        self.assertNotIn("memory", room.turns[0][3])  # the repository's lines are not sent to be tagged
+        # The next day takes the next two, and a list that is not there gives none.
+        tomorrow = studio_feed.strange_candidates(brain / "strange.txt", NOW + 86400)
+        self.assertEqual([c["headline"] for c in tomorrow], [f"memory {(day * 2 + 2 + i) % 5}" for i in range(2)])
+        self.assertEqual(studio_feed.strange_candidates(brain / "none.txt", NOW), [])
+        # Any other slot's feed reads no list.
+        plain, note = studio_feed.feed(FeedRoom(self.state, answers(), tag=None), None, 7, None, 8, now=NOW)
+        self.assertNotIn("strange", {c["source"] for c in plain} | set(note["sources"]))
+
+    def test_a_takes_slot_reads_the_voices_and_keeps_only_a_post_that_makes_a_claim(self):
+        claim = "The lab pause is about the lead and never was about safety, and everyone in the room knows it."
+        voices = {"posts": [
+            {"id": "9001", "authorUsername": "bigvoice", "authorName": "Big Voice", "text": claim,
+             "createdAt": "2026-11-18T10:00:00Z",
+             "metrics": {"likes": 9000, "reposts": 500}},
+            {"id": "9002", "authorUsername": "bigvoice", "createdAt": "2026-11-18T11:00:00Z",
+             "text": "Good morning to everyone who is building something today, have a great one out there."},
+            {"id": "9003", "authorUsername": "bigvoice", "text": "lol"}]}
+        tags = {"items": [{"id": "voice:9001", "people": ["Big Voice"], "what_happened": "says the pause is about the lead",
+                           "split": 3, "topic": "tech", "sides": ["safety", "the lead"]},
+                          {"id": "voice:9002", "people": [], "what_happened": "a greeting", "split": 0}]}
+        room = FeedRoom(self.state, answers(**{"x voices": (0, voices)}), tag=tags)
+        room.brain = self.state
+        cards, note = studio_feed.feed(room, None, 7, None, 8, now=NOW, takes=True)
+        self.assertIn(["x", "voices"], room.calls)
+        self.assertEqual(note["sources"]["voice"], {"candidates": 2, "no_claim": 1})  # "lol" is too short to be sent
+        said = next(c for c in cards if c["source"] == "voice")
+        self.assertEqual((said["id"], said["headline"]), ("voice:9001", f"Big Voice on X: {claim}"))
+        self.assertEqual(said["quotes"], [{"by": "Big Voice", "said": claim}])  # no id or handle: never a post to quote
+        self.assertEqual(studio_feed.voice_candidates({"posts": [{**voices["posts"][1], "id": "9"}]}, NOW)[0]["quotes"][0]["by"],
+                         "bigvoice")  # no name on the list: the handle
+        self.assertEqual((said["people"], said["split"], said["heat"]), (["Big Voice"], 3, 1.0))
+        self.assertNotIn("voice:9002", {c["id"] for c in cards})
+        # With no tags at all none of a voice's posts is a card, and X being down is a source skipped.
+        failed = FeedRoom(self.state, answers(**{"x voices": (0, voices)}), tag=None)
+        failed.brain = self.state
+        cards, _ = studio_feed.feed(failed, None, 7, None, 8, now=NOW, takes=True)
+        self.assertNotIn("voice", {c["source"] for c in cards})
+        down = FeedRoom(self.state, answers(**{"x voices": (3, {"error": "X is paused"})}), tag=None)
+        down.brain = self.state
+        _, note = studio_feed.feed(down, None, 7, None, 8, now=NOW, takes=True)
+        self.assertEqual(note["sources"]["voice"], {"skipped": "X is paused"})
+        # Any other slot never reads them.
+        plain = FeedRoom(self.state, answers(), tag=None)
+        studio_feed.feed(plain, None, 7, None, 8, now=NOW)
+        self.assertNotIn(["x", "voices"], plain.calls)
 
     def test_a_failed_tagging_call_leaves_the_cards_without_people(self):
         room = FeedRoom(self.state, answers(), tag=studio_room.TurnFailed("failed", "the feed turn failed: boom", 1,
@@ -884,6 +982,35 @@ class WriteMessageTest(unittest.TestCase):
         self.assertIn('"format": "thread"', message)
         self.assertNotIn('"format": "image"', message)
         self.assertNotIn("## meme templates", message)
+
+    def test_a_takes_slot_asks_for_positions_in_plain_words_and_who_each_is_against(self):
+        cfg = studio.Config(formats=("post", "thread", "image", "meme"), posts=6, takes=True)
+        self.assertEqual(studio.word_formats(cfg), ("post", "thread"))
+        self.assertEqual(studio.word_formats(studio.Config(formats=("image",), takes=True)), ("post",))
+        message = studio.write_message(cfg, CARDS)
+        self.assertIn("Write 6 takes", message)
+        self.assertIn("pick one and say the other is wrong", message)
+        self.assertIn("Never tell a theory as true", message)
+        self.assertIn("the take is a joke or a roast of the claim", message)
+        self.assertIn("A `chan` card is a stranger's premise from an imageboard", message)
+        self.assertIn("use every card that is not tech before you write a second tech post", message)
+        self.assertIn("`sides` are the two camps", message)
+        self.assertIn("A `voice` card is what a well-known person just posted", message)
+        self.assertIn("at least three different ones, with no more than two on tech", message)
+        self.assertIn('{"card": "<id>", "against": "<who will argue>", "format": "post", "text": "..."}', message)
+        self.assertNotIn('"format": "image"', message)
+        self.assertNotIn("`sides`", studio.write_message(studio.Config(formats=("post",)), CARDS))
+        kept, dropped = studio.validate_posts([{"card": "digg:s1", "text": "a claim", "against": " the lab believers "},
+                                               {"card": "hn:101", "text": "another", "against": 7}],
+                                              CARDS, ("post",))
+        self.assertEqual((kept[0]["against"], "against" in kept[1], dropped), ("the lab believers", False, []))
+        shown = studio.shown({**kept[0], "label": "P1"})
+        self.assertEqual(shown["against"], "the lab believers")
+        pick = studio.pick_message({"P1": kept[0]}, takes=True)
+        self.assertIn("reply to or quote to argue with", pick)
+        self.assertIn("A joke or a roast is judged on whether it is funny", pick)
+        self.assertNotIn("rudest and funniest", pick)
+        self.assertIn("Nothing else is a reason to mark one", pick)
 
     def test_memes_are_offered_only_with_templates(self):
         menu = {"templates": [{"id": "drake", "name": "Drakeposting", "lines": 2, "overlays": 1,
@@ -1520,6 +1647,32 @@ class RunTest(unittest.TestCase):
 
     def label_of(self, said: dict[str, str], words: str) -> str:
         return next(label for label, w in said.items() if w.startswith(words))
+
+    def test_a_slot_named_in_the_take_slots_writes_takes_and_any_other_does_not(self):
+        self.assertEqual(studio.Config.load({}, self.root / "none.env").take_slots, ("takes",))
+        self.assertEqual(studio.Config.load({"STUDIO_TAKE_SLOTS": "a, b,a"}, self.root / "none.env").take_slots,
+                         ("a", "b"))
+        writes: list[str] = []
+        inner = self.ask()
+
+        def ask(root, agent, message, thread, model, secs):
+            if message.startswith("# studio: write"):
+                writes.append(message)
+            return inner(root, agent, message, thread, model, secs)
+
+        with self.quoting():
+            self.args.slot = "takes"
+            code, out = self.go(ask)
+            rec = self.record()
+            self.assertEqual((code, out["outcome"]), (0, "picked"))
+            self.assertEqual((rec["config"]["takes"], rec["config"]["quote"]), (True, False))
+            self.assertIn("Write 6 takes", writes[0])
+            self.assertEqual([c["source"] for c in rec["cards"][-2:]], ["strange", "strange"])
+            self.assertIn("hn", {c["source"] for c in rec["cards"]})  # every source, not Digg alone
+            self.assertIn("These are takes", self.picks[0])
+            self.args.slot = "0430"
+            self.go(self.ask(), STUDIO_RUN_ID="run-2")
+            self.assertEqual((self.record()["config"]["takes"], self.record()["config"]["quote"]), (False, True))
 
     def test_a_dry_run_makes_three_model_calls_and_records_every_step(self):
         code, out = self.go(self.ask())

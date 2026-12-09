@@ -998,7 +998,7 @@ since the cutover. It runs at the four slots of `brain/cron.toml` (04:30,
 guard in `hands/x` does not hold is posted, with no per-post approval. An
 empty slot is a normal outcome.
 
-Since 2026-11-23 every slot is a quote, with no switch for it:
+Since 2026-11-23 every slot is a quote (a takes slot apart, below), with no switch for it:
 X is talked into by replying to what is on it, and a plain post from a
 small account lands in nobody's feed. The feed is the X posts behind Digg's
 leading stories, each card with the id and handle of the posts it may quote
@@ -1121,6 +1121,26 @@ cannot be turned off by an agent's config. The editor's is
 `brain/agents/editor.md` and `narrative/STUDIO-EDITOR.md` (the pick and the
 list). READER.md, VOICE.md, CANON.md and the skills' craft no longer reach
 either.
+
+**Takes slots** (`STUDIO_TAKE_SLOTS`, by slot name; a slot named `takes`
+unless set): the one kind of slot that quotes nothing.
+The feed reads every source, not Digg alone, and one more: what the
+well-known accounts listed in `brain/x-voices.txt` posted in the last day
+(`hands/x voices`, a read; never a post to quote). Its tagging call also
+says how hard people disagree about each item (`split`, 0 to 3), the two
+camps (`sides`) and its subject (`topic`: tech, money, politics, science,
+culture, sport or world). The ranking multiplies by `1 + split`, so a
+disputed story beats a popular one, and no subject gets more than two
+cards, so a slot is never all one field. A voice's post is a card only when
+the tagging gave it a split of 1 or more: a claim, not a greeting, a meme
+or an ad. The last two cards are not news: the day's turn of
+`brain/strange.txt`, a list of false memories many people share, theories
+and facts that sound wrong, which is the repository's and Teeny's to grow.
+The write turn asks for takes: plain posts and threads, no picture, each
+picking one side and naming who it is `against`; a theory is never told as
+true. The editor ranks first the take a stranger would reply to argue with,
+and last one nobody could disagree with. The content list and every gate
+are the other slots'.
 
 **Video slots** (`STUDIO_SKIT_SLOTS`, with skit or remake in
 `STUDIO_FORMATS`; `STUDIO_VIDEO_BUDGET_SECS` when a remake may be
