@@ -34,7 +34,8 @@ Scores, per reply:
   -5  it has fewer than 3 words once emoji and handles are stripped, or
       it is only a link
 A link is https?://..., www...., or a bare domain with a path or query
-(pump.fun/coin?ref=abc); a contraction counts as one word (What's).
+(pump.fun/coin?ref=abc — the / or ? must follow a hostname, so an ellipsis
+is not a link); a contraction counts as one word (What's).
 Worth answering means a score of 3 or more. At most 3 answers per parent
 post, at most 12 answers a day under my own posts in total; ties go to the
 older reply (a reply whose created_at will not parse sorts last among
@@ -61,8 +62,11 @@ QUESTION_STARTERS = frozenset({
 
 #: A link: with a scheme, with www., or a bare domain with a path or query
 #: (pump.fun/coin?ref=abc) — the `?` in one of those is not a question, and
-#: its words are not the reply's words.
-URL_RE = re.compile(r"https?://\S+|www\.\S+|\S*\.[^\s]*[/?]\S*")
+#: its words are not the reply's words. The path or query delimiter only
+#: counts after a hostname (two or more dot-separated labels), so an
+#: ellipsis (`interesting...?`) is not a link: the old `\S*\.` let the
+#: dots in it stand in for a hostname.
+URL_RE = re.compile(r"https?://\S+|www\.\S+|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+[/?]\S*")
 HANDLE_RE = re.compile(r"@[A-Za-z0-9_]+")
 WORD_RE = re.compile(r"[^\W\d_]+(?:['\u2019][^\W\d_]+)*", re.UNICODE)
 

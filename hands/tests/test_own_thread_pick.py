@@ -103,6 +103,17 @@ class PickTests(Base):
         self.assertEqual(result["skip"],
                          [{"id": "r1", "score": 0, "why": "below_threshold"}])
 
+    def test_ellipsis_is_not_a_link(self):
+        # An ellipsis is not a URL: `interesting...?` keeps its word and
+        # its question mark, so this is a 3-word question (+3), not a
+        # 2-word reply with no question (-5, too_short).
+        code, result = self.run_tool(
+            payload([reply("r1", "This looks interesting...?")]))
+        self.assertEqual(code, 0)
+        self.assertEqual(result["answer"],
+                         [{"id": "r1", "parent_id": "p1", "score": 3}])
+        self.assertEqual(result["skip"], [])
+
     def test_contraction_counts_as_one_word(self):
         # "What's up?" is 2 words, not 3: the apostrophe stays inside the
         # word, so it is too_short (-5) despite the "?" (+3).
