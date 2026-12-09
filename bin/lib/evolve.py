@@ -7516,7 +7516,14 @@ def resumable() -> int | None:
             meta = json.loads((gen_dir(gen) / "generation.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             meta = {}
-        if resume_gen is None and isinstance(meta.get("learnings"), list):
+        # A generation is resumable only when the run can actually resume
+        # from it: a dict whose learnings are a list and whose base is a
+        # usable commit. One without a base reads as no generation to resume
+        # — the run re-reads generation.json to resume and crashes on
+        # meta["base"] — instead of being picked and crashing the run.
+        if (resume_gen is None and isinstance(meta, dict)
+                and isinstance(meta.get("learnings"), list)
+                and isinstance(meta.get("base"), str) and meta["base"]):
             resume_gen = gen
             continue
         write_json(gen_dir(gen) / "result.json", {"gen": gen, "interrupted": True, "at": iso(now()),

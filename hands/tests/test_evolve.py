@@ -727,6 +727,38 @@ class Restarts(EvolveCase):
         self.assertEqual(out["gen"], 9)
         self.assertTrue(json.loads((old / "result.json").read_text())["interrupted"])
 
+    def test_a_generation_without_a_base_is_interrupted_not_resumed(self):
+        # resumable() only checks the generation has a list of learnings, so
+        # one whose generation.json lost its "base" is picked as resumable —
+        # and the run then crashes on meta["base"] when it re-reads the file
+        # to resume. A generation the run cannot resume is interrupted, and
+        # the run starts a fresh generation instead.
+        self.propose(1, [self.playbook_edit("Check first.")], title="the cut-off one")
+        self.run_gen(1, publisher=FakePublisher(), evaluator=Verdicts())
+        self.cut_off(1, "proposal")
+        gen1 = json.loads((evolve.gen_dir(1) / "generation.json").read_text())
+        del gen1["base"]
+        (evolve.gen_dir(1) / "generation.json").write_text(json.dumps(gen1))
+        out = self.run_gen(1, publisher=FakePublisher(), evaluator=Verdicts())
+        self.assertEqual(out["gen"], 2)
+        self.assertNotIn("resumed", out)
+        self.assertTrue(json.loads((evolve.gen_dir(1) / "result.json").read_text())["interrupted"])
+
+    def test_a_generation_with_a_non_string_base_is_interrupted_not_resumed(self):
+        # The same gate, one level down: a base that is not a string cannot
+        # be the commit the resumed run proposes and evaluates from, so it
+        # is no generation to resume either.
+        self.propose(1, [self.playbook_edit("Check first.")], title="the cut-off one")
+        self.run_gen(1, publisher=FakePublisher(), evaluator=Verdicts())
+        self.cut_off(1, "proposal")
+        gen1 = json.loads((evolve.gen_dir(1) / "generation.json").read_text())
+        gen1["base"] = 123
+        (evolve.gen_dir(1) / "generation.json").write_text(json.dumps(gen1))
+        out = self.run_gen(1, publisher=FakePublisher(), evaluator=Verdicts())
+        self.assertEqual(out["gen"], 2)
+        self.assertNotIn("resumed", out)
+        self.assertTrue(json.loads((evolve.gen_dir(1) / "result.json").read_text())["interrupted"])
+
 
 class NearDuplicates(EvolveCase):
     def test_changed_lines_ignore_context_order_and_whitespace(self):
