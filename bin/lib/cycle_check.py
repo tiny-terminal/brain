@@ -1120,27 +1120,32 @@ def _tool_timeout() -> float:
         return TOOL_TIMEOUT
 
 
-def _float(value: Any) -> float | None:
-    """A number from a metric's baseline/target (stored as text), else None."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        return float(value) if math.isfinite(value) else None
-    if isinstance(value, str):
+def _last_json(text: str) -> Any:
+    """The JSON value in TEXT: the whole of it, else its last JSON value (a
+    tool may log to stderr, which the box mixes into the output, so the
+    JSON it prints is the last thing in it, not the only thing — the tool
+    prints its JSON last, docs/evolve.md, "Outcomes")."""
+    try:
+        return json.loads(text)
+    except ValueError:
+        pass
+    decoder = json.JSONDecoder()
+    for i in reversed([i for i, ch in enumerate(text) if ch in "{["]):
         try:
-            got = float(value.strip())
+            value, _ = decoder.raw_decode(text[i:])
         except ValueError:
-            return None
-        return got if math.isfinite(got) else None
-    return None
+            continue
+        return value
+    raise ValueError("no JSON value in the tool's output")
 
 
 def grade_tool(check: Mapping[str, Any], root: Path | None = None) -> tuple[float | None, str | None]:
     """(value, why) of a tool check: run its cmd jailed through bin/box
     (bin/lib/box.py: the files-only jail, BOX=1, BOX_TIMEOUT) and read its
-    field from what the box kept of the tool's output. value None means
-    unmeasured, with why saying what went wrong (docs/evolve.md,
-    "Outcomes")."""
+    field from the last JSON value in what the box kept of the tool's
+    output (the tool prints its JSON last; a log line before it is not
+    the reading). value None means unmeasured, with why saying what went
+    wrong (docs/evolve.md, "Outcomes")."""
     root = root or evolve.root()
     argv = eo.tool_cmd_argv(check.get("cmd"), root)
     if argv is None:
@@ -1184,7 +1189,7 @@ def grade_tool(check: Mapping[str, Any], root: Path | None = None) -> tuple[floa
             return None, f"tool exit {answer['exit']}"
         return None, f"box exit {proc.returncode}"
     try:
-        got = json.loads(answer.get("output") or "")
+        got = _last_json(answer.get("output") or "")
     except ValueError:
         return None, f"field {field} missing"
     value: Any = got
@@ -1195,6 +1200,21 @@ def grade_tool(check: Mapping[str, Any], root: Path | None = None) -> tuple[floa
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         return None, f"field {field} missing"
     return float(value), None
+
+
+#: A grade_tool failure that is the check itself, badly formed (the
+#: command may not run, the field is not in the tool's JSON): the grade is
+#: unmeasured, final. Any other failure — the box was busy or off, the run
+#: timed out, the box itself failed, the tool exited — may go away on its
+#: own, so the grade stays non-final until the grace limit, then no-data
+#: (grade_one, below).
+BAD_TOOL_READ = ("cmd not allowed", "field ")
+
+
+def _tool_read_transient(why: str | None) -> bool:
+    """Whether a failed tool read may go away on its own (not a badly-formed
+    check)."""
+    return not (why or "").startswith(BAD_TOOL_READ)
 
 
 #: How far past the baseline one tool reading may land the wrong way
@@ -1240,7 +1260,8 @@ GRADES = ("worked", "no-effect", "hurt", "too-early", "no-data", "unmeasured")
 FINAL = ("worked", "no-effect", "hurt", "no-data", "unmeasured")
 
 
-def grade_one(ecfg: evolve.Config, cand: Mapping[str, Any], goal: Mapping[str, Any], now: float) -> Json:
+def grade_one(ecfg: evolve.Config, cand: Mapping[str, Any], goal: Mapping[str, Any], now: float,
+              dry: bool = False) -> Json:
     """One pull request on its issue's metric: the share over the DAYS after
     its merge against as many before (evolve_worse.compare at
     EVOLVE_OUTCOME_P); a kind with no share is a count (evolve_outcomes)."""
@@ -1266,16 +1287,45 @@ def grade_one(ecfg: evolve.Config, cand: Mapping[str, Any], goal: Mapping[str, A
                     "why": f"the tool check's direction is fall or rise, not {str(direction)[:20]!r}"}
         target = check.get("target")
         if isinstance(target, bool) or not isinstance(target, (int, float)) or not math.isfinite(target):
-            target = _float(goal.get("target"))
+            target = eo._tool_number(goal.get("target"))
         if target is None:
             return {**rec, "grade": "unmeasured", "why": "the tool check needs a numeric target"}
-        baseline = _float(goal.get("baseline"))
+        baseline = eo._tool_number(goal.get("baseline"))
+        if dry:
+            # A dry run must not run the tool (probes() returns would_run
+            # when dry, for the same reason: a run appends to the box
+            # ledger, replaces the mind's inbox note and holds the tool's
+            # box lock). The grade is unmeasured with why saying so, and
+            # nothing is kept — a dry run writes no grades.json.
+            rec["value"] = None
+            rec["baseline"] = baseline
+            rec["target"] = float(target)
+            rec["why"] = "dry run: the tool was not run"
+            if rec.get("grade") == "too-early":
+                rec["so_far"] = "unmeasured"
+                return rec
+            rec["grade"] = "unmeasured"
+            return rec
         value, why = grade_tool(check)
         rec["value"] = value
         rec["baseline"] = baseline
         rec["target"] = float(target)
         if value is None:
-            verdict = "unmeasured"
+            if _tool_read_transient(why):
+                grace_end = t + days * DAY + eo.GRACE_DAYS * DAY
+                if now >= t + days * DAY and now < grace_end:
+                    # The read failed on something that may go away on its
+                    # own (the box was busy or off, the run timed out): the
+                    # grade stays non-final, so tomorrow tries again,
+                    # until the grace limit — only a badly-formed check
+                    # grades unmeasured, final, for good.
+                    rec["grade"] = "too-early"
+                    rec["why"] = f"tool read failed ({why}); retrying until {iso(grace_end)}"
+                    rec["ready"] = iso(now + DAY)
+                    return rec
+                verdict = "no-data" if now >= grace_end else "unmeasured"
+            else:
+                verdict = "unmeasured"
             rec["why"] = why
         else:
             verdict = tool_verdict(direction, value, baseline, float(target))
@@ -1364,7 +1414,7 @@ def _grade(gh: Gh, dry: bool, publisher: Any, merges: list[Json] | None, cfg: Se
             continue
         if isinstance(goal.get("check"), dict):
             cand["check"] = goal["check"]
-        rec = grade_one(ecfg, cand, goal, now)
+        rec = grade_one(ecfg, cand, goal, now, dry=dry)
         rec["at"] = iso(now)
         kept[n] = rec
         out["grades"].append(rec)

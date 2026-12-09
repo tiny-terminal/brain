@@ -6,8 +6,12 @@
 # the fixture jailed through bin/box (BOX=1 in the scratch secrets), tool_verdict
 # scores one reading with its noise margin, grade_one grades a merged change on
 # it, grades_lock keeps two daily grades from running at once, and a lock-held
-# grade out of dry-run returns the caller's shape. An old-kind check in an empty
-# state still grades no-data.
+# grade out of dry-run returns the caller's shape. A tool that logs to stderr
+# still grades (its JSON is the last value in the output); a read that fails
+# on something temporary stays non-final until the grace limit, then no-data,
+# while a badly-formed check grades unmeasured, final; a dry run never runs
+# the tool; and the hourly watch reads a failing tool at most once a day per
+# entry. An old-kind check in an empty state still grades no-data.
 #
 #   bin/test/grade_tool_check_test.sh
 set -euo pipefail
@@ -65,6 +69,19 @@ elif mode == "nonnumber":
     print(json.dumps({"max_step": "twelve"}))
 elif mode == "nested":
     print(json.dumps({"summary": {"max_step": 9}}))
+elif mode == "warn":
+    # A log line on stderr before the JSON: the box mixes stderr into the
+    # output, so the JSON is the last value in it, not the only thing.
+    print("DeprecationWarning: this tool is old", file=sys.stderr)
+    print(json.dumps({"max_step": 12}))
+elif mode == "warn-after":
+    # The JSON first, a log line after it: still the last JSON value.
+    print(json.dumps({"max_step": 12}))
+    print("done, logged after the JSON", file=sys.stderr)
+elif mode == "multiline":
+    # Pretty-printed JSON over several lines: the last JSON value, not the
+    # last non-empty line (which is just "}").
+    print(json.dumps({"max_step": 12}, indent=2))
 elif mode == "touch":
     # The box runs the tool with its own folder as the working folder.
     open("sentinel", "w").write("ran")
@@ -92,10 +109,12 @@ export TEENY_ROOT="$root" TEENY_STATE="$root/state" TEENY_SECRETS="$root/secrets
 
 driver="$scratch/driver.py"
 cat >"$driver" <<'PY'
-import json, os, subprocess, sys, time
+import json, os, re, subprocess, sys, time
+from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import cycle_check as cc
 import evolve
+import evolve_outcomes as eo
 
 ecfg = evolve.load_config()
 now = evolve.now()
@@ -134,6 +153,13 @@ elif case == "tool-missing":
     eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py missing")), (None, "field max_step missing"), case)
 elif case == "tool-nonnumber":
     eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py nonnumber")), (None, "field max_step missing"), case)
+elif case == "tool-stderr":
+    # The tool's JSON is the last value in the mixed output, not the whole
+    # of it: a warning before it, a log line after it, or pretty-printing
+    # over several lines all still grade.
+    eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py warn")), (12.0, None), case)
+    eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py warn-after")), (12.0, None), case)
+    eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py multiline")), (12.0, None), case)
 elif case == "tool-disallowed":
     eq(cc.grade_tool(check(cmd="/bin/sh -c 'id'")), (None, "cmd not allowed"), case)
     eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py a; id")), (None, "cmd not allowed"), case)
@@ -212,6 +238,57 @@ elif case == "grade-notarget":
 elif case == "grade-badcmd":
     r = cc.grade_one(ecfg, cand(8), goal(check=check(cmd="/bin/sh -c id")), now)
     eq((r["grade"], r["why"]), ("unmeasured", "cmd not allowed"), case)
+elif case == "grade-field-missing":
+    # A badly-formed check (the tool's JSON never carries the field) is
+    # unmeasured, final — not a transient read.
+    r = cc.grade_one(ecfg, cand(8), goal(check=check(cmd="home/tools/fixture/run.py badjson")), now)
+    eq(r["grade"], "unmeasured", case)
+    assert "field max_step missing" in r["why"], r["why"]
+elif case == "grade-transient-retry":
+    # A read that fails on something temporary (here: the 60 s timeout)
+    # stays non-final while the grace limit has not passed: too-early,
+    # retrying tomorrow — never unmeasured for good.
+    os.environ["CYCLE_TOOL_TIMEOUT"] = "2"
+    r = cc.grade_one(ecfg, cand(8), goal(check=check(cmd="home/tools/fixture/run.py sleep")), now)
+    eq(r["grade"], "too-early", case)
+    assert "retrying until" in r["why"] and "timeout" in r["why"], r["why"]
+    eq(r["ready"], evolve.iso(now + 86400), case)
+    assert r.get("value") is None, r
+elif case == "grade-transient-grace-over":
+    # Past the grace limit (merged 10 days ago on a 7 day goal, GRACE_DAYS
+    # 2: the grace ended yesterday) the same failed read is no-data.
+    os.environ["CYCLE_TOOL_TIMEOUT"] = "2"
+    r = cc.grade_one(ecfg, cand(10), goal(check=check(cmd="home/tools/fixture/run.py sleep")), now)
+    eq(r["grade"], "no-data", case)
+    assert "timeout" in r["why"], r["why"]
+elif case == "grade-dry-norun":
+    # A dry run never runs the tool: no sentinel, unmeasured with why.
+    r = cc.grade_one(ecfg, cand(8), goal(check=check(cmd="home/tools/fixture/run.py touch")), now, dry=True)
+    eq(r["grade"], "unmeasured", case)
+    assert "dry run" in r["why"], r["why"]
+    assert not os.path.exists(os.environ["FIXTURE_SENTINEL"]), "dry run ran the tool"
+elif case == "score-throttle":
+    # The hourly watch reads a failing tool at most once a day per entry:
+    # the first failed read returns a tool_read_at (no verdict), a second
+    # pass within the day does not run the tool at all, and a pass after a
+    # day runs it again.
+    os.environ["CYCLE_TOOL_TIMEOUT"] = "2"
+    src = eo.Sources(hands_db=Path("/nonexistent"), act_dir=Path("/nonexistent"),
+                     tick_runs=Path("/nonexistent"),
+                     cron_failures=lambda names, s, u: None, infra=re.compile("never"))
+    entry = {"id": "g1c1", "merged_at": evolve.iso(now - 8 * DAY),
+             "check": check(cmd="home/tools/fixture/run.py sleep")}
+    got = eo.score(entry, 7, {}, src, now, min_events=4, p=0.1, ask=None, model=None)
+    assert got is not None and "verdict" not in got and "tool_read_at" in got, got
+    entry = {**entry, "tool_read_at": got["tool_read_at"],
+             "check": check(cmd="home/tools/fixture/run.py touch")}
+    got = eo.score(entry, 7, {}, src, now + 3600, min_events=4, p=0.1, ask=None, model=None)
+    eq(got, None, case)
+    assert not os.path.exists(os.environ["FIXTURE_SENTINEL"]), "throttled read ran the tool"
+    entry = {**entry, "tool_read_at": evolve.iso(now - 25 * 3600)}
+    got = eo.score(entry, 7, {}, src, now + 3600, min_events=4, p=0.1, ask=None, model=None)
+    assert got is not None and got.get("verdict") == "worked", got
+    assert os.path.exists(os.environ["FIXTURE_SENTINEL"]), "read after a day did not run the tool"
 elif case == "lock-blocked":
     holder = subprocess.Popen(
         [sys.executable, "-c",
@@ -274,9 +351,10 @@ PY
 
 lib="$repo/bin/lib"
 for case in tool-ok tool-nested tool-exit3 tool-badjson tool-missing tool-nonnumber \
-    tool-disallowed tool-entry-mismatch tool-timeout tool-timeout-orphan verdicts grade-worked grade-hurt grade-noeffect \
+    tool-stderr tool-disallowed tool-entry-mismatch tool-timeout tool-timeout-orphan verdicts grade-worked grade-hurt grade-noeffect \
     grade-nobaseline grade-tooearly grade-tooearly-norun grade-baddirection \
-    grade-notarget grade-badcmd lock-blocked grade-lock-nondry regression-oldkind; do
+    grade-notarget grade-badcmd grade-field-missing grade-transient-retry grade-transient-grace-over grade-dry-norun \
+    score-throttle lock-blocked grade-lock-nondry regression-oldkind; do
   check "$case" python3 "$driver" "$lib" "$case"
 done
 

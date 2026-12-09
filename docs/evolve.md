@@ -3186,7 +3186,7 @@ does. Now every proposal carries a `check` the code can count
 | `hand_used` | `hand` | ok runs of `bin/act` playbooks that call `hands/<hand>` (`state/act/<playbook>/runs.jsonl`): a playbook whose input runs it counts every ok run; one that only has `output = "hand:<hand> <verb>"` counts the ok runs whose answer took the hand action (`actions` holds `{action: "hand", status: "done"}`). A failed run and one with a `skipped` key (the daily budget, the studio) are left out |
 | `judged` | `surface`, `kind_of?`, `contains?` | the fallback: a judge turn on samples of what Teeny sent |
 | `reach` | `surface` (x), `measure`, `source?` | a share of Teeny's own X items settled 6 hours before the window's end (`bin/lib/evolve_reach.py`): `new`, posts that drew a new account; `nobody`, posts that drew no reply, like, repost or quote; `answered`, replies the account answered back. `source` is a format (`take`, `proof`, `studio`, ...) or `reply-own-thread` / `reply-their-thread`. Scored as a share, not a count (below) |
-| `tool` | `cmd`, `field`, `direction`, `target?` | a number read from one of Teeny's own tools (`bin/lib/evolve_outcomes.py`, `tool_cmd_argv`): `cmd` runs jailed through `bin/box` (60 seconds, `CYCLE_TOOL_TIMEOUT` overrides it); `field` is a dotted path into the JSON it prints; `target` is the number the reading should reach, taken from the check or the goal. Scored from the reading itself, not a count (below) |
+| `tool` | `cmd`, `field`, `direction`, `target` | a number read from one of Teeny's own tools (`bin/lib/evolve_outcomes.py`, `tool_cmd_argv`): `cmd` runs jailed through `bin/box` (60 seconds, `CYCLE_TOOL_TIMEOUT` overrides it); `field` is a dotted path into the last JSON value in the output (the tool prints its JSON last); `target` is the number the reading should reach, named in the check — validation requires it, an evolve candidate has no goal to take one from (the daily grade still falls back to the issue's goal target for a check the issue itself names). Scored from the reading itself, not a count (below) |
 
 Every kind but `judged` takes a `direction`: `fall`, `rise` or `zero`. The
 check is validated against the candidate's own tree (so a playbook the
@@ -3227,28 +3227,41 @@ output, not in a ledger. `cmd` is the tool's own command
 (`home/tools/<tool>/run.py <args>`), run jailed through `bin/box` — the
 files-only jail, `BOX=1` and `BOX_TIMEOUT` — in 60 seconds
 (`CYCLE_TOOL_TIMEOUT` overrides it), and `field` is a dotted path into the
-JSON it prints; a tool that cannot run, times out, exits non-zero, or prints
-no number at that field is `unmeasured`, with `why` saying which — never a
-count of zero. The reading is scored against the goal's `target` and
-`baseline`: the target met is `worked`; a reading short of the target that
-moved the right way from the baseline is `no-effect`; one that moved the
-wrong way past a noise margin — 10% of the baseline-to-target gap — is
-`hurt`, and a reading only slightly past the baseline is `no-effect`, so a
-tool whose number moves around from run to run does not revert its merge
-on one reading. Without a baseline number the grade comes from the
-target alone — `worked` or `no-effect`, never `hurt` — so a change with no
-measured before still grades honestly. A `hurt` grade's undo record keeps
-the reading: `before` is the baseline and `after` the value. The command is
-validated against the candidate's own tree (a tool the change adds counts);
-`..`, absolute paths, `~`, `$` and shell metacharacters are refused, the
-entry must be a real file in the tool's own folder (a link out of it, at
-`/bin/sh` say, is refused), the arguments are the box's plain words, and a
-command that would leave the tree — `home/..`, say — is refused too. The
-hourly watch scores a tool check the same way, from the tool's current
-reading (`score`, `bin/lib/evolve_outcomes.py`): an entry carries no
-baseline, so the watch's verdict is `worked` or `no-effect`, never `hurt` —
-the daily grade, which reads the issue's baseline, is where a tool `hurt`
-is decided. Two daily grades never run at once: `grade` holds
+JSON it prints — the last JSON value in its output, so a tool that logs to
+stderr still grades; the tool prints its JSON last. A check that is badly
+formed (a command that may not run, a field the tool's JSON never carries,
+a bad direction, no target) is `unmeasured`, final, with `why` saying
+which — never a count of zero. A read that fails on something temporary
+(the box busy or off, the run timing out, the tool exiting) is not final:
+the grade stays `too-early` and tomorrow tries again, until two days past
+the due date (`GRACE_DAYS`), when it is recorded `no-data` — a merge is
+never recorded `unmeasured` for good over a read the next day would have
+made. A dry run never runs the tool (like the probes, it says what it
+would do). `target` is named in the check — validation requires it, an
+evolve candidate has no goal to take one from — and the daily grade falls
+back to the issue's goal target for a check the issue itself names. The
+reading is scored against the `target` and `baseline`: the target met is
+`worked`; a reading short of the target that moved the right way from the
+baseline is `no-effect`; one that moved the wrong way past a noise margin
+— 10% of the baseline-to-target gap — is `hurt`, and a reading only
+slightly past the baseline is `no-effect`, so a tool whose number moves
+around from run to run does not revert its merge on one reading. Without a
+baseline number the grade comes from the target alone — `worked` or
+`no-effect`, never `hurt` — so a change with no measured before still
+grades honestly. A `hurt` grade's undo record keeps the reading: `before`
+is the baseline and `after` the value. The command is validated against the
+candidate's own tree (a tool the change adds counts); `..`, absolute
+paths, `~`, `$` and shell metacharacters are refused, the entry must be a
+real file in the tool's own folder (a link out of it, at `/bin/sh` say, is
+refused), the arguments are the box's plain words, and a command that would
+leave the tree — `home/..`, say — is refused too. The hourly watch scores a
+tool check the same way, from the tool's current reading (`score`,
+`bin/lib/evolve_outcomes.py`): an entry carries no baseline, so the watch's
+verdict is `worked` or `no-effect`, never `hurt` — the daily grade, which
+reads the issue's baseline, is where a tool `hurt` is decided. A failed
+read in the watch is tried at most once a day per entry (the last try is
+remembered on the entry as `tool_read_at`), so a tool that keeps timing
+out is not run on every pass until the grace limit. Two daily grades never run at once: `grade` holds
 `state/cycles/check/grades.lock` (a second run exits with the caller's
 shape, `acted: []` and `counts: {}`, without writing), and the lock is
 released when the holder exits, so a crashed run never blocks the next one.
@@ -3299,6 +3312,8 @@ move and up to six of Teeny's own sends on that surface from each side, as
 data, and takes `worked`, `no-effect` or `hurt`; nothing sent on one side is
 `no-data` without a turn. A ledger that cannot be read, or a judge that does
 not answer, is tried again each hour for two days, then recorded `no-data`.
+A tool read that fails is tried again at most once a day per entry for the
+same two days, then recorded `no-data`.
 Each outcome keeps the before and after counts, the windows, the p, and
 `overlaps`: the other merges inside the windows, which may have moved the
 count too. A `worked` on a falling or zero check whose source ran less after

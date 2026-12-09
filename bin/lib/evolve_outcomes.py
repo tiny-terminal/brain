@@ -101,7 +101,7 @@ FIELDS: dict[str, dict[str, bool]] = {  # field: required
     "hand_used": {"hand": True},
     "judged": {"surface": True, "kind_of": False, "contains": False},
     "reach": {"surface": True, "measure": True, "source": False},
-    "tool": {"cmd": True, "field": True, "target": False},
+    "tool": {"cmd": True, "field": True, "target": True},
 }
 DIRECTIONS = ("fall", "rise", "zero")
 #: Plain words for a direction, read as the direction they name.
@@ -205,6 +205,11 @@ MIN_LITERAL, MAX_LITERAL = 2, 80
 #: A horizon whose data cannot be read (or whose judge does not answer) is
 #: tried again every hour for this many days, then recorded as no-data.
 GRACE_DAYS = 2
+#: A failed tool read in the watch is tried again at most this often per
+#: entry (a tool that keeps timing out is not run on every pass for the
+#: whole grace period, each time taking its box lock and rewriting its
+#: inbox note).
+TOOL_READ_INTERVAL = 86400
 #: Samples of each side a judged check shows, and how much of each.
 JUDGE_SAMPLES = 6
 SAMPLE_CHARS = 280
@@ -496,7 +501,9 @@ def _epoch(value: Any) -> float | None:
 
 
 def _tool_number(value: Any) -> float | None:
-    """A tool check's baseline/target as a number (stored as text), else None."""
+    """A baseline/target as a number (stored as text), else None — the one
+    helper the daily grade and the hourly watch both read them with
+    (cycle_check used to carry its own copy, _float)."""
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
@@ -960,10 +967,13 @@ def score(entry: Mapping[str, Any], days: int, entries: Mapping[str, Json], src:
         # module. An entry carries no baseline (the daily grade reads the
         # issue's), so without one the verdict is worked or no-effect, never
         # hurt; the daily grade is where a tool hurt is decided. The target
-        # likewise comes from the check or the goal (docs/evolve.md,
-        # "Outcomes"): the hourly score reads what the entry recorded, the
-        # way it reads the baseline below, and the daily grade reads the
-        # issue's goal target.
+        # comes from the check: validate requires it on a tool check (an
+        # evolve candidate has no goal to take one from), so a check
+        # without one is sent back at proposal time instead of never
+        # running here; the entry fallback below stays only for entries
+        # recorded before that change, and the daily grade still falls
+        # back to the issue's goal target for a check the issue itself
+        # names (docs/evolve.md, "Outcomes").
         import cycle_check  # noqa: E402  (local: the import cycle)
 
         target = _tool_number(check.get("target"))
@@ -973,9 +983,22 @@ def score(entry: Mapping[str, Any], days: int, entries: Mapping[str, Json], src:
         if target is None or direction not in ("fall", "rise"):
             return {**out, "verdict": "no-data",
                     "why": "the tool check needs a numeric target and a fall or rise direction"} if late else None
+        last_read = _epoch(entry.get("tool_read_at"))
+        if last_read is not None and not late and 0 <= now - last_read < TOOL_READ_INTERVAL:
+            # Read at most once a day per entry, not on every pass: the
+            # tool was already tried within the day and failed, and
+            # trying again in an hour would only retake its box lock and
+            # rewrite its inbox note. A `late` read is the last attempt
+            # before no-data, so it is not throttled.
+            return None
         value, why = cycle_check.grade_tool(check)
         if value is None:
-            return {**out, "verdict": "no-data", "why": why} if late else None
+            if late:
+                return {**out, "verdict": "no-data", "why": why}
+            # No outcome yet: remember when the read was tried, so the
+            # next pass within the day does not run the tool again
+            # (score_outcomes records tool_read_at on the entry).
+            return {**out, "tool_read_at": _iso(now), "why": why}
         baseline = _tool_number(entry.get("baseline"))
         out.update(verdict=cycle_check.tool_verdict(direction, value, baseline, target),
                    value=value, baseline=baseline, target=target)

@@ -8155,6 +8155,17 @@ def score_outcomes(cfg: Config, entries: Mapping[str, Json], ask: probes_lib.Ask
             continue
         if got is None:
             continue
+        if "verdict" not in got:
+            # A failed tool read, not an outcome: remember when the tool
+            # was tried, so the watch reads it at most once a day per
+            # entry (evolve_outcomes.score). The in-memory entry is
+            # updated too, so a second horizon due in this same pass
+            # sees the attempt.
+            read_at = got.get("tool_read_at")
+            if isinstance(read_at, str):
+                entry["tool_read_at"] = read_at
+                record({"id": entry["id"], "tool_read_at": read_at})
+            continue
         if got["verdict"] == "hurt":
             # A count moves with volume (g21c1, g24c1, g25c3): set it against
             # the activity it is a share of, and ask whether the change could
