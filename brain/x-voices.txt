@@ -1,0 +1,26 @@
+# Well-known accounts whose posts the studio's takes slot may take a position
+# on (hands/x voices; bin/lib/studio_feed.py, `voice_candidates`). One handle
+# a line, then the person's name as a post should say it; `#` starts a note. At most 20 are read a call, in this order.
+# A post of theirs becomes a card only when it makes a claim people argue
+# about; greetings, memes and ads are left out. Public figures with large
+# followings only, spread over fields: never a private person.
+elonmusk Elon Musk  # tech, politics
+sama Sam Altman  # ai
+paulg Paul Graham  # startups
+naval Naval Ravikant  # money, life
+pmarca Marc Andreessen  # tech, politics
+karpathy Andrej Karpathy  # ai
+ylecun Yann LeCun  # ai
+balajis Balaji Srinivasan  # tech, world
+BillAckman Bill Ackman  # money, politics
+nntaleb Nassim Nicholas Taleb  # risk, world
+RayDalio Ray Dalio  # money, world
+chamath Chamath Palihapitiya  # money
+saylor Michael Saylor  # crypto
+VitalikButerin Vitalik Buterin  # crypto
+neiltyson Neil deGrasse Tyson  # science
+EricTopol Eric Topol  # medicine
+GaryMarcus Gary Marcus  # ai sceptic
+mcuban Mark Cuban  # business
+NateSilver538 Nate Silver  # politics, numbers
+tylercowen Tyler Cowen  # economics, culture

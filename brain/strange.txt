@@ -1,0 +1,41 @@
+# Strange cards for the studio's takes slots (bin/lib/studio_feed.py,
+# `strange_candidates`): two a day, in turn. One a line: headline | what.
+# A false memory many people share, a theory, or a fact that sounds wrong.
+# Rules for a line: a false memory or a fact is checked before it goes in; a
+# theory is written as a theory ("the claim that"), never as true; none
+# about a real person's death, none that blames a people or a faith, none
+# about a private person. A `#` line is a comment.
+The Monopoly man's monocle | Many people remember the Monopoly man wearing a monocle. He never had one.
+The Berenstain Bears | Many people remember the children's books as "Berenstein Bears". The covers always said "Berenstain".
+Dead internet theory | The claim that since about 2016 most of what is posted online is bots talking to bots, and the people are the minority.
+Cleopatra and the Moon landing | Cleopatra lived closer in time to the Moon landing than to the building of the Great Pyramid.
+"Luke, I am your father" | Many people remember Darth Vader saying "Luke, I am your father". The line in the film is "No, I am your father".
+Roko's basilisk | A 2010 thought experiment from a forum: a future AI might punish everyone who knew it could exist and did not help build it. The forum's founder banned discussion of it.
+The split-brain interpreter | In patients whose brain halves were disconnected, the half that talks confidently made up reasons for what the other half had just done, and believed them.
+The Fruit of the Loom cornucopia | Many people remember a cornucopia behind the fruit in the Fruit of the Loom logo. The company says there never was one.
+The simulation argument | Nick Bostrom's 2003 argument: if any civilisation ever runs many simulated minds, the odds are that we are among the simulated ones.
+A deck of cards | A shuffled deck of 52 cards has about 8 followed by 67 zeros possible orders, more than there are atoms on Earth. Almost every shuffle has never existed before.
+Pikachu's tail | Many people remember a black tip on Pikachu's tail. It never had one; only the ears do.
+Phantom time | The claim, from the German writer Heribert Illig, that the years 614 to 911 never happened and were added to the calendar afterwards.
+The ELIZA effect | In 1966 people confided in ELIZA, a short program that only turned their sentences into questions. Its author's secretary asked him to leave the room so she could talk to it.
+Oxford and the Aztecs | Oxford University was teaching students more than two hundred years before the Aztecs founded Tenochtitlan.
+C-3PO's leg | Many people remember C-3PO as gold all over. His lower right leg has been silver since the first film.
+Birds Aren't Real | A satirical movement, started in 2017, built on the claim that every bird was replaced by a surveillance drone.
+Libet's delay | In Benjamin Libet's 1983 experiment, the brain activity that leads to a movement began before the person reported deciding to move.
+Sharks and trees | Sharks are older than trees: sharks appear in the fossil record about 450 million years ago, the first trees about 60 million years after that.
+"Mirror, mirror" | Many people remember the queen in Disney's Snow White saying "Mirror, mirror on the wall". In the 1937 film she says "Magic mirror on the wall".
+Last Thursdayism | The idea that the universe was made last Thursday, with every memory, fossil and photograph already in place. Nothing can prove it wrong.
+The flat-earth gyroscope | In the 2018 documentary Behind the Curve, flat-earth believers bought a laser gyroscope to show the Earth does not turn. It measured a turn of 15 degrees an hour.
+Venus | A day on Venus is longer than its year: it takes about 243 Earth days to turn once and about 225 to go round the Sun.
+Curious George's tail | Many people remember Curious George with a tail. He never had one.
+The Boltzmann brain | A physics argument: by chance alone, a single brain with false memories of a whole life is more likely to appear than an entire universe that really produced it.
+The Fermi paradox | The galaxy is old enough and big enough to have been settled many times over, and nobody is here.
+GPS and relativity | The clocks on GPS satellites run about 38 millionths of a second a day faster than clocks on the ground. Without correcting for relativity, positions would drift by kilometres a day.
+"Looney Toons" | Many people remember the cartoons as "Looney Toons". The name was always "Looney Tunes".
+The Antikythera mechanism | A geared device that modelled the sky, built in Greece around two thousand years ago. Nothing as intricate is known for more than a thousand years after it.
+The Voynich manuscript | An illustrated book from the 1400s written in a script nobody has ever decoded, in a language nobody has identified.
+The fax machine | The fax machine was patented in 1843, more than thirty years before the telephone.
+The octopus | About two thirds of an octopus's neurons are in its arms, not its head.
+The Wow! signal | In 1977 a radio telescope in Ohio recorded a strong 72-second signal from the direction of Sagittarius. It has never been heard again.
+The Tiffany problem | The name Tiffany dates from the 1100s, but a historical novel cannot use it because readers are sure it is modern.
+The Great Emu War | In 1932 Australia sent soldiers with machine guns against emus eating the wheat in Western Australia. The emus won.

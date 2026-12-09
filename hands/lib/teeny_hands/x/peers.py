@@ -53,6 +53,10 @@ from .client import XApi, XError, XPaused, check_paused, number_setting
 from .model import Json, SearchOptions
 
 PEERS_FILE = "brain/x-peers.txt"
+#: The well-known accounts whose posts the studio's takes slot may take a
+#: position on (`voices`), and how many of them one call reads.
+VOICES_FILE = "brain/x-voices.txt"
+VOICES_MAX = 20
 #: At most this many handles are read a call.
 PEERS_MAX = 20
 #: X's recent search takes a query of at most 512 characters on the
@@ -345,6 +349,67 @@ def read(max_age_hours: float = 8.0, per_peer: int = 2, skip_quoted: bool = Fals
         out["quoted_recently"] = sorted(left_out, key=str.lower)
     if errors:
         out["errors"] = errors
+    return out
+
+
+def voices(max_age_hours: float = 24.0, per_voice: int = 2, x: XApi | None = None) -> Json:
+    """Each voice's newest `per_voice` original posts of the last
+    `max_age_hours` (brain/x-voices.txt, at most VOICES_MAX handles), newest
+    first, with X's counters: what well-known people just said, for the
+    studio's takes slot to take a position on. One search per chunk of
+    handles, through the search cache, from `start_time` on. A post by
+    anyone not on the list is dropped and each kept post is screened by the
+    inbound guard, as a peer's is. A line of the file may give the person's
+    name after the handle (`elonmusk Elon Musk`); a post of theirs then
+    carries it as `authorName`, since a display name on X is whatever its
+    owner typed that day. Nothing here is a read a suggestion may quote:
+    `_remember_read` is not called, and no search is kept for reuse."""
+    named: dict[str, str] = {}
+
+    def voice(text: str) -> str:
+        first, _, rest = text.partition(" ")
+        name = handle(first)
+        if rest.strip():
+            named[name.lower()] = " ".join(rest.split())[:80]
+        return name
+
+    names, skipped = peerfile.names(VOICES_FILE, voice)
+    out: Json = {"voices": names[:VOICES_MAX], "posts": []}
+    if skipped:
+        out["skipped"] = skipped
+    names = names[:VOICES_MAX]
+    if not names:
+        return out
+    since = hand.now() - max_age_hours * 3600.0
+    reads = cache.reads(x)
+    found: list[Json] = []
+    for chunk, query in queries(names):
+        options = SearchOptions(max_results=min(100, max(10, per_voice * len(chunk))), start_time=_search_time(since),
+                                sort_order="recency")
+        try:
+            found += reads.search_posts(query, options)
+        except XError as error:
+            out.setdefault("errors", []).append({"voices": chunk, "error": str(error)})
+            if isinstance(error, XPaused) or error.status == 429:
+                break
+    wanted = {n.lower() for n in names}
+    per: dict[str, int] = {}
+    seen: set[str] = set()
+    held = 0
+    for post in sorted(found, key=lambda p: int(p["id"]), reverse=True):
+        author = str(post.get("authorUsername") or "").lower()
+        created = _created(post)
+        if author not in wanted or post["id"] in seen or (created is not None and created < since) \
+                or per.get(author, 0) >= per_voice:
+            continue
+        seen.add(post["id"])
+        per[author] = per.get(author, 0) + 1
+        if mentions._screen(post).kind == "allow":
+            out["posts"].append({**post, "authorName": named[author]} if author in named else post)
+        else:
+            held += 1
+    if held:
+        out["held"] = held
     return out
 
 
