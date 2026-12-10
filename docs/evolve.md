@@ -3261,8 +3261,9 @@ seen the patch. The lab installs no broker client, so the box leaves
 other reader stays unpowered with the read's own reason — building an
 isolated read service is a maintainer decision, not done here. A reading
 that overflows a float (a huge integer at the graded field) is
-`unmeasured`, final, like a field the tool's JSON never carries: one bad
-reading must not stop the daily grading pass. A check that is badly
+`unmeasured`, final, like a field the tool's JSON never carries — and so
+is a JSON nested too deep to parse (`RecursionError`, not `ValueError`):
+one bad reading must not stop the daily grading pass. A check that is badly
 formed (a command that may not run, a field the tool's JSON never carries,
 a bad direction, no target) is `unmeasured`, final, with `why` saying
 which — never a count of zero. A read that fails on something temporary

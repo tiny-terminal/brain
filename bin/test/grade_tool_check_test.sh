@@ -23,8 +23,9 @@
 # live root's secrets stay protected (`TEENY_LIVE_ROOT`, box.protected),
 # and a tool with no broker client falls back to its own reader
 # (`TEENY_CLI` unset). A reading that overflows a float is unmeasured,
-# final, like a field the tool's JSON never carries. An old-kind
-# check in an empty state still grades no-data.
+# final, like a field the tool's JSON never carries — and so is a JSON
+# nested too deep to parse: it must not stop the daily grading pass. An
+# old-kind check in an empty state still grades no-data.
 #
 #   bin/test/grade_tool_check_test.sh
 set -euo pipefail
@@ -129,6 +130,12 @@ elif mode == "chatty":
     for i in range(400):
         print(f"log line {i}: " + "y" * 48, file=sys.stderr)
     print(json.dumps({"max_step": 12}))
+elif mode == "deep":
+    # The CodeRabbit probe: a JSON nested 1100 deep (2 226 bytes, under the
+    # box's 16 KiB limit, so it is read, not truncated) — json.loads raises
+    # RecursionError on it, not ValueError, and the grade must read it as
+    # an invalid reading, not let the exception stop the grading pass.
+    print('{"max_step":12,"detail":' + '[' * 1100 + '0' + ']' * 1100 + '}')
 elif mode == "huge":
     # A huge integer at the graded field: it overflows float(), so the
     # grade must read it as unmeasured — not crash the grading pass.
@@ -239,6 +246,50 @@ elif case == "tool-huge":
     r = cc.grade_one(ecfg, cand(8), goal(check=check(target=10**309), target=10**309), now)
     eq(r["grade"], "unmeasured", case)
     assert "numeric target" in r["why"], r["why"]
+elif case == "tool-deep":
+    # A deeply nested JSON raises RecursionError in json.loads, not
+    # ValueError — and grade_tool caught only ValueError, so the exception
+    # escaped grade_one and stopped _grade before grades.json was written.
+    # The reading is invalid, final ("field ..." is in BAD_TOOL_READ): the
+    # grade is unmeasured and the daily pass goes on to the next grade.
+    # Do not resume scanning inside the rejected nested value.
+    # The review's probe nests 1100 deep: that raises on Python 3.11,
+    # which CI runs, so the fixture carries a raising payload through the
+    # box, end to end. This VM's 3.12 parses that far (its C scanner
+    # raises only around depth 10000 — past the box's 16 KiB tail, so no
+    # fixture can carry a raising payload through the box here): the
+    # mechanism is proven on the real helper at a depth that raises here,
+    # and the boundary is proven with that same raise, stubbed in.
+    probe1100 = '{"max_step":12,"detail":' + '[' * 1100 + '0' + ']' * 1100 + '}'
+    try:
+        cc._last_json(probe1100)
+        raises_here = False
+    except RecursionError:
+        raises_here = True
+    if raises_here:
+        eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py deep")), (None, "field max_step missing"), case)
+        r = cc.grade_one(ecfg, cand(8), goal(check=check(cmd="home/tools/fixture/run.py deep")), now)
+    else:
+        depth = 1100
+        while True:
+            depth *= 2
+            assert depth <= 40000, "deeply nested JSON never raised"
+            try:
+                cc._last_json('{"max_step":12,"detail":' + '[' * depth + '0' + ']' * depth + '}')
+            except RecursionError:
+                break
+        real_last_json = cc._last_json
+        def raising(text):
+            raise RecursionError("deeply nested JSON")
+        cc._last_json = raising
+        try:
+            eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py deep")), (None, "field max_step missing"), case)
+            r = cc.grade_one(ecfg, cand(8), goal(check=check(cmd="home/tools/fixture/run.py deep")), now)
+        finally:
+            cc._last_json = real_last_json
+    eq(r["grade"], "unmeasured", case)
+    assert "field max_step missing" in r["why"], r["why"]
+    assert not cc._tool_read_transient(r["why"]), r["why"]
 elif case == "tool-stderr":
     # The tool's JSON is the last value in the mixed output, not the whole
     # of it: a warning before it, a log line after it, or pretty-printing
@@ -652,7 +703,7 @@ PY
 lib="$repo/bin/lib"
 for case in tool-ok tool-nested tool-exit3 tool-badjson tool-missing tool-nonnumber \
     tool-stderr tool-stderr-nested tool-disallowed tool-entry-mismatch tool-timeout tool-timeout-orphan verdicts \
-    tool-truncated grade-truncated tool-candidate-root power-lab tool-huge \
+    tool-truncated grade-truncated tool-candidate-root power-lab tool-huge tool-deep \
     lab-live-protected lab-cli-fallback \
     validate-tool check-power-tool grade-worked grade-hurt grade-noeffect \
     grade-nobaseline grade-tooearly grade-tooearly-norun grade-baddirection \

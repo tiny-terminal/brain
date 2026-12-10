@@ -1245,7 +1245,17 @@ def grade_tool(check: Mapping[str, Any], root: Path | None = None, *, lab: bool 
         return None, "box output truncated"
     try:
         got = _last_json(answer.get("output") or "")
-    except ValueError:
+    except (ValueError, RecursionError):
+        # A JSON nested past the recursion limit raises RecursionError in
+        # json.loads (and in the scan loop's raw_decode), not ValueError —
+        # and RecursionError is not a ValueError subclass, so without this
+        # the exception escapes grade_tool -> grade_one -> _grade before
+        # grades.json is written: one bad reading stops the daily grading
+        # pass. The reading is invalid, final ("field ..." is in
+        # BAD_TOOL_READ, below). Do not resume scanning inside the rejected
+        # nested value: _last_json is left alone, and the fix sits at the
+        # grade_tool boundary every caller (grade_one, check_power, score)
+        # shares.
         return None, f"field {field} missing"
     value: Any = got
     for part in field.split("."):
