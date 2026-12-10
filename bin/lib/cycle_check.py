@@ -1161,7 +1161,7 @@ def _last_json(text: str) -> Any:
     return last
 
 
-def grade_tool(check: Mapping[str, Any], root: Path | None = None) -> tuple[float | None, str | None]:
+def grade_tool(check: Mapping[str, Any], root: Path | None = None, *, lab: bool = False) -> tuple[float | None, str | None]:
     """(value, why) of a tool check: run its cmd jailed through bin/box
     (bin/lib/box.py: the files-only jail, BOX=1, BOX_TIMEOUT) and read its
     field from the last JSON object in what the box kept of the tool's
@@ -1170,8 +1170,12 @@ def grade_tool(check: Mapping[str, Any], root: Path | None = None) -> tuple[floa
     ROOT — the candidate's tree at proposal time, the live checkout at
     grade time — passed explicitly as TEENY_CODE_ROOT, so a tool the
     change adds runs and the live checkout's copy of the same name is
-    not read instead; the run still writes to the live state and reads
-    the operator's configuration from it. An output the box truncated
+    not read instead. At proposal time the read happens only after the gate
+    passes, in the lab (lab=True): the box runs with the lab's own root,
+    state and secrets and DRY_RUN on, never the live state or the live
+    broker; before the gate the tool does not run at all. The daily grade's
+    read still writes to the live state and reads the operator's
+    configuration from it. An output the box truncated
     (past 16 KiB) is not read at all: its tail can hold a nested object
     of a JSON value the tool never finished printing. value None means
     unmeasured, with why saying what went wrong (docs/evolve.md,
@@ -1189,9 +1193,14 @@ def grade_tool(check: Mapping[str, Any], root: Path | None = None) -> tuple[floa
         # The box resolves its tools through the live root (TEENY_ROOT or
         # the checkout the box is in), so the candidate tree is passed
         # explicitly: TEENY_CODE_ROOT moves only where the tools come
-        # from — the run still writes to the live state and reads the
+        # from. In the lab (lab=True) the box runs with the lab's own root,
+        # state and secrets and DRY_RUN on (evolve.lab_box_env) — nothing
+        # of this process's environment reaches it, and the run writes to
+        # the lab's state, never the live state or the live broker. The
+        # daily grade's read still writes to the live state and reads the
         # operator's configuration from it.
-        env = {**os.environ, "TEENY_CODE_ROOT": str(root)}
+        env = ({**evolve.lab_box_env(root), "TEENY_CODE_ROOT": str(root)} if lab
+               else {**os.environ, "TEENY_CODE_ROOT": str(root)})
         proc = subprocess.Popen([sys.executable, str(box), "run", name, *argv[1:]],
                                 cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                 env=env)

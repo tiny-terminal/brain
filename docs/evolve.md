@@ -2640,11 +2640,14 @@ So a candidate is published only when one of these holds
    counted on the box's own ledgers by `evolve_outcomes.count`, exactly as
    the outcome will be. A `tool` check counts nothing in a ledger, so it
    is powered by one successful current reading instead: `check_power`
-   runs the tool once, jailed, on the candidate's tree — the box runs the
-   candidate tree's copy of the tool (`TEENY_CODE_ROOT`), not the live
-   checkout's, so a tool the change adds runs and a live tool of the same
-   name is not read instead — while the run still writes to the live state
-   and reads the operator's configuration. A tool that
+   runs the tool once, jailed, on the candidate's tree — but only after the
+   gate passes, and in the lab: the box runs the candidate tree's copy of
+   the tool (`TEENY_CODE_ROOT`), not the live checkout's, so a tool the
+   change adds runs and a live tool of the same name is not read instead —
+   with the lab's own root, state and secrets and `DRY_RUN` on, never the
+   live state or the live broker. Before the gate the read is deferred, not
+   a verdict: the candidate's tool code does not run at all until the gate
+   has seen the patch. A tool that
    cannot be read now is unpowered with the read's own reason. `need` is the largest of `EVOLVE_POWER_MIN_EVENTS`
    (4), `EVOLVE_OUTCOME_MIN_EVENTS` (4) and the fewest events whose whole
    fall passes the outcome test at `EVOLVE_OUTCOME_P` (the least n with
@@ -3246,7 +3249,10 @@ longer output can hold a nested object of a JSON value the tool never
 finished printing, and the grade must not read it as the tool's number
 (the review's example reads 99 out of a 20 000-character padding string,
 where the complete object grades `worked`). Keep a tool's output short
-and its JSON last. A check that is badly
+and its JSON last. At proposal time a tool check is powered only after the
+gate passes, in the lab (the candidate's own state and secrets, `DRY_RUN`
+on) — the candidate's tool never runs in the live box before the gate has
+seen the patch. A check that is badly
 formed (a command that may not run, a field the tool's JSON never carries,
 a bad direction, no target) is `unmeasured`, final, with `why` saying
 which — never a count of zero. A read that fails on something temporary

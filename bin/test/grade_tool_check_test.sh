@@ -17,8 +17,10 @@
 # truncates (past 16 KiB) is rejected, final — its tail can hold a nested
 # object of a JSON value the tool never finished printing. The box runs the
 # candidate tree's copy of a tool (TEENY_CODE_ROOT), not the live
-# checkout's, so a tool a change adds runs. An old-kind check in an empty
-# state still grades no-data.
+# checkout's, so a tool a change adds runs — but at proposal time only after
+# the gate passes, in the lab (the candidate's own state and secrets,
+# DRY_RUN on): before the gate the tool does not run at all. An old-kind
+# check in an empty state still grades no-data.
 #
 #   bin/test/grade_tool_check_test.sh
 set -euo pipefail
@@ -246,9 +248,59 @@ elif case == "tool-candidate-root":
         "#!/usr/bin/env python3\nimport json\nprint(json.dumps({\"max_step\": 5}))\n")
     eq(cc.grade_tool(check(), root=cand), (7.0, None), case)
     eq(cc.grade_tool(check(cmd="home/tools/candonly/run.py"), root=cand), (5.0, None), case)
+    # Before the gate the power read is deferred, not a verdict — and the
+    # tool does not run at all (power-lab, below, proves it with a
+    # sentinel). After the gate, in the lab, the candidate's reading powers
+    # the check.
     got = evolve.check_power(ecfg, check(), cand, "main")
+    eq(got["powered"], False, case)
+    assert got.get("deferred") is True, got
+    got = evolve.check_power(ecfg, check(), cand, "main", lab=True)
     eq(got["powered"], True, case)
     assert "reads 7.0 now" in got["why"], got["why"]
+elif case == "power-lab":
+    # A tool check is powered only after the gate passes, in the lab: the
+    # pre-gate read runs nothing at all, and the lab read runs the
+    # candidate's tool in the candidate's own state — never the live box.
+    # On the old code the pre-gate read ran the tool, so the sentinel
+    # assertion fails there; the lab=True call fails there too.
+    from pathlib import Path as _Path
+    import evolve_selection as _sel
+    cand = _Path(os.environ["TEENY_ROOT"]).parent / "candlab"
+    (cand / "home" / "tools" / "fixture").mkdir(parents=True, exist_ok=True)
+    (cand / "home" / "tools" / "fixture" / "run.py").write_text(
+        "#!/usr/bin/env python3\nimport json\nopen(\"sentinel\", \"w\").write(\"ran\")\n"
+        "print(json.dumps({\"max_step\": 7}))\n")
+    sentinel = cand / "state" / "box" / "tools" / "fixture" / "sentinel"
+    live_ledger = _Path(os.environ["TEENY_ROOT"]) / "state" / "box" / "ledger.jsonl"
+    live_before = live_ledger.read_text() if live_ledger.exists() else ""
+    # Pre-gate: deferred, not powered — and the tool never runs.
+    got = evolve.check_power(ecfg, check(), cand, "main")
+    eq(got["powered"], False, case)
+    assert got.get("deferred") is True, got
+    assert "gate" in got["why"] and "lab" in got["why"], got
+    assert not sentinel.exists(), "pre-gate check_power ran the tool"
+    # The lab's own environment: its root, state and secrets, DRY_RUN on,
+    # and BOX on from a secrets file of its own — nothing of the operator's.
+    env = evolve.lab_box_env(cand)
+    eq(env["DRY_RUN"], "1", case)
+    eq(env["TEENY_ROOT"], str(cand), case)
+    eq(env["TEENY_SECRETS"], str(cand / "secrets"), case)
+    eq((cand / "secrets" / "teeny.env").read_text(), "BOX=1\n", case)
+    # Post-gate, in the lab: powered by the candidate's reading — a tool
+    # only the candidate has counts, so a change that adds a tool (#920)
+    # can still be powered.
+    got = evolve.check_power(ecfg, check(), cand, "main", lab=True)
+    eq(got["powered"], True, case)
+    assert "reads 7.0 now" in got["why"], got["why"]
+    eq(_sel.unproven({"verdict": "pass", "signal": "same"}, got), None, case)
+    # The run happened in the lab's own state: its sentinel and its ledger
+    # row are in the candidate tree, and the live ledger is untouched.
+    assert sentinel.exists(), "lab read did not run the tool"
+    ledger = cand / "state" / "box" / "ledger.jsonl"
+    assert ledger.exists() and '"fixture"' in ledger.read_text(), "no ledger row in the lab state"
+    live_after = live_ledger.read_text() if live_ledger.exists() else ""
+    eq(live_after, live_before, case)
 elif case == "tool-disallowed":
     eq(cc.grade_tool(check(cmd="/bin/sh -c 'id'")), (None, "cmd not allowed"), case)
     eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py a; id")), (None, "cmd not allowed"), case)
@@ -331,21 +383,29 @@ elif case == "validate-tool":
     eq(got["target"], 30, case)
     eq(got["direction"], "fall", case)
 elif case == "check-power-tool":
-    # A tool check is powered by one successful current reading: the tool
-    # runs once, jailed, on the candidate's tree — and a tool that cannot
-    # be read now is unpowered with the read's own reason, never the
-    # ledger's. With a powered check the candidate is no longer unproven.
+    # A tool check is powered by one successful current reading, in the lab
+    # after the gate passes: before the gate the read is deferred and the
+    # tool does not run at all — and a tool that cannot be read now is
+    # unpowered with the read's own reason, never the ledger's. With a
+    # powered check the candidate is no longer unproven.
     from pathlib import Path as _Path
     import evolve_selection as _sel
     tree = _Path(os.environ["TEENY_ROOT"])
     got = evolve.check_power(ecfg, check(), tree, "main")
+    eq(got["powered"], False, case)
+    assert got.get("deferred") is True, got
+    got = evolve.check_power(ecfg, check(), tree, "main", lab=True)
     eq(got["powered"], True, case)
     assert "reads 12.0 now" in got["why"], got["why"]
-    got = evolve.check_power(ecfg, check(cmd="/bin/sh -c id"), tree, "main")
+    got = evolve.check_power(ecfg, check(cmd="/bin/sh -c id"), tree, "main", lab=True)
     eq(got["powered"], False, case)
     assert "cmd not allowed" in got["why"], got["why"]
     assert "ledger" not in got["why"], got["why"]
-    got = evolve.check_power(ecfg, check(), tree, "main")
+    # The lab read must not clobber the live root's own switches: its
+    # secrets file still says DRY_RUN=0 (a lab_box_env that overwrote the
+    # file broke grade-lock-nondry, which needs dry off after the grade).
+    assert "DRY_RUN=0" in (_Path(os.environ["TEENY_SECRETS"]) / "teeny.env").read_text(), "lab read clobbered teeny.env"
+    got = evolve.check_power(ecfg, check(), tree, "main", lab=True)
     eq(_sel.unproven({"verdict": "pass", "signal": "same"}, got), None, case)
 elif case == "grade-worked":
     r = cc.grade_one(ecfg, cand(8), goal(), now)
@@ -500,7 +560,7 @@ PY
 lib="$repo/bin/lib"
 for case in tool-ok tool-nested tool-exit3 tool-badjson tool-missing tool-nonnumber \
     tool-stderr tool-stderr-nested tool-disallowed tool-entry-mismatch tool-timeout tool-timeout-orphan verdicts \
-    tool-truncated grade-truncated tool-candidate-root \
+    tool-truncated grade-truncated tool-candidate-root power-lab \
     validate-tool check-power-tool grade-worked grade-hurt grade-noeffect \
     grade-nobaseline grade-tooearly grade-tooearly-norun grade-baddirection \
     grade-notarget grade-badcmd grade-field-missing grade-transient-retry grade-transient-grace-over grade-dry-norun \

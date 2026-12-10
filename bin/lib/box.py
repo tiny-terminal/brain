@@ -11,7 +11,7 @@ the pull request itself, and the babysitter merges it on green CI
 is reviewed by nobody, and it runs here, outside the core, as the spine's
 user. What makes that safe is the jail (bin/lib/jail.py):
 
-  can read    the system's folders, the live checkout's code (everything in
+  can read    the system's folders, the code root's code (everything in
               it but secrets/, .git and state/), and the mind's home,
               state/home/, with the broker's client, url and token
   can write   state/box/tools/<name>/ (its working folder, HOME and
@@ -129,8 +129,10 @@ def enabled() -> bool:
 
 
 def entry(name: str) -> Path | None:
-    """The tool's file to run: a real file in a real folder of the live
-    checkout, never a link (a link could name code that is not Teeny's)."""
+    """The tool's file to run: a real file in a real folder of the code
+    root (the live checkout, or a candidate tree a caller grades — at
+    proposal time only after the gate passes, in the lab), never a link
+    (a link could name code that is not Teeny's)."""
     folder = tools_dir() / name
     if not TOOL_NAME.fullmatch(name) or folder.is_symlink() or not folder.is_dir():
         return None
