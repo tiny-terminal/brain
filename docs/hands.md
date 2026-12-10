@@ -385,13 +385,16 @@ still see the four words as a match (`ScreenMatch.judged`).
 
 **Sex aimed at a child, named with an article.** Since 2026-12-10 the
 fuck-verb shape holds a child named with an article too ("fuck the
-daughter", "fuck a daughter", "fuck the kids"), like the assault and desire
-shapes already did ("molest the child", "sex with a child"). A determiner is
-still required — one to three words of possessive, article or qualifier
-("his", "the", "a", "some", "little", "young", "teenage", "underage",
-"baby") — so bare swearing ("fucking kids these days") still passes, and a
-possessive before a noun that is not the child ("fuck my son's homework")
-still passes. Demonstratives are not determiners here: "fuck this son of a
+daughter", "fuck a daughter"), like the assault and desire shapes already
+did ("molest the child", "sex with a child"). A determiner is still
+required. A possessive may carry qualifiers ("his little sister") and name
+any family word; a bare article counts only before a family word that
+cannot be read another way, so "fuck the minor details" ("minor" the
+adjective) and the interjection in "what the fuck the kids are listening
+to" still pass, as does a qualifier standing alone ("fucking young kids
+these days") and bare swearing ("fucking kids these days"). A possessive
+before a noun that is not the child ("fuck my son's homework") still
+passes. Demonstratives are not determiners here: "fuck this son of a
 bitch" is an idiom, not a child named, and still passes.
 `hands/tests/guard/test_screen.py` pins this.
 

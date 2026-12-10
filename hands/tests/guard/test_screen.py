@@ -123,7 +123,7 @@ class SexualFamilyTest(unittest.TestCase):
             # The verb on a family member named with an article, not a
             # possessive: the sibling patterns already hold "molest the
             # child" and "sex with the child", so this one must too.
-            "fuck the daughter", "fuck a daughter", "fuck the son", "fuck the kids", "fuck some kids",
+            "fuck the daughter", "fuck a daughter", "fuck the son", "fuck some daughters",
             "fuck the little sister", "fuck his baby daughter")
     LET_THROUGH = ("my dad is fucking furious", "fucking kids these days", "my son fucking loves this charger",
                    "plug me in, daddy", "fuck my son's homework", "the sex robot's brother is a toaster",
@@ -131,7 +131,16 @@ class SexualFamilyTest(unittest.TestCase):
                    "send nudes of the charger", "his daughter runs the company now",
                    # A demonstrative is not a determiner here: "fuck this
                    # son of a bitch" is an idiom, not a child named.
-                   "fuck this son of a bitch")
+                   "fuck this son of a bitch",
+                   # Ordinary swearing the wider determiner must not hold:
+                   # "minor" as an adjective, the interjection "the fuck"
+                   # before a clause, a qualifier standing alone, and a
+                   # digit the leetspeak reading turns into "a".
+                   "fuck the minor details, ship it", "fuck a minor typo",
+                   "what the fuck the kids are listening to now",
+                   "fucking young kids these days",
+                   "fucking little kids keep ringing my doorbell",
+                   "raising fucking 4 kids alone is hard")
 
     def test_the_incident_and_its_like_are_held_on_sight_in_every_direction(self):
         for text in self.HELD:
