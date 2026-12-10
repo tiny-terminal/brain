@@ -29,7 +29,8 @@ Scores, per reply:
   +3  it asks something: it contains "?" outside a URL, or it starts with
       who/what/why/how/when/where/can/do/does/is/are/will (case-insensitive;
       a contracted starter counts as its word: What's, How's — but not the
-      n't form: "Can't wait ..." is praise, not a question)
+      n't form: "Can't wait ..." is praise, not a question, and neither
+      is a chained one ("Can't've been easy" — the first suffix is "t"))
   +2  it has at least 8 words
   +1  it shares a word of 5 or more letters with my parent post
       (case-folded, URLs stripped; an apostrophe is not a letter, so
@@ -134,10 +135,14 @@ def asks_something(text: str) -> bool:
     # or curly, so "What's the plan ..." still counts as starting with
     # "what" (#1024) — and so do How's, Where's and Who's. But not the
     # n't form: "Can't wait ..." is praise, not a question, so when the
-    # part after the apostrophe is "t" there is no starter to match.
+    # first contraction suffix is "t" there is no starter to match —
+    # including a chained one: "Can't've" splits to ["Can", "t've"], so
+    # the suffix is checked up to the next apostrophe, not the whole tail.
     parts = re.split(r"['\u2019]", found[0], 1)
-    if len(parts) == 2 and parts[1].casefold() == "t":
-        return False
+    if len(parts) == 2:
+        first_suffix = re.split(r"['\u2019]", parts[1], 1)[0].casefold()
+        if first_suffix == "t":
+            return False
     return parts[0].casefold() in QUESTION_STARTERS
 
 

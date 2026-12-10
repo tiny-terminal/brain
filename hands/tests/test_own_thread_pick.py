@@ -205,6 +205,29 @@ class PickTests(Base):
         self.assertEqual(result["skip"],
                          [{"id": "r1", "score": 0, "why": "below_threshold"}])
 
+    def test_chained_negative_contraction_is_not_a_starter(self):
+        # CodeRabbit review on #1027 (comment 4865714987): "Can't've
+        # been easy" splits to ["Can", "t've"], so the old suffix check
+        # (parts[1] == "t") missed the n't form and "can" matched a
+        # starter — score 3, answered. The first suffix is "t" even when
+        # another contraction follows it, so it scores 0 and is skipped
+        # below_threshold. Positive starters still match, and the plain
+        # "Can't wait to see it" praise case stays below threshold.
+        self.assertFalse(otp.asks_something("Can't've been easy"))
+        self.assertFalse(otp.asks_something(
+            "Can\u2019t\u2019ve been easy"))
+        self.assertTrue(otp.asks_something(
+            "What's the plan for drops next week"))
+        self.assertFalse(otp.asks_something("Can't wait to see it"))
+        # End to end: "Can't've been easy" (3 words, no "?") scores 0
+        # and is skipped below_threshold.
+        code, result = self.run_tool(payload(
+            [reply("r1", "Can't've been easy")]))
+        self.assertEqual(code, 0)
+        self.assertEqual(result["answer"], [])
+        self.assertEqual(result["skip"],
+                         [{"id": "r1", "score": 0, "why": "below_threshold"}])
+
     def test_shared_word_bonus_counts_letters_not_apostrophes(self):
         # CodeRabbit review on #1027: "we're" is 5 characters only
         # because of the apostrophe — neither text has a five-letter
