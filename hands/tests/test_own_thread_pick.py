@@ -187,13 +187,42 @@ class PickTests(Base):
         self.assertEqual(result["skip"], [])
 
     def test_contracted_starter_matches_before_the_apostrophe(self):
-        # "Can't" is "can", "Who's" is "who", "Where's" is "where" — and
-        # a curly apostrophe (\u2019) splits the same way as a straight
-        # one, so the starter is found either way.
-        for text in ("Can't wait to see the drops ship soon",
-                     "Who's leading the drops work this week",
+        # "Who's" is "who" and "Where's" is "where" — and a curly
+        # apostrophe (\u2019) splits the same way as a straight one, so
+        # the starter is found either way. But "Can't" is NOT "can":
+        # "Can't wait ..." is praise, not a question (maintainer review
+        # 6271395641), so it does not ask something.
+        for text in ("Who's leading the drops work this week",
                      "Where\u2019s the embryo model running now"):
             self.assertTrue(otp.asks_something(text), text)
+        self.assertFalse(otp.asks_something("Can't wait to see it"))
+        # End to end: "Can't wait to see it" (5 words, no "?") scores 0
+        # and is skipped below_threshold — it must not eat an answer slot.
+        code, result = self.run_tool(payload(
+            [reply("r1", "Can't wait to see it")]))
+        self.assertEqual(code, 0)
+        self.assertEqual(result["answer"], [])
+        self.assertEqual(result["skip"],
+                         [{"id": "r1", "score": 0, "why": "below_threshold"}])
+
+    def test_shared_word_bonus_counts_letters_not_apostrophes(self):
+        # CodeRabbit review on #1027: "we're" is 5 characters only
+        # because of the apostrophe — neither text has a five-letter
+        # word, so the parent "We're live" and the eight-word reply "I
+        # hope we're going to see it soon" share nothing: score 2
+        # (length only), below_threshold, not 3 in answer. A genuine
+        # five-letter word still earns the bonus.
+        self.assertFalse(otp.shares_long_word(
+            "We're live", "I hope we're going to see it soon"))
+        self.assertTrue(otp.shares_long_word(
+            "Tiny drops shipping soon", "I love tiny drops shipping"))
+        code, result = self.run_tool(payload(
+            [reply("r1", "I hope we're going to see it soon")],
+            posts={"p1": "We're live"}))
+        self.assertEqual(code, 0)
+        self.assertEqual(result["answer"], [])
+        self.assertEqual(result["skip"],
+                         [{"id": "r1", "score": 2, "why": "below_threshold"}])
 
     def test_mixed_created_at_sorts_without_crashing(self):
         # An int epoch and an ISO string in one run used to raise TypeError

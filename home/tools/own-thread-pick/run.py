@@ -28,10 +28,12 @@ keeps anyone's text beyond the one call: it only returns ids and scores.
 Scores, per reply:
   +3  it asks something: it contains "?" outside a URL, or it starts with
       who/what/why/how/when/where/can/do/does/is/are/will (case-insensitive;
-      a contracted starter counts as its word: What's, How's, Can't)
+      a contracted starter counts as its word: What's, How's — but not the
+      n't form: "Can't wait ..." is praise, not a question)
   +2  it has at least 8 words
   +1  it shares a word of 5 or more letters with my parent post
-      (case-folded, URLs stripped)
+      (case-folded, URLs stripped; an apostrophe is not a letter, so
+      "we're" is 4 letters and earns no bonus)
   -5  it has fewer than 3 words once emoji and handles are stripped and
       HTML entities (`&amp;`, `&lt;`, `&gt;`) are unescaped, or it is only
       a link
@@ -130,16 +132,30 @@ def asks_something(text: str) -> bool:
     # A contraction stays one word (What's), so the first word may be a
     # contracted starter: match the part before the apostrophe, straight
     # or curly, so "What's the plan ..." still counts as starting with
-    # "what" (#1024) — and so do How's, Where's, Who's and Can't.
-    first = re.split(r"['\u2019]", found[0], 1)[0].casefold()
-    return first in QUESTION_STARTERS
+    # "what" (#1024) — and so do How's, Where's and Who's. But not the
+    # n't form: "Can't wait ..." is praise, not a question, so when the
+    # part after the apostrophe is "t" there is no starter to match.
+    parts = re.split(r"['\u2019]", found[0], 1)
+    if len(parts) == 2 and parts[1].casefold() == "t":
+        return False
+    return parts[0].casefold() in QUESTION_STARTERS
+
+
+def _letter_count(word: str) -> int:
+    """Letters in a word — the apostrophe in a contraction is not one."""
+    return len(word.replace("'", "").replace("\u2019", ""))
 
 
 def shares_long_word(parent_text: str, reply_text: str) -> bool:
-    parent = {w.casefold() for w in words(parent_text) if len(w) >= 5}
+    # A contraction stays one word ("we're"), but its apostrophe is not
+    # a letter: "we're" is 4 letters, not a five-letter word, so it earns
+    # no shared-word bonus on either side.
+    parent = {w.casefold() for w in words(parent_text)
+              if _letter_count(w) >= 5}
     if not parent:
         return False
-    reply = {w.casefold() for w in words(reply_text) if len(w) >= 5}
+    reply = {w.casefold() for w in words(reply_text)
+             if _letter_count(w) >= 5}
     return bool(parent & reply)
 
 
