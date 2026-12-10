@@ -408,7 +408,9 @@ def _id(value: Any) -> int | None:
 def judge(body: Any) -> Json:
     """A: the best reply, after the deadline, announced by `text` (which must
     carry the tag) threaded under the round post. Nothing is recorded unless
-    the announcement went out."""
+    the announcement went out. `round_id` and `entry_id` are exact ids (see
+    `_id`): a whole number or its plain digits, never a value int() would
+    round, pad or otherwise coerce onto a real row."""
     if not isinstance(body, Mapping):
         raise hand.HandError("judge takes {round_id, entry_id, reasons, text}")
     round_id, entry_id = _id(body.get("round_id")), _id(body.get("entry_id"))
