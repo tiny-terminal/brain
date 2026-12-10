@@ -101,6 +101,7 @@ out = {
     "futimens_own_file": can("s", lambda: os.utime(MINE.fileno(), (0, 0))),
     "cwd": os.getcwd(),
     "env": sorted(os.environ),
+    "teeny_cli": os.environ.get("TEENY_CLI"),
     "args": sys.argv[1:],
 }
 print(json.dumps(out))
@@ -148,7 +149,27 @@ class JailTest(Scratch):
     def test_a_tool_gets_its_arguments_and_none_of_the_callers_environment(self):
         got = self.run_probe()
         self.assertEqual(got["args"], ["one", "two=2"])
+        # No TEENY_CLI here: the scratch home installs no broker client
+        # (neither does the lab, nor a plain clone), and box.py sets
+        # TEENY_CLI only when state/home/bin/teeny is a file — so with no
+        # client the variable is left unset and the tool falls back to its
+        # own reader instead of failing on a missing client. The
+        # with-client side is the test below.
+        self.assertEqual(got["env"], ["HOME", "LANG", "PATH", "TEENY_BOX", "TEENY_TOOL_DIR", "TMPDIR"])
+
+    def test_a_tool_gets_teeny_cli_only_when_the_brokers_client_is_installed(self):
+        # box.py sets TEENY_CLI only when state/home/bin/teeny is a file:
+        # with a client installed the tool gets its path; with none
+        # installed the variable is left unset (the test above). Both sides
+        # of the conditional are locked here.
+        home = self.root / "state" / "home"
+        (home / "bin").mkdir(parents=True)
+        cli = home / "bin" / "teeny"
+        cli.write_text((REPO / "bin" / "lib" / "broker_client.py").read_text())
+        cli.chmod(0o755)
+        got = self.run_probe()
         self.assertEqual(got["env"], ["HOME", "LANG", "PATH", "TEENY_BOX", "TEENY_CLI", "TEENY_TOOL_DIR", "TMPDIR"])
+        self.assertEqual(got["teeny_cli"], str(cli))
 
     @unittest.skipUnless(jail.abi() >= 6, "signal scoping needs Landlock ABI 6")
     def test_a_tool_cannot_signal_what_started_it(self):
