@@ -2032,7 +2032,7 @@ minutes, skips without a model turn when nothing is queued (its input is
 From the box: `docker compose -f deploy/compose.yaml exec -T spine hands/brief add "talk about ..."`.
 A Moltbook lead: `... hands/brief add --surface moltbook "https://www.moltbook.com/post/<id> they are arguing about compaction; we have the 7-hour outage receipt"`.
 
-## `image` and `video`: pictures and clips of Teeny
+## `image`, `video` and `media`: pictures and clips of Teeny
 
 Every picture is an edit of Teeny's character sheet
 (`brain/assets/teeny-reference.png`, `MEDIA_REFERENCE`), so Teeny looks like
@@ -2049,7 +2049,10 @@ a stylised portrait in place of the photo, it drew that refused scene and qwen
 still refused it; `MEDIA_VIDEO_MODELS`:
 longcat-distilled-image-to-video, pixverse-c1-image-to-video,
 seedance-1-5-pro-image-to-video). Measured 2026-11-11: about $0.016 a picture
-and $0.07 a 5-second clip.
+and $0.07 a 5-second clip. The estimate reads the cheapest available
+seller's ask; a market that is not an object, or an ask that is not a
+finite non-negative price, is no quote (an estimate of 0, unknown),
+never a crash and never negative budget.
 
 **Stylised portraits.** A picture never draws a public figure (`figures`)
 from the raw photo. Venice's filter goes for realistic faces: on 2026-11-23 a

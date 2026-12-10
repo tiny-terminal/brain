@@ -342,7 +342,7 @@ def _image_estimate(api: Surplus, model: str) -> int:
     except SurplusError:
         return 0
     offers = market.get("offers") if isinstance(market, dict) else None
-    priced: list[tuple[float, bool]] = []
+    priced: list[tuple[int | float, bool]] = []
     for offer in offers if isinstance(offers, list) else []:
         if not isinstance(offer, dict) or not offer.get("available"):
             continue
@@ -355,18 +355,23 @@ def _image_estimate(api: Surplus, model: str) -> int:
         if isinstance(price, bool) or not isinstance(price, (int, float)):
             continue
         try:
-            price = float(price)
+            readable = float(price)
         except OverflowError:
             continue
-        if math.isfinite(price) and price >= 0:
+        if math.isfinite(readable) and readable >= 0:
+            # Keep the ask as written for the cheapest-ask comparison:
+            # rounding a big int ask through float first can tie it with
+            # a cheaper one and pick the wrong seller.
             priced.append((price, offer.get("media_unit") == "megapixel"))
     if not priced:
         return 0
     price, per_megapixel = min(priced, key=lambda ask: ask[0])
     micros = int(round(price))
     # Doubled after rounding, so a finite ask near the float ceiling
-    # stays a finite estimate instead of rounding infinity.
-    return micros * 2 if per_megapixel else micros  # an edit comes back around 2 MP
+    # stays a finite estimate instead of rounding infinity, and capped
+    # at what the SQLite ledger can store, so booking the picture
+    # cannot overflow after it is bought.
+    return min(micros * 2 if per_megapixel else micros, 2**63 - 1)  # an edit comes back around 2 MP
 
 
 def _insert(conn, kind: str, prompt: str, source_id: int | None = None, purpose: str = "post",

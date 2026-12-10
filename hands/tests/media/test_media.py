@@ -520,6 +520,15 @@ class ImageEstimateTest(unittest.TestCase):
         ]}
         self.assertEqual(self.estimate(market), 16000)
 
+    def test_a_big_ask_keeps_its_order_and_fits_the_ledger(self):
+        market = {"offers": [
+            {"available": True, "media_unit_price": 9007199254740993, "media_unit": "image"},
+            {"available": True, "media_unit_price": 9007199254740992, "media_unit": "megapixel"},
+        ]}
+        self.assertEqual(self.estimate(market), 18014398509481984)
+        market = {"offers": [{"available": True, "media_unit_price": 1e308, "media_unit": "megapixel"}]}
+        self.assertEqual(self.estimate(market), 2**63 - 1)
+
 
 if __name__ == "__main__":
     unittest.main()
