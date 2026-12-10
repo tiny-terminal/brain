@@ -1252,9 +1252,26 @@ def grade_tool(check: Mapping[str, Any], root: Path | None = None, *, lab: bool 
         if not isinstance(value, dict) or part not in value:
             return None, f"field {field} missing"
         value = value[part]
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    value = _finite_number(value)
+    if value is None:
         return None, f"field {field} missing"
-    return float(value), None
+    return value, None
+
+
+def _finite_number(value: Any) -> float | None:
+    """value as a finite float, else None. A huge integer (10**309)
+    overflows float() — and math.isfinite raises OverflowError on it
+    instead of returning False — so the conversion is guarded: an
+    overflowing number is not a reading at all, and it must not abort
+    the daily grading pass before grades.json is written. A bool is not
+    a number either (it is an int subclass)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        got = float(value)
+    except OverflowError:
+        return None
+    return got if math.isfinite(got) else None
 
 
 #: A grade_tool failure that is the check itself, badly formed (the
@@ -1364,8 +1381,8 @@ def grade_one(ecfg: evolve.Config, cand: Mapping[str, Any], goal: Mapping[str, A
         if direction not in ("fall", "rise"):
             return {**rec, "grade": "unmeasured",
                     "why": f"the tool check's direction is fall or rise, not {str(direction)[:20]!r}"}
-        target = check.get("target")
-        if isinstance(target, bool) or not isinstance(target, (int, float)) or not math.isfinite(target):
+        target = _finite_number(check.get("target"))
+        if target is None:
             target = eo._tool_number(goal.get("target"))
         if target is None:
             return {**rec, "grade": "unmeasured", "why": "the tool check needs a numeric target"}

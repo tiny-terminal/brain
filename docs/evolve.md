@@ -2645,7 +2645,10 @@ So a candidate is published only when one of these holds
    the tool (`TEENY_CODE_ROOT`), not the live checkout's, so a tool the
    change adds runs and a live tool of the same name is not read instead —
    with the lab's own root, state and secrets and `DRY_RUN` on, never the
-   live state or the live broker. Before the gate the read is deferred, not
+   live state or the live broker — and the live root's secrets stay
+   protected in the lab too (`TEENY_LIVE_ROOT`, bin/lib/box.py,
+   `protected`), so a live root under `/opt` does not lose the refusal
+   its secrets used to cause. Before the gate the read is deferred, not
    a verdict: the candidate's tool code does not run at all until the gate
    has seen the patch. A tool that
    cannot be read now is unpowered with the read's own reason. `need` is the largest of `EVOLVE_POWER_MIN_EVENTS`
@@ -3252,7 +3255,14 @@ where the complete object grades `worked`). Keep a tool's output short
 and its JSON last. At proposal time a tool check is powered only after the
 gate passes, in the lab (the candidate's own state and secrets, `DRY_RUN`
 on) — the candidate's tool never runs in the live box before the gate has
-seen the patch. A check that is badly
+seen the patch. The lab installs no broker client, so the box leaves
+`TEENY_CLI` unset there and a tool falls back to its own reader
+(originals-count reads the public receipts directly); a tool with no
+other reader stays unpowered with the read's own reason — building an
+isolated read service is a maintainer decision, not done here. A reading
+that overflows a float (a huge integer at the graded field) is
+`unmeasured`, final, like a field the tool's JSON never carries: one bad
+reading must not stop the daily grading pass. A check that is badly
 formed (a command that may not run, a field the tool's JSON never carries,
 a bad direction, no target) is `unmeasured`, final, with `why` saying
 which — never a count of zero. A read that fails on something temporary

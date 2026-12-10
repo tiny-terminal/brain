@@ -507,11 +507,18 @@ def _tool_number(value: Any) -> float | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        return float(value) if math.isfinite(value) else None
+        try:
+            got = float(value)
+        except OverflowError:
+            # A huge integer (10**309) overflows float(): not a number,
+            # and it must not abort the grade or the watch pass that
+            # reads it — the same guard as cycle_check._finite_number.
+            return None
+        return got if math.isfinite(got) else None
     if isinstance(value, str):
         try:
             got = float(value.strip())
-        except ValueError:
+        except (ValueError, OverflowError):
             return None
         return got if math.isfinite(got) else None
     return None

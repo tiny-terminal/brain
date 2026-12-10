@@ -4376,8 +4376,16 @@ def lab_box_env(tree: Path) -> dict[str, str]:
     the operator's own switches (DRY_RUN=0 in the tests' live root), and
     a lab read must not rewrite them. Only a BOX= line is replaced, and
     one is added when there is none. The file lives in the tree's
-    secrets folder, which the repository ignores (never in the patch)."""
+    secrets folder, which the repository ignores (never in the patch).
+    TEENY_LIVE_ROOT is the root this process runs from — the live root,
+    read here, before the lab's environment replaces it: the box keeps
+    the live root's secrets, .git and state protected (bin/lib/box.py,
+    protected), so selecting the lab root does not drop them. Without
+    it, a live root under a granted system path (/opt/brain, say) would
+    lose its protection in the lab: the /opt grant would no longer be
+    refused and the tool could read the live secrets."""
     env = sealed_env(tree)
+    env["TEENY_LIVE_ROOT"] = str(root())
     secrets = tree / "secrets"
     secrets.mkdir(parents=True, exist_ok=True)
     path = secrets / "teeny.env"

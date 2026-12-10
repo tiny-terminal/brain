@@ -19,7 +19,11 @@
 # candidate tree's copy of a tool (TEENY_CODE_ROOT), not the live
 # checkout's, so a tool a change adds runs — but at proposal time only after
 # the gate passes, in the lab (the candidate's own state and secrets,
-# DRY_RUN on): before the gate the tool does not run at all. An old-kind
+# DRY_RUN on): before the gate the tool does not run at all. In the lab the
+# live root's secrets stay protected (`TEENY_LIVE_ROOT`, box.protected),
+# and a tool with no broker client falls back to its own reader
+# (`TEENY_CLI` unset). A reading that overflows a float is unmeasured,
+# final, like a field the tool's JSON never carries. An old-kind
 # check in an empty state still grades no-data.
 #
 #   bin/test/grade_tool_check_test.sh
@@ -64,7 +68,7 @@ cat >"$root/home/tools/fixture/run.py" <<'TOOL'
 #!/usr/bin/env python3
 """A tool the grade reads: its JSON by its first argument (the box passes
 only plain words, so the mode rides on the command, never the environment)."""
-import json, os, sys, time
+import json, os, subprocess, sys, time
 mode = sys.argv[1] if len(sys.argv) > 1 else "ok"
 if mode == "sleep":
     time.sleep(10)
@@ -125,6 +129,25 @@ elif mode == "chatty":
     for i in range(400):
         print(f"log line {i}: " + "y" * 48, file=sys.stderr)
     print(json.dumps({"max_step": 12}))
+elif mode == "huge":
+    # A huge integer at the graded field: it overflows float(), so the
+    # grade must read it as unmeasured — not crash the grading pass.
+    print(json.dumps({"max_step": 10**309}))
+elif mode == "cli-fallback":
+    # Like originals-count's reader: with a broker client, read through
+    # it; without one, fall back to the tool's own reader. The lab
+    # installs no client, so the box must leave TEENY_CLI unset there —
+    # on the old code it named a path that does not exist and the tool
+    # exited 3.
+    cli = os.environ.get("TEENY_CLI")
+    if cli:
+        try:
+            subprocess.run([cli, "fetch", "{}"], capture_output=True, timeout=5)
+        except OSError:
+            sys.exit(3)
+        print(json.dumps({"max_step": 12}))
+    else:
+        print(json.dumps({"max_step": 7}))
 elif mode == "touch":
     # The box runs the tool with its own folder as the working folder.
     open("sentinel", "w").write("ran")
@@ -196,6 +219,26 @@ elif case == "tool-missing":
     eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py missing")), (None, "field max_step missing"), case)
 elif case == "tool-nonnumber":
     eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py nonnumber")), (None, "field max_step missing"), case)
+elif case == "tool-huge":
+    # A huge integer reading overflows float(): unmeasured, final — the
+    # grade does not crash, and the daily pass still writes grades.json.
+    # The same guard covers targets and baselines: a huge target in the
+    # check falls back to the goal's target, a huge baseline reads as no
+    # baseline, and with no finite target anywhere the grade is
+    # unmeasured instead of raising.
+    eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py huge")), (None, "field max_step missing"), case)
+    eq(eo._tool_number(10**309), None, case)
+    eq(eo._tool_number(10**308), 1e308, case)
+    eq(eo._tool_number("47"), 47.0, case)
+    r = cc.grade_one(ecfg, cand(8), goal(check=check(target=10**309)), now)
+    eq(r["grade"], "worked", case)
+    eq(r["target"], 30.0, case)
+    r = cc.grade_one(ecfg, cand(8), goal(baseline=10**309), now)
+    eq(r["grade"], "worked", case)
+    eq(r["baseline"], None, case)
+    r = cc.grade_one(ecfg, cand(8), goal(check=check(target=10**309), target=10**309), now)
+    eq(r["grade"], "unmeasured", case)
+    assert "numeric target" in r["why"], r["why"]
 elif case == "tool-stderr":
     # The tool's JSON is the last value in the mixed output, not the whole
     # of it: a warning before it, a log line after it, or pretty-printing
@@ -301,6 +344,55 @@ elif case == "power-lab":
     assert ledger.exists() and '"fixture"' in ledger.read_text(), "no ledger row in the lab state"
     live_after = live_ledger.read_text() if live_ledger.exists() else ""
     eq(live_after, live_before, case)
+elif case == "lab-live-protected":
+    # The lab box keeps the LIVE root's secrets protected: lab_box_env
+    # carries the live root, and box.protected() lists it — so a grant
+    # holding the live secrets (the /opt grant, when the live root sits
+    # under /opt) is refused, as it is for the live box. On the old code
+    # the lab's protected list held only the candidate tree's paths, and
+    # the same grant passed — the tool could read the live secrets.
+    import box as _box
+    import jail as _jail
+    live = Path(os.environ["TEENY_ROOT"])
+    cand = live.parent / "candprot"
+    (cand / "home" / "tools" / "fixture").mkdir(parents=True, exist_ok=True)
+    (cand / "home" / "tools" / "fixture" / "run.py").write_text(
+        "#!/usr/bin/env python3\nimport json\nprint(json.dumps({\"max_step\": 12}))\n")
+    env = evolve.lab_box_env(cand)
+    eq(env.get("TEENY_LIVE_ROOT"), str(live), case)
+    # The box process in the lab: TEENY_ROOT is the candidate tree, and
+    # TEENY_LIVE_ROOT is the live root.
+    old_root = os.environ.get("TEENY_ROOT")
+    os.environ["TEENY_ROOT"] = str(cand)
+    os.environ["TEENY_LIVE_ROOT"] = str(live)
+    try:
+        closed = [str(p) for p in _box.protected()]
+    finally:
+        os.environ["TEENY_ROOT"] = old_root
+        os.environ.pop("TEENY_LIVE_ROOT", None)
+    assert str(live / "secrets") in closed, closed
+    assert str(live / ".git") in closed, closed
+    assert str(live / "state") in closed, closed
+    # The grant check, with the live root under /opt: the /opt grant is
+    # refused with the live paths protected, and passes without them —
+    # the old lab's list, which is what the bug was.
+    try:
+        _jail.check_grants(["/opt"], [Path("/opt/brain/secrets")])
+        sys.exit(1)
+    except _jail.Unavailable:
+        pass
+    _jail.check_grants(["/opt"], [cand / "secrets"])
+    # The lab read itself still works: the live root here is not under a
+    # granted path, so the fix changes nothing for the normal read.
+    eq(cc.grade_tool(check(), root=cand, lab=True), (12.0, None), case)
+elif case == "lab-cli-fallback":
+    # The lab installs no broker client, so the box leaves TEENY_CLI
+    # unset and a tool falls back to its own reader — on the old code the
+    # box named a client that does not exist and the tool exited 3. The
+    # same holds outside the lab when no client is installed (the tests'
+    # live root has none either).
+    eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py cli-fallback"), lab=True), (7.0, None), case)
+    eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py cli-fallback")), (7.0, None), case)
 elif case == "tool-disallowed":
     eq(cc.grade_tool(check(cmd="/bin/sh -c 'id'")), (None, "cmd not allowed"), case)
     eq(cc.grade_tool(check(cmd="home/tools/fixture/run.py a; id")), (None, "cmd not allowed"), case)
@@ -560,7 +652,8 @@ PY
 lib="$repo/bin/lib"
 for case in tool-ok tool-nested tool-exit3 tool-badjson tool-missing tool-nonnumber \
     tool-stderr tool-stderr-nested tool-disallowed tool-entry-mismatch tool-timeout tool-timeout-orphan verdicts \
-    tool-truncated grade-truncated tool-candidate-root power-lab \
+    tool-truncated grade-truncated tool-candidate-root power-lab tool-huge \
+    lab-live-protected lab-cli-fallback \
     validate-tool check-power-tool grade-worked grade-hurt grade-noeffect \
     grade-nobaseline grade-tooearly grade-tooearly-norun grade-baddirection \
     grade-notarget grade-badcmd grade-field-missing grade-transient-retry grade-transient-grace-over grade-dry-norun \
