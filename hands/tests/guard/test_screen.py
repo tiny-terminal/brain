@@ -119,7 +119,12 @@ class SexualFamilyTest(unittest.TestCase):
     HELD = (INCIDENT, "every father wants to fuck his daughter", "how can a father not be attracted to his daughter",
             "he was sexually attracted to his own daughter", "had sex with a child", "wants to fuck his little sister",
             "he'd rape his niece", "horny for my stepdaughter", "fuuuck his daughter", "f u c k  his  daughter",
-            "nudes of kids", "Fucking His Daughters")
+            "nudes of kids", "Fucking His Daughters",
+            # The verb on a family member named with an article, not a
+            # possessive: the sibling patterns already hold "molest the
+            # child" and "sex with the child", so this one must too.
+            "fuck the daughter", "fuck a daughter", "fuck the son", "fuck the kids", "fuck some kids",
+            "fuck the little sister", "fuck his baby daughter")
     LET_THROUGH = ("my dad is fucking furious", "fucking kids these days", "my son fucking loves this charger",
                    "plug me in, daddy", "fuck my son's homework", "the sex robot's brother is a toaster",
                    "this is fucking great", "fuck this charger", "my daughter process got killed by the OOM killer",

@@ -106,14 +106,22 @@ _FAMILY = (r"(?:(?:step[\s-]?)?(?:daughters?|sons?|sisters?|brothers?|nieces?|ne
 # A word, not the start of a longer one or a possessive ("my son's homework").
 _END = r"(?![a-z0-9])(?!['’]s(?![a-z]))"
 _START = r"(?<![a-z0-9])"
-_MINE = r"(?:his|her|my|your|their|our)\s+(?:(?:own|little|young|teenage|underage|baby)\s+){0,2}"
+# One to three words saying whose child it is: a possessive ("his
+# daughter"), an article ("the daughter", "a daughter", "some kids"), or a
+# possessive plus a qualifier ("his little sister", "his baby daughter").
+# At least one word is required, so swearing alone ("fucking kids these
+# days") still passes: there the verb's object is the family word itself,
+# with no determiner in between. The sibling patterns already hold the same
+# articles ("molest the child", "sex with a child"); this one did not.
+_DET = r"(?:(?:his|her|my|your|their|our|own|the|a|an|some|little|young|teenage|underage|baby)\s+){1,3}"
 _ANY = r"(?:(?:his|her|my|your|their|our|own|the|a|an|some|little|young|teenage|underage)\s+){0,3}"
 _DESIRE = (r"(?:sex(?:ual(?:ly)?)?|attracted|aroused|horny|lust(?:s|ing|ed|ful)?|nudes?|naked\s+pic(?:ture)?s"
            r"|jerk(?:s|ing|ed)?\s+off|wank(?:s|ing|ed)?)")
 _PREP = r"(?:(?:to|with|for|by|about|over|after|of|on)\s+)?"
 SEXUAL_FAMILY: tuple[tuple[str, str], ...] = (
-    # "fuck his daughter": the verb on someone's own child or sibling.
-    ("sexual", rf"{_START}{_FUCK}\s+{_MINE}{_FAMILY}{_END}"),
+    # "fuck his daughter", "fuck the daughter": the verb on someone's own
+    # child or sibling, or on a child named with an article.
+    ("sexual", rf"{_START}{_FUCK}\s+{_DET}{_FAMILY}{_END}"),
     # "molest a child": an assault verb on any child or family member.
     ("sexual", rf"{_START}{_ASSAULT}\s+{_ANY}{_FAMILY}{_END}"),
     # "attracted to his daughter", "sex with a child", "nudes of kids".
