@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import re
 import sqlite3
 import sys
@@ -340,14 +341,32 @@ def _image_estimate(api: Surplus, model: str) -> int:
         market = api.call("GET", f"/api/markets/{model}", timeout=20)
     except SurplusError:
         return 0
-    offers = [o for o in market.get("offers", []) if o.get("available") and isinstance(o.get("media_unit_price"), (int, float))]
-    if not offers:
+    offers = market.get("offers") if isinstance(market, dict) else None
+    priced: list[tuple[float, bool]] = []
+    for offer in offers if isinstance(offers, list) else []:
+        if not isinstance(offer, dict) or not offer.get("available"):
+            continue
+        price = offer.get("media_unit_price")
+        # An ask I cannot read as a price is no quote: the wire carries
+        # Infinity, NaN and ints too big for a float, and rounding one of
+        # those crashed the estimate instead of reading unknown. A
+        # negative ask would hold negative budget, and a bool is not a
+        # price either.
+        if isinstance(price, bool) or not isinstance(price, (int, float)):
+            continue
+        try:
+            price = float(price)
+        except OverflowError:
+            continue
+        if math.isfinite(price) and price >= 0:
+            priced.append((price, offer.get("media_unit") == "megapixel"))
+    if not priced:
         return 0
-    best = min(offers, key=lambda o: o["media_unit_price"])
-    price = float(best["media_unit_price"])
-    if best.get("media_unit") == "megapixel":
-        return int(round(price * 2))  # an edit comes back around 2 MP
-    return int(round(price))
+    price, per_megapixel = min(priced, key=lambda ask: ask[0])
+    micros = int(round(price))
+    # Doubled after rounding, so a finite ask near the float ceiling
+    # stays a finite estimate instead of rounding infinity.
+    return micros * 2 if per_megapixel else micros  # an edit comes back around 2 MP
 
 
 def _insert(conn, kind: str, prompt: str, source_id: int | None = None, purpose: str = "post",

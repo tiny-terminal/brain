@@ -2,6 +2,7 @@
 character sheet on Surplus, under hard caps, with the cheapest model first."""
 
 import base64
+import math
 import os
 import shutil
 import sys
@@ -491,6 +492,33 @@ class MediaTest(unittest.TestCase):
         videos = assets.listing("video", 5)["assets"]
         self.assertEqual(videos[0]["status"], "failed")
         self.assertEqual(videos[0]["cost_usd"], 0)
+
+
+class ImageEstimateTest(unittest.TestCase):
+    """The market read behind every estimate: a seller's ask I cannot
+    read as a price is no quote, not a crash and not negative budget."""
+
+    def estimate(self, market):
+        class Api:
+            def call(self, method, path, timeout=20):
+                return market
+
+        return assets._image_estimate(Api(), "some-model")
+
+    def test_a_price_that_is_not_a_price_is_no_quote(self):
+        for price in (math.inf, -math.inf, math.nan, 10**400, True, -5000):
+            market = {"offers": [{"available": True, "media_unit_price": price, "media_unit": "image"}]}
+            self.assertEqual(self.estimate(market), 0, price)
+        for market in ([{"offers": []}], {"offers": {"a": 1}}, {"offers": ["cheap"]}):
+            self.assertEqual(self.estimate(market), 0, market)
+
+    def test_an_unreadable_ask_does_not_hide_a_readable_one(self):
+        market = {"offers": [
+            {"available": True, "media_unit_price": math.nan, "media_unit": "image"},
+            {"available": True, "media_unit_price": 16000, "media_unit": "image"},
+            {"available": True, "media_unit_price": 8000, "media_unit": "megapixel"},
+        ]}
+        self.assertEqual(self.estimate(market), 16000)
 
 
 if __name__ == "__main__":
