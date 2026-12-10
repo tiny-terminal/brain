@@ -108,7 +108,11 @@ _COMPILED = [
 
 #: Sex aimed at a child or a family member (lexicon.SEXUAL_FAMILY): held on
 #: sight in every direction, after the slurs.
-_SHAPES = [(category, re.compile(pattern, re.IGNORECASE)) for category, pattern in SEXUAL_FAMILY]
+# A plain_only shape is tried on the plain reading alone, never the
+# leetspeak one (lexicon.SEXUAL_FAMILY: the article branch, where a
+# digit 4 would otherwise read as the article "a").
+_SHAPES = [(category, re.compile(pattern, re.IGNORECASE), plain_only)
+           for category, pattern, plain_only in SEXUAL_FAMILY]
 
 
 def normalise_for_screen(text: str, idioms: bool) -> tuple[str, str]:
@@ -158,7 +162,7 @@ def screen_text_with(text: str, direction: str, idioms: bool = True) -> ScreenMa
                 else:
                     best = ScreenMatch(category, term)
     if best is None:
-        for category, shape in _SHAPES:
-            if shape.search(plain) or shape.search(leet):
+        for category, shape, plain_only in _SHAPES:
+            if shape.search(plain) or (not plain_only and shape.search(leet)):
                 return ScreenMatch(category, SEXUAL_FAMILY_TERM)
     return best or judged

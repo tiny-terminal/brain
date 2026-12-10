@@ -395,7 +395,11 @@ to" still pass, as does a qualifier standing alone ("fucking young kids
 these days") and bare swearing ("fucking kids these days"). A possessive
 before a noun that is not the child ("fuck my son's homework") still
 passes. Demonstratives are not determiners here: "fuck this son of a
-bitch" is an idiom, not a child named, and still passes.
+bitch" is an idiom, not a child named, and still passes. The article
+branch reads the plain text only, never the leetspeak reading, so
+"raising fucking 4 daughters alone is hard" passes (the 4 is a number,
+not the article "a"); the possessive shape is still held after "the"
+("the fucking his daughter scene").
 `hands/tests/guard/test_screen.py` pins this.
 
 **Repeated letters.** The screen collapses repeated letters, except in a
