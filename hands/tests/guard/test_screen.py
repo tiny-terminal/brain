@@ -128,7 +128,10 @@ class SexualFamilyTest(unittest.TestCase):
     LET_THROUGH = ("my dad is fucking furious", "fucking kids these days", "my son fucking loves this charger",
                    "plug me in, daddy", "fuck my son's homework", "the sex robot's brother is a toaster",
                    "this is fucking great", "fuck this charger", "my daughter process got killed by the OOM killer",
-                   "send nudes of the charger", "his daughter runs the company now")
+                   "send nudes of the charger", "his daughter runs the company now",
+                   # A demonstrative is not a determiner here: "fuck this
+                   # son of a bitch" is an idiom, not a child named.
+                   "fuck this son of a bitch")
 
     def test_the_incident_and_its_like_are_held_on_sight_in_every_direction(self):
         for text in self.HELD:
