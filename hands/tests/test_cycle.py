@@ -980,14 +980,15 @@ class GatherTest(unittest.TestCase):
             (cycles / "2026-11-29" / "filed.json").write_text("[" * 20000 + "]" * 20000)
             self.assertIsNone(cycle_gather.last_cycle(cycles, "2026-11-30")["cycle"])
 
-    def test_last_cycle_with_a_filing_that_is_not_an_object_says_no_issues(self):
+    def test_last_cycle_with_a_filing_that_is_not_an_object_is_skipped_for_no_earlier_cycle(self):
+        # Main now skips a filing that is not an object for the next earlier
+        # one; with none readable there is no earlier cycle to track.
         with tempfile.TemporaryDirectory() as tmp:
             cycles = Path(tmp)
             (cycles / "2026-11-29").mkdir()
             (cycles / "2026-11-29" / "filed.json").write_text("[1, 2]")
             got = cycle_gather.last_cycle(cycles, "2026-11-30")
-            self.assertEqual(got["cycle"], "2026-11-29")
-            self.assertEqual(got["issues"], [])
+            self.assertIsNone(got["cycle"])
 
     def test_last_cycle_with_issues_of_the_wrong_shape_says_no_issues(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1010,27 +1011,25 @@ class GatherTest(unittest.TestCase):
             self.assertEqual(got["cycle"], "2026-11-29")
             self.assertEqual([i["number"] for i in got["issues"]], ["abc"])
             self.assertIsNone(got["issues"][0]["state"])
-    def test_last_cycle_with_a_torn_filed_json_says_no_issues(self):
+    def test_last_cycle_with_a_torn_filed_json_is_skipped_for_no_earlier_cycle(self):
+        # Main now skips a filing it cannot read for the next earlier one;
+        # with none readable there is no earlier cycle to track.
         with tempfile.TemporaryDirectory() as tmp:
             cycles = Path(tmp)
             (cycles / "2026-11-29").mkdir()
             (cycles / "2026-11-29" / "filed.json").write_bytes(b'{"tracking": 1, "issues": [')
             got = cycle_gather.last_cycle(cycles, "2026-11-30")
-            self.assertEqual(got["cycle"], "2026-11-29")
-            self.assertIsNone(got["tracking"])
-            self.assertEqual(got["issues"], [])
+            self.assertIsNone(got["cycle"])
 
-    def test_last_cycle_with_a_non_utf8_filed_json_says_no_issues(self):
+    def test_last_cycle_with_a_non_utf8_filed_json_is_skipped_for_no_earlier_cycle(self):
         with tempfile.TemporaryDirectory() as tmp:
             cycles = Path(tmp)
             (cycles / "2026-11-29").mkdir()
             (cycles / "2026-11-29" / "filed.json").write_bytes(b'\xff\xfe{"tracking": 1}')
             got = cycle_gather.last_cycle(cycles, "2026-11-30")
-            self.assertEqual(got["cycle"], "2026-11-29")
-            self.assertIsNone(got["tracking"])
-            self.assertEqual(got["issues"], [])
+            self.assertIsNone(got["cycle"])
 
-    def test_last_cycle_with_a_deeply_nested_filed_json_says_no_issues(self):
+    def test_last_cycle_with_a_deeply_nested_filed_json_is_skipped_for_no_earlier_cycle(self):
         try:
             json.loads("[" * 20000 + "]" * 20000)
         except RecursionError:
@@ -1042,8 +1041,17 @@ class GatherTest(unittest.TestCase):
             (cycles / "2026-11-29").mkdir()
             (cycles / "2026-11-29" / "filed.json").write_text("[" * 20000 + "]" * 20000)
             got = cycle_gather.last_cycle(cycles, "2026-11-30")
-            self.assertEqual(got["cycle"], "2026-11-29")
-            self.assertIsNone(got["tracking"])
+            self.assertIsNone(got["cycle"])
+
+    def test_last_cycle_with_a_torn_latest_filing_falls_back_to_the_earlier_cycle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cycles = Path(tmp)
+            (cycles / "2026-11-28").mkdir()
+            (cycles / "2026-11-28" / "filed.json").write_text(json.dumps({"tracking": 1, "issues": []}))
+            (cycles / "2026-11-29").mkdir()
+            (cycles / "2026-11-29" / "filed.json").write_bytes(b'{"tracking": 1, "issues": [')
+            got = cycle_gather.last_cycle(cycles, "2026-11-30")
+            self.assertEqual(got["cycle"], "2026-11-28")
             self.assertEqual(got["issues"], [])
 
 
