@@ -500,3 +500,13 @@ catch_up = true
 schedule = "30 9 * * *"
 tz = "UTC"
 command = "bin/box originals-count days=7 until=yesterday log"
+
+# The post-queue drain (issue #1336): every 15 minutes it sends at most
+# one due staged X post through the broker, and none while the X hand's
+# pause (state/home/work/x-pause.json) is active. No model, no catch-up:
+# a missed slot waits for the next one, and the queue is due-based, so a
+# late run still sends only what is due.
+[jobs.post-queue-drain]
+schedule = "7-59/15 * * * *"
+tz = "UTC"
+command = "bin/box post-queue drain"

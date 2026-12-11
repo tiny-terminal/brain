@@ -574,10 +574,15 @@ class PostQueueTest(unittest.TestCase):
         self.assertNotIn("Traceback", err.getvalue())
 
     def test_the_mind_prompt_names_a_command_its_shell_can_run(self):
-        # The mind's home has bin/teeny only, not bin/box: it runs a tool from
-        # its copy of the repo, as the voice-data-gate skill does.
+        # The mind's home has bin/teeny only, not bin/box, and no
+        # `post-queue` on its PATH. Since the drain (issue #1336) the mind
+        # only stages posts, with the runnable run.py form the prompt
+        # names; it no longer runs `next` to send them itself.
         text = (REPO / "brain" / "agents" / "mind.md").read_text(encoding="utf-8")
-        self.assertIn("python3 -I repo/home/tools/post-queue/run.py next", text)
+        self.assertIn("`python3 -I repo/home/tools/post-queue/run.py add REF`",
+                      text)
+        self.assertNotIn("post-queue add;", text)
+        self.assertNotIn("home/tools/post-queue/run.py next", text)
         self.assertNotIn("bin/box post-queue", text)
         self.assertIn("voice-data-gate", text)
 
