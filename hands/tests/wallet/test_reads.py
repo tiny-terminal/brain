@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from wallet.support import DAY, OWN, T0, TINY, USDC_DEVNET, VENDOR, Failure, Scratch, token_accounts
 from teeny_hands import hand  # noqa: E402
-from teeny_hands.wallet import pay, reads, store  # noqa: E402
+from teeny_hands.wallet import chains, jupiter, pay, reads, solana, store  # noqa: E402
 
 
 def iso(at: float) -> str:
@@ -206,3 +206,23 @@ class ReadsTest(Scratch):
             store.update(conn, pid, status=status)
         self.assertEqual(store.spent_since(conn, 0), 0)
         conn.close()
+
+    def test_an_answer_nested_too_deeply_is_unreadable_not_a_crash(self):
+        # The Solana and EVM RPC endpoints and Jupiter's quote are other
+        # people's servers: a broken or hostile one can answer JSON nested
+        # deeper than the parser recurses. Malformed JSON already reads as
+        # a clean HandError (ValueError); RecursionError escaped all three
+        # readers as a traceback instead.
+        import io
+        from unittest import mock
+
+        nested = b"[" * 10000 + b"]" * 10000
+        calls = (
+            lambda: solana.rpc("devnet", "getBalance", [OWN]),
+            lambda: chains.evm_rpc("base", "eth_blockNumber", []),
+            lambda: jupiter.quote(USDC_DEVNET, USDC_DEVNET, 1, 50),
+        )
+        for call in calls:
+            with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(nested)):
+                with self.assertRaises(hand.HandError):
+                    call()

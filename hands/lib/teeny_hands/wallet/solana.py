@@ -112,7 +112,7 @@ def rpc(cluster: str, method: str, params: list[Any]) -> Any:
         if exc.code == 429:
             raise RateLimited(f"Solana RPC {method} answered HTTP 429", _retry_after(exc.headers)) from None
         failure = f"Solana RPC {method} answered HTTP {exc.code}"
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+    except (urllib.error.URLError, OSError, ValueError, RecursionError) as exc:
         failure = f"could not reach Solana RPC for {method} ({type(getattr(exc, 'reason', exc)).__name__})"
     if failure is not None:
         raise hand.HandError(failure)
