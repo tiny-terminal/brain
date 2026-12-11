@@ -226,7 +226,11 @@ def propose(_args: Any, body: Any, gh: Any = None, fetch: Fetch | None = None, r
              f"`{PACKAGE_PATH}`. This edits that line to the exact new version and updates `{LOCK_PATH}` with "
              "`npm install --package-lock-only --ignore-scripts`.", "", "## What the changelog says", ""]
     lines += [f"- {line}" for line in found["changelog"]] or ["- (no release notes were readable)"]
-    lines += ["", "## Why I want it", "", why.strip(), "", "---",
+    # My why is quoted line by line: it is my words, and a "---" or a
+    # heading inside it must not forge the footer's section (the operator
+    # reads that footer to know this was never reviewed or merged by me).
+    quoted = [f"> {line}" if line.strip() else ">" for line in why.strip().splitlines()]
+    lines += ["", "## Why I want it", "", *quoted, "", "---",
               "Opened by Teeny (docs/roadmap.md, G9). I never merge this: the operator reviews it and runs the live test."]
     repo = hand.setting("LADDER_ISSUE_REPO", DEFAULT_REPO) or DEFAULT_REPO
     branch = f"{BRANCH_PREFIX}{version}"
