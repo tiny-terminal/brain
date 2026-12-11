@@ -159,6 +159,14 @@ class ClaimTest(Scratch):
         again = queue.next_task()["task"]
         self.assertEqual((again["task_id"], again["resumed"]), (first, True))
 
+    def test_a_claim_refuses_when_the_deny_list_cannot_be_read(self):
+        # A deny list corrupted after queueing must not be offered as an empty
+        # fence: the claim refuses instead of lifting never_open silently.
+        self.add()
+        (self.root / "deploy" / "browser-deny.txt").write_bytes(b"\xff\xfeexample.com\n")
+        with self.assertRaises(hand.HandError):
+            queue.next_task()
+
     def test_nothing_waiting_is_an_answer(self):
         self.assertEqual(queue.next_task(), {"task": None, "reason": "no task is waiting"})
 
