@@ -61,6 +61,7 @@ from __future__ import annotations
 import base64
 import binascii
 import math
+import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
@@ -75,6 +76,7 @@ SOLANA_CHAIN_ID = chains.debridge_id(chains.SOLANA)
 OUTPUT_MINT = caps.TINY_MINT
 
 SHARE_MAX = Decimal("0.5")
+_PLAIN = re.compile(r"[0-9]+(\.[0-9]+)?")
 #: Code ceilings: anything above is a typo, refused rather than obeyed.
 CEIL_PER_DAY_USD = 100
 CEIL_PER_BUY_USD = 50
@@ -106,6 +108,8 @@ def _usd(env: Mapping[str, str], key: str, ceiling: int, default: str | None = N
     raw = (env.get(key) or default or "").strip()
     if not raw:
         raise caps.CapsError(f"{key} is not set")
+    if not _PLAIN.fullmatch(raw):
+        raise caps.CapsError(f"{key} must be a plain amount like 10 or 0.05")
     micro = caps.dollars_to_micro(raw, key)
     if micro <= 0:
         raise caps.CapsError(f"{key} must be above zero")
@@ -130,6 +134,8 @@ def load_config(env: Mapping[str, str], wallet: caps.Caps) -> BuyConfig:
     """The buy's settings, clamped by the wallet's caps, or CapsError naming
     the first key that is wrong."""
     raw_share = (env.get("TINY_BUY_SHARE") or "0").strip()
+    if not _PLAIN.fullmatch(raw_share):
+        raise caps.CapsError("TINY_BUY_SHARE must be a plain amount like 0.5")
     try:
         share = Decimal(raw_share)
     except InvalidOperation:
