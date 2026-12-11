@@ -2433,6 +2433,24 @@ class DiaryTest(BrokerCase):
         self.assertEqual(self.on_origin("mind/log.md"), "hi\n")
         self.assertIn("teeny diary-commit", client("help").stdout)
 
+class BrokerDeepCoreAnswerTest(BrokerCase):
+    """A core answer nested too deeply is a core failure, not a raw crash.
+
+    json recurses per level, so an answer past the interpreter's limit is
+    a RecursionError — and the core's answer is parsed with no try at all,
+    so it used to surface as a raw 500 instead of the RuntimeError a
+    failed core call already gets. The same failure mode matters in
+    sweep(), whose remove loop catches RuntimeError but not RecursionError.
+    """
+
+    def test_a_core_answer_nested_too_deeply_is_a_core_failure(self):
+        deep_oh = self.scratch / "deep-oh"
+        _exe(deep_oh, "#!/usr/bin/env python3\nprint('[' * 20000 + ']' * 20000)\n")
+        self.start(env={"TEENY_OH": str(deep_oh)})
+        code, out = self.post("/wakes", {})
+        self.assertEqual((code, out["status"]), (500, "error"), out)
+        self.assertIn("the core's cron_list failed", out["error"])
+
 
 if __name__ == "__main__":
     unittest.main()
