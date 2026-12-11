@@ -138,6 +138,25 @@ class JudgeTest(RoundCase):
         self.refused("tag", {"round_id": 1, "entry_id": alice, "reasons": "r", "text": "alice wins"})
         self.refused("entry", {"round_id": 1, "entry_id": 999, "reasons": "r", "text": "drop #1"})
 
+    def test_a_judge_id_that_is_not_a_whole_number_names_nobody(self):
+        # As bounty pick: int() would quietly turn 1.9 into entry 1, True
+        # into round 1 and "1_2" into 12 — a mistyped id must be refused,
+        # not rounded onto a real entry and announced as the best reply.
+        self.at(DEADLINE + HOUR)
+        rounds.entries()
+        alice = self.entry_id("alice")
+        body = {"round_id": 1, "entry_id": alice, "reasons": "funniest",
+                "text": "drop #1 best reply: @alice"}
+        for bad in ({"entry_id": alice + 0.9}, {"entry_id": True},
+                    {"entry_id": f" {alice} "}, {"entry_id": "1_2"},
+                    {"round_id": 1.9},
+                    {"round_id": True}):
+            self.refused("ids", {**body, **bad})
+        self.assertIsNone(self.row()["best_entry_id"])
+        # The plain digits of an id still name it exactly.
+        rounds.judge({**body, "round_id": "1", "entry_id": str(alice)})
+        self.assertEqual(self.row()["best_entry_id"], alice)
+
     def test_the_pick_is_threaded_under_the_round_post(self):
         self.judged("alice")
         posted = self.web.requests("POST", "/2/tweets")[-1].json()
