@@ -47,7 +47,7 @@ def rows(ledger: Path, days: list[str]) -> list[tuple[str, dict[str, Any]]]:
         for line in text.splitlines():
             try:
                 row = json.loads(line)
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, RecursionError):
                 continue
             if isinstance(row, dict) and isinstance(row.get("lane"), str) and isinstance(row.get("session"), str) \
                     and isinstance(row.get("total"), int) and not isinstance(row.get("total"), bool) and row["total"] >= 0:
