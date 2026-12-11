@@ -29,6 +29,23 @@ class ThreadWalkFlagsTest(unittest.TestCase):
             self.assertNotIn("IndexError", proc.stderr, flag)
             self.assertIn(flag, proc.stderr, flag)
 
+    def test_a_flag_named_twice_is_refused_not_the_last_one(self):
+        # --sort new --sort old used to walk in the old order and say
+        # nothing: the first value was discarded, so a call that named
+        # two orders (or two configs, or two --json files) silently got
+        # one of them. --find is the repeatable one; the rest are not,
+        # in either spelling (the box-safe sort= names the same flag).
+        for argv in (("--sort", "new", "--sort", "old"),
+                     ("--json", "a.json", "--json", "b.json"),
+                     ("--config", "a.json", "--config", "b.json"),
+                     ("--sort", "new", "sort=old"),
+                     ("sort=new", "sort=old")):
+            with self.subTest(argv=argv):
+                proc = self.run_tool(*argv)
+                self.assertNotEqual(proc.returncode, 0, argv)
+                self.assertNotIn("Traceback", proc.stderr, argv)
+                self.assertIn("given twice", proc.stderr, argv)
+
     def test_a_find_without_its_comma_is_a_clean_usage_error(self):
         proc = self.run_tool("--find", "abc")
         self.assertNotEqual(proc.returncode, 0)

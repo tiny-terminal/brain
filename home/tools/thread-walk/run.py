@@ -251,7 +251,17 @@ def main():
     threads, targets, out, quiet, sort = [], [], None, False, "new"
     sort_from_cli = False
     cfg = None
+    seen = set()
     i = 0
+    def once(flag):
+        # A flag named twice has no one value: keeping the last silently
+        # discards the first, so a call that named two orders (or two
+        # configs, or two --json files) would walk with one of them and
+        # say nothing. Refuse it, like an unknown argument. --find and
+        # find= are the repeatable ones and never come through here.
+        if flag in seen:
+            sys.exit(f"{flag} given twice")
+        seen.add(flag)
     def need_value(flag):
         # A flag at the end of the line has no value: say so, instead of
         # crashing on args[i + 1] (an IndexError traceback).
@@ -262,6 +272,7 @@ def main():
     while i < len(args):
         a = args[i]
         if a == "--sort":
+            once("--sort")
             sort = need_value(a)
             if not sort:
                 sys.exit("--sort needs a value")
@@ -273,10 +284,12 @@ def main():
             prefix, label = value.split(",", 1)
             targets.append((label, prefix)); i += 2
         elif a == "--json":
+            once("--json")
             out = need_value(a); i += 2
         elif a == "--quiet":
             quiet = True; i += 1
         elif a == "--config":
+            once("--config")
             cfg = need_value(a); i += 2
         elif a.startswith("-"):
             sys.exit(__doc__)
@@ -289,6 +302,7 @@ def main():
                 prefix, label = val.split(",", 1)
                 targets.append((label, prefix))
             elif key == "sort":
+                once("--sort")
                 if not val:
                     sys.exit("sort= needs a value")
                 sort = val
