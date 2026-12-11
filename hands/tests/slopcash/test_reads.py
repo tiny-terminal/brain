@@ -8,7 +8,7 @@ from .support import (
     GITHUB_TOKEN, PROJECT, REPO, SLOPBOT, SLOPBOT_REVIEW, Scratch, comment, listed, manifest, pull,
 )  # fmt: skip
 from teeny_hands import hand
-from teeny_hands.slopcash import reads
+from teeny_hands.slopcash import client, reads
 
 
 class ProjectTest(Scratch):
@@ -55,6 +55,19 @@ class ProjectTest(Scratch):
         with self.assertRaises(hand.HandError):
             reads.project("../points/me")
         self.assertEqual(self.slop.seen, [])
+
+    def test_a_login_or_repo_github_cannot_have_is_refused(self):
+        # "$" also matches before a final newline, and a login never ends in
+        # or doubles a hyphen; a repo name never ends in ".git". None of
+        # these may reach a path as if it named a real account or repo.
+        for bad in ("teeny\n", "teeny-", "tee--ny"):
+            with self.subTest(login=bad), self.assertRaises(hand.HandError):
+                client.login(bad)
+        for bad in ("owner/repo\n", "owner-/repo", "ow--ner/repo", "owner/repo.git"):
+            with self.subTest(repo=bad), self.assertRaises(hand.HandError):
+                client.repo(bad)
+        self.assertEqual(client.login("tiny-terminal"), "tiny-terminal")
+        self.assertEqual(client.repo("tiny-terminal/brain"), "tiny-terminal/brain")
 
     def test_the_configured_project_is_the_default(self):
         self.configure(SLOPCASH_PROJECT="other-one")

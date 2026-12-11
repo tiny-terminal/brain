@@ -169,6 +169,19 @@ class PrMergedTest(Scratch):
             with self.assertRaises(checks.BadParams):
                 checks._pr_params({"repo": "tinyhumansai/openhuman", "author": author})
 
+    def test_a_login_or_repo_github_cannot_have_is_refused(self):
+        # A GitHub login is alphanumerics joined by single inner hyphens: no
+        # trailing or doubled hyphen. A repo name is never ".", ".." or
+        # "*.git". Storing one anyway makes a goal that can never match.
+        for author in ("someone-", "some--one"):
+            with self.subTest(author=author), self.assertRaises(checks.BadParams):
+                checks._pr_params({"repo": "tinyhumansai/openhuman", "author": author})
+        for repo in ("owner-/repo", "ow--ner/repo", "owner/.", "owner/..", "owner/repo.git"):
+            with self.subTest(repo=repo), self.assertRaises(checks.BadParams):
+                checks._pr_params({"repo": repo})
+        self.assertEqual(checks._pr_params({"repo": "tiny-terminal/brain", "author": "tiny-terminal"}),
+                         {"repo": "tiny-terminal/brain", "author": "tiny-terminal"})
+
     def test_a_pr_merged_before_the_goal_or_elsewhere_does_not_count(self):
         self.propose_pr(author="someone")
         stale = [pr("2026-09-13T00:00:00Z"), pr("2026-09-15T00:00:00Z", repo="other/repo")]
