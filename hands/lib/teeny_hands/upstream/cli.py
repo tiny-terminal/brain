@@ -16,7 +16,9 @@ pushes one teeny/pin-bump-openclaw-<version> branch of the two files, and
 opens the pull request through `gh open-pr`'s own code (the guard, the
 caps, DRY_RUN). Merging it, and the live test after, are the operator's: it
 is never merged from here. Release notes are text from outside, so each line
-is cut short and screened by the guard's lexicon before it is passed on.
+is cut short, screened by the guard's lexicon, and its mentions and issue
+refs defused before it is passed on: in my pull request they would ping
+upstream's contributors and link my issues, not theirs.
 Under DRY_RUN `propose` answers with the PR it would open and touches nothing.
 """
 
@@ -45,6 +47,16 @@ MAX_LINE = 300
 BRANCH_PREFIX = "teeny/pin-bump-openclaw-"
 VERSION = re.compile(r"\d{4}\.\d{1,2}\.\d{1,3}")
 _URL = re.compile(r"<?https?://\S+>?")
+# A mention or an issue ref in somebody else's notes: live in my pull request
+# it would ping that person (upstream's thanks line names every contributor)
+# or link, and with a closing word close, an issue of mine that shares the
+# number. A zero-width space after the @ or # keeps the words readable and
+# stops GitHub acting on them.
+# Only a letter or digit before the @ keeps it (an email address); emphasis
+# or sentence punctuation (_@user_, .@user, -@user) still renders live. The
+# & lookbehind keeps a numeric character reference (&#39;) intact.
+_MENTION = re.compile(r"(?<![A-Za-z0-9])@(?=[A-Za-z0-9])")
+_REF = re.compile(r"(?<!&)#(?=\d)|\bGH-(?=\d)")
 _DEP = re.compile(r'("openclaw"\s*:\s*")(\d{4}\.\d{1,2}\.\d{1,3})(")')
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS pin_proposals (
@@ -128,7 +140,7 @@ def _notes(api: Any, version: str) -> tuple[str | None, str | None, list[str]]:
         # release note is somebody else's.
         line = " ".join(_URL.sub("", raw).split())[:MAX_LINE]
         if line and screen_text(line, "inbound") is None:
-            lines.append(line)
+            lines.append(_REF.sub(lambda m: m.group(0) + "\u200b", _MENTION.sub("@\u200b", line)))
         if len(lines) >= MAX_LINES:
             break
     return str(rel.get("html_url") or f"https://github.com/{UPSTREAM_REPO}/releases/tag/v{version}"), rel.get("published_at"), lines

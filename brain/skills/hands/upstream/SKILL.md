@@ -30,7 +30,7 @@ Run it from the repository root with your shell (exec) tool: `hands/upstream <ve
 
 | Verb | Kind | What it does |
 |---|---|---|
-| `releases` | R | `{pin, latest, newer}`, and when `newer` the release's `url`, `published_at` and `changelog`: its notes, at most 40 lines of 300 characters, each dropped if the guard's lexicon holds it. |
+| `releases` | R | `{pin, latest, newer}`, and when `newer` the release's `url`, `published_at` and `changelog`: its notes, at most 40 lines of 300 characters, each dropped if the guard's lexicon holds it, with mentions and issue refs defused so they cannot ping upstream's contributors or link my… |
 | `propose` | A | `{version, why}`, nothing else. |
 
 Kinds: R = read: no side effect beyond its read cache; A = acting: posts, sends, pays or opens something in the world; O = operator-only: the operator runs it, never you; J = job: writes state or calls the core, says nothing to anyone; scheduled jobs run it, you do not.
