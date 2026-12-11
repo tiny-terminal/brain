@@ -523,9 +523,14 @@ def first_json(text: str) -> Any:
 def run_json(argv: list[str], env: Mapping[str, str] | None = None, timeout: float = 120) -> Any:
     """A hand's read verb: its JSON, or None when it is missing or fails."""
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, env=dict(env) if env else None,
-                              timeout=timeout, stdin=subprocess.DEVNULL)
+        done = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8",
+                              env=dict(env) if env else None, timeout=timeout, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
+        return None
+    except UnicodeDecodeError:
+        # The hands answer UTF-8 JSON (named above, so the locale never
+        # decides); bytes that are not UTF-8 are a failed read, like a
+        # hand that is missing, never repaired into an answer.
         return None
     if done.returncode != 0:
         return None
@@ -3871,10 +3876,15 @@ def _run_check(argv: list[str], env: Mapping[str, str], timeout: float = 600) ->
     doctor prints a passing line for every check after the one that failed,
     so its tail said "ok disk ... ok git" for every candidate of gen 4."""
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, env=dict(env), timeout=timeout,
-                              stdin=subprocess.DEVNULL)
+        done = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", env=dict(env),
+                              timeout=timeout, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return False, f"timed out after {int(timeout)} s"
+    except UnicodeDecodeError:
+        # A check that answers bytes that are not UTF-8 has not passed:
+        # its verdict is unreadable, so it fails like one that cannot
+        # run, instead of crashing the generation on the decode.
+        return False, "the check's answer is not UTF-8 text"
     except OSError as exc:
         return False, f"could not run: {exc}"
     lines = (done.stderr.strip() or done.stdout.strip()).splitlines()
@@ -4709,8 +4719,12 @@ def judge_root(src: Source, base: str, gen_dir: Path) -> Path:
 
 def _eval(args: list[str], env: Mapping[str, str], timeout: float = 4 * 3600) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run([eval_bin(), *args], capture_output=True, text=True, env=dict(env),
-                              stdin=subprocess.DEVNULL, timeout=timeout)
+        return subprocess.run([eval_bin(), *args], capture_output=True, text=True, encoding="utf-8",
+                              env=dict(env), stdin=subprocess.DEVNULL, timeout=timeout)
+    except UnicodeDecodeError:
+        # An eval answer that is not UTF-8 is a failed eval (exit 1,
+        # like one that cannot run), never repaired into a reading.
+        return subprocess.CompletedProcess([eval_bin(), *args], 1, "", "the eval's answer is not UTF-8 text")
     except (OSError, subprocess.TimeoutExpired) as exc:
         return subprocess.CompletedProcess([eval_bin(), *args], 1, "", str(exc))
 

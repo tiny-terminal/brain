@@ -1362,6 +1362,32 @@ class RunJsonThatDoesNotParse(unittest.TestCase):
             {"ok": True},
         )
 
+    def test_a_hand_answer_that_is_not_utf8_is_none_not_a_crash(self):
+        # The hands answer UTF-8 JSON; bytes that are not UTF-8 are a
+        # failed read (None, like a hand that is missing), never repaired
+        # into an answer and never a UnicodeDecodeError out of the run.
+        bad = "import sys; sys.stdout.buffer.write(b'\\xff{\"ok\": true}')"
+        self.assertIsNone(evolve.run_json([sys.executable, "-c", bad]))
+
+
+class CheckAndEvalAnswersThatAreNotUtf8(unittest.TestCase):
+    """evolve._run_check / evolve._eval: a check or eval answer that is
+    not UTF-8 is the failure each helper already reports for a command
+    that cannot run, not a UnicodeDecodeError crashing the generation."""
+
+    BAD = "import sys; sys.stdout.buffer.write(b'\\xffFAIL nope')"
+
+    def test_a_check_answer_that_is_not_utf8_is_a_failed_check(self):
+        ok, detail = evolve._run_check([sys.executable, "-c", self.BAD], {})
+        self.assertFalse(ok)
+        self.assertIn("not UTF-8", detail)
+
+    def test_an_eval_answer_that_is_not_utf8_is_a_failed_eval(self):
+        with unittest.mock.patch.object(evolve, "eval_bin", return_value=sys.executable):
+            done = evolve._eval(["-c", self.BAD], {})
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("not UTF-8", done.stderr)
+
 
 
 class GitOutputThatIsNotUtf8(unittest.TestCase):
