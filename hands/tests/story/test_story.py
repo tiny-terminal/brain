@@ -121,6 +121,10 @@ class SeedTest(StoryScratch):
                 'open_question = "will it clear?"\n')
         for raw in (b"\xff\xfe" + good.encode(),
                     b"storyline = 3\n",
+                    b"storyline = 0\n",
+                    b'storyline = ""\n',
+                    b"storyline = false\n",
+                    b"storyline = {}\n",
                     (good + "state = 3\n").encode(),
                     (good + "next = 3\n").encode()):
             path.write_bytes(raw)

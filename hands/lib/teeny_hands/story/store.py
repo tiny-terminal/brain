@@ -119,7 +119,7 @@ def seeds(path: Path | None = None) -> list[Json]:
         raise hand.HandError(f"{path.name} is not UTF-8: {exc}") from exc
     except tomllib.TOMLDecodeError as exc:
         raise hand.HandError(f"{path.name} is not TOML: {exc}") from exc
-    items = data.get("storyline") or []
+    items = data.get("storyline", [])
     if not isinstance(items, list):
         raise hand.HandError(f"{path.name}: storyline is a list of tables")
     out = []
