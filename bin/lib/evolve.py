@@ -9419,7 +9419,10 @@ def status() -> Json:
                       "branch": e.get("branch"), "status": (e.get("status") or {}).get("state")}
                      for e in open_prs(entries)],
         "candidates": [{"id": e["id"], "learning": (e.get("learning") or {}).get("id"), "verdict": e.get("verdict"),
-                        **({"eval": (e.get("eval") or {}).get("verdict")} if e.get("eval") else {}),
+                        # An archive entry whose eval is not an object carries
+                        # no eval verdict: a truthy non-dict survives `or {}`
+                        # and `.get` is not a method on it.
+                        **({"eval": (e.get("eval") or {}).get("verdict")} if isinstance(e.get("eval"), dict) else {}),
                         **({"pr_url": e["pr_url"]} if e.get("pr_url") else {})}
                        for e in sorted([*current, *waits], key=lambda e: (_gen(e.get("gen")), _gen(e.get("cand"))))],
         "deferred": [{"id": e["id"], "learning": (e.get("learning") or {}).get("id"), "reason": e.get("reason")}
