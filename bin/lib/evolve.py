@@ -8156,7 +8156,7 @@ def _private_json(path: Path, value: Any) -> None:
 def _watch_state() -> Json:
     try:
         value = json.loads((watch_dir() / "state.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return value if isinstance(value, dict) else {}
 
@@ -9349,7 +9349,7 @@ def last_crash() -> Json | None:
     """state/evolve/last-crash.json (report_crash), or None."""
     try:
         got = json.loads(last_crash_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     return got if isinstance(got, dict) else None
 
