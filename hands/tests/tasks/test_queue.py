@@ -159,6 +159,14 @@ class ClaimTest(Scratch):
         again = queue.next_task()["task"]
         self.assertEqual((again["task_id"], again["resumed"]), (first, True))
 
+    def test_a_claim_refuses_when_the_deny_list_cannot_be_read(self):
+        # A deny list corrupted after queueing must not be offered as an empty
+        # fence: the claim refuses instead of lifting never_open silently.
+        self.add()
+        (self.root / "deploy" / "browser-deny.txt").write_bytes(b"\xff\xfeexample.com\n")
+        with self.assertRaises(hand.HandError):
+            queue.next_task()
+
     def test_nothing_waiting_is_an_answer(self):
         self.assertEqual(queue.next_task(), {"task": None, "reason": "no task is waiting"})
 
@@ -615,6 +623,19 @@ class WebsitesTest(unittest.TestCase):
                 self.assertIsNotNone(websites.open_web(url))
         self.assertTrue(websites.allowed("https://github.com:443/", ["github.com"]))
         self.assertIsNone(websites.open_web("https://github.com:443/"))
+
+    def test_a_list_saved_with_a_bom_reads_and_a_non_utf8_one_is_a_bad_list(self):
+        self.assertEqual(websites.parse("\ufeffgithub.com\nexample.com\n"), ["github.com", "example.com"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "deploy").mkdir()
+            (root / "deploy" / "browser-allow.txt").write_bytes(b"\xef\xbb\xbfgithub.com\n")
+            (root / "deploy" / "browser-deny.txt").write_bytes(b"\xef\xbb\xbfexample.com\n")
+            self.assertEqual(websites.load(root), ["github.com"])
+            self.assertEqual(websites.load_deny(root), ["example.com"])
+            (root / "deploy" / "browser-deny.txt").write_bytes(b"\xff\xfeexample.com\n")
+            with self.assertRaises(websites.BadList):
+                websites.load_deny(root)
 
     def test_a_typo_or_a_wildcard_is_an_error(self):
         for text in ("*\n", "github.com\n*.example.com\n", "https://github.com\n", "# only comments\n", ""):

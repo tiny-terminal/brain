@@ -377,7 +377,11 @@ def _offer(task: Json, resumed: bool = False, mail_codes: list[Json] | None = No
         offered["max_screenshots"] = BROWSE_MAX_SCREENSHOTS
     try:
         offered["never_open"] = websites.load_deny()
-    except (OSError, websites.BadList):
+    except websites.BadList as exc:
+        # A deny list that is there but unreadable is not an empty fence:
+        # refuse the claim rather than offer the task with never_open lifted.
+        raise hand.HandError(f"cannot read deploy/browser-deny.txt: {exc}") from exc
+    except OSError:
         offered["never_open"] = []
     login = _login(task)
     if login is not None:
