@@ -213,8 +213,13 @@ def scan() -> list[StandIn]:
     merged = hand.root() / "home" / "tools"
     for path in sorted(merged.glob("*/config.json")) if merged.is_dir() else []:
         try:
+            # A config that is not UTF-8 is skipped, not read with
+            # replacement characters: a bad byte in any field would
+            # otherwise still parse and let the tool through as a
+            # stand-in, so the decode stays strict and the skip is
+            # per config, never the whole scan.
             got = _tool(path.read_text(encoding="utf-8")[:MAX_BYTES], path.parent.name)
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             got = None
         if got:
             found.append(got)
