@@ -129,6 +129,24 @@ class UpstreamTest(unittest.TestCase):
         self.assertEqual(out["changelog"], ["## What's new", "- Cron jobs can be declared in a file", "- Faster startup (", "- see"])
         self.assertTrue(all(c[0] == "GET" for c in self.gh.calls))  # read-only
 
+    def test_changelog_mentions_and_refs_are_defused_before_they_reach_my_pull_request(self):
+        # Upstream's thanks line names its contributors as [@user](url): the
+        # URL is stripped but the mention survives, and a "Fixes #123" in its
+        # notes names its issue, not one of mine. Pasted into my pin-bump
+        # pull request as-is, the first pings every contributor named and
+        # the second links (and, merged, could close) an issue of mine.
+        self.gh = FakeGitHub(notes="Thanks [@alice](https://github.com/alice) and @openclaw/team\n"
+                                   "- Fixes #123, see openclaw/openclaw#9\n")
+        out = cli.releases(gh=self.gh, fetch=registry())
+        joined = "\n".join(out["changelog"])
+        self.assertIn("@\u200balice", joined)
+        self.assertIn("@\u200bopenclaw/team", joined)
+        self.assertIn("#\u200b123", joined)
+        self.assertIn("openclaw/openclaw#\u200b9", joined)
+        body = cli.propose(None, {"version": NEW, "why": "faster startup"}, self.gh, registry(), self.runner())["body"]
+        self.assertNotRegex(body, r"(?<![\w\u200b])@[A-Za-z0-9]")
+        self.assertNotRegex(body, r"#\d")
+
     def test_nothing_is_newer_when_the_pin_is_the_latest(self):
         out = cli.releases(gh=self.gh, fetch=registry(PIN))
         self.assertFalse(out["newer"])

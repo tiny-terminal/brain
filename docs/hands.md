@@ -4244,7 +4244,7 @@ Upstream is the npm registry's `latest` openclaw and its release notes at `openc
 
 | Verb | | Does |
 |---|---|---|
-| `releases` | R | `{pin, latest, newer}`, and when `newer` the release's `url`, `published_at` and `changelog`: its notes, at most 40 lines of 300 characters, each dropped if the guard's lexicon holds it. |
+| `releases` | R | `{pin, latest, newer}`, and when `newer` the release's `url`, `published_at` and `changelog`: its notes, at most 40 lines of 300 characters, each dropped if the guard's lexicon holds it, with mentions and issue refs defused so they cannot ping upstream's contributors or link my issues from my pull request. |
 | `propose` | A | `{version, why}`, nothing else. Refused for a version that is not the registry's latest or not newer than the pin (`rule: release`) and one already proposed (`once`, `pin_proposals`). It edits `core/package.json` to the exact version, has npm rewrite `core/package-lock.json` (`npm install --package-lock-only --ignore-scripts` in a scratch directory; a lockfile that does not resolve the version from the registry is refused, `rule: lockfile`), pushes both to a new `teeny/pin-bump-openclaw-<version>` branch of `LADDER_ISSUE_REPO` (`tiny-terminal/brain`) and opens one pull request with the changelog and Teeny's `why` through `gh open-pr`'s code (the guard, the caps). It never merges: the operator reviews it and runs the live test. Under `DRY_RUN` it answers with the pull request it would open and touches nothing. |
 
 ## `state/hands.db`
