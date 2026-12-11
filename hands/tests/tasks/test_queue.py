@@ -162,6 +162,54 @@ class ClaimTest(Scratch):
     def test_nothing_waiting_is_an_answer(self):
         self.assertEqual(queue.next_task(), {"task": None, "reason": "no task is waiting"})
 
+    def test_a_turned_away_report_resumes_even_a_stale_claim(self):
+        # The run did report; the desk turned its report away. That claim is
+        # resumed for the fix, not released as abandoned -- even when the run
+        # took longer than the stale cutoff, and even on its second attempt,
+        # where releasing it would fail the task outright.
+        tid = self.add()["task_id"]
+        queue.next_task()
+        conn = queue.db()
+        conn.execute("UPDATE browser_tasks SET attempts = 2 WHERE id = ?", (tid,))
+        conn.commit()
+        conn.close()
+        os.environ["TEENY_NOW"] = str(T0 + queue.STALE_CLAIM_SECONDS + 60)
+        offer = queue.next_task(turned_away=True)["task"]
+        self.assertEqual((offer["task_id"], offer["resumed"]), (tid, True))
+        row = queue.listing()["tasks"][0]
+        self.assertEqual((row["status"], row["attempts"]), ("claimed", 2))
+        # The claim keeps its original time, so _captured still keeps the
+        # turned-away run's pictures; resumed_at is the fixing run's own
+        # window, starting on this pass.
+        self.assertEqual(row["claimed_at"], T0)
+        self.assertEqual(row["resumed_at"], T0 + queue.STALE_CLAIM_SECONDS + 60)
+
+    def test_a_claim_whose_reports_keep_being_turned_away_still_goes_stale(self):
+        # A resumed claim gets its own window: the next desk pass, finding
+        # no new report, must not release it just because claimed_at is
+        # past the cutoff. But resumes are capped, so a claim whose
+        # reports keep being turned away still fails in the end and the
+        # queue moves on to the waiting one.
+        tid = self.add()["task_id"]
+        waiting = self.add(goal="the next one")["task_id"]
+        queue.next_task()
+        conn = queue.db()
+        conn.execute("UPDATE browser_tasks SET attempts = 2 WHERE id = ?", (tid,))
+        conn.commit()
+        conn.close()
+        os.environ["TEENY_NOW"] = str(T0 + queue.STALE_CLAIM_SECONDS + 60)
+        offer = queue.next_task(turned_away=True)["task"]
+        self.assertEqual((offer["task_id"], offer["resumed"]), (tid, True))
+        os.environ["TEENY_NOW"] = str(T0 + queue.STALE_CLAIM_SECONDS + 15 * 60)
+        offer = queue.next_task()["task"]
+        self.assertEqual((offer["task_id"], offer["resumed"]), (tid, True))
+        for _ in range(queue.MAX_RESUMES):
+            os.environ["TEENY_NOW"] = str(float(os.environ["TEENY_NOW"]) + queue.STALE_CLAIM_SECONDS + 60)
+            offer = queue.next_task(turned_away=True)["task"]
+        self.assertEqual(offer["task_id"], waiting)
+        row = [t for t in queue.listing()["tasks"] if t["id"] == tid][0]
+        self.assertEqual(row["status"], "failed")
+
     def test_a_stale_claim_goes_back_once_then_fails(self):
         tid = self.add()["task_id"]
         queue.next_task()
@@ -271,6 +319,22 @@ class BrowserPicturesTest(Scratch):
         self.assertEqual((self.root / out["screenshots"][1]).read_bytes(), PNG)
         self.assertEqual(queue.listing("ok")["tasks"][0]["screenshots"], out["screenshots"])
         self.assertEqual(list((self.root / "state" / "browser" / "screenshots").iterdir()), [])
+
+    def test_pictures_from_a_turned_away_run_are_kept(self):
+        # The desk turned the run's report away before _captured ran, so
+        # its pictures are still in the captures folder. Resuming the
+        # claim must not move claimed_at past them: when the next report
+        # lands, they are kept, not unlinked as an older run's leftovers.
+        task = self.claimed()
+        tid = task["task_id"]
+        self.picture("1789369260000-000001.png", T0 + 60)
+        os.environ["TEENY_NOW"] = str(T0 + 3600)
+        offer = queue.next_task(turned_away=True)["task"]
+        self.assertEqual((offer["task_id"], offer["resumed"]), (tid, True))
+        out = queue.done({"task_id": tid, "outcome": "ok", "notes": "fixed"})
+        self.assertEqual(out["screenshots"],
+                         [f"state/media/tasks/{tid}/page-1789369260000-000001.png"])
+        self.assertTrue((self.root / out["screenshots"][0]).is_file())
 
     def test_pictures_from_before_the_claim_are_dropped(self):
         task = self.claimed()
@@ -437,6 +501,76 @@ class UnreportedRunTest(Scratch):
             self.assertEqual((offer["task"]["task_id"], offer["task"]["resumed"]), (tid, True))
             self.assertEqual(offer["last_report_rejected"], "unknown task")
             self.assertEqual((self.row(tid)["status"], self.row(tid)["attempts"]), ("claimed", 1))
+
+    def test_a_fixing_run_that_ends_without_a_report_releases_a_resumed_claim(self):
+        # Inside the resumed window the turned-away run (started before
+        # the resume) must not count as unreported, but the fixing run
+        # (started after it) ending without a report releases the claim
+        # on the next desk pass instead of holding it to the stale cutoff.
+        tid = self.claimed()
+        waiting = self.add(goal="the next one")["task_id"]
+        self.run_ended(T0 + 60)  # the run whose report is turned away
+        os.environ["TEENY_NOW"] = str(T0 + 15 * 60)
+        offer = queue.next_task(turned_away=True)["task"]
+        self.assertEqual((offer["task_id"], offer["resumed"]), (tid, True))
+        os.environ["TEENY_NOW"] = str(T0 + 16 * 60)
+        offer = queue.next_task()["task"]  # no fixing run yet: still held
+        self.assertEqual((offer["task_id"], offer["resumed"]), (tid, True))
+        self.assertEqual(self.row(tid)["attempts"], 1)
+        self.run_ended(T0 + 20 * 60)  # the fixing run ends, no report
+        os.environ["TEENY_NOW"] = str(T0 + 30 * 60)
+        offer = queue.next_task()["task"]
+        # Released and claimed again (oldest first), attempts bumped; the
+        # waiting task is not starved behind a held claim.
+        self.assertEqual(offer["task_id"], tid)
+        self.assertEqual(self.row(tid)["attempts"], 2)
+        self.assertNotEqual(waiting, tid)
+
+    def test_an_expired_resume_does_not_cite_the_turned_away_run(self):
+        # The resumed window expires with no fixing run at all. The only
+        # ended run since the original claim is the one whose report was
+        # turned away -- it did report, so the failure note must be the
+        # abandonment one, not "ended without a report" citing that run.
+        tid = self.claimed()
+        waiting = self.add(goal="the next one")["task_id"]
+        conn = queue.db()
+        conn.execute("UPDATE browser_tasks SET attempts = 2 WHERE id = ?", (tid,))
+        conn.commit()
+        conn.close()
+        self.run_ended(T0 + 60, output="the refused run said this")
+        os.environ["TEENY_NOW"] = str(T0 + 15 * 60)
+        offer = queue.next_task(turned_away=True)["task"]
+        self.assertEqual((offer["task_id"], offer["resumed"]), (tid, True))
+        os.environ["TEENY_NOW"] = str(T0 + 15 * 60 + queue.STALE_CLAIM_SECONDS + 60)
+        offer = queue.next_task()["task"]
+        self.assertEqual(offer["task_id"], waiting)
+        failed = self.row(tid)
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["notes"], "abandoned twice: the operator never reported back")
+        self.assertNotIn("the refused run said this", failed["notes"])
+
+    def test_an_expired_resume_still_cites_a_fixing_run_without_a_report(self):
+        # Same expiry, but the fixing run did start after the resume and
+        # ended without a report: that run, not the turned-away one, is
+        # the reason the task fails.
+        tid = self.claimed()
+        waiting = self.add(goal="the next one")["task_id"]
+        conn = queue.db()
+        conn.execute("UPDATE browser_tasks SET attempts = 2 WHERE id = ?", (tid,))
+        conn.commit()
+        conn.close()
+        self.run_ended(T0 + 60, output="the refused run said this")
+        os.environ["TEENY_NOW"] = str(T0 + 15 * 60)
+        queue.next_task(turned_away=True)
+        self.run_ended(T0 + 20 * 60, output="the fixing run said this")
+        os.environ["TEENY_NOW"] = str(T0 + 15 * 60 + queue.STALE_CLAIM_SECONDS + 60)
+        offer = queue.next_task()["task"]
+        self.assertEqual(offer["task_id"], waiting)
+        failed = self.row(tid)
+        self.assertEqual(failed["status"], "failed")
+        self.assertIn("ended without a report", failed["notes"])
+        self.assertIn("the fixing run said this", failed["notes"])
+        self.assertNotIn("the refused run said this", failed["notes"])
 
     def test_no_storage_leaves_the_claim_to_the_stale_cutoff(self):
         tid = self.claimed()
