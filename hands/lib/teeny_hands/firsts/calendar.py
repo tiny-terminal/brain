@@ -44,7 +44,12 @@ ROUND_METRICS = (("x", "followers"), ("moltbook", "karma"), ("github", "stars"),
 ROUNDS = tuple(sorted({m * 10**e for e in range(2, 8) for m in (1, 2.5, 5) if (m * 10**e) >= 100}))
 ROUND_WINDOW_DAYS = 7
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
-_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+# A sign is part of the number it stands before ("-50" is not the ledger's
+# 50) only after a non-word character or at the start: "50-100" quotes both
+# ends and "top-50" still quotes the 50 the ledger holds. An unsigned
+# number is quoted wherever it stands, so the lookbehind constrains only
+# the sign, never the digits.
+_NUMBER = re.compile(r"(?:(?<!\w)[-\u2212])?\d[\d,]*(?:\.\d+)?")
 TEXT_MAX = 1000
 
 
@@ -198,7 +203,7 @@ def due() -> Json:
 
 
 def _numbers(text: str) -> set[float]:
-    return {float(n.replace(",", "")) for n in _NUMBER.findall(text)}
+    return {float(n.replace(",", "").replace("\u2212", "-")) for n in _NUMBER.findall(text)}
 
 
 def announce(body: Any) -> Json:
