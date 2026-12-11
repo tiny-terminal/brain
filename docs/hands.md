@@ -2607,7 +2607,10 @@ on a website, in `state/keychain.db` (mode 600), each sealed with AES-256-GCM
 (`python3-cryptography`) under `KEYCHAIN_KEY` from `secrets/keychain.env`: 32
 random bytes, base64. The key is read from that file only, never
 from the environment. The site and the handle are the cipher's associated
-data, so a row moved to another site does not open. Without the key the
+data, so a row moved to another site does not open. Under a shared-hosting
+suffix (`github.io`, `netlify.app` and the like) the tenant label is part of
+the site: `alice.github.io` and `bob.github.io` are different sites, and no
+account lives on the suffix itself. Without the key the
 keychain is off: no `login` is offered and a signup that asks for a password
 ends `needs_human`.
 

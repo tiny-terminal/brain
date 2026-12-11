@@ -106,6 +106,22 @@ class StoreTest(Scratch):
             with self.subTest(host=host), self.assertRaises(hand.Refused):
                 store.secret_for(host)
 
+    def test_a_shared_hosting_suffix_is_not_one_site(self):
+        # alice.github.io and bob.github.io are different people's sites:
+        # the tenant label is part of the site, never dropped.
+        self.assertEqual(store.site_of("alice.github.io"), "alice.github.io")
+        self.assertEqual(store.site_of("login.alice.github.io"), "alice.github.io")
+        self.assertEqual(store.site_of("my-app.netlify.app"), "my-app.netlify.app")
+        store.create("alice.github.io", "teeny")
+        word = self.password("alice.github.io")
+        self.assertEqual(store.secret_for("login.alice.github.io"), word)
+        with self.assertRaises(hand.Refused):
+            store.secret_for("bob.github.io")
+        # No account lives on the suffix itself, and a legacy row there
+        # fills no tenant's page.
+        with self.assertRaises(hand.HandError):
+            store.create("github.io", "teeny")
+
     def test_bad_sites_and_handles(self):
         for site, handle in (("localhost", "teeny"), ("example.com", "has spaces"), ("", "teeny")):
             with self.subTest(site=site, handle=handle), self.assertRaises(hand.HandError):
