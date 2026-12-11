@@ -205,13 +205,19 @@ class TriedBeforeTest(Tmp):
         got = cycle_gather.tried_before(self.state, "2026-11-30")
         self.assertEqual(got["cycle_issues"][0]["verdict"], "ungraded")
 
+
     def test_a_filed_json_nested_too_deeply_is_skipped_not_a_crash(self):
         deep = "[" * 20000 + "]" * 20000
         self.day("2026-11-29", filed_json={"issues": [{"number": 690, "title": "Cap mention age"}]})
         self.day("2026-11-30", filed_json=deep)
+
+    def test_a_filed_json_that_is_not_an_object_is_skipped_not_a_crash(self):
+        self.day("2026-11-29", filed_json=[1, 2])
+        self.day("2026-11-30", filed_json={"issues": [{"number": 690, "title": "Cap mention age"}]})
         got = cycle_gather.tried_before(self.state, "2026-12-01")
         by = {i["issue"]: i for i in got["cycle_issues"]}
         self.assertEqual(sorted(by), [690])
+
 
     def test_a_scorecard_nested_too_deeply_is_skipped_not_a_crash(self):
         deep = "[" * 20000 + "]" * 20000
@@ -219,6 +225,26 @@ class TriedBeforeTest(Tmp):
                  plan_json=deep)
         got = cycle_gather.tried_before(self.state, "2026-11-30")
         self.assertEqual(got["cycle_issues"][0]["verdict"], "ungraded")
+
+    def test_issues_of_the_wrong_shape_are_skipped_not_a_crash(self):
+        self.day("2026-11-29", filed_json={"issues": "oops"})
+        self.day("2026-11-30", filed_json={"issues": [42, {"number": "abc", "title": "Not a number"},
+                                                         {"number": 690, "title": "Cap mention age"}]})
+        got = cycle_gather.tried_before(self.state, "2026-12-01")
+        by = {i["issue"]: i for i in got["cycle_issues"]}
+        self.assertEqual(sorted(by), [690])
+
+    def test_a_junk_number_is_skipped_not_a_crash(self):
+        # Infinity crashes int() with OverflowError; True coerces to 1 and
+        # 690.9 to 690, picking up another issue's grade. Only a real int counts.
+        self.day("2026-11-29", filed_json={"issues": [{"number": float("inf"), "title": "Infinity"},
+                                                     {"number": True, "title": "Boolean"},
+                                                     {"number": 690.9, "title": "Float"},
+                                                     {"number": "690", "title": "String"},
+                                                     {"number": 690, "title": "Cap mention age"}]})
+        got = cycle_gather.tried_before(self.state, "2026-11-30")
+        by = {i["issue"]: i for i in got["cycle_issues"]}
+        self.assertEqual(sorted(by), [690])
 
     def test_evolve_changes_that_failed_and_only_those(self):
         archive = self.state / "evolve" / "archive.jsonl"
@@ -313,6 +339,7 @@ class CompactTest(Tmp):
         self.assertIn('"checks":{"SUCCESS":9}', github)
         self.assertNotIn("detailsUrl", github)
 
+
     def test_a_section_nested_too_deeply_is_unreadable_not_a_crash(self):
         f = self.facts()
         (f / "notes.json").write_text("[" * 20000 + "]" * 20000)
@@ -323,6 +350,17 @@ class CompactTest(Tmp):
     def test_an_index_nested_too_deeply_is_no_index_not_a_crash(self):
         f = self.facts()
         (f / "index.json").write_text("[" * 20000 + "]" * 20000)
+
+    def test_an_index_of_the_wrong_shape_is_no_index_not_a_crash(self):
+        f = self.facts()
+        (f / "index.json").write_text("[1, 2]")
+        text = cycle_gather.compact(f, 20000)
+        self.assertIn('## cron\n{"jobs":3}', text)
+        self.assertNotIn("Sections that failed to load", text)
+
+    def test_sections_of_the_wrong_shape_are_no_sections_not_a_crash(self):
+        f = self.facts()
+        (f / "index.json").write_text(json.dumps({"sections": "oops"}))
         text = cycle_gather.compact(f, 20000)
         self.assertIn('## cron\n{"jobs":3}', text)
         self.assertNotIn("Sections that failed to load", text)
