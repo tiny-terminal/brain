@@ -366,15 +366,19 @@ def _image_estimate(api: Surplus, model: str) -> int:
     if not priced:
         return 0
     price, per_megapixel = min(priced, key=lambda ask: ask[0])
-    micros = int(round(price))
-    # Doubled after rounding, so a finite ask near the float ceiling
-    # stays a finite estimate instead of rounding infinity, and capped
-    # just past the $100 ceiling _usd puts on every budget. Booking
-    # more than that buys nothing -- the estimate is already past every
-    # budget, so the next cap check refuses -- and a row near the
-    # SQLite integer ceiling would overflow SUM(cost_micro) in the
-    # spend checks beside any other paid row that day.
-    return min(micros * 2 if per_megapixel else micros, 100_000_001)  # an edit comes back around 2 MP
+    # Capped just past the $100 ceiling _usd puts on every budget.
+    # Booking more than that buys nothing -- the estimate is already
+    # past every budget, so the next cap check refuses -- and a row
+    # near the SQLite integer ceiling would overflow SUM(cost_micro)
+    # in the spend checks beside any other paid row that day. An ask
+    # past the cap is capped before any doubling, so a finite ask
+    # near the float ceiling stays a finite estimate instead of
+    # rounding infinity; a readable ask doubles before it rounds, so
+    # a fractional per-megapixel price keeps its value.
+    if price > 100_000_001:
+        return 100_000_001
+    micros = int(round(price * 2)) if per_megapixel else int(round(price))  # an edit comes back around 2 MP
+    return min(micros, 100_000_001)
 
 
 def _insert(conn, kind: str, prompt: str, source_id: int | None = None, purpose: str = "post",

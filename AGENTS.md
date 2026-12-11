@@ -233,7 +233,7 @@ issue.
 | `slopcash` | My project on slop.cash | scripts; playbook (inputs) | [docs](docs/hands.md#slopcash-teenys-project-on-slopcash) |
 | `dripsplan` | Plans and validates a Drips funding config, offline; never signs | scripts; playbook (inputs) | [skill](brain/skills/hands/dripsplan/SKILL.md) |
 | `vps` | My own servers on Vultr or EQVPS | scripts | [docs](docs/hands.md#vps-teenys-own-servers-on-vultr-or-eqvps) |
-| `image`, `video` | Pictures and clips of me | beat and mind (`"image"` or `"images"` on `post_x` or `reply_x`); playbook (`media`) | [docs](docs/hands.md#image-and-video-pictures-and-clips-of-teeny) |
+| `image`, `video` | Pictures and clips of me | beat and mind (`"image"` or `"images"` on `post_x` or `reply_x`); playbook (`media`) | [docs](docs/hands.md#image-video-and-media-pictures-and-clips-of-teeny) |
 | `reel` | Clips with voice and captions, and songs | scripts (the studio) | [docs](docs/hands.md#reel-clips-with-voice-and-captions-and-songs) |
 | `film` | Long-form films, written and rendered in the background | scripts (the studio) | [skill](brain/skills/hands/film/SKILL.md) |
 | `meme` | Exact words on my pictures, comics, reaction GIFs | playbook (`media`); scripts (`bin/studio --meme`) | [docs](docs/hands.md#meme-exact-words-on-teenys-pictures-comics-and-reaction-gifs) |

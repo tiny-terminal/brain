@@ -541,6 +541,14 @@ class ImageEstimateTest(unittest.TestCase):
         market = {"offers": [{"available": True, "media_unit_price": 1e308, "media_unit": "megapixel"}]}
         self.assertEqual(self.estimate(market), 100_000_001)
 
+    def test_a_fractional_megapixel_ask_doubles_before_it_rounds(self):
+        # The estimate is for about 2 MP, so a fractional per-megapixel
+        # ask doubles first: 0.5 is a readable 1-micro quote, not the
+        # unknown 0 a caller would replace with a far bigger fallback.
+        for price, want in ((0.5, 1), (8000.5, 16001)):
+            market = {"offers": [{"available": True, "media_unit_price": price, "media_unit": "megapixel"}]}
+            self.assertEqual(self.estimate(market), want, price)
+
     def test_a_capped_estimate_sums_beside_a_paid_row(self):
         market = {"offers": [{"available": True, "media_unit_price": 1e308, "media_unit": "megapixel"}]}
         conn = sqlite3.connect(":memory:")
