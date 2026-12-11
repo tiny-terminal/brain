@@ -149,15 +149,25 @@ _STORY_KEYS = ("id", "title", "url", "by", "score", "descendants", "time")
 
 def stories(feed: str, max_results: int, api: RestApi | None = None) -> Json:
     """A feed's first stories, hydrated. At most twice `max_results` items
-    are read, so a run of dead ones cannot turn one read into hundreds."""
+    are read, so a run of dead ones cannot turn one read into hundreds. An
+    entry that is not a usable id, or a repeat, is left out (as `kids` and
+    `submitted_ids` leave theirs) instead of losing the whole feed."""
     if feed not in FEEDS:
         raise hand.HandError(f"a feed is one of {', '.join(FEEDS)}")
     ids = CACHE.cached("feed", (feed,), lambda: _get(api, f"/{feed}stories.json"))
     out: list[Json] = []
-    for item_id in (ids if isinstance(ids, list) else [])[: 2 * max_results]:
-        if len(out) >= max_results:
+    seen: set[int] = set()
+    for entry in ids if isinstance(ids, list) else []:
+        if len(out) >= max_results or len(seen) >= 2 * max_results:
             break
-        got = raw_item(client.item_id(item_id), api)
+        try:
+            item_id = client.item_id(entry)
+        except hand.HandError:
+            continue
+        if item_id in seen:
+            continue
+        seen.add(item_id)
+        got = raw_item(item_id, api)
         if alive(got):
             shaped = shape(got)
             out.append({k: shaped[k] for k in _STORY_KEYS if k in shaped})
