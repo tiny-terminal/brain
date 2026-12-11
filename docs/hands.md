@@ -1541,7 +1541,10 @@ Contributors open pull requests against the repository and Slopbot
 because slop.cash has none by design. Reads are public. `GITHUB_TOKEN` is
 optional, only raises GitHub's read rate limit, and is sent only to
 `api.github.com`. Posting a review comment on GitHub stays with
-`hands/gh comment`.
+`hands/gh comment`. A login or repo owner the hand is asked about must be
+a name GitHub can have (1 to 39 alphanumerics joined by single inner
+hyphens), and a repo name must not be `.`, `..` or end in `.git`; such a
+name is refused before it reaches a path or query.
 
 | Verb | | Does |
 |---|---|---|
@@ -4155,6 +4158,11 @@ kind and its parameters and nothing else, and the hand is frozen
 | `wallet_inflow` | `{at_least_usdc}` | the USDC balance rose by that much, with USDC paid out since added back |
 | `world_delta` | `{component, at_least}` | W's component rose by `at_least` (`hands/world report`) |
 | `stimuli_count` | `{kind, surface?, at_least}` | that many stimuli of that kind arrived between proposal and deadline |
+
+A `pr_merged` owner or author must be a login GitHub can have (1 to 39
+alphanumerics joined by single inner hyphens) and its repo name must not
+be `.`, `..` or end in `.git`; anything else is refused `check_params`
+at proposal instead of stored as a goal that can never match.
 
 An amount parameter (`at_least`, `at_least_usdc`) must be a finite number
 above 0 and no more than 1,000,000,000; one written with more digits than a
