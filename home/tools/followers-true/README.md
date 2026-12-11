@@ -27,10 +27,11 @@ run appends nothing and says `unchanged`.
     bin/box followers-true record                         # one reading
     python3 repo/home/tools/followers-true/run.py stats --days 7   # from my mind's home
 
-There is no cron job yet. The frozen doctor and spine tests copy `bin/`,
-`hands/`, `evals/` and `brain/` into a scratch root, but not `home/`, so a
-`bin/box` job in `brain/cron.toml` fails them. Scheduling it needs a person
-to add `home/tools/` to those copies first.
+It runs daily at 00:45 UTC from `brain/cron.toml` (`[jobs.followers-true]`,
+`bin/box followers-true record`), after the daily stats snapshot at 00:15
+UTC, so each run reads the new day's snapshot. The doctor and spine tests
+copy `home/tools/` into their scratch root (as they do for
+`originals-count`), so the job runs there too.
 
 `record` prints one line, for example
 `{"at": "…Z", "read_at": "…Z", "raw": 19, "accepted": 353, "verdict": "rejected", "median5": 351, "pending": true}`.

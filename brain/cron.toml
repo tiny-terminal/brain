@@ -500,3 +500,13 @@ catch_up = true
 schedule = "30 9 * * *"
 tz = "UTC"
 command = "bin/box originals-count days=7 until=yesterday log"
+
+# A cleaned X follower count (home/tools/followers-true), recorded once a
+# day from the newest snapshot, so a growth issue is graded on a number that
+# does not flip between two readings. 00:45 UTC, after the daily stats
+# snapshot at 00:15 UTC, so each run reads the new day's snapshot; a run
+# before the snapshot prints unchanged.
+[jobs.followers-true]
+schedule = "45 0 * * *"
+tz = "UTC"
+command = "bin/box followers-true record"
