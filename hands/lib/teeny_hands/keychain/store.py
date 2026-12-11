@@ -75,14 +75,15 @@ def _db() -> sqlite3.Connection:
 #: Shared-hosting suffixes: the label under one is a different person's
 #: site (alice.github.io is not bob.github.io), so the tenant label is part
 #: of the site and no account lives on the suffix itself. A curated short
-#: list of the common ones, not the whole public suffix list.
+#: list of the common ones, not the whole public suffix list. Services
+#: where people log in on the apex itself (tumblr.com, wordpress.com)
+#: are not here: their apex is a site of its own.
 _PUBLIC_SUFFIXES = frozenset({
     "appspot.com", "bitbucket.io", "blogspot.com", "deno.dev", "firebaseapp.com",
     "fly.dev", "github.io", "gitbook.io", "gitlab.io", "glitch.me", "herokuapp.com",
     "hf.space", "netlify.app", "notion.site", "onrender.com", "pages.dev",
     "railway.app", "readthedocs.io", "repl.co", "replit.dev", "streamlit.app",
-    "surge.sh", "tumblr.com", "vercel.app", "web.app", "webflow.io",
-    "wordpress.com", "workers.dev",
+    "surge.sh", "vercel.app", "web.app", "webflow.io", "workers.dev",
 })
 
 

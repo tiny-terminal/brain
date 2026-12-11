@@ -122,6 +122,14 @@ class StoreTest(Scratch):
         with self.assertRaises(hand.HandError):
             store.create("github.io", "teeny")
 
+    def test_a_service_with_an_apex_login_keeps_its_apex_site(self):
+        # tumblr.com and wordpress.com host tenants, but people also log
+        # in on the apex itself, so the apex stays a site of its own.
+        self.assertEqual(store.site_of("www.tumblr.com"), "tumblr.com")
+        store.create("wordpress.com", "teeny")
+        self.assertEqual(store.secret_for("wordpress.com"),
+                         self.password("wordpress.com"))
+
     def test_bad_sites_and_handles(self):
         for site, handle in (("localhost", "teeny"), ("example.com", "has spaces"), ("", "teeny")):
             with self.subTest(site=site, handle=handle), self.assertRaises(hand.HandError):
