@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import math
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -46,11 +47,27 @@ def tiers(path: Path | None = None) -> list[Json]:
     error, not an empty list: frozen config never fails open."""
     # A UTF-8 BOM is how some editors save the file, not part of its first
     # key: left on, tomllib will not parse it.
-    data = tomllib.loads((path or TIERS_FILE).read_text().removeprefix("\ufeff"))
+    try:
+        data = tomllib.loads((path or TIERS_FILE).read_text().removeprefix("\ufeff"))
+    except (OSError, ValueError) as exc:
+        raise hand.HandError(f"evals/runway.toml: cannot read the tiers ({exc})") from exc
+    table = data.get("tiers")
+    if set(data) != {"tiers"} or not isinstance(table, dict) or not table:
+        # No tiers at all (a `[tier.low]` typo, an emptied file) cuts
+        # nothing and says nothing: that is failing open. A `tiers` that
+        # is not a table crashed with AttributeError instead, which the
+        # beat header does not catch.
+        raise hand.HandError("evals/runway.toml: needs a [tiers.<name>] table for each tier, and nothing else")
     out = []
-    for name, tier in (data.get("tiers") or {}).items():
+    for name, tier in table.items():
+        if not isinstance(tier, dict) or set(tier) - {"below_days", "media", "evolve_candidates"}:
+            # A mistyped key (`meda = false`) would otherwise be dropped
+            # and the tier would cut less than it says.
+            raise hand.HandError(f"evals/runway.toml: tier {name} is not a table of below_days, media and evolve_candidates")
         below = tier.get("below_days")
-        if isinstance(below, bool) or not isinstance(below, (int, float)) or below <= 0:
+        if isinstance(below, bool) or not isinstance(below, (int, float)) or not math.isfinite(below) or below <= 0:
+            # `nan` is not above zero in any comparison that matters:
+            # `days < nan` is never true, so the tier would never apply.
             raise hand.HandError(f"evals/runway.toml: tier {name} needs below_days above zero")
         media = tier.get("media", True)
         cands = tier.get("evolve_candidates")
