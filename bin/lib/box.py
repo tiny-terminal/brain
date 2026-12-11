@@ -11,7 +11,7 @@ the pull request itself, and the babysitter merges it on green CI
 is reviewed by nobody, and it runs here, outside the core, as the spine's
 user. What makes that safe is the jail (bin/lib/jail.py):
 
-  can read    the system's folders, the live checkout's code (everything in
+  can read    the system's folders, the code root's code (everything in
               it but secrets/, .git and state/), and the mind's home,
               state/home/, with the broker's client, url and token
   can write   state/box/tools/<name>/ (its working folder, HOME and
@@ -45,7 +45,10 @@ DRY_RUN hold it exactly as they hold the mind. It holds no account.
                       left its session included, before the lock is let go
   the result          only the last 16 KiB of what it printed is kept: it
                       goes to stdout and, as data, to the mind's inbox
-                      (notes/inbox/tool-<name>.md); one line per run in
+                      (notes/inbox/tool-<name>.md); the answer says
+                      `truncated` when the output ran past it, so a caller
+                      grading the number does not read a cut-off tail as
+                      the tool's JSON; one line per run in
                       state/box/ledger.jsonl. One file a tool writes is at
                       most 256 MiB
 
@@ -105,8 +108,20 @@ DEFAULT_BROKER_PORT = 7790
 CLOSED = ("secrets", ".git")
 
 
+def code_root() -> Path:
+    """The checkout the tools run from: TEENY_CODE_ROOT when a caller
+    grades a candidate tree, else the live root. A caller that grades a
+    candidate (bin/lib/cycle_check.py, grade_tool) sets it to the
+    candidate's tree, so a tool the change adds runs and the live
+    checkout's copy of the same name is not read instead. Only where the
+    tools come from moves: state, secrets and the operator's
+    configuration still come from the live root (hand.root())."""
+    env = os.environ.get("TEENY_CODE_ROOT")
+    return Path(env) if env else hand.root()
+
+
 def tools_dir() -> Path:
-    return hand.root() / "home" / "tools"
+    return code_root() / "home" / "tools"
 
 
 def enabled() -> bool:
@@ -114,8 +129,10 @@ def enabled() -> bool:
 
 
 def entry(name: str) -> Path | None:
-    """The tool's file to run: a real file in a real folder of the live
-    checkout, never a link (a link could name code that is not Teeny's)."""
+    """The tool's file to run: a real file in a real folder of the code
+    root (the live checkout, or a candidate tree a caller grades — at
+    proposal time only after the gate passes, in the lab), never a link
+    (a link could name code that is not Teeny's)."""
     folder = tools_dir() / name
     if not TOOL_NAME.fullmatch(name) or folder.is_symlink() or not folder.is_dir():
         return None
@@ -175,16 +192,36 @@ def _note(name: str, argv: list[str], code: int | str | None, tail: str) -> None
 
 
 def protected() -> list[Path]:
-    """What no grant of the jail may hold (bin/lib/jail.py, check_grants)."""
+    """What no grant of the jail may hold (bin/lib/jail.py, check_grants):
+    the keys, git's own folder and the state, of the live root — and of
+    the code root too, when a candidate tree is being graded, so a
+    candidate's secrets or .git are never granted either. In the lab the
+    box's root is the candidate tree (TEENY_ROOT is the lab's), so the
+    live root's paths would fall out of this list — and a live root under
+    a granted system path (/opt/brain) would lose the refusal its
+    secrets used to cause. TEENY_LIVE_ROOT (bin/lib/evolve.py,
+    lab_box_env) carries the live root into the box, and its secrets,
+    .git and state stay closed here too, so both grant checks (run and
+    check, below) vet the system's grants against them exactly as the
+    live box does."""
     root = hand.root()
-    return [root / name for name in CLOSED] + [hand.state_dir()]
+    code = code_root()
+    closed = [root / name for name in CLOSED] + [hand.state_dir()]
+    if code != root:
+        closed += [code / name for name in CLOSED]
+    live = os.environ.get("TEENY_LIVE_ROOT")
+    if live and Path(live) != root:
+        closed += [Path(live) / name for name in CLOSED] + [Path(live) / "state"]
+    return closed
 
 
 def code_folders() -> list[Path]:
     """What a tool may read of the checkout: everything in it but CLOSED and
     state/. Teeny's code is public; the jail is against the secrets and the
-    state that holds keys, not against reading itself."""
-    root = hand.root()
+    state that holds keys, not against reading itself. The checkout is the
+    code root (code_root), so a candidate's tool reads the candidate's
+    code, not the live checkout's."""
+    root = code_root()
     skip = {*CLOSED, hand.state_dir().name}
     try:
         entries = sorted(root.iterdir())
@@ -337,7 +374,20 @@ def run(name: str, args: list[str]) -> tuple[int, Json]:
     port = broker_port()
     ports = (() if port is None else (port,)) if closed else None
     env = {"PATH": PATH, "HOME": str(folder), "TMPDIR": str(folder / "tmp"), "LANG": "C.UTF-8",
-           "TEENY_BOX": name, "TEENY_CLI": str(home / "bin" / "teeny"), "TEENY_TOOL_DIR": str(path.parent)}
+           "TEENY_BOX": name, "TEENY_TOOL_DIR": str(path.parent)}
+    cli = home / "bin" / "teeny"
+    if cli.is_file():
+        # The broker's client, when it is installed: a tool reads through
+        # it ("$TEENY_CLI" fetch) — with the network closed, that is the
+        # only way it reads the web. When it is not installed — the lab
+        # installs none, and neither does a plain clone — the variable is
+        # left unset instead of naming a path that does not exist, so a
+        # tool falls back to its own reader (originals-count reads the
+        # public receipts directly, its documented standalone behaviour)
+        # instead of failing on the missing client; a tool with no other
+        # reader fails cleanly, as it does in a plain clone. In
+        # production the client exists, so nothing changes there.
+        env["TEENY_CLI"] = str(cli)
     limit = hand.number("BOX_TIMEOUT_SECS", DEFAULT_TIMEOUT_SECS, 1, MAX_TIMEOUT_SECS)
     locks = hand.state_dir() / "locks"
     locks.mkdir(parents=True, exist_ok=True)
@@ -384,7 +434,8 @@ def run(name: str, args: list[str]) -> tuple[int, Json]:
             _note(name, args, code, tail.text())
             for sig, handler in old.items():
                 signal.signal(sig, handler)
-    answer: Json = {"ok": code == 0, "tool": name, "exit": code, "secs": secs, "output": tail.text()}
+    answer: Json = {"ok": code == 0, "tool": name, "exit": code, "secs": secs, "output": tail.text(),
+                "truncated": tail.size > TAIL_BYTES}
     if code is None:
         answer["error"] = f"timed out after {limit}s"
     elif code == "stopped":

@@ -4091,12 +4091,51 @@ def reach_power(cfg: Config, check: Mapping[str, Any]) -> Json:
                               power_need(cfg))
 
 
-def check_power(cfg: Config, check: Any, tree: Path, base: str) -> Json:
+def check_power(cfg: Config, check: Any, tree: Path, base: str, *, lab: bool = False) -> Json:
     """Whether CHECK, on the change in TREE, can prove it: its count over
     the first outcome horizon before now, from the box's own ledgers
-    (outcome_sources, with TREE's playbooks for a hand's callers)."""
+    (outcome_sources, with TREE's playbooks for a hand's callers) — or, for
+    a `tool` check, one successful current reading of the tool, which
+    counts nothing in a ledger. That reading happens only after the gate
+    passes, in the lab (LAB, below): before the gate the tool branch
+    returns deferred, and no candidate code runs at all."""
     days = min(outcome_horizons(cfg))
     before = None
+    if isinstance(check, Mapping) and check.get("kind") == "tool":
+        # A tool check counts nothing in a ledger, so `count` cannot power
+        # it (it falls through to the hands.db block and returns None, and
+        # the candidate is held back for a reason that is not true). Its
+        # power is one successful current reading — but not here, not yet:
+        # this runs before `gate` (propose_one), and the box would run the
+        # candidate's tool in the live box — live state, the live broker,
+        # open network — before the hard gate, the frozen check and the lab
+        # eval looked at the patch. The read is deferred instead: it happens
+        # after the gate passes, in the lab (lab=True, below), and a
+        # deferred check is not a verdict — `propose_one` skips the
+        # unproven return for it and reads it after the gate.
+        if not lab:
+            return {"days": days, "powered": False, "deferred": True,
+                    "why": "the tool check is read after the gate passes, in the lab"}
+        # In the lab the tool runs once, jailed through bin/box on the
+        # candidate's tree — grade_tool passes the tree to the box as
+        # TEENY_CODE_ROOT, so a tool the change adds runs and the live
+        # checkout's copy of the same name is not read instead — with the
+        # lab's own root, state and secrets and DRY_RUN on, never the live
+        # state or the live broker. A tool that cannot be read now is
+        # unpowered, with the read's own reason — never the ledger's. One
+        # run at proposal time, like the daily grade's and the watch's reads.
+        import cycle_check  # noqa: E402  (local: cycle_check imports this module)
+
+        try:
+            value, why = cycle_check.grade_tool(check, root=tree, lab=True)
+        except Exception as exc:  # noqa: BLE001 - an unreadable tool is an unpowered check, never a crash
+            say(f"the check's tool could not be read: {str(exc)[:160]}")
+            return {"days": days, "powered": False, "why": "the tool check cannot be read now"}
+        if value is None:
+            return {"days": days, "powered": False,
+                    "why": f"the tool check cannot be read now ({why})"}
+        return {"days": days, "powered": True,
+                "why": f"the tool reads {value} now, so its outcome can be scored"}
     if isinstance(check, Mapping) and check.get("kind") == "reach":
         try:
             got = reach_power(cfg, check)
@@ -4416,6 +4455,43 @@ def sealed_env(tree: Path) -> dict[str, str]:
             "TEENY_ROOT": str(tree), "TEENY_STATE": str(tree / "state"), "TEENY_SECRETS": str(tree / "secrets"),
             "TEENY_HANDS": str(tree / "hands"), "OPENHUMAN_WORKSPACE": str(tree / "brain"), "DRY_RUN": "1",
             "PYTHONDONTWRITEBYTECODE": "1", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+
+
+def lab_box_env(tree: Path) -> dict[str, str]:
+    """The environment the box runs in when it reads a candidate's tool
+    after the gate passes: the lab's own root, state and secrets
+    (sealed_env), DRY_RUN on — and BOX on, from a secrets file of the
+    lab's own, so the box runs at all. The box only reads BOX from that
+    file (never from the process environment), so the switch has to be
+    in it — but never clobber what is already there: the file can hold
+    the operator's own switches (DRY_RUN=0 in the tests' live root), and
+    a lab read must not rewrite them. Only a BOX= line is replaced, and
+    one is added when there is none. The file lives in the tree's
+    secrets folder, which the repository ignores (never in the patch).
+    TEENY_LIVE_ROOT is the root this process runs from — the live root,
+    read here, before the lab's environment replaces it: the box keeps
+    the live root's secrets, .git and state protected (bin/lib/box.py,
+    protected), so selecting the lab root does not drop them. Without
+    it, a live root under a granted system path (/opt/brain, say) would
+    lose its protection in the lab: the /opt grant would no longer be
+    refused and the tool could read the live secrets."""
+    env = sealed_env(tree)
+    env["TEENY_LIVE_ROOT"] = str(root())
+    secrets = tree / "secrets"
+    secrets.mkdir(parents=True, exist_ok=True)
+    path = secrets / "teeny.env"
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        lines = []
+    box_on = any("=" in line and line.split("=", 1)[0].strip() == "BOX"
+                 and line.split("=", 1)[1].strip() == "1" for line in lines)
+    if not box_on:
+        lines = [line for line in lines
+                 if not ("=" in line and line.split("=", 1)[0].strip() == "BOX")]
+        lines.append("BOX=1")
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return env
 
 
 def hand_section(text: str | None, name: str) -> str | None:
@@ -6728,7 +6804,11 @@ def propose_one(cfg: Config, proposer: Proposer, src: Source, base: str, gen: in
                                 "met by running less"}]
             keep(rec, "out-of-shape", findings)
             continue
-        if evolve_findings.is_growth(learning) and (why := unproven(cfg, entry)):
+        # A deferred tool check is not a verdict: its read has not happened
+        # yet — it happens after the gate passes, in the lab (below) — so a
+        # growth candidate is not sent back unproven for it here.
+        if (evolve_findings.is_growth(learning) and not entry["check_power"].get("deferred")
+                and (why := unproven(cfg, entry))):
             # Its check is set and its stream too thin: no round of words
             # mends that, so nothing is reviewed or measured.
             entry.update(verdict=UNPROVEN, reason=why, gate={"ok": False, "checks": []})
@@ -6807,6 +6887,20 @@ def propose_one(cfg: Config, proposer: Proposer, src: Source, base: str, gen: in
                 [c for c in entry["gate"]["checks"] if not c["ok"]], check_findings(entry["gate"]))]
             keep(rec, "checks", findings)
             continue
+        if entry["check_power"].get("deferred"):
+            # The gate has passed: the tool check is read now, in the lab —
+            # the candidate's own state and secrets, DRY_RUN on — never in
+            # the live box before the gate saw the patch (docs/evolve.md,
+            # "Outcomes"). A tool the change adds can still be powered: the
+            # read runs the candidate's copy, not main's.
+            entry["check_power"] = check_power(cfg, check, tree, base, lab=True)
+            if evolve_findings.is_growth(learning) and (why := unproven(cfg, entry)):
+                # Its check is set and its stream too thin: no round of words
+                # mends that — the same return as before the gate, but the
+                # gate that ran stays on the entry.
+                entry.update(verdict=UNPROVEN, reason=why,
+                             rounds=[round_line(r) for r in rounds if r.get("outcome")])
+                return entry
         if not isinstance(rec.get("review"), dict) and len(full.encode("utf-8")) > MAX_REVIEW_DIFF_BYTES:
             # The reviewer would see only part of it: never approvable, and
             # no turn is spent on it.
@@ -8312,6 +8406,17 @@ def score_outcomes(cfg: Config, entries: Mapping[str, Json], ask: probes_lib.Ask
             say(f"evolve-watch: {entry['id']}'s check at {days} days: {str(exc)[:200]}")
             continue
         if got is None:
+            continue
+        if "verdict" not in got:
+            # A failed tool read, not an outcome: remember when the tool
+            # was tried, so the watch reads it at most once a day per
+            # entry (evolve_outcomes.score). The in-memory entry is
+            # updated too, so a second horizon due in this same pass
+            # sees the attempt.
+            read_at = got.get("tool_read_at")
+            if isinstance(read_at, str):
+                entry["tool_read_at"] = read_at
+                record({"id": entry["id"], "tool_read_at": read_at})
             continue
         if got["verdict"] == "hurt":
             # A count moves with volume (g21c1, g24c1, g25c3): set it against

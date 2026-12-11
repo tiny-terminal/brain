@@ -51,9 +51,12 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import fcntl
 import json
+import math
 import os
 import re
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -1103,13 +1106,268 @@ def _spikes_said(seen: Mapping[str, Any]) -> list[str]:
     return out
 
 
+# --- the tool check ------------------------------------------------------------------------------------------
+
+#: A tool check's command runs with this timeout (seconds); CYCLE_TOOL_TIMEOUT
+#: overrides it (the tests' clock is EVOLVE_NOW, not this).
+TOOL_TIMEOUT = 60.0
+
+
+def _tool_timeout() -> float:
+    try:
+        return float(os.environ.get("CYCLE_TOOL_TIMEOUT") or TOOL_TIMEOUT)
+    except ValueError:
+        return TOOL_TIMEOUT
+
+
+def _last_json(text: str) -> Any:
+    """The last JSON object in TEXT: the whole of it, else the last
+    top-level JSON object in it (a tool may log to stderr, which the box
+    mixes into the output, so the JSON it prints is the last thing in it,
+    not the only thing — the tool prints its JSON last, docs/evolve.md,
+    "Outcomes"). Scanning forward, not back: decoding from the last
+    `{`/`[` gives back the innermost or last *nested* value, not the last
+    top-level one, so a tool whose JSON holds a nested object or array was
+    read wrong — `{"max_step": 12, "detail": {"max_step": 99}}` came back
+    as `{"max_step": 99}` (and graded `hurt` against baseline 47, target
+    30), and `{"summary": {"max_step": 9}}` as `{"max_step": 9}` (so the
+    field lookup failed). Only an object is kept: the reading is an object
+    the field is looked up in, so a log line after the JSON holding `[3]`
+    or `[]` is not the reading either."""
+    try:
+        got = json.loads(text)
+        if isinstance(got, dict):
+            return got
+    except ValueError:
+        pass
+    decoder = json.JSONDecoder()
+    last: Any = None
+    i = 0
+    while i < len(text):
+        while i < len(text) and text[i] not in "{[":
+            i += 1
+        if i >= len(text):
+            break
+        try:
+            value, end = decoder.raw_decode(text[i:])
+        except ValueError:
+            i += 1
+            continue
+        if isinstance(value, dict):
+            last = value
+        i += end
+    if last is None:
+        raise ValueError("no JSON value in the tool's output")
+    return last
+
+
+def grade_tool(check: Mapping[str, Any], root: Path | None = None, *, lab: bool = False) -> tuple[float | None, str | None]:
+    """(value, why) of a tool check: run its cmd jailed through bin/box
+    (bin/lib/box.py: the files-only jail, BOX=1, BOX_TIMEOUT) and read its
+    field from the last JSON object in what the box kept of the tool's
+    output (the tool prints its JSON last; a log line before it, or a
+    bare `[3]` after it, is not the reading). The box runs the tool from
+    ROOT — the candidate's tree at proposal time, the live checkout at
+    grade time — passed explicitly as TEENY_CODE_ROOT, so a tool the
+    change adds runs and the live checkout's copy of the same name is
+    not read instead. At proposal time the read happens only after the gate
+    passes, in the lab (lab=True): the box runs with the lab's own root,
+    state and secrets and DRY_RUN on, never the live state or the live
+    broker; before the gate the tool does not run at all. The daily grade's
+    read still writes to the live state and reads the operator's
+    configuration from it. An output the box truncated
+    (past 16 KiB) is not read at all: its tail can hold a nested object
+    of a JSON value the tool never finished printing. value None means
+    unmeasured, with why saying what went wrong (docs/evolve.md,
+    "Outcomes")."""
+    root = root or evolve.root()
+    argv = eo.tool_cmd_argv(check.get("cmd"), root)
+    if argv is None:
+        return None, "cmd not allowed"
+    field = check.get("field")
+    if not isinstance(field, str) or not field:
+        return None, "field missing"
+    name = argv[0].split("/")[2]
+    box = Path(__file__).resolve().parent / "box.py"
+    try:
+        # The box resolves its tools through the live root (TEENY_ROOT or
+        # the checkout the box is in), so the candidate tree is passed
+        # explicitly: TEENY_CODE_ROOT moves only where the tools come
+        # from. In the lab (lab=True) the box runs with the lab's own root,
+        # state and secrets and DRY_RUN on (evolve.lab_box_env) — nothing
+        # of this process's environment reaches it, and the run writes to
+        # the lab's state, never the live state or the live broker. The
+        # daily grade's read still writes to the live state and reads the
+        # operator's configuration from it.
+        env = ({**evolve.lab_box_env(root), "TEENY_CODE_ROOT": str(root)} if lab
+               else {**os.environ, "TEENY_CODE_ROOT": str(root)})
+        proc = subprocess.Popen([sys.executable, str(box), "run", name, *argv[1:]],
+                                cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                env=env)
+    except OSError as exc:
+        return None, f"tool did not run ({exc.strerror or exc})"
+    try:
+        out, _ = proc.communicate(timeout=_tool_timeout())
+    except subprocess.TimeoutExpired:
+        # SIGTERM, not SIGKILL: the box's _stop handler runs _reap_all, so
+        # the tool and whatever it started are gone before the grade
+        # returns. A SIGKILL would skip the box's cleanup and leave the
+        # tool and its descendants running past the timeout.
+        proc.send_signal(signal.SIGTERM)
+        try:
+            proc.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            try:
+                proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass  # an orphan still holds the pipe; the grade is a timeout either way
+        return None, "timeout"
+    try:
+        answer = json.loads(out)
+    except ValueError:
+        return None, "box did not answer"
+    if not isinstance(answer, dict) or not answer.get("ok"):
+        why = answer.get("skipped") or answer.get("error") if isinstance(answer, dict) else None
+        if why:
+            return None, f"box refused: {why}"
+        if isinstance(answer, dict) and isinstance(answer.get("exit"), int):
+            return None, f"tool exit {answer['exit']}"
+        return None, f"box exit {proc.returncode}"
+    if answer.get("truncated"):
+        # The box kept only the last 16 KiB of what the tool printed, so
+        # the tail may hold a nested object of a JSON value the tool never
+        # finished printing — the review's example reads 99 out of a
+        # 20 000-character padding string, and with direction fall,
+        # baseline 47, target 30 the grade would record `hurt` and undo
+        # the merge. Reject the reading: the tool's output does not
+        # shrink on retry, so it is final (BAD_TOOL_READ, below).
+        return None, "box output truncated"
+    try:
+        got = _last_json(answer.get("output") or "")
+    except (ValueError, RecursionError):
+        # A JSON nested past the recursion limit raises RecursionError in
+        # json.loads (and in the scan loop's raw_decode), not ValueError —
+        # and RecursionError is not a ValueError subclass, so without this
+        # the exception escapes grade_tool -> grade_one -> _grade before
+        # grades.json is written: one bad reading stops the daily grading
+        # pass. The reading is invalid, final ("field ..." is in
+        # BAD_TOOL_READ, below). Do not resume scanning inside the rejected
+        # nested value: _last_json is left alone, and the fix sits at the
+        # grade_tool boundary every caller (grade_one, check_power, score)
+        # shares.
+        return None, f"field {field} missing"
+    value: Any = got
+    for part in field.split("."):
+        if not isinstance(value, dict) or part not in value:
+            return None, f"field {field} missing"
+        value = value[part]
+    value = _finite_number(value)
+    if value is None:
+        return None, f"field {field} missing"
+    return value, None
+
+
+def _finite_number(value: Any) -> float | None:
+    """value as a finite float, else None. A huge integer (10**309)
+    overflows float() — and math.isfinite raises OverflowError on it
+    instead of returning False — so the conversion is guarded: an
+    overflowing number is not a reading at all, and it must not abort
+    the daily grading pass before grades.json is written. A bool is not
+    a number either (it is an int subclass)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        got = float(value)
+    except OverflowError:
+        return None
+    return got if math.isfinite(got) else None
+
+
+#: A grade_tool failure that is the check itself, badly formed (the
+#: command may not run, the field is not in the tool's JSON): the grade is
+#: unmeasured, final. Any other failure — the box was busy or off, the run
+#: timed out, the box itself failed, the tool exited — may go away on its
+#: own, so the grade stays non-final until the grace limit, then no-data
+#: (grade_one, below). A truncated output is the tool's own size, not
+#: something temporary, so it is final too.
+BAD_TOOL_READ = ("cmd not allowed", "field ", "box output truncated")
+
+
+def _tool_read_transient(why: str | None) -> bool:
+    """Whether a failed tool read may go away on its own (not a badly-formed
+    check)."""
+    return not (why or "").startswith(BAD_TOOL_READ)
+
+
+#: How far past the baseline one tool reading may land the wrong way
+#: before it counts as `hurt`: 10% of the improvement the change promised
+#: (baseline to target). A tool whose number moves around from run to run
+#: must not revert its merge on one slightly-off reading.
+TOOL_NOISE = 0.1
+#: The smallest noise margin: with no promised improvement (baseline ==
+#: target) the gap is 0, so without a floor any jitter past the baseline
+#: grades `hurt` and reverts the merge. The floor is 1% of the target's
+#: magnitude — a reading 0.01 off a target of 30 is jitter, not a
+#: regression — and 0.01 in the reading's own units for a target of 0.
+TOOL_MIN_MARGIN = 0.01
+TOOL_MIN_FRACTION = 0.01
+
+
+def tool_verdict(direction: str, value: float, baseline: float | None, target: float) -> str:
+    """worked / no-effect / hurt for one tool reading: the target met, the
+    reading moved the wrong way past the noise margin, or anything else.
+    Without a baseline number the grade comes from the target alone: worked
+    or no-effect, never hurt. When the baseline already meets the target
+    the reading is graded against the baseline first: a worse reading is
+    not `worked` just because it still meets the target (fall, baseline
+    20, target 30, reading 29 is `hurt`, not `worked`), and at or better
+    than the baseline is `worked`."""
+    if baseline is None:
+        return "worked" if (value <= target if direction == "fall" else value >= target) else "no-effect"
+    baseline_met = baseline <= target if direction == "fall" else baseline >= target
+    if baseline_met:
+        better = value <= baseline if direction == "fall" else value >= baseline
+        if better:
+            return "worked"
+        past = value - baseline if direction == "fall" else baseline - value
+        return "hurt" if past > _tool_margin(baseline, target) else "no-effect"
+    met = value <= target if direction == "fall" else value >= target
+    if met:
+        return "worked"
+    wrong = value > baseline if direction == "fall" else value < baseline
+    if not wrong:
+        return "no-effect"
+    past = value - baseline if direction == "fall" else baseline - value
+    return "hurt" if past > _tool_margin(baseline, target) else "no-effect"
+
+
+def _tool_margin(baseline: float, target: float) -> float:
+    """The noise margin for one reading: 10% of the promised improvement,
+    never below 1% of the target's magnitude (nor 0.01 absolute, for a
+    target of 0)."""
+    return max(TOOL_NOISE * abs(baseline - target), TOOL_MIN_FRACTION * abs(target), TOOL_MIN_MARGIN)
+
+
+@contextlib.contextmanager
+def grades_lock():
+    """Hold the grades lock (check_dir()/grades.lock) while grading: a second
+    run exits without writing (grade, below). The lock is released when the
+    holder exits, so a crashed run never blocks the next one."""
+    check_dir().mkdir(parents=True, exist_ok=True)
+    with (check_dir() / "grades.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
 # --- the daily grades ----------------------------------------------------------------------------------------
 
 GRADES = ("worked", "no-effect", "hurt", "too-early", "no-data", "unmeasured")
 FINAL = ("worked", "no-effect", "hurt", "no-data", "unmeasured")
 
 
-def grade_one(ecfg: evolve.Config, cand: Mapping[str, Any], goal: Mapping[str, Any], now: float) -> Json:
+def grade_one(ecfg: evolve.Config, cand: Mapping[str, Any], goal: Mapping[str, Any], now: float,
+              dry: bool = False) -> Json:
     """One pull request on its issue's metric: the share over the DAYS after
     its merge against as many before (evolve_worse.compare at
     EVOLVE_OUTCOME_P); a kind with no share is a count (evolve_outcomes)."""
@@ -1128,6 +1386,60 @@ def grade_one(ecfg: evolve.Config, cand: Mapping[str, Any], goal: Mapping[str, A
         rec["ready"] = iso(t + days * DAY)
         if span < DAY:
             return rec
+    if check.get("kind") == "tool":
+        direction = check.get("direction")
+        if direction not in ("fall", "rise"):
+            return {**rec, "grade": "unmeasured",
+                    "why": f"the tool check's direction is fall or rise, not {str(direction)[:20]!r}"}
+        target = _finite_number(check.get("target"))
+        if target is None:
+            target = eo._tool_number(goal.get("target"))
+        if target is None:
+            return {**rec, "grade": "unmeasured", "why": "the tool check needs a numeric target"}
+        baseline = eo._tool_number(goal.get("baseline"))
+        if dry:
+            # A dry run must not run the tool (probes() returns would_run
+            # when dry, for the same reason: a run appends to the box
+            # ledger, replaces the mind's inbox note and holds the tool's
+            # box lock). The grade is unmeasured with why saying so, and
+            # nothing is kept — a dry run writes no grades.json.
+            rec["value"] = None
+            rec["baseline"] = baseline
+            rec["target"] = float(target)
+            rec["why"] = "dry run: the tool was not run"
+            if rec.get("grade") == "too-early":
+                rec["so_far"] = "unmeasured"
+                return rec
+            rec["grade"] = "unmeasured"
+            return rec
+        value, why = grade_tool(check)
+        rec["value"] = value
+        rec["baseline"] = baseline
+        rec["target"] = float(target)
+        if value is None:
+            if _tool_read_transient(why):
+                grace_end = t + days * DAY + eo.GRACE_DAYS * DAY
+                if now >= t + days * DAY and now < grace_end:
+                    # The read failed on something that may go away on its
+                    # own (the box was busy or off, the run timed out): the
+                    # grade stays non-final, so tomorrow tries again,
+                    # until the grace limit — only a badly-formed check
+                    # grades unmeasured, final, for good.
+                    rec["grade"] = "too-early"
+                    rec["why"] = f"tool read failed ({why}); retrying until {iso(grace_end)}"
+                    rec["ready"] = iso(now + DAY)
+                    return rec
+                verdict = "no-data" if now >= grace_end else "unmeasured"
+            else:
+                verdict = "unmeasured"
+            rec["why"] = why
+        else:
+            verdict = tool_verdict(direction, value, baseline, float(target))
+        if rec.get("grade") == "too-early":
+            rec["so_far"] = verdict
+            return rec
+        rec["grade"] = verdict
+        return rec
     src = evolve.outcome_sources(ecfg)
     p, least = ecfg["EVOLVE_OUTCOME_P"], ecfg["EVOLVE_OUTCOME_MIN_EVENTS"]
     got = evolve_worse.compare(check, src, (t - span, t), (t, t + span), p, least)
@@ -1163,8 +1475,25 @@ def grade(gh: Gh = cycle_file.gh_cli, dry: bool = False, publisher: Any = None, 
     dry = dry or evolve.dry_run()
     if dry:
         os.environ["DRY_RUN"] = "1"
-    with host_ledgers(merges is None):
-        return _grade(gh, dry, publisher, merges, cfg, ecfg, state, now)
+    if dry:
+        with host_ledgers(merges is None):
+            return _grade(gh, dry, publisher, merges, cfg, ecfg, state, now)
+    lock = grades_lock()
+    try:
+        lock.__enter__()
+    except BlockingIOError:
+        # The lock is held: return the shape _grade returns, so stage_grade
+        # (which reads got["counts"] and got["acted"] outside its try block)
+        # skips instead of raising KeyError. Only the flock can raise here;
+        # a BlockingIOError raised while grading is a real error, not a held
+        # lock, and now propagates instead of being misreported as one.
+        return {"at": iso(now), "dry_run": dry, "grades": [], "acted": [], "counts": {},
+                "skipped": "grades lock held"}
+    try:
+        with host_ledgers(merges is None):
+            return _grade(gh, dry, publisher, merges, cfg, ecfg, state, now)
+    finally:
+        lock.__exit__(None, None, None)
 
 
 def _grade(gh: Gh, dry: bool, publisher: Any, merges: list[Json] | None, cfg: Settings, ecfg: evolve.Config,
@@ -1191,7 +1520,7 @@ def _grade(gh: Gh, dry: bool, publisher: Any, merges: list[Json] | None, cfg: Se
             continue
         if isinstance(goal.get("check"), dict):
             cand["check"] = goal["check"]
-        rec = grade_one(ecfg, cand, goal, now)
+        rec = grade_one(ecfg, cand, goal, now, dry=dry)
         rec["at"] = iso(now)
         kept[n] = rec
         out["grades"].append(rec)
@@ -1204,10 +1533,18 @@ def _grade(gh: Gh, dry: bool, publisher: Any, merges: list[Json] | None, cfg: Se
             reason = (f"its own goal, #{goal.get('issue')}'s metric ({rec.get('check')}), got worse over the "
                       f"{rec['days']} days after the merge"
                       + (f": {evolve_worse.said(worse)}" if worse else ""))
+            before = (share.get("before") or {}).get("events")
+            if before is None:
+                before = (rec.get("count") or {}).get("before")
+            if before is None:
+                before = rec.get("baseline")  # a tool grade has no share or count
+            after = (share.get("after") or {}).get("events")
+            if after is None:
+                after = (rec.get("count") or {}).get("after")
+            if after is None:
+                after = rec.get("value")
             outcome = {"check": rec.get("check"), "verdict": "hurt", "days": rec["days"],
-                       "before": (share.get("before") or {}).get("events", (rec.get("count") or {}).get("before")),
-                       "after": (share.get("after") or {}).get("events", (rec.get("count") or {}).get("after")),
-                       "p": share.get("p")}
+                       "before": before, "after": after, "p": share.get("p")}
             got = undo_one(ecfg, cand, [reason], {"outcome": outcome, "worse": worse, "hours": None},
                            None, state, publisher, dry, cfg, "graded hurt")
             out["acted"].append({"undo": int(n), **{k: v for k, v in got.items() if k != "reasons"}})
