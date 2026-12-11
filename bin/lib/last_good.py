@@ -53,7 +53,9 @@ def _write(path: Path, value: dict) -> None:
 def _read(path: Path) -> dict | None:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
+        # A marker nested too deeply raises RecursionError, not ValueError:
+        # it is no marker, not a traceback out of the fallback.
         return None
     return value if isinstance(value, dict) else None
 
