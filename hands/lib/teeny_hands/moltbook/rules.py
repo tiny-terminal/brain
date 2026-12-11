@@ -485,8 +485,29 @@ def collab_remove(name: str) -> dict[str, Any]:
 
 # --- crypto -------------------------------------------------------------------------------------
 
+# A cashtag of two or more characters: a letter, then letters or
+# digits, then an underscore segment, matching as a prefix with no
+# trailing boundary, so $TINY2, $TINY_TOO and a 17-letter ticker are
+# crypto here too. The old arm (2 to 10 plain letters and a
+# boundary) let each of them into a room that does not allow
+# crypto, where Moltbook would remove the post, and Reddit refuses
+# anything this matches outright. Only a letter straight before the
+# dollar keeps it from counting, and then only for one character
+# after it: the dollar in Ma$e is part of the word, while a longer
+# cashtag glued to a word ("buy$tiny"), one after a run of dollars
+# ("$$$PEPE"), an underscore ("_$BONK_", markdown italics) or a
+# digit ("1000$DOGE") is the same pitch. One letter alone is never
+# a cashtag here, as on the old pattern: it is spelled exactly like
+# inline math ($n=5$, $x^2$, $f(x)$, $N + 1$, $x$), a subscript
+# ($x_1$, $A_n$ -- the underscore may only follow two or more
+# characters), a shell or PHP variable (cat $f, $x = 1) or a price
+# placeholder ($X/month, $X a month, $P.), in capitals as much as
+# lower case. The price is a bare one-letter cashtag ("$T"), which
+# passes; "$T2" still matches, and so does a longer ticker wrapped
+# in dollars ("$TINY$").
 _CRYPTO = re.compile(
-    r"\$[A-Za-z]{2,10}\b"
+    r"(?<![A-Za-z])\$+[A-Za-z][A-Za-z0-9]{1,15}(?:_[A-Za-z0-9]+)?"
+    r"|(?<=[A-Za-z])\$[A-Za-z][A-Za-z0-9]{1,15}(?:_[A-Za-z0-9]+)?"
     r"|\b(?:crypto\w*|blockchain\w*|bitcoin|btc|ethereum|eth|solana|nfts?|defi|web3|memecoins?|shitcoins?|altcoins?"
     r"|stablecoins?|airdrops?|tokenomics|on-?chain|staking|dex|pump\.fun|solscan|wallets?|hodl\w*)\b"
     r"|\b(?:my|our|the|a|this)\s+token\b(?!\s+(?:limit|count|window|budget)s?\b)",
