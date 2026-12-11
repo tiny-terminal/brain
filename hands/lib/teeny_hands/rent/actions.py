@@ -262,10 +262,6 @@ def _request(body: Mapping[str, Any]) -> tuple[str, Json, int, str]:
     fields = {"title": title, "description": brief, "criteria": done}
     if proof_details:
         fields["details"] = proof_details
-    named = _names_someone(fields)
-    if named:
-        raise hand.Refused(f"the brief names {named}, someone who talks to you: renting is for your own posts,"
-                           " never a gift, a favour or a promise kept to one person. Keep it in words")
     _screen_brief(fields)
     pay = _cents(body.get("price_usd"), "price_usd")
     if pay < MIN_PAY_CENTS:
@@ -290,6 +286,10 @@ def _request(body: Mapping[str, Any]) -> tuple[str, Json, int, str]:
     if skills:
         public["skills"] = ", ".join(skills)
     _screen_brief({k: v for k, v in public.items() if k not in fields})
+    named = _names_someone(public)
+    if named:
+        raise hand.Refused(f"the brief names {named}, someone who talks to you: renting is for your own posts,"
+                           " never a gift, a favour or a promise kept to one person. Keep it in words")
 
     styled = _guard(public, "post")
     args: Json = {

@@ -198,6 +198,19 @@ class NamedPersonTest(Scratch):
                     actions.post(body)
         self.assertEqual(self.rah.calls, [])
 
+    def test_a_handle_in_the_skills_or_the_place_is_named_too(self) -> None:
+        # Skills and the place go on the public listing beside the brief,
+        # so naming someone there is naming them in the brief.
+        self.wrote("honeybdger88")
+        for body in (dict(GOOD, skills=["honeybdger88"]),
+                     dict(GOOD, city="honeybdger88")):
+            with self.subTest(body=body):
+                with self.assertRaises(hand.Refused) as caught:
+                    actions.post(body)
+                self.assertIn("honeybdger88", caught.exception.reason)
+        self.assertEqual(self.rah.calls, [])
+        self.assertEqual(self.jobs(), [])
+
     def test_a_short_handle_or_a_word_inside_another_does_not_refuse(self) -> None:
         self.wrote("sign")  # four letters: too often an ordinary word, and GOOD says "sign"
         self.wrote("ssistan")  # only inside "assistant", never a whole word
