@@ -70,6 +70,7 @@ _EMBEDDED = re.compile(r"(?:[0-9A-Fa-f]{1,4}:){6}(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.
 #: A board's standing threads ("/hor/ - Horror General", "/ng/ - Nobody
 #: General"): a hangout reposted every few days, never a premise.
 _GENERAL = re.compile(r"(^/\w+/\s*-|\bgeneral\b|\bthread\b|#\d+)", re.IGNORECASE)
+_ASCII_WS = re.compile(r"[ \t\n\f\r]+")
 
 Json = dict[str, Any]
 
@@ -86,7 +87,7 @@ class _Text(html.parser.HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == "br":
             self.parts.append("\n")
-        elif tag == "a" and "quotelink" in (dict(attrs).get("class") or ""):
+        elif tag == "a" and (self._skip or "quotelink" in _ASCII_WS.split(dict(attrs).get("class") or "")):
             self._skip += 1
 
     def handle_endtag(self, tag: str) -> None:
@@ -156,7 +157,8 @@ def raw_catalog(board: str, api: RestApi | None = None) -> list[Mapping[str, Any
     threads: list[Mapping[str, Any]] = []
     seen: set[int] = set()
     for page in got if isinstance(got, list) else []:
-        for thread in (page.get("threads") if isinstance(page, Mapping) else None) or []:
+        page_threads = page.get("threads") if isinstance(page, Mapping) else None
+        for thread in page_threads if isinstance(page_threads, list) else []:
             no = thread.get("no") if isinstance(thread, Mapping) else None
             if isinstance(no, int) and not isinstance(no, bool) and 0 < no < client._MAX_NO and no not in seen:
                 seen.add(no)
@@ -229,7 +231,7 @@ def catalog(board: Any, max_results: int, api: RestApi | None = None) -> Json:
     dropped = Dropped()
     shaped = [s for s in (_shape(name, t, dropped) for t in raw_catalog(name, api)) if s]
     shaped.sort(key=lambda s: -s["replies"])
-    return {"board": name, "threads": shaped[:max_results], "dropped": dropped.json(), "untrusted": True}
+    return {"board": name, "threads": shaped[:max(0, max_results)], "dropped": dropped.json(), "untrusted": True}
 
 
 def thread(board: Any, no: Any, max_posts: int, api: RestApi | None = None) -> Json:
@@ -298,16 +300,18 @@ def sparks(boards_value: str | None, max_results: int, seed: str | None = None, 
     dropped = Dropped()
     pool: list[Json] = []
     unavailable: list[str] = []
+    read_any = False
     for name in names:
         try:
             threads = raw_catalog(name, api)
         except hand.HandError as exc:
             unavailable.append(f"/{name}/: {str(exc)[:120]}")
             continue
+        read_any = True
         shaped = [s for s in (_shape(name, t, dropped) for t in threads) if s]
         shaped.sort(key=lambda s: -s["replies"])
-        pool.extend(shaped[:per_board])
-    if not pool and unavailable:
+        pool.extend(shaped[:max(0, per_board)])
+    if not read_any and unavailable:
         raise hand.HandError("no board could be read: " + "; ".join(unavailable))
     picked: list[Json] = []
     while pool and len(picked) < max_results:

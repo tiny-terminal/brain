@@ -89,6 +89,20 @@ class PlainTextTest(Scratch):
         self.assertEqual(reads.plain("error::here fails"),
                          "error::here fails")
 
+    def test_quotelink_matches_class_token_and_nested_anchors(self):
+        self.assertEqual(
+            reads.plain('<a class="notquotelink">keep this text</a>'),
+            "keep this text",
+        )
+        self.assertEqual(
+            reads.plain('<a class="x\u00a0quotelink">keep nbsp class</a>'),
+            "keep nbsp class",
+        )
+        self.assertEqual(
+            reads.plain('<a class="quotelink"><a href="#x">inner</a>leaked tail</a>after'),
+            "after",
+        )
+
 
 class BoardFenceTest(Scratch):
     def test_only_safe_boards_are_read_whatever_is_asked(self):
@@ -218,6 +232,28 @@ class CatalogTest(Scratch):
         reads.catalog("lit", 5)
         self.assertEqual(self.reads("/lit/catalog.json"), 2)
 
+    def test_non_list_threads_in_catalog_page_are_ignored_not_a_crash(self):
+        self.chan.route(
+            "GET",
+            "/sci/catalog.json",
+            [
+                {"page": 1, "threads": 123},
+                {"page": 2, "threads": True},
+                {"page": 3, "threads": "not-a-list"},
+                {"page": 4, "threads": [op(9, com="a valid premise about orbital mirrors and clouds")]},
+            ],
+        )
+        got = reads.catalog("sci", 5)
+        self.assertEqual([t["no"] for t in got["threads"]], [9])
+
+    def test_negative_max_results_returns_no_threads(self):
+        self.catalog(
+            "x",
+            op(1, com="first premise about subterranean radio towers", replies=10),
+            op(2, com="second premise about clockwork weather balloons", replies=5),
+        )
+        self.assertEqual(reads.catalog("x", -1)["threads"], [])
+
 
 class ThreadTest(Scratch):
     def test_posts_in_order_screened_and_clipped(self):
@@ -303,3 +339,10 @@ class SparksTest(Scratch):
 
     def test_there_are_never_more_sparks_than_threads(self):
         self.assertEqual(len(reads.sparks("lit", 20, seed="s")["sparks"]), 10)
+
+    def test_negative_per_board_draws_no_sparks(self):
+        self.assertEqual(reads.sparks("lit", 5, seed="s", per_board=-1)["sparks"], [])
+        self.chan.route("GET", "/sci/catalog.json", {"error": "down"}, status=503)
+        mixed = reads.sparks("sci,lit", 5, seed="s", per_board=-1)
+        self.assertEqual(mixed["sparks"], [])
+        self.assertTrue(mixed["unavailable"][0].startswith("/sci/"))
