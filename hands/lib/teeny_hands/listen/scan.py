@@ -103,8 +103,8 @@ def brief(item: Mapping[str, Any]) -> Json:
     if item.get("url") and item["url"] != link:
         out["url"] = item["url"]
     for key in ("score", "comments"):
-        if item.get(key):
-            out[key] = item[key]
+        if count := ledger._int(item.get(key)):  # a count that is not a count is no count, in a scan too
+            out[key] = count
     for key in ("topic", "kind", "by"):
         if item.get(key) and (key != "by" or item.get("about_me")):
             out[key] = item[key]
@@ -165,7 +165,7 @@ def scan(days: int = 2, topics: Sequence[str] | None = None, max_items: int = 10
     for name in ("hn", "lobsters", "github", "arxiv"):
         group = [i for i in fresh if i["source"] == name and not i.get("about_me")]
         if name == "hn":
-            group.sort(key=lambda i: (-(i.get("score") or 0), -(i.get("comments") or 0)))
+            group.sort(key=lambda i: (-ledger._int(i.get("score")), -ledger._int(i.get("comments"))))
         out["heard"][name] = [brief(i) for i in group[:max_items]]
     out["watching"] = watching
     out["repeats_left_out"] = len(items) - len(fresh)
