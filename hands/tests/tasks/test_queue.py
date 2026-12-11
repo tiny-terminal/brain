@@ -203,6 +203,22 @@ class DoneTest(Scratch):
         self.assertEqual(out["screenshots"], [f"state/media/tasks/{tid}/page.png", f"state/media/tasks/{tid}/own.png"])
         self.assertEqual((self.root / out["screenshots"][0]).read_bytes(), PNG)
 
+    def test_two_screenshots_with_the_same_name_both_survive(self):
+        task = self.claimed()
+        downloads = self.root / "state" / "browser" / "downloads"
+        downloads.mkdir(parents=True)
+        (downloads / "shot.png").write_bytes(PNG)
+        media = self.root / "state" / "media"
+        media.mkdir(parents=True, exist_ok=True)
+        second = PNG + b"second"
+        (media / "shot.png").write_bytes(second)
+        out = queue.done({"task_id": task["task_id"], "outcome": "ok", "notes": "done",
+                          "screenshots": ["state/browser/downloads/shot.png", "state/media/shot.png"]})
+        self.assertEqual(len(out["screenshots"]), 2)
+        self.assertEqual(len(set(out["screenshots"])), 2)
+        self.assertEqual((self.root / out["screenshots"][0]).read_bytes(), PNG)
+        self.assertEqual((self.root / out["screenshots"][1]).read_bytes(), second)
+
     def test_screenshots_from_anywhere_else_are_refused(self):
         task = self.claimed()
         (self.root / "secrets" / "x.png").write_bytes(PNG)
