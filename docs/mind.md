@@ -251,6 +251,19 @@ broker gives it one read-only view of them, `bin/teeny pulse`
   (`hands/lib/teeny_hands/stats/board.py`), numbers only: an older row that
   is not a number nulls only its own comparison. With nothing recorded yet
   it is an empty list and `audience_unread` says why.
+- **`mind`**: how the mind's own wakes (`teeny.mind` and `mind.*`, left
+  out of `jobs`) ended in the window: `window_hours`, `runs`, `errors`
+  (status `error`), `interrupted` (every other status but `ok`: the cron
+  store records no `interrupted` status, so a `skipped` run counts here),
+  `streak` (the non-ok runs in a row ending at the newest, 0 when it was
+  ok) and `last_error`, the newest non-ok run with its time, job, status
+  and the first line of its output cut to 200 characters (the core joins
+  a run's summary then its error, so with a summary this is the summary's
+  line), or null when there was none. Only wakes that finished between
+  `since` and `at` count, a deleted wake's too while the store still
+  names its job (the sqlite store keeps deleted jobs; the core's
+  `cron_list` does not). `{"error": "unreadable"}` when the cron store
+  cannot be read.
 
 The window, `since` to `at`, is one day unless the mind asks for up to seven. The call reads
 two local stores, reaches no hand, spends no cap, and leaves one ledger

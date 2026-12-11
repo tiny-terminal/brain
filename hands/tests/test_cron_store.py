@@ -172,7 +172,8 @@ class AdapterTest(StoreCase):
         conn.close()
         os.environ.update(TEENY_CRON_BACKEND="sqlite", TEENY_STORAGE=str(db))
         self.assertEqual([j["id"] for j in cron_store.jobs()], ["live"])
-        self.assertEqual(sorted(j["id"] for j in cron_store.jobs(include_deleted=True)), ["gone", "live"])
+        self.assertEqual(sorted((j["id"], j.get("deleted")) for j in cron_store.jobs(include_deleted=True)),
+                         [("gone", True), ("live", None)])
 
     def test_a_lease_body_nested_too_deeply_reads_as_no_lease_instead_of_crashing(self):
         # one lease body nested past the interpreter's limit used to kill

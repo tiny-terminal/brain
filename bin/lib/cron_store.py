@@ -162,13 +162,15 @@ def _columns(conn: sqlite3.Connection) -> set[str]:
     return {row[1] for row in conn.execute("pragma table_info(docs)")}
 
 
-def _live_rows(conn: sqlite3.Connection, coll: str, deleted_too: bool = False) -> list[tuple[str, int, str]]:
+def _live_rows(conn: sqlite3.Connection, coll: str, deleted_too: bool = False) -> list[tuple[str, int, str, int]]:
+    """(id, created_ms, body, deleted) of COLL's rows; DELETED_TOO keeps the deleted ones, marked 1."""
     cols = _columns(conn)
     created = "created_ms" if "created_ms" in cols else "0"
+    gone = "deleted" if "deleted" in cols else "0"
     deleted = " and deleted = 0" if "deleted" in cols and not deleted_too else ""
     return conn.execute(
-        f"with docs_ as materialized (select id, {created} as created_ms, body from docs "
-        f"where coll = ?{deleted} and json_valid(body) and body != '{{}}') select id, created_ms, body from docs_",
+        f"with docs_ as materialized (select id, {created} as created_ms, body, {gone} as gone from docs "
+        f"where coll = ?{deleted} and json_valid(body) and body != '{{}}') select id, created_ms, body, gone from docs_",
         (coll,)).fetchall()
 
 
@@ -182,13 +184,13 @@ def _sq_jobs(deleted_too: bool = False) -> list[Json]:
     except sqlite3.Error as error:
         raise Unavailable(str(error)) from error
     out = []
-    for job_id, created_ms, text in rows:
+    for job_id, created_ms, text, gone in rows:
         body = json.loads(text)
         if not isinstance(body, dict):
             continue
         enabled = body.get("enabled")
         schedule = body.get("schedule")
-        out.append({
+        out.append({**({"deleted": True} if gone else {}),
             "id": str(job_id), "name": body.get("name"), "job_type": body.get("job_type"),
             "expression": body.get("expression"), "enabled": enabled is None or bool(enabled),
             "next_run_ms": body.get("next_run_ms"), "schedule": schedule if isinstance(schedule, dict) else None,
@@ -207,7 +209,7 @@ def _sq_runs() -> list[Json]:
     except sqlite3.Error as error:
         raise Unavailable(str(error)) from error
     out = []
-    for _id, _created, text in rows:
+    for _id, _created, text, _gone in rows:
         body = json.loads(text)
         if isinstance(body, dict):
             out.append({"job_id": body.get("job_id"), "status": body.get("status"), "started_ms": body.get("started_ms"),
@@ -247,8 +249,9 @@ def _sq_lease(job_id: str, occurrence_ms: int) -> tuple[int, Json] | None:
 
 def jobs(include_deleted: bool = False, timeout: float = 120) -> list[Json]:
     """Every job. Raises Unavailable when the store cannot be read. `include_deleted` is for readers
-    that name the job behind a run on record (a deleted job's runs stay in the history); the
-    scheduler-facing readers leave it off. The core's cron_list only has live jobs either way."""
+    that name the job behind a run on record (a deleted job's runs stay in the history), and marks
+    those rows `"deleted": true`; the scheduler-facing readers leave it off. The core's cron_list
+    only has live jobs either way."""
     return _sq_jobs(include_deleted) if backend() == "sqlite" else _core_jobs(timeout)
 
 
