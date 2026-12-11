@@ -2,8 +2,10 @@
 character sheet on Surplus, under hard caps, with the cheapest model first."""
 
 import base64
+import math
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import json
@@ -491,6 +493,72 @@ class MediaTest(unittest.TestCase):
         videos = assets.listing("video", 5)["assets"]
         self.assertEqual(videos[0]["status"], "failed")
         self.assertEqual(videos[0]["cost_usd"], 0)
+
+
+class ImageEstimateTest(unittest.TestCase):
+    """The market read behind every estimate: a seller's ask I cannot
+    read as a price is no quote, not a crash and not negative budget."""
+
+    def estimate(self, market):
+        class Api:
+            def call(self, method, path, timeout=20):
+                return market
+
+        return assets._image_estimate(Api(), "some-model")
+
+    def test_a_price_that_is_not_a_price_is_no_quote(self):
+        for price in (math.inf, -math.inf, math.nan, 10**400, True, -5000):
+            market = {"offers": [{"available": True, "media_unit_price": price, "media_unit": "image"}]}
+            self.assertEqual(self.estimate(market), 0, price)
+        for market in ([{"offers": []}], {"offers": {"a": 1}}, {"offers": ["cheap"]}):
+            self.assertEqual(self.estimate(market), 0, market)
+
+    def test_an_unreadable_ask_does_not_hide_a_readable_one(self):
+        market = {"offers": [
+            {"available": True, "media_unit_price": math.nan, "media_unit": "image"},
+            {"available": True, "media_unit_price": 16000, "media_unit": "image"},
+            {"available": True, "media_unit_price": 8000, "media_unit": "megapixel"},
+        ]}
+        self.assertEqual(self.estimate(market), 16000)
+
+    def test_a_big_ask_keeps_its_order_and_is_capped_past_every_budget(self):
+        # The cheaper megapixel ask wins on its raw value (rounding it
+        # through float first would tie it with the image ask), and the
+        # doubled estimate is capped just past the $100 ceiling _usd
+        # puts on every budget: past every budget, so the next cap check
+        # refuses, but small enough that SUM(cost_micro) over the day's
+        # rows cannot overflow SQLite.
+        market = {"offers": [
+            {"available": True, "media_unit_price": 60_000_001, "media_unit": "image"},
+            {"available": True, "media_unit_price": 60_000_000, "media_unit": "megapixel"},
+        ]}
+        self.assertEqual(self.estimate(market), 100_000_001)
+        market = {"offers": [
+            {"available": True, "media_unit_price": 9007199254740993, "media_unit": "image"},
+            {"available": True, "media_unit_price": 9007199254740992, "media_unit": "megapixel"},
+        ]}
+        self.assertEqual(self.estimate(market), 100_000_001)
+        market = {"offers": [{"available": True, "media_unit_price": 1e308, "media_unit": "megapixel"}]}
+        self.assertEqual(self.estimate(market), 100_000_001)
+
+    def test_a_fractional_megapixel_ask_doubles_before_it_rounds(self):
+        # The estimate is for about 2 MP, so a fractional per-megapixel
+        # ask doubles first: 0.5 is a readable 1-micro quote, not the
+        # unknown 0 a caller would replace with a far bigger fallback.
+        for price, want in ((0.5, 1), (8000.5, 16001)):
+            market = {"offers": [{"available": True, "media_unit_price": price, "media_unit": "megapixel"}]}
+            self.assertEqual(self.estimate(market), want, price)
+
+    def test_a_capped_estimate_sums_beside_a_paid_row(self):
+        market = {"offers": [{"available": True, "media_unit_price": 1e308, "media_unit": "megapixel"}]}
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE media_assets (id INTEGER, kind TEXT, status TEXT, source_id INTEGER,"
+                     " cost_micro INTEGER, created_at REAL)")
+        for cost in (16_000, self.estimate(market)):
+            conn.execute("INSERT INTO media_assets (kind, status, source_id, cost_micro, created_at)"
+                         " VALUES ('image', 'done', NULL, ?, ?)", (cost, hand.now()))
+        self.assertEqual(assets._spent_today(conn), 100_016_001)
 
 
 if __name__ == "__main__":

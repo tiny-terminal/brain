@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import re
 import sqlite3
 import sys
@@ -340,14 +341,44 @@ def _image_estimate(api: Surplus, model: str) -> int:
         market = api.call("GET", f"/api/markets/{model}", timeout=20)
     except SurplusError:
         return 0
-    offers = [o for o in market.get("offers", []) if o.get("available") and isinstance(o.get("media_unit_price"), (int, float))]
-    if not offers:
+    offers = market.get("offers") if isinstance(market, dict) else None
+    priced: list[tuple[int | float, bool]] = []
+    for offer in offers if isinstance(offers, list) else []:
+        if not isinstance(offer, dict) or not offer.get("available"):
+            continue
+        price = offer.get("media_unit_price")
+        # An ask I cannot read as a price is no quote: the wire carries
+        # Infinity, NaN and ints too big for a float, and rounding one of
+        # those crashed the estimate instead of reading unknown. A
+        # negative ask would hold negative budget, and a bool is not a
+        # price either.
+        if isinstance(price, bool) or not isinstance(price, (int, float)):
+            continue
+        try:
+            readable = float(price)
+        except OverflowError:
+            continue
+        if math.isfinite(readable) and readable >= 0:
+            # Keep the ask as written for the cheapest-ask comparison:
+            # rounding a big int ask through float first can tie it with
+            # a cheaper one and pick the wrong seller.
+            priced.append((price, offer.get("media_unit") == "megapixel"))
+    if not priced:
         return 0
-    best = min(offers, key=lambda o: o["media_unit_price"])
-    price = float(best["media_unit_price"])
-    if best.get("media_unit") == "megapixel":
-        return int(round(price * 2))  # an edit comes back around 2 MP
-    return int(round(price))
+    price, per_megapixel = min(priced, key=lambda ask: ask[0])
+    # Capped just past the $100 ceiling _usd puts on every budget.
+    # Booking more than that buys nothing -- the estimate is already
+    # past every budget, so the next cap check refuses -- and a row
+    # near the SQLite integer ceiling would overflow SUM(cost_micro)
+    # in the spend checks beside any other paid row that day. An ask
+    # past the cap is capped before any doubling, so a finite ask
+    # near the float ceiling stays a finite estimate instead of
+    # rounding infinity; a readable ask doubles before it rounds, so
+    # a fractional per-megapixel price keeps its value.
+    if price > 100_000_001:
+        return 100_000_001
+    micros = int(round(price * 2)) if per_megapixel else int(round(price))  # an edit comes back around 2 MP
+    return min(micros, 100_000_001)
 
 
 def _insert(conn, kind: str, prompt: str, source_id: int | None = None, purpose: str = "post",
