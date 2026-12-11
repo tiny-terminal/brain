@@ -121,7 +121,18 @@ function isConsistentReceipts(receipts: Record<string, unknown>): boolean {
     // list the same receipt twice and split one kind over two tally rows.
     if (new Set(latest.map((entry) => entry.seq)).size !== latest.length) return false
     if (new Set(tally.map((row) => row.kind)).size !== tally.length) return false
-    if (receipts.source !== 'live') return true
+    if (receipts.source !== 'live') {
+      // loadReceipts answers unavailable with no receipts at all: no head,
+      // no window, empty latest and tally. One still carrying them is a
+      // snapshot it never produced, and the page would list its latest
+      // acts on X under a counter saying the chain could not be read.
+      return (
+        receipts.head === undefined &&
+        receipts.window === undefined &&
+        latest.length === 0 &&
+        tally.length === 0
+      )
+    }
     const head = receipts.head as number
     if (head > 0 && latest.some((entry) => entry.seq > head)) return false
     const window = receipts.window as { count: number; complete: boolean } | undefined

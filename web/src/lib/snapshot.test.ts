@@ -242,6 +242,32 @@ describe("checkSnapshot", () => {
       }),
     ).toBeUndefined()
   })
+  it("refuses an unavailable snapshot still carrying receipts", () => {
+    const unavailable = { ...HOME.receipts, source: "unavailable", head: undefined }
+    expect(checkSnapshot({ ...HOME, receipts: unavailable })).toBeTruthy()
+    expect(
+      checkSnapshot({
+        ...HOME,
+        receipts: {
+          ...unavailable,
+          latest: [{ seq: 17, kind: "x.post", at: "2026-11-28T00:00:00Z" }],
+        },
+      }),
+    ).toBeUndefined()
+    expect(
+      checkSnapshot({ ...HOME, receipts: { ...unavailable, tally: [{ kind: "x.post", count: 1 }] } }),
+    ).toBeUndefined()
+    expect(
+      checkSnapshot({
+        ...HOME,
+        receipts: {
+          ...unavailable,
+          window: { from: "2026-11-28T00:00:00Z", count: 1, complete: false },
+        },
+      }),
+    ).toBeUndefined()
+    expect(checkSnapshot({ ...HOME, receipts: { ...unavailable, head: 17 } })).toBeUndefined()
+  })
   it("refuses a snapshot that repeats a receipt, a tally kind, or a stat", () => {
     const live = {
       ...HOME,
