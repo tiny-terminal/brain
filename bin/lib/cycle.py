@@ -305,7 +305,7 @@ def core_cost(started: float, ended: float, agent: str) -> Json:
     for line in lines:
         try:
             row = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(row, dict) and isinstance(row.get("ts"), (int, float)) \
                 and started * 1000 <= row["ts"] <= ended * 1000 + 5000:
@@ -421,20 +421,29 @@ def last_json(text: str) -> Any:
     for candidate in reversed(fenced):
         try:
             return json.loads(candidate)
-        except ValueError:
+        except (ValueError, RecursionError):
             pass
-    for start in [i for i, c in enumerate(text) if c == "{"]:
-        depth = 0
-        for j in range(start, len(text)):
-            depth += {"{": 1, "}": -1}.get(text[j], 0)
-            if depth == 0:
-                try:
-                    obj = json.loads(text[start:j + 1])
-                except ValueError:
-                    break
-                if isinstance(obj, dict) and "items" in obj:
-                    return obj
-                break
+    # One left-to-right pass pairs every `{` with its matching `}`, so a
+    # rejected over-deep candidate does not trigger a fresh full scan from
+    # every nested opening brace — that work grew with the square of the
+    # nesting (a 1500-deep reply took ~3s). Candidates are still tried in
+    # opening-brace order, so a valid plan after a rejected candidate, or
+    # nested inside one, is found exactly as before; None when no valid
+    # plan remains.
+    ends: dict[int, int] = {}
+    stack: list[int] = []
+    for i, c in enumerate(text):
+        if c == "{":
+            stack.append(i)
+        elif c == "}" and stack:
+            ends[stack.pop()] = i
+    for start in sorted(ends):
+        try:
+            obj = json.loads(text[start:ends[start] + 1])
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(obj, dict) and "items" in obj:
+            return obj
     return None
 
 
