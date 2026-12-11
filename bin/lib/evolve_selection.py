@@ -323,7 +323,12 @@ def unproven_findings(why: str, check_power: Any) -> list[Json]:
 
 def proof_text(cand: Mapping[str, Any]) -> str:
     """What a pull request says of why it was published."""
-    ev = cand.get("eval") or {}
+    ev = cand.get("eval")
+    if not isinstance(ev, dict):
+        # A candidate whose eval is not an object carries no eval: the same
+        # fallback as no eval at all, not a crash on .get — eval_text calls
+        # this before _eval_text, so this read must guard too.
+        ev = {}
     p = cand.get("check_power")
     if ev.get("verdict") == "pass" and ev.get("signal") == BETTER:
         return "**Published because** the eval found it better than main."
