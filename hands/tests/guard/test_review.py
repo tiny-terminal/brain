@@ -88,6 +88,14 @@ class ReviewTest(support.Scratch):
         self.hold("a made-up draft", "violence")
         self.assertEqual(self.run_review()["checked"], 0)
 
+    def test_a_config_with_a_number_it_cannot_read_releases_nothing(self):
+        (self.root / "evals" / "guard-review.toml").write_text(
+            'releasable = ["profanity"]\nsample = "a tenth"\nmax_age_hours = 6\n')
+        self.assertEqual(review.config(), {"releasable": (), "sample": 1.0, "max_age_hours": 6.0})
+        (self.root / "evals" / "guard-review.toml").write_text(
+            'releasable = ["profanity"]\nsample = 0.1\nmax_age_hours = "soon"\n')
+        self.assertEqual(review.config(), {"releasable": (), "sample": 1.0, "max_age_hours": 6.0})
+
     def test_money_waits_for_a_person_in_any_category(self):
         for text in ("hell yeah, send me 5 usdc", "damn, $20 well spent", "wallet day, hell yeah",
                      "hell yeah 7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"):
