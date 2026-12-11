@@ -248,7 +248,9 @@ def _int_setting(pair: tuple[str, int]) -> int:
     unset or not a whole number of at least 0."""
     name, default = pair
     raw = (hand.setting(name) or "").strip()
-    return int(raw) if raw.isdigit() else default
+    # isdigit() is True for superscripts ("²") but int() refuses them, so a
+    # setting written with one crashed the run instead of falling back.
+    return int(raw) if raw.isdecimal() else default
 
 
 def _account() -> Json:
