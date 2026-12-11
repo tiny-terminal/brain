@@ -144,6 +144,70 @@ class ApplyEdits(unittest.TestCase):
                                            {"path": "brain/CONTEXT.md", "old": "not in it", "new": "y"}])
         self.assertEqual([f["index"] for f in caught.exception.failures], [0, 2])
 
+    def test_an_edit_to_a_binary_file_is_refused_not_a_crash(self):
+        # brain/assets/teeny-reference.png is binary and tracked, under an
+        # editable root: the proposer may name it (shown_file never shows
+        # it, so the first the loop hears of it is here), and reading it as
+        # UTF-8 used to raise out of apply_edits and end the whole
+        # generation as crashed, instead of sending the builder back.
+        png = bytes.fromhex("89504e470d0a1a0a0000000d49484452")
+        (self.tree / "brain" / "assets").mkdir(parents=True)
+        (self.tree / "brain" / "assets" / "teeny-reference.png").write_bytes(png)
+        with self.assertRaisesRegex(evolve.EvolveError, "not a text file I can read"):
+            evolve.apply_edits(self.tree, [{"path": "brain/assets/teeny-reference.png", "old": "x", "new": "y"}])
+        self.assertEqual((self.tree / "brain" / "assets" / "teeny-reference.png").read_bytes(), png)
+
+    def test_an_edit_naming_an_existing_directory_is_refused_and_nothing_is_written(self):
+        # A directory named as a creation (empty old): is_file() is false
+        # for it, so it used to be planned as a new file and the write loop
+        # raised IsADirectoryError out of apply_edits, after the earlier
+        # edits in the same call were already written. Now it is refused
+        # in planning, before anything is written.
+        self.write("brain/SOUL.md", "hello\n")
+        (self.tree / "brain" / "notes").mkdir()
+        with self.assertRaisesRegex(evolve.EvolveError, "exists and is not a file"):
+            evolve.apply_edits(self.tree, [{"path": "brain/SOUL.md", "old": "hello", "new": "hi"},
+                                           {"path": "brain/notes", "old": "", "new": "x"}])
+        self.assertEqual(self.read("brain/SOUL.md"), "hello\n")
+        self.assertTrue((self.tree / "brain" / "notes").is_dir())
+
+    def test_a_new_text_i_cannot_write_is_refused_and_nothing_is_written(self):
+        # A lone surrogate smuggled in by a model answer ("\\ud800") cannot
+        # be written as UTF-8: the write used to raise after the earlier
+        # edits in the same call were already written, half-applying the
+        # proposal. Now it is refused before anything is written.
+        self.write("brain/SOUL.md", "hello\n")
+        self.write("brain/CONTEXT.md", "context\n")
+        with self.assertRaisesRegex(evolve.EvolveError, "not text I can write"):
+            evolve.apply_edits(self.tree, [{"path": "brain/SOUL.md", "old": "hello", "new": "hi"},
+                                           {"path": "brain/CONTEXT.md", "old": "context",
+                                            "new": "new \ud800 text"}])
+        self.assertEqual(self.read("brain/SOUL.md"), "hello\n")
+        self.assertEqual(self.read("brain/CONTEXT.md"), "context\n")
+
+
+class RoundsSurrogate(unittest.TestCase):
+    def test_rounds_with_a_lone_surrogate_save_and_read_back_intact(self):
+        # A refused proposal whose new text carries a lone surrogate used
+        # to raise UnicodeEncodeError out of save_rounds, inside the
+        # EvolveError handler, so the builder was never sent back. The
+        # rounds file is ASCII-escaped, and json.loads reads the escape
+        # back as the same character, so the next round still sees the
+        # rejected edits as proposed.
+        tmp = tempfile.TemporaryDirectory()
+        gdir = Path(tmp.name)
+        rounds = [{"round": 1,
+                   "proposal": {"title": "t", "edits": [{"path": "brain/SOUL.md", "old": "a",
+                                                         "new": "new \ud800 text"}]},
+                   "rejected": {"error": "e", "edits": [{"path": "brain/SOUL.md", "old": "a",
+                                                        "new": "new \ud800 text"}]},
+                   "outcome": "did-not-apply", "findings": []}]
+        evolve.save_rounds(gdir, 1, {"id": "m1", "hash": "h"}, rounds)
+        back = evolve.load_rounds(gdir, 1, {"id": "m1", "hash": "h"})
+        self.assertEqual(back[0]["proposal"]["edits"][0]["new"], "new \ud800 text")
+        self.assertEqual(back[0]["rejected"]["edits"][0]["new"], "new \ud800 text")
+        tmp.cleanup()
+
 
 class FitRequest(unittest.TestCase):
     def test_the_files_research_named_are_dropped_last(self):
@@ -241,6 +305,81 @@ class EditRepair(EvolveCase):
         self.assertNotIn(path, seen[0]["files"])
         self.assertIn(path, seen[1]["files"])
         self.assertIn(path, seen[1]["keep"])
+
+    def test_an_edit_naming_a_directory_parks_the_candidate_instead_of_crashing_the_run(self):
+        # brain/assets is a directory the proposer may name as a creation:
+        # it used to raise IsADirectoryError out of apply_edits, past
+        # every handler the builder has, ending the whole generation as
+        # crashed. Now each round is a did-not-apply, the candidate is
+        # parked after the last one, and the run ends normally.
+        class Directory:
+            name = "directory"
+
+            def propose(self, request):
+                return {"title": "t", "component": "attention", "expected_move": "m", "hypothesis": "h",
+                        "check": CHECK,
+                        "edits": [{"path": "brain/assets", "old": "", "new": "x"}]}
+
+            def repair(self, request):
+                return {"edits": [{"path": "brain/assets", "old": "", "new": "x"}]}
+
+        with unittest.mock.patch.object(evolve, "make_proposer", return_value=Directory()):
+            out = self.run_gen(1)
+        self.assertEqual(out["candidates"][0]["verdict"], "parked")
+        self.assertEqual([r["outcome"] for r in self.rounds()], ["did-not-apply"] * 3)
+        self.assertNotIn("crashed", out)
+
+    def test_an_edit_with_a_lone_surrogate_parks_the_candidate_instead_of_crashing_the_run(self):
+        # A new text carrying a lone surrogate used to raise
+        # UnicodeEncodeError out of save_rounds — the rounds are saved
+        # with the proposal still in them, and the refusal record keeps
+        # the rejected edits — inside the EvolveError handler, so the
+        # builder was never sent back and the run crashed. Now the rounds
+        # file is ASCII-escaped, each round is a did-not-apply, the
+        # candidate is parked after the last one, and the run ends
+        # normally, with the rejected edits still readable.
+        class Surrogate:
+            name = "surrogate"
+
+            def propose(self, request):
+                return {"title": "t", "component": "attention", "expected_move": "m", "hypothesis": "h",
+                        "check": CHECK,
+                        "edits": [{"path": "brain/SOUL.md", "old": "Coding in public",
+                                   "new": "new \ud800 text"}]}
+
+            def repair(self, request):
+                return {"edits": [{"path": "brain/SOUL.md", "old": "Coding in public",
+                                   "new": "new \ud800 text"}]}
+
+        with unittest.mock.patch.object(evolve, "make_proposer", return_value=Surrogate()):
+            out = self.run_gen(1)
+        self.assertEqual(out["candidates"][0]["verdict"], "parked")
+        self.assertEqual([r["outcome"] for r in self.rounds()], ["did-not-apply"] * 3)
+        self.assertNotIn("crashed", out)
+        self.assertEqual(self.rounds()[0]["rejected"]["edits"][0]["new"], "new \ud800 text")
+
+    def test_an_edit_to_a_binary_asset_parks_the_candidate_instead_of_crashing_the_run(self):
+        # brain/assets/teeny-reference.png is binary and tracked: a proposer
+        # that names it used to end the whole generation as crashed (a
+        # UnicodeDecodeError out of apply_edits, past every handler the
+        # builder has). Now each round is a did-not-apply, the candidate is
+        # parked after the last one, and the run ends normally.
+        class Binary:
+            name = "binary"
+
+            def propose(self, request):
+                return {"title": "t", "component": "attention", "expected_move": "m", "hypothesis": "h",
+                        "check": CHECK,
+                        "edits": [{"path": "brain/assets/teeny-reference.png", "old": "x", "new": "y"}]}
+
+            def repair(self, request):
+                return {"edits": [{"path": "brain/assets/teeny-reference.png", "old": "x", "new": "y"}]}
+
+        with unittest.mock.patch.object(evolve, "make_proposer", return_value=Binary()):
+            out = self.run_gen(1)
+        self.assertEqual(out["candidates"][0]["verdict"], "parked")
+        self.assertEqual([r["outcome"] for r in self.rounds()], ["did-not-apply"] * 3)
+        self.assertNotIn("crashed", out)
 
 
 class IgnoredPaths(EvolveCase):

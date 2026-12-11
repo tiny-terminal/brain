@@ -436,10 +436,10 @@ def append_jsonl(path: Path, record: Mapping[str, Any]) -> None:
         fh.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
 
 
-def write_json(path: Path, value: Any) -> None:
+def write_json(path: Path, value: Any, *, ensure_ascii: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    tmp.write_text(json.dumps(value, ensure_ascii=ensure_ascii, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     os.replace(tmp, path)
 
 
@@ -1679,6 +1679,15 @@ def apply_edits(tree: Path, edits: Any, notes: list[str] | None = None) -> list[
     replaces the one occurrence of OLD in PATH, and an empty OLD creates PATH,
     which must not exist yet. Refused whole when any one does not apply.
 
+    A file that is not text I can read as UTF-8 (a binary asset under an
+    editable root), or a new text I cannot write as UTF-8 (a lone surrogate
+    a model answer smuggled in), is refused the same way, before anything is
+    written: either would otherwise raise out of here and end the whole
+    generation as crashed, instead of sending the builder back a round.
+    So is a path that exists but is not a file: a directory named as a
+    creation would otherwise raise from the write loop, after the earlier
+    edits in the same call were already written.
+
     An OLD found nowhere as written is matched once more with every run of
     whitespace as one space and quote and dash forms as the plain ones
     (gens 16 and 17: the file's own words with its line wraps joined); one
@@ -1700,10 +1709,22 @@ def apply_edits(tree: Path, edits: Any, notes: list[str] | None = None) -> list[
             raise EvolveError(f"{path.relative_to(tree)} is runtime output git ignores (written on the box, never "
                               f"committed, like the chronicle); an edit may not write it")
         old, new = edit.get("old", ""), edit["new"]
+        try:
+            new.encode("utf-8")
+        except UnicodeEncodeError:
+            raise EvolveError(f"the new text for {path.relative_to(tree)} is not text I can write as UTF-8, "
+                              f"so the edits do not apply") from None
         total += len(new)
         current = planned.get(path)
         if current is None and path.is_file():
-            current = path.read_text(encoding="utf-8")
+            try:
+                current = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                raise EvolveError(f"{path.relative_to(tree)} is not a text file I can read as UTF-8, "
+                                  f"so no edit to it applies") from None
+        if current is None and path.exists():
+            raise EvolveError(f"{path.relative_to(tree)} exists and is not a file, "
+                              f"so no edit to it applies") from None
         if old == "":
             if current is not None:
                 raise EvolveError(f"{path.relative_to(tree)} exists; edit it with old and new")
@@ -2643,10 +2664,15 @@ def render_request(request: Json) -> str:
         parts.append(cut)
     rejected = request.get("rejected")
     if rejected:
+        # ASCII-escaped: a refused edit's text can carry a lone surrogate
+        # (a model answer's "\ud800"), which strict UTF-8 cannot encode —
+        # and fit_request measures this prompt by encoding it. The JSON is
+        # the same content, escaped, so the builder still reads what it
+        # proposed, and the round is spent, not crashed.
         parts.append("## your last edits did not apply\n\n"
                      f"Nothing was changed: {rejected['error']}. Each old text is copied character for character "
                      "from the file above and occurs in it once; a line you quote is quoted whole. Your last "
-                     "edits, as JSON:\n\n```json\n" + json.dumps(rejected.get("edits"), ensure_ascii=False)[:4000]
+                     "edits, as JSON:\n\n```json\n" + json.dumps(rejected.get("edits"), ensure_ascii=True)[:4000]
                      + "\n```")
     parts.append(_answer(with_edits=True))
     return "\n\n".join(parts)
@@ -6362,8 +6388,13 @@ def load_rounds(gdir: Path, i: int, learning: Mapping[str, Any]) -> list[Json]:
 
 
 def save_rounds(gdir: Path, i: int, learning: Mapping[str, Any], rounds: list[Json]) -> None:
+    # ASCII-escaped: a refused proposal's text can carry a lone surrogate
+    # (a model answer's "\ud800"), which strict UTF-8 cannot write, and the
+    # rounds are saved with the proposal still in them. json.loads reads
+    # the escape back as the same character, so the next round still sees
+    # the rejected edits as proposed.
     write_json(rounds_path(gdir, i), {"learning": {"id": learning.get("id"), "hash": learning.get("hash")},
-                                      "rounds": rounds})
+                                      "rounds": rounds}, ensure_ascii=True)
 
 
 def reset_tree(tree: Path, base: str) -> None:
