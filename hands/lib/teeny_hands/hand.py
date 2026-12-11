@@ -174,7 +174,9 @@ def load_hand_keys(path: Path | None = None) -> HandKeys:
     except ImportError:  # Python older than 3.11: no hand gets a key, and a hand that needs none still runs
         return HandKeys(frozenset(), {}, f"{file.name} needs Python 3.11 (tomllib) to be read")
     try:
-        data = tomllib.loads(file.read_text(encoding="utf-8"))
+        # A UTF-8 BOM is how some editors save the file, not part of its
+        # first key: left on, tomllib will not parse it and no hand gets a key.
+        data = tomllib.loads(file.read_text(encoding="utf-8").removeprefix("\ufeff"))
     except FileNotFoundError:
         return HandKeys(frozenset(), {}, f"{file.name} is missing")
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
