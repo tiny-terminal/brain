@@ -66,6 +66,7 @@ class RunwayTest(Scratch):
                      "[tier.low]\nbelow_days = 30\nmedia = false\n",
                      "",
                      "[tiers.low]\nbelow_days = 30\nmeda = false\n",
+                     "[tiers.low]\nbelow_days = 3\nmedia = " + "[" * 500 + "]" * 500 + "\n",
                      "[tiers.low\n"):
             with self.subTest(text=text):
                 bad.write_text(text)

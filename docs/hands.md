@@ -3316,9 +3316,9 @@ is not measured; a runway not measured for 3 days counts as `low`. Off
 until `RUNWAY=1`: then nothing is measured and nothing is cut.
 
 The tiers file holds only `[tiers.<name>]` tables, and must hold at least
-one. A tier may set `below_days` (a finite number above zero), `media`
-(a boolean) and `evolve_candidates` (a whole number from 1), and nothing
-else. A file that does not parse, is not that shape, or sets a threshold
+one. Every tier requires `below_days` (a finite number above zero); it may
+also set `media` (a boolean) and `evolve_candidates` (a whole number from
+1), and nothing else. A file that does not parse, is not that shape, or sets a threshold
 no float can hold is a `HandError`, never an empty tier list that cuts
 nothing: frozen config fails closed.
 

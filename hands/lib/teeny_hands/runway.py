@@ -49,7 +49,7 @@ def tiers(path: Path | None = None) -> list[Json]:
     # key: left on, tomllib will not parse it.
     try:
         data = tomllib.loads((path or TIERS_FILE).read_text().removeprefix("\ufeff"))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise hand.HandError(f"evals/runway.toml: cannot read the tiers ({exc})") from exc
     table = data.get("tiers")
     if set(data) != {"tiers"} or not isinstance(table, dict) or not table:
