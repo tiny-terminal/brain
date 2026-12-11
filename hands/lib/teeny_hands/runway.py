@@ -65,7 +65,11 @@ def tiers(path: Path | None = None) -> list[Json]:
             # and the tier would cut less than it says.
             raise hand.HandError(f"evals/runway.toml: tier {name} is not a table of below_days, media and evolve_candidates")
         below = tier.get("below_days")
-        if isinstance(below, bool) or not isinstance(below, (int, float)) or not math.isfinite(below) or below <= 0:
+        try:
+            finite = isinstance(below, (int, float)) and not isinstance(below, bool) and math.isfinite(below)
+        except OverflowError:
+            finite = False  # an int too large for a float, either sign
+        if not finite or below <= 0:
             # `nan` is not above zero in any comparison that matters:
             # `days < nan` is never true, so the tier would never apply.
             raise hand.HandError(f"evals/runway.toml: tier {name} needs below_days above zero")

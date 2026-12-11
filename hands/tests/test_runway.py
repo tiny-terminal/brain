@@ -61,6 +61,8 @@ class RunwayTest(Scratch):
                      "[tiers]\nlow = 30\n",
                      "[tiers.low]\nbelow_days = nan\nmedia = false\n",
                      "[tiers.low]\nbelow_days = inf\n",
+                     "[tiers.low]\nbelow_days = -1" + "0" * 400 + "\n",
+                     "[tiers.low]\nbelow_days = 1" + "0" * 400 + "\n",
                      "[tier.low]\nbelow_days = 30\nmedia = false\n",
                      "",
                      "[tiers.low]\nbelow_days = 30\nmeda = false\n",
