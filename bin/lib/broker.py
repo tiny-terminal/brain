@@ -629,7 +629,7 @@ def _set_today() -> Json:
     day = dt.datetime.fromtimestamp(hand.now(), dt.timezone.utc).strftime("%Y-%m-%d")
     try:
         saved = json.loads(_set_today_path().read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         saved = None
     if (isinstance(saved, dict) and saved.get("day") == day and isinstance(saved.get("runs"), int)
             and isinstance(saved.get("names"), list)):
@@ -752,7 +752,7 @@ def _prs_today(frozen: bool = False) -> Json:
     day = dt.datetime.fromtimestamp(hand.now(), dt.timezone.utc).strftime("%Y-%m-%d")
     try:
         saved = json.loads(_prs_path(frozen).read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         saved = None
     if isinstance(saved, dict) and saved.get("day") == day and isinstance(saved.get("count"), int):
         return saved
@@ -776,7 +776,7 @@ def _updates_today() -> Json:
     day = dt.datetime.fromtimestamp(hand.now(), dt.timezone.utc).strftime("%Y-%m-%d")
     try:
         saved = json.loads(_updates_path().read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         saved = None
     if isinstance(saved, dict) and saved.get("day") == day and isinstance(saved.get("counts"), dict):
         return saved
@@ -790,7 +790,7 @@ def _count_update(number: Any, day: str | None = None) -> None:
     if day is not None and day != today["day"]:
         try:
             saved = json.loads(_updates_path().read_text())
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             saved = None
         if isinstance(saved, dict) and str(saved.get("day", "")) > day:
             return  # a later day is already counting: this one is past
@@ -1039,7 +1039,7 @@ def _diary_today() -> Json:
     day = dt.datetime.fromtimestamp(hand.now(), dt.timezone.utc).strftime("%Y-%m-%d")
     try:
         saved = json.loads(_diary_path().read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         saved = None
     if isinstance(saved, dict) and saved.get("day") == day and isinstance(saved.get("count"), int):
         return saved
@@ -1107,7 +1107,7 @@ def _fetches_today() -> Json:
     day = dt.datetime.fromtimestamp(hand.now(), dt.timezone.utc).strftime("%Y-%m-%d")
     try:
         saved = json.loads(_fetches_path().read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         saved = None
     if isinstance(saved, dict) and saved.get("day") == day and isinstance(saved.get("count"), int):
         return saved
@@ -1622,7 +1622,7 @@ class Handler(BaseHTTPRequestHandler):
             return {}
         try:
             body = json.loads(raw)
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, RecursionError):
             raise Refused("the body is not JSON") from None
         if not isinstance(body, dict):
             raise Refused("the body is a JSON object")
