@@ -54,6 +54,11 @@ class LoadTest(unittest.TestCase):
         self.assertFalse(svc.allows("POST", "/notes/1"), "the whole path must match")
         self.assertFalse(svc.allows("DELETE", "/notes"))
 
+    def test_a_file_saved_with_a_utf8_bom_reads(self):
+        # An editor that saves UTF-8 with a BOM puts one U+FEFF before the
+        # first key, and tomllib fails on it.
+        self.assertEqual(list(self.load("\ufeff" + GOOD)), ["fake-svc"])
+
     def test_the_setting_names_follow_the_service(self):
         svc = self.load(GOOD)["fake-svc"]
         self.assertEqual((svc.reads_setting, svc.writes_setting),

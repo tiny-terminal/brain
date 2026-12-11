@@ -157,7 +157,9 @@ def load(path: Path, *, loopback: bool = False) -> dict[str, Service]:
     """The services in PATH, each held to its shape; HandError naming the
     first thing wrong. `loopback` lets a base be http://127.0.0.1 (tests)."""
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        # A UTF-8 BOM is how some editors save the file, not part of its
+        # first key: left on, tomllib will not parse it.
+        data = tomllib.loads(path.read_text(encoding="utf-8").removeprefix("\ufeff"))
     except FileNotFoundError:
         raise hand.HandError(f"evals/services.toml: no file at {path}") from None
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:

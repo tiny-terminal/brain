@@ -275,6 +275,14 @@ class FileTest(Fixture):
         self.assertTrue(rules.is_key("WEIRD_CREDENTIAL"))
         self.assertFalse(rules.is_key("X_REPLIES"))
 
+    def test_a_file_saved_with_a_utf8_bom_reads(self) -> None:
+        # An editor that saves UTF-8 with a BOM puts one U+FEFF before the
+        # first key, and tomllib fails on it: a good allowlist granted no
+        # hand any key, as if it were broken.
+        rules = self.write("\ufeff[keys]\nnames = [\"WEIRD_CREDENTIAL\"]\n[hands]\nx = [\"X_API_KEY\"]\n")
+        self.assertIsNone(rules.problem)
+        self.assertEqual(rules.granted("x"), {"X_API_KEY"})
+
     def test_a_broken_file_grants_nothing(self) -> None:
         for text in ('[hands]\nx = "X_API_KEY"\n', "[hands]\nx = [\"X_REPLIES\"]\n", "[hands\n", "[other]\n",
                      "[keys]\nnames = [1]\n"):
