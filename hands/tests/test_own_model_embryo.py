@@ -79,8 +79,26 @@ class WhatMayTrain(unittest.TestCase):
         self.assertEqual(clean.keep("it costs $2.50 today"), "price")
         self.assertEqual(clean.keep("it costs $1,234.56 today"), "price")
         self.assertEqual(clean.keep("sold for $12,345,678.90"), "price")
+        self.assertEqual(clean.keep("it costs $12,345 today"), "price")
+        self.assertEqual(clean.keep("sold for $1,000,000"), "price")
         self.assertEqual(clean.keep("market cap is up"), "price")
         self.assertEqual(clean.keep("$1 by december, mark it"), "dated_prophecy")
+
+    def test_a_malformed_grouping_is_not_a_price(self):
+        # A trailing group that is not three digits: the grouped match must
+        # not swallow the valid prefix and call it a price.
+        self.assertIsNone(clean.keep("it costs $1,234,56 today"))
+        self.assertIsNone(clean.keep("sold for $1,234,567,89"))
+        self.assertIsNone(clean.keep("it costs $1,234.56,78 today"))
+        self.assertIsNone(clean.keep("it costs $12,34 today"))
+        self.assertIsNone(clean.keep("sold for $1,2345"))
+
+    def test_a_grouped_price_followed_by_a_letter_is_still_a_price(self):
+        # The grouped whole-dollar branch ended in \b, so a letter straight
+        # after the amount ($10,000s, $1,000,000x) did not match and the
+        # post could train. Only a digit after the amount may refuse it.
+        self.assertEqual(clean.keep("spent $10,000s on ads"), "price")
+        self.assertEqual(clean.keep("$1,000,000x"), "price")
 
 
 class ChatEmbryo(unittest.TestCase):
