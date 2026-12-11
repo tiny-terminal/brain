@@ -792,6 +792,11 @@ class SynthesizeTest(unittest.TestCase):
         self.assertEqual(cycle.last_json("prose {not json} then " + json.dumps(plan)), plan)
         self.assertIsNone(cycle.last_json("no plan here"))
 
+    def test_a_reply_nested_too_deeply_is_no_plan_not_a_crash(self):
+        deep = '{"a": ' * 20000 + "1" + "}" * 20000
+        self.assertIsNone(cycle.last_json("Here:\n```json\n" + deep + "\n```"))
+        self.assertIsNone(cycle.last_json(deep))
+
     def test_the_synthesizer_runs_with_no_tools(self):
         with tempfile.TemporaryDirectory() as tmp:
             day = Path(tmp)

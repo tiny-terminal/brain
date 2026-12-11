@@ -421,7 +421,7 @@ def last_json(text: str) -> Any:
     for candidate in reversed(fenced):
         try:
             return json.loads(candidate)
-        except ValueError:
+        except (ValueError, RecursionError):
             pass
     for start in [i for i, c in enumerate(text) if c == "{"]:
         depth = 0
@@ -432,6 +432,14 @@ def last_json(text: str) -> Any:
                     obj = json.loads(text[start:j + 1])
                 except ValueError:
                     break
+                except RecursionError:
+                    # Nested too deeply to parse at all: no later start can
+                    # be the reply's plan, and each would rescan the same
+                    # deep text.
+                    return None
+                if isinstance(obj, dict) and "items" in obj:
+                    return obj
+                break
                 if isinstance(obj, dict) and "items" in obj:
                     return obj
                 break
