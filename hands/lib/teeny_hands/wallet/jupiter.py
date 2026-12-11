@@ -61,7 +61,7 @@ def quote(input_mint: str, output_mint: str, amount_raw: int, slippage_bps: int)
             payload = json.loads(response.read() or b"{}")
     except urllib.error.HTTPError as exc:
         failure = f"Jupiter's quote answered HTTP {exc.code}"
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+    except (urllib.error.URLError, OSError, ValueError, RecursionError) as exc:
         failure = f"could not reach Jupiter's quote ({type(getattr(exc, 'reason', exc)).__name__})"
     if failure is not None:
         raise hand.HandError(failure)

@@ -189,7 +189,7 @@ def evm_rpc(chain: str, method: str, params: list[Any]) -> Any:
             payload = json.loads(response.read() or b"{}")
     except urllib.error.HTTPError as exc:
         failure = f"{chain} RPC {method} answered HTTP {exc.code}"
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+    except (urllib.error.URLError, OSError, ValueError, RecursionError) as exc:
         failure = f"could not reach {chain} RPC for {method} ({type(getattr(exc, 'reason', exc)).__name__})"
     if failure is not None:
         raise hand.HandError(failure)
