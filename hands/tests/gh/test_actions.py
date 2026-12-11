@@ -412,6 +412,13 @@ class OpenPrTest(Scratch):
         self.assertEqual(caught.exception.detail["rule"], "open_pr")
         self.assertEqual(self.created_requests(), [])
 
+    def test_an_incomplete_search_does_not_prove_there_is_no_open_pr(self):
+        self.gh.route("GET", "/search/issues", {"total_count": 0, "incomplete_results": True, "items": []})
+        with self.assertRaises(hand.Refused) as caught:
+            actions.open_pr(self.body())
+        self.assertEqual(caught.exception.detail["rule"], "open_pr")
+        self.assertEqual(self.created_requests(), [])
+
     def test_refuses_over_the_daily_cap(self):
         self.configure(GH_MAX_EXTERNAL_PRS_PER_DAY="1")
         actions.open_pr(self.body())

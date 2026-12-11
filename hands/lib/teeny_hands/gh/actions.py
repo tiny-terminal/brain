@@ -315,6 +315,10 @@ def _check_external(gh: GitHubApi, owner: str, name: str) -> None:
     repo = f"{owner}/{name}"
     _spend_external("pull requests", max_external_prs(), "GH_MAX_EXTERNAL_PRS_PER_DAY", external_prs_today())
     open_prs = gh.search_issues(f"repo:{repo} author:{user()} type:pr state:open", 5)
+    if open_prs.get("incomplete_results"):
+        # GitHub's search timed out: a zero count proves nothing.
+        raise hand.Refused(f"could not tell whether Teeny has an open pull request in {repo}; try again later",
+                           rule="open_pr")
     if int(open_prs.get("total_count") or 0) > 0:
         raise hand.Refused(f"Teeny already has an open pull request in {repo}; one at a time", rule="open_pr")
     verdict = reads.contributing(owner, name, gh)
