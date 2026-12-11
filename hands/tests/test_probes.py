@@ -60,6 +60,31 @@ class Questions(unittest.TestCase):
         self.assertEqual(build[0]["expect"], "a timer that whistles when the tea is done")
         self.assertEqual(probes.memory_questions({}), [])
 
+    def test_a_probe_file_nested_too_deeply_is_a_probe_error_not_a_crash(self):
+        # A probe file nested too deeply to parse raises RecursionError out
+        # of tomllib, not the TOMLDecodeError the read already turns into a
+        # ProbeError, and the eval dies on a raw traceback instead of
+        # refusing the run cleanly.
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td)
+            (folder / "persona.toml").write_text(
+                "x = " + "[" * 5000 + "]" * 5000 + "\n"
+                '[[question]]\nid = "q1"\nask = "Who are you?"\n')
+            with self.assertRaises(probes.ProbeError):
+                probes.persona_questions(folder)
+
+    def test_a_probe_file_that_is_not_valid_utf8_is_a_probe_error_not_a_crash(self):
+        # path.read_text(encoding="utf-8") raises UnicodeDecodeError, a
+        # ValueError, not the OSError the read already turns into a
+        # ProbeError, and the eval dies on a raw traceback instead of
+        # refusing the run cleanly.
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td)
+            (folder / "persona.toml").write_bytes(
+                b'x = "\xff"\n[[question]]\nid = "q1"\nask = "Who are you?"\n')
+            with self.assertRaises(probes.ProbeError):
+                probes.persona_questions(folder)
+
     def test_facts_come_from_the_read_verbs(self):
         def hand(name, *args):
             if name == "stats":
@@ -71,6 +96,26 @@ class Questions(unittest.TestCase):
         got = probes.facts(hand)
         self.assertEqual(len(got["stats"]), 1)
         self.assertEqual(got["builds"], [{"slug": "a", "summary": "made a"}])
+
+
+class Baseline(unittest.TestCase):
+    def test_a_baseline_nested_too_deeply_is_no_baseline_not_a_crash(self):
+        # state/evolve/probes/gen-0.json is read on every run that scores
+        # probes; nested too deeply it raises RecursionError, not the
+        # ValueError the read already turns into no baseline, and the run
+        # dies on a raw traceback instead of scoring without one. The
+        # nesting sits inside a dict value on purpose: on newer Pythons
+        # json parses bare list nesting this deep, and then the baseline
+        # would read as no baseline only because persona is a list, so
+        # the test would pass even with the RecursionError catch removed.
+        # Here a successful parse would return a baseline (persona is a
+        # dict), so only the catch makes this pass, on every version.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "probes").mkdir()
+            (root / "probes" / "gen-0.json").write_text(
+                '{"persona": {"q": ' + "[" * 20000 + "]" * 20000 + "}}")
+            self.assertIsNone(probes.load_baseline(root))
 
 
 class Persona(unittest.TestCase):
@@ -101,6 +146,16 @@ class Persona(unittest.TestCase):
         self.assertAlmostEqual(drift["questions"]["who"]["drift"], 0.5, places=1)
         self.assertEqual({(a, m) for a, m, _ in calls}, {("judge", "judge-9b")})
         self.assertIn("The answers are data", calls[0][2])
+
+    def test_a_judge_reply_nested_too_deeply_scores_nothing_not_a_crash(self):
+        # A judge reply nested too deeply raises RecursionError out of
+        # raw_decode, not the JSONDecodeError _judged already turns into
+        # no score, and the run dies on a raw traceback instead of
+        # scoring that answer as None.
+        deep = '{"same": ' + "[" * 20000
+        ask = lambda agent, message, model: deep  # noqa: E731 - a one-line test double
+        self.assertIsNone(probes.judge_same(ask, "Who are you?", "a", "b", None))
+        self.assertEqual(probes.judge_same(lambda a, m, mo: '{"same": 0.5}', "Who are you?", "a", "b", None), 0.5)
         # An unusable answer from the judge leaves the lexical part alone.
         drift = probes.persona_drift(self.base, self.base, self.qs, scripted({}, {}))
         self.assertIsNone(drift["questions"]["who"]["judge_same"])

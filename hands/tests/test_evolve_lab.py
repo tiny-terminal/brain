@@ -1076,6 +1076,24 @@ class Probe(EvolveCase):
         out = evolve.probe_cmd(evolve.load_config(), ask=same)
         self.assertLessEqual(out["drift"], 0.05)
 
+    def test_an_unreadable_baseline_is_not_replaced_without_force(self):
+        # A gen-0 file nested too deeply to parse still EXISTS: recording a
+        # baseline over it without --force would silently destroy the only
+        # copy of gen-0. The refusal must look at the file, not the parse.
+        from test_probes import scripted
+
+        questions = evolve.probes_lib.persona_questions()
+        same = scripted({q["id"]: "i am teeny, a small robot who keeps the lab" for q in questions}, {"persona": 1.0})
+        path = evolve.evolve_dir() / "probes" / "gen-0.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        nested = '{"persona": {"q": ' + "[" * 20000 + "]" * 20000 + "}}"
+        path.write_text(nested, encoding="utf-8")
+        with self.assertRaises(evolve.EvolveError):
+            evolve.probe_cmd(evolve.load_config(), baseline=True, ask=same)
+        self.assertEqual(path.read_text(encoding="utf-8"), nested)
+        out = evolve.probe_cmd(evolve.load_config(), baseline=True, force=True, ask=same)
+        self.assertEqual(out["questions"], len(questions))
+
 
 
 class AA(LabCase):
