@@ -1248,6 +1248,22 @@ class DiaryDaysTest(ReceiptsCase):
         self.assertEqual(out["days"]["published"], [])
         self.assertEqual(receipts.diary_days.verify(self.clone(bare))[0], 3)
 
+    def test_a_line_nested_too_deeply_refuses_instead_of_crashing(self):
+        # verify() promises Refused on any break, and add() catches only
+        # that: a chain line or head nested deeper than the interpreter can
+        # parse raises RecursionError, not ValueError, so it must be refused
+        # the same way a line that is not JSON is.
+        deep = "[" * 20000 + "]" * 20000
+        broken = self.root / "broken-days"
+        (broken / "days").mkdir(parents=True)
+        (broken / "days" / "chain.jsonl").write_text(deep + "\n", encoding="ascii")
+        with self.assertRaises(hand.Refused):
+            receipts.diary_days.verify(broken)
+        (broken / "days" / "chain.jsonl").write_text("", encoding="ascii")
+        (broken / "days" / "head.json").write_text(deep, encoding="ascii")
+        with self.assertRaises(hand.Refused):
+            receipts.diary_days.verify(broken)
+
     def test_a_page_the_guard_holds_is_withheld_and_never_retried(self):
         bare = self.remote()
         self.page("2026-09-14", "# Monday\n\nwhat a retard.\n")
