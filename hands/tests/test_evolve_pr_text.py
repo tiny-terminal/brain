@@ -15,7 +15,9 @@ babysitter are fences and stay as they are."""
 from __future__ import annotations
 
 import json
+import os
 import sys
+import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -296,6 +298,309 @@ class LinkScreened(EvolveCase):
         self.assertIn(f"hold {hold['id']}", entry["pr_error"])
         self.assertIn("evil.com is not on the link allowlist", entry["pr_error"])
         self.assertEqual(entry["pr_hold"]["id"], hold["id"])
+
+
+class RewordWithoutAProposal(unittest.TestCase):
+    """pr_words_screened rewords the candidate's own fields when the saved
+    proposal cannot be read, and rewords HYPOTHESIS.md only where those
+    fields name it — its heading and its expected-move line — never from an
+    empty proposal. A saved proposal file that is missing, corrupt, or not
+    an object used to end with the real hypothesis paragraphs replaced by
+    "an untitled change", component None and check none."""
+
+    HELD_TITLE = "stop the retard stale job"
+    CLEAN_TITLE = "stop the stale job quietly"
+    HELD_MOVE = "stop the retard stale job"
+    CLEAN_MOVE = "refused comments name their cause"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.state = self.root / "state"
+        self._old = {k: os.environ.get(k) for k in
+                     ("TEENY_ROOT", "TEENY_STATE", "TEENY_SECRETS", "EVOLVE_DOCTOR")}
+        os.environ["TEENY_ROOT"] = str(self.root)
+        os.environ["TEENY_STATE"] = str(self.state)
+        os.environ["TEENY_SECRETS"] = str(self.root / "secrets")
+        os.environ["EVOLVE_DOCTOR"] = "/bin/true"
+
+    def tearDown(self):
+        for key, value in self._old.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.tmp.cleanup()
+
+    def _write(self, rel, text):
+        path = evolve.evolve_dir() / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def _hypothesis(self, heading="refused comments name their cause",
+                    move="refused comments name their cause"):
+        text = (f"# {heading}\n\n"
+                "- W component: attention\n\n"
+                f"- expected move: {move}\n\n"
+                "- check: the count of refused comments\n\n"
+                "Real hypothesis paragraphs here.\n")
+        return self._write("1/cand-1.HYPOTHESIS.md", text), text
+
+    def _cand(self, expected_move="refused comments name their cause"):
+        return {"gen": 1, "cand": 1, "title": self.HELD_TITLE,
+                "expected_move": expected_move,
+                "hypothesis": "1/cand-1.HYPOTHESIS.md",
+                "learning": {"id": "m1", "section": "attention", "text": "pacing"},
+                "research": {"why": "the wording misses a case.", "plan": "add one plain line."}}
+
+    def _real_cand(self):
+        # Everything the real pr_text reads: id, parent, diff, gate, eval.
+        cand = self._cand()
+        cand.update({"id": "teeny/gen-1-c1", "parent": "abc",
+                     "diff_stats": {"files": 1, "added": 1, "removed": 0}, "diff_hash": "abc123",
+                     "gate": {"checks": []}, "eval": {"verdict": "pass", "tasks": []}})
+        return cand
+
+    def _proposer(self, fields=None):
+        fields = fields if fields is not None else {"title": self.CLEAN_TITLE}
+
+        class Proposer:
+            name = "teeny"
+
+            def repair(self, request):
+                return dict(fields)
+
+        return Proposer()
+
+    def _screen(self, cand, proposer):
+        # The pull request text itself is not under test here: the title
+        # carries the held word, the body is plain.
+        with unittest.mock.patch.object(evolve, "pr_text",
+                                        return_value=(self.HELD_TITLE, "a plain body")):
+            return evolve.pr_words_screened(cand, proposer)
+
+    def test_a_missing_proposal_rewords_only_the_heading(self):
+        path, text = self._hypothesis()
+        cand = self._cand()
+        self._screen(cand, self._proposer())
+        self.assertEqual(cand["title"], self.CLEAN_TITLE)  # the reword still applied
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.splitlines()[0], f"# {self.CLEAN_TITLE}")
+        self.assertEqual(got.splitlines()[1:], text.splitlines()[1:])
+
+    def test_a_proposal_file_that_is_not_an_object_rewords_only_the_heading(self):
+        path, text = self._hypothesis()
+        self._write("1/cand-1.proposal.json", "[1, 2]")
+        cand = self._cand()
+        self._screen(cand, self._proposer())
+        self.assertEqual(cand["title"], self.CLEAN_TITLE)
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.splitlines()[0], f"# {self.CLEAN_TITLE}")
+        self.assertEqual(got.splitlines()[1:], text.splitlines()[1:])
+
+    def test_a_proposal_that_is_not_an_object_rewords_only_the_heading(self):
+        path, text = self._hypothesis()
+        self._write("1/cand-1.proposal.json", json.dumps({"proposal": "oops"}))
+        cand = self._cand()
+        self._screen(cand, self._proposer())
+        self.assertEqual(cand["title"], self.CLEAN_TITLE)
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.splitlines()[0], f"# {self.CLEAN_TITLE}")
+        self.assertEqual(got.splitlines()[1:], text.splitlines()[1:])
+
+    def test_a_held_expected_move_is_reworded_in_the_hypothesis_file(self):
+        path, text = self._hypothesis(move=self.HELD_MOVE)
+        cand = self._cand(expected_move=self.HELD_MOVE)
+        self._screen(cand, self._proposer({"title": self.CLEAN_TITLE,
+                                           "expected_move": self.CLEAN_MOVE}))
+        self.assertEqual(cand["expected_move"], self.CLEAN_MOVE)
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.splitlines()[0], f"# {self.CLEAN_TITLE}")
+        self.assertIn(f"- expected move: {self.CLEAN_MOVE}", got)
+        self.assertIn("Real hypothesis paragraphs here.", got)
+        self.assertIn("- check: the count of refused comments", got)
+
+    def test_a_missing_proposal_clears_the_screen_through_the_real_pr_text(self):
+        # The maintainer's example, end to end: no proposal file, the title
+        # and the HYPOTHESIS.md heading both carry the held word, and the
+        # proposer rewords the title. The real pr_text runs (not a patch),
+        # and the screen clears: no pr_screen, clean title and body.
+        path, _ = self._hypothesis(heading=self.HELD_TITLE)
+        cand = self._real_cand()
+        title, body = evolve.pr_words_screened(cand, self._proposer())
+        self.assertIsNone(cand.get("pr_screen"))
+        self.assertIsNone(evolve.pr_held(title))
+        self.assertIsNone(evolve.pr_held(body))
+        self.assertNotIn("retard", title)
+        self.assertNotIn("retard", body)
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.splitlines()[0], f"# {self.CLEAN_TITLE}")
+        self.assertIn("Real hypothesis paragraphs here.", got)
+
+    def test_a_multiline_expected_move_is_not_duplicated(self):
+        # CodeRabbit on #1142: _reword_hypothesis_head replaced only the
+        # first physical line of the `- expected move:` value, so a multiline
+        # move came back with its continuation lines twice — once from the
+        # rewrite, once left over from the original line.
+        path, text = self._hypothesis(move="first line\nsecond line")
+        cand = self._cand(expected_move="first line\nsecond line")
+        self._screen(cand, self._proposer())
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.count("second line"), 1)
+        self.assertIn("- expected move: first line\nsecond line", got)
+        self.assertIn("- check: the count of refused comments", got)
+        self.assertIn("Real hypothesis paragraphs here.", got)
+
+    def test_a_move_with_a_blank_line_inside_is_not_duplicated(self):
+        # CodeRabbit on #1142, second pass: check_proposal also accepts a
+        # move with a blank line inside it, and the first fix stopped the
+        # scan at that blank line, leaving the original second line behind.
+        # The move runs to the `- check:` line, blank line or not.
+        path, text = self._hypothesis(move="first line\n\nsecond line")
+        cand = self._cand(expected_move="first line\n\nsecond line")
+        self._screen(cand, self._proposer())
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.count("second line"), 1)
+        self.assertIn("- expected move: first line\n\nsecond line", got)
+        self.assertIn("- check: the count of refused comments", got)
+        self.assertIn("Real hypothesis paragraphs here.", got)
+
+    def test_a_move_with_a_dash_continuation_is_not_duplicated(self):
+        # CodeRabbit on #1142, second pass: the same for a continuation line
+        # starting with `- `, which the first fix read as the next metadata
+        # item instead of part of the move.
+        path, text = self._hypothesis(move="first line\n- second line")
+        cand = self._cand(expected_move="first line\n- second line")
+        self._screen(cand, self._proposer())
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.count("second line"), 1)
+        self.assertIn("- expected move: first line\n- second line", got)
+        self.assertIn("- check: the count of refused comments", got)
+        self.assertIn("Real hypothesis paragraphs here.", got)
+
+    def test_a_move_with_a_check_continuation_is_not_split(self):
+        # maharanikeyylla re-review on #1142: the old move value itself can
+        # contain a `- check:` continuation, and the scan stopped at the
+        # FIRST `- check:` line — the continuation — so the new move landed
+        # ahead of a spurious `- check: note` line and the orphaned
+        # `second line`. The block ends at the LAST `- check:` line: the
+        # real check follows the move in every file hypothesis_text writes.
+        path, text = self._hypothesis(move="first line\n- check: note\nsecond line")
+        cand = self._cand(expected_move="first line\n- check: note\nsecond line")
+        self._screen(cand, self._proposer())
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.count("second line"), 1)
+        self.assertEqual(got.count("- check:"), 2)
+        self.assertIn("- expected move: first line\n- check: note\nsecond line", got)
+        self.assertIn("- check: the count of refused comments", got)
+        self.assertIn("Real hypothesis paragraphs here.", got)
+
+    def test_a_changed_move_with_a_blank_line_inside_replaces_the_whole_old_move(self):
+        # The move itself is reworded here, not just the title: the whole
+        # old value goes, blank line and second line included, and the new
+        # value lands once.
+        path, text = self._hypothesis(move="stop the retard stale job\n\nsecond line")
+        cand = self._cand(expected_move="stop the retard stale job\n\nsecond line")
+        self._screen(cand, self._proposer({"title": self.CLEAN_TITLE,
+                                           "expected_move": "stop the stale job quietly\n\nsecond line"}))
+        self.assertEqual(cand["expected_move"], "stop the stale job quietly\n\nsecond line")
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.count("second line"), 1)
+        self.assertIn("- expected move: stop the stale job quietly\n\nsecond line", got)
+        self.assertNotIn("retard", got)
+        self.assertIn("- check: the count of refused comments", got)
+        self.assertIn("Real hypothesis paragraphs here.", got)
+
+    def test_an_unreadable_proposal_still_preserves_the_proposal_through_both_rewords(self):
+        # CodeRabbit on #1142: the two-turn test above starts from a readable
+        # proposal, so it passes even with the have_proposal write guard
+        # removed. Here the saved proposal is not an object, the first repair
+        # returns {} and the second the clean title: both turns must leave
+        # the saved file alone and keep HYPOTHESIS.md whole.
+        path, text = self._hypothesis()
+        self._write("1/cand-1.proposal.json", json.dumps({"proposal": "oops"}))
+        cand = self._real_cand()
+        calls = []
+        clean = self.CLEAN_TITLE
+
+        class Proposer:
+            name = "teeny"
+
+            def repair(self, request):
+                calls.append(request)
+                return {} if len(calls) == 1 else {"title": clean}
+
+        title, body = evolve.pr_words_screened(cand, Proposer())
+        self.assertEqual(len(calls), 2)  # both reword turns ran
+        self.assertEqual(cand["title"], self.CLEAN_TITLE)
+        self.assertIsNone(cand.get("pr_screen"))
+        self.assertNotIn("retard", title)
+        self.assertNotIn("retard", body)
+        saved = json.loads((evolve.evolve_dir() / "1/cand-1.proposal.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved, {"proposal": "oops"})  # the saved file is untouched
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.splitlines()[0], f"# {self.CLEAN_TITLE}")
+        self.assertIn("- W component: attention", got)
+        self.assertIn("- check: the count of refused comments", got)
+        self.assertIn("- expected move: refused comments name their cause", got)
+        self.assertIn("Real hypothesis paragraphs here.", got)
+
+    def test_a_readable_proposal_still_rewords_the_hypothesis_file(self):
+        path, text = self._hypothesis()
+        self._write("1/cand-1.proposal.json", json.dumps({
+            "proposal": {"title": self.HELD_TITLE, "component": "attention",
+                         "expected_move": "refused comments name their cause",
+                         "check": CHECK,
+                         "hypothesis": "the change: stop the retard stale job, so a refused comment says why."}}))
+        cand = self._cand()
+        self._screen(cand, self._proposer())
+        got = path.read_text(encoding="utf-8")
+        self.assertNotEqual(got, text)
+        self.assertIn("- W component: attention", got)
+        self.assertIn("the change: stop the retard stale job", got)
+        self.assertNotIn("Real hypothesis paragraphs here.", got)
+
+    def test_an_empty_first_repair_preserves_the_proposal_through_both_rewords(self):
+        # CodeRabbit on #1142: the proposal-less tests clear the screen on the
+        # first repair, so the second reword turn is never exercised. Here the
+        # first repair returns {} (nothing to take back), the screen still
+        # matches, and the second turn rewords the title. Both turns rewrite
+        # the saved proposal and HYPOTHESIS.md from the proposal: an empty
+        # repair must not wipe either.
+        path, _ = self._hypothesis()
+        proposal = {"title": self.HELD_TITLE, "component": "attention",
+                    "expected_move": "refused comments name their cause",
+                    "check": CHECK,
+                    "hypothesis": "the change: quiet the stale job, so a refused comment says why."}
+        self._write("1/cand-1.proposal.json", json.dumps({"proposal": proposal}))
+        cand = self._real_cand()
+        calls = []
+        clean = self.CLEAN_TITLE
+
+        class Proposer:
+            name = "teeny"
+
+            def repair(self, request):
+                calls.append(request)
+                return {} if len(calls) == 1 else {"title": clean}
+
+        title, body = evolve.pr_words_screened(cand, Proposer())
+        self.assertEqual(len(calls), 2)  # both reword turns ran
+        self.assertEqual(cand["title"], self.CLEAN_TITLE)
+        self.assertIsNone(cand.get("pr_screen"))
+        self.assertNotIn("retard", title)
+        self.assertNotIn("retard", body)
+        saved = json.loads((evolve.evolve_dir() / "1/cand-1.proposal.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["proposal"]["title"], self.CLEAN_TITLE)
+        self.assertEqual(saved["proposal"]["hypothesis"], proposal["hypothesis"])
+        self.assertEqual(saved["proposal"]["component"], "attention")
+        self.assertEqual(saved["proposal"]["check"], CHECK)
+        self.assertEqual(saved["proposal"]["expected_move"], proposal["expected_move"])
+        got = path.read_text(encoding="utf-8")
+        self.assertEqual(got.splitlines()[0], f"# {self.CLEAN_TITLE}")
+        self.assertIn("the change: quiet the stale job, so a refused comment says why.", got)
+        self.assertIn("- W component: attention", got)
 
 
 if __name__ == "__main__":

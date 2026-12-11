@@ -7256,6 +7256,52 @@ def screened_pr_text(cand: Json, proposer: Proposer | None) -> tuple[str, str]:
     return linked_pr_text(cand, title, body)
 
 
+def _reword_hypothesis_head(path: Path, cand: Json) -> None:
+    """A HYPOTHESIS.md whose saved proposal cannot be read, reworded only
+    where the candidate's own fields name it: its heading (`# <title>`) and
+    its `- expected move:` line, from the candidate. The paragraphs, the
+    component and the check stay as they are: without the proposal there is
+    nothing to rewrite them from. A file I cannot read is left alone
+    (review on #1142)."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return
+    title = (cand.get("title") or "").strip()
+    if lines and lines[0].startswith("# ") and title:
+        lines[0] = f"# {title}"
+    expected = (cand.get("expected_move") or "").strip()
+    for i, line in enumerate(lines):
+        if line.startswith("- expected move:"):
+            # The move is one metadata value, which may run over several
+            # physical lines — even over a blank line, or a continuation
+            # starting with `- `. It runs to the `- check:` line that
+            # follows it in every file hypothesis_text writes, so that is
+            # the block's end (a file with no check line falls back to the
+            # blank line or the next `- ` item). The boundary is the LAST
+            # `- check:` line: the move value itself may contain a
+            # `- check:` continuation, and stopping at the first one would
+            # leave that continuation and the rest of the old move behind
+            # (review on #1142). Replace the whole value, not only its
+            # first line, or the old continuation lines stay behind and
+            # the move reads twice. An unchanged move is left alone. The
+            # check and the paragraphs after it are untouched.
+            new_block = f"- expected move: {expected}".splitlines()
+            check_lines = [k for k in range(i + 1, len(lines)) if lines[k].startswith("- check:")]
+            j = check_lines[-1] if check_lines else None
+            if j is None:
+                j = i + 1
+                while j < len(lines) and lines[j] and not lines[j].startswith("- "):
+                    j += 1
+            else:
+                while j - 1 > i and not lines[j - 1]:
+                    j -= 1
+            if lines[i:j] != new_block:
+                lines[i:j] = new_block
+            break
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def pr_words_screened(cand: Json, proposer: Proposer | None) -> tuple[str, str]:
     """pr_text(CAND), screened as the babysitter will screen it. While a
     word the guard holds on sight matches (`pr_held`: never a `judged`
@@ -7263,9 +7309,13 @@ def pr_words_screened(cand: Json, proposer: Proposer | None) -> tuple[str, str]:
     asked for again (the proposer's
     `repair` turn, at most MAX_REWORDS), only those fields taken back, and
     HYPOTHESIS.md and the saved proposal rewritten from them: same patch,
-    same eval, no new round. Still matching after the cap (or no proposer
-    that can, or the word in text that is not the proposer's), it opens as
-    it is and the babysitter asks the operator; `pr_screen` on the
+    same eval, no new round. A saved proposal I cannot read is no proposal:
+    the reword still applies to the candidate's own fields, and HYPOTHESIS.md
+    is reworded only where those fields name it — its heading and its
+    expected-move line — rather than rewritten from an empty proposal, which
+    would lose its paragraphs, its component and its check. Still matching after
+    the cap (or no proposer that can, or the word in text that is not the
+    proposer's), it opens as it is and the babysitter asks the operator; `pr_screen` on the
     candidate names the category and term, never the text around it."""
     title, body = pr_text(cand)
     gdir = gen_dir(cand["gen"])
@@ -7280,7 +7330,11 @@ def pr_words_screened(cand: Json, proposer: Proposer | None) -> tuple[str, str]:
             saved = json.loads(saved_path.read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError):
             saved = {}
-        proposal = dict(saved.get("proposal") or {})
+        if not isinstance(saved, dict):
+            saved = {}
+        proposal = saved.get("proposal")
+        proposal = dict(proposal) if isinstance(proposal, Mapping) else {}
+        have_proposal = bool(proposal)
         held = {k: v for k, v in _pr_fields(cand, proposal).items() if pr_held(v) is not None}
         if ask is None or not held:
             break
@@ -7309,11 +7363,14 @@ def pr_words_screened(cand: Json, proposer: Proposer | None) -> tuple[str, str]:
                                                        else {}),
                                 **({"plan": new["research_plan"][:500]} if "research_plan" in new else {})}
         proposal.update(title=cand.get("title"), expected_move=cand.get("expected_move"))
-        if saved:
+        if have_proposal:
             write_json(saved_path, {**saved, "proposal": proposal})
         if cand.get("hypothesis"):
-            (evolve_dir() / cand["hypothesis"]).write_text(hypothesis_text(proposal, cand.get("learning")),
-                                                          encoding="utf-8")
+            hyp_path = evolve_dir() / cand["hypothesis"]
+            if have_proposal:
+                hyp_path.write_text(hypothesis_text(proposal, cand.get("learning")), encoding="utf-8")
+            else:
+                _reword_hypothesis_head(hyp_path, cand)
         title, body = pr_text(cand)
     hit = pr_held(title) or pr_held(body)
     if hit is not None:
