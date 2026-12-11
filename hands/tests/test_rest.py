@@ -3,14 +3,18 @@
 An answer nested too deeply is unreadable, not a traceback: `json.loads`
 raises RecursionError past the interpreter's limit, and `_parse` used to
 let it escape, so a service answering with a 20,000-deep body crashed the
-hand instead of the RestError the module promises.
+hand instead of the RestError the module promises. A 429's `Retry-After`
+may also carry an HTTP-date (RFC 9110), not just seconds, and that form
+used to be silently dropped, so the refusal carried no wait at all.
 """
 
 from __future__ import annotations
 
+import email.utils
 import sys
 import threading
 import unittest
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -39,6 +43,11 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
 
+def _date(seconds_from_now: float) -> str:
+    return email.utils.formatdate(
+        (datetime.now(timezone.utc) + timedelta(seconds=seconds_from_now)).timestamp(), usegmt=True)
+
+
 class RestTest(unittest.TestCase):
     def setUp(self):
         self.server = HTTPServer(("127.0.0.1", 0), _Handler)
@@ -63,6 +72,40 @@ class RestTest(unittest.TestCase):
         with self.assertRaises(RestError) as caught:
             self.api.call("GET", "/deep", auth=False)
         self.assertEqual(caught.exception.status, 429)
+
+    def test_a_retry_after_http_date_is_seconds_until_then(self):
+        _Handler.routes = {"/slow": (429, {"Content-Type": "application/json",
+                                           "Retry-After": _date(120)},
+                                     b'{"error": "slow down"}')}
+        with self.assertRaises(RestError) as caught:
+            self.api.call("GET", "/slow", auth=False)
+        self.assertIsNotNone(caught.exception.retry_after)
+        self.assertGreaterEqual(caught.exception.retry_after, 100)
+        self.assertLessEqual(caught.exception.retry_after, 140)
+
+    def test_a_past_retry_after_http_date_waits_nothing(self):
+        _Handler.routes = {"/slow": (429, {"Content-Type": "application/json",
+                                           "Retry-After": _date(-60)},
+                                     b'{"error": "slow down"}')}
+        with self.assertRaises(RestError) as caught:
+            self.api.call("GET", "/slow", auth=False)
+        self.assertEqual(caught.exception.retry_after, 0.0)
+
+    def test_a_retry_after_in_seconds_still_reads_as_before(self):
+        _Handler.routes = {"/slow": (429, {"Content-Type": "application/json",
+                                           "Retry-After": "120"},
+                                     b'{"error": "slow down"}')}
+        with self.assertRaises(RestError) as caught:
+            self.api.call("GET", "/slow", auth=False)
+        self.assertEqual(caught.exception.retry_after, 120.0)
+
+    def test_a_retry_after_header_of_inf_is_not_an_infinite_wait(self):
+        _Handler.routes = {"/slow": (429, {"Content-Type": "application/json",
+                                           "Retry-After": "inf"},
+                                     b'{"error": "slow down"}')}
+        with self.assertRaises(RestError) as caught:
+            self.api.call("GET", "/slow", auth=False)
+        self.assertIsNone(caught.exception.retry_after)
 
 
 if __name__ == "__main__":
