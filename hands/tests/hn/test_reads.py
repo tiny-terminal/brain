@@ -48,6 +48,15 @@ class FeedsTest(Scratch):
              "descendants": 0, "time": int(T0 - HOUR)},
         ])
 
+    def test_a_feed_skips_an_id_that_is_not_an_id_and_a_repeat(self):
+        # One unusable entry in the feed's list must not lose the whole
+        # feed (kids and submitted_ids already drop theirs), and a repeat
+        # is one story, not two.
+        self.feed("top", ["x", 3, 3, None, 9])
+        self.items(story(3, "Show HN: a crab"), story(9, "An old one"))
+        got = reads.stories("top", 2)
+        self.assertEqual([s["id"] for s in got["stories"]], [3, 9])
+
     def test_feeds_and_items_are_cached(self):
         self.feed("new", [1])
         self.items(story(1))
