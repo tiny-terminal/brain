@@ -50,10 +50,33 @@ class RunwayTest(Scratch):
         self.assertIsNone(runway.tier_for(None, table))
 
     def test_a_bad_tier_file_fails_closed(self):
+        # Frozen config never fails open: a file with the wrong shape is a
+        # named error, not an AttributeError out of the beat header (which
+        # only catches HandError/OSError/ValueError) and not an empty tier
+        # list that cuts nothing. A `nan` threshold is the same failure in
+        # disguise: `days < nan` is never true, so the tier never applies.
         bad = self.root / "runway.toml"
-        bad.write_text("[tiers.low]\nbelow_days = 0\n")
+        for text in ("[tiers.low]\nbelow_days = 0\n",
+                     "tiers = [1, 2]\n",
+                     "[tiers]\nlow = 30\n",
+                     "[tiers.low]\nbelow_days = nan\nmedia = false\n",
+                     "[tiers.low]\nbelow_days = inf\n",
+                     "[tiers.low]\nbelow_days = -1" + "0" * 400 + "\n",
+                     "[tiers.low]\nbelow_days = 1" + "0" * 400 + "\n",
+                     "[tier.low]\nbelow_days = 30\nmedia = false\n",
+                     "",
+                     "[tiers.low]\nbelow_days = 30\nmeda = false\n",
+                     "[tiers.low]\nbelow_days = 3\nmedia = " + "[" * 500 + "]" * 500 + "\n",
+                     "[tiers.low\n"):
+            with self.subTest(text=text):
+                bad.write_text(text)
+                with self.assertRaises(hand.HandError):
+                    runway.tiers(bad)
+        bad.write_bytes(b"[tiers.low]\nbelow_days = \xff\n")
         with self.assertRaises(hand.HandError):
             runway.tiers(bad)
+        with self.assertRaises(hand.HandError):
+            runway.tiers(self.root / "no-such-tiers.toml")
     def test_a_tiers_file_saved_with_a_utf8_bom_reads(self):
         # An editor that saves UTF-8 with a BOM puts one U+FEFF before the
         # first key, and tomllib fails on it.

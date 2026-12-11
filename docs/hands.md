@@ -3293,7 +3293,7 @@ check. Then 200 with the resource and `X-PAYMENT-RESPONSE`, one
 category `sale`, ref `x402:stats`, which the weekly accounts count. Off
 until `X402_ENDPOINT=1` (404 until then).
 
-### Runway
+## `runway`: how long the money lasts, and what gets cut when it is low
 
 Runway as a sense (docs/roadmap.md, S2; `teeny_hands/runway.py`, frozen).
 Once a day `bin/health runway` measures the USDC the wallet holds (Solana,
@@ -3314,6 +3314,13 @@ run` makes at most the tier's candidates and says so in its result and
 `Runway:` line with the reason. A balance or a cost that could not be read
 is not measured; a runway not measured for 3 days counts as `low`. Off
 until `RUNWAY=1`: then nothing is measured and nothing is cut.
+
+The tiers file holds only `[tiers.<name>]` tables, and must hold at least
+one. Every tier requires `below_days` (a finite number above zero); it may
+also set `media` (a boolean) and `evolve_candidates` (a whole number from
+1), and nothing else. A file that does not parse, is not that shape, or sets a threshold
+no float can hold is a `HandError`, never an empty tier list that cuts
+nothing: frozen config fails closed.
 
 ## `x402`: the x402 rail, kept funded and spent on web search
 
