@@ -37,6 +37,7 @@ from __future__ import annotations
 import json
 import math
 import secrets
+import sqlite3
 from typing import Any, Iterable, Mapping
 
 from . import hand
@@ -86,6 +87,10 @@ CREATE TABLE IF NOT EXISTS follow_ups (
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS follow_ups_due ON follow_ups (status, due_at);
+CREATE TABLE IF NOT EXISTS stimuli_migrations (
+    name TEXT PRIMARY KEY,
+    at   REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS mind_notes (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     note       TEXT NOT NULL,
@@ -98,8 +103,94 @@ CREATE TABLE IF NOT EXISTS mind_notes (
 Json = dict[str, Any]
 
 
+#: The `_migrate` run below, recorded as a row in `stimuli_migrations`, a
+#: table this hand owns. Not `PRAGMA user_version`: that is a single
+#: number for the whole shared `hands.db`, so a later hand versioning
+#: its own schema with it would skip this migration silently, or be
+#: skipped by it. A migrated inbox is never scanned again.
+_MIGRATION = "strip-kind-ref"
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Brings ids written before kind/ref were stripped up to the id the
+    current code builds. The columns were always stored stripped, so the
+    canonical id is `surface:kind:ref` from the row itself; a row whose id
+    still carries the padding (`moltbook:comment: 42 `) is found by no
+    id lookup (has, again, add, the Moltbook inbox), and re-adding the
+    same event would insert a second row. A row whose canonical id is
+    already taken (the same event arrived twice, once padded and once
+    not) cannot be rewritten, so a live one is settled instead when the
+    canonical row is itself live: take() must not hand the same event
+    to the mind twice — pending, or taken in a tick that may yet fail
+    and release it back. When the canonical row is done and the padded
+    one is live, the padded row is the only live copy (the old again()
+    built the id from the raw cid and put that row back to pending), so
+    its status, tick and payload move onto the canonical row before it
+    is settled; settling it beside a done row would lose the event, and
+    an X mention in that state is never offered again. Two rows padded
+    differently can also share one canonical id with no canonical row
+    yet (`x:mention: 111 ` and `x:mention:111 `): OR IGNORE lets the
+    first rewrite win instead of failing the whole migration on the
+    primary key, and the settle
+    below takes whichever padded rows are left. Runs once, behind the
+    marker row: the first db() call after the upgrade takes the write
+    lock once, and later calls return after one marker read, so a clean
+    inbox stays read-only and an inbox with a skipped duplicate never
+    keeps competing for the write lock on every open."""
+    if conn.execute("SELECT 1 FROM stimuli_migrations WHERE name = ?", (_MIGRATION,)).fetchone():
+        return
+    with hand.transaction(conn):
+        # Another process may have migrated while this one waited for
+        # the write lock.
+        if conn.execute("SELECT 1 FROM stimuli_migrations WHERE name = ?", (_MIGRATION,)).fetchone():
+            return
+        conn.execute(
+            "UPDATE OR IGNORE stimuli SET id = surface || ':' || kind || ':' || ref"
+            " WHERE id <> surface || ':' || kind || ':' || ref"
+            " AND NOT EXISTS (SELECT 1 FROM stimuli s2"
+            " WHERE s2.id = stimuli.surface || ':' || stimuli.kind || ':' || stimuli.ref)"
+        )
+        now = hand.now()
+        # A done canonical row with a live padded duplicate takes that
+        # duplicate's status, tick and payload (a taken copy first: its
+        # tick may yet release it back to pending), so the settle below
+        # never deletes the only live copy of the event.
+        live = ("(SELECT s2.{col} FROM stimuli s2"
+                " WHERE s2.surface || ':' || s2.kind || ':' || s2.ref = stimuli.id"
+                " AND s2.id <> stimuli.id AND s2.status IN ('pending', 'taken')"
+                " ORDER BY CASE s2.status WHEN 'taken' THEN 0 ELSE 1 END, s2.rowid"
+                " LIMIT 1)")
+        conn.execute(
+            "UPDATE stimuli SET status = " + live.format(col="status")
+            + ", tick = " + live.format(col="tick")
+            + ", taken_at = " + live.format(col="taken_at")
+            + ", payload = " + live.format(col="payload")
+            + ", updated_at = ?"
+            " WHERE id = surface || ':' || kind || ':' || ref AND status = 'done'"
+            " AND EXISTS (SELECT 1 FROM stimuli s2"
+            " WHERE s2.surface || ':' || s2.kind || ':' || s2.ref = stimuli.id"
+            " AND s2.id <> stimuli.id AND s2.status IN ('pending', 'taken'))",
+            (now,),
+        )
+        conn.execute(
+            "UPDATE stimuli SET status = 'done', tick = NULL, taken_at = NULL, updated_at = ?"
+            " WHERE id <> surface || ':' || kind || ':' || ref"
+            " AND status IN ('pending', 'taken')"
+            " AND EXISTS (SELECT 1 FROM stimuli s2"
+            " WHERE s2.id = stimuli.surface || ':' || stimuli.kind || ':' || stimuli.ref"
+            " AND s2.status IN ('pending', 'taken'))",
+            (now,),
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO stimuli_migrations (name, at) VALUES (?, ?)",
+            (_MIGRATION, now),
+        )
+
+
 def db():
-    return hand.open_db(SCHEMA)
+    conn = hand.open_db(SCHEMA)
+    _migrate(conn)
+    return conn
 
 
 def to_mind() -> bool:
@@ -130,6 +221,11 @@ def add(surface: str, kind: str, ref: str, text: str, who: str | None = None,
             raise hand.HandError(f"a stimulus needs a {name}")
     if not isinstance(text, str) or not text.strip():
         raise hand.HandError("a stimulus needs text")
+    # The id is the dedup key and the columns are the same event: strip
+    # kind/ref once here, so " 111 " and "111" (and " mention " and
+    # "mention") build the same id that has() and again() look up.
+    kind = kind.strip()
+    ref = ref.strip()
     now = hand.now()
     # `at` can be a stranger's timestamp (hands/hn passes an item's time
     # through): keep it only when it is a usable finite number, otherwise
@@ -148,7 +244,7 @@ def add(surface: str, kind: str, ref: str, text: str, who: str | None = None,
         cur = conn.execute(
             "INSERT OR IGNORE INTO stimuli (id, surface, kind, ref, who, text, payload, at, status, updated_at)"
             " VALUES (?,?,?,?,?,?,?,?,?, ?)",
-            (f"{surface}:{kind}:{ref}", surface, kind.strip(), ref.strip(), who,
+            (f"{surface}:{kind}:{ref}", surface, kind, ref, who,
              _clip(text, NUDGE_TEXT_CHARS if surface == "nudge" else MAX_TEXT_CHARS),
              json.dumps(dict(payload or {}), ensure_ascii=False), when,
              "filed" if surface in FILED_SURFACES else "pending", now),
@@ -159,7 +255,7 @@ def add(surface: str, kind: str, ref: str, text: str, who: str | None = None,
 def has(surface: str, kind: str, ref: str) -> bool:
     """Whether the inbox already holds this event, whatever its status: a
     caller that pays to screen an event (hands/hn) asks first."""
-    row = db().execute("SELECT 1 FROM stimuli WHERE id = ?", (f"{surface}:{kind}:{ref.strip()}",)).fetchone()
+    row = db().execute("SELECT 1 FROM stimuli WHERE id = ?", (f"{surface}:{kind.strip()}:{ref.strip()}",)).fetchone()
     return row is not None
 
 
@@ -168,6 +264,8 @@ def again(surface: str, kind: str, ref: str, payload: Mapping[str, Any]) -> bool
     with new details: something a beat read and left that is still owed
     (a comment on Teeny's own Moltbook post, moltbook/owed.py). False when
     it is not there or not settled (pending or taken already)."""
+    kind = kind.strip()
+    ref = ref.strip()
     now = hand.now()
     conn = db()
     with hand.transaction(conn):
