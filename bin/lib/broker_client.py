@@ -501,7 +501,7 @@ def _call(path: str, body: dict) -> dict:
         return {"status": "error", "error": f"the broker is not answering at {url}: {reason}"}
     try:
         answer = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         return {"status": "error", "error": "the broker's answer is not JSON"}
     return answer if isinstance(answer, dict) else {"status": "error", "error": "the broker's answer is not an object"}
 
