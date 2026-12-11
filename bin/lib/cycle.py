@@ -548,8 +548,17 @@ def stage_exists(day: Path, date: str, ctx: Json) -> None:
     if how == "off":
         write_json(day / "exists.json", {"mode": how})
         return
-    partial = read_json(day / "filed.partial.json") or {}
-    if (day / "filed.json").exists() or any(r.get("number") for r in partial.get("issues") or []):
+    partial = read_json(day / "filed.partial.json")
+    if not isinstance(partial, dict):
+        # A torn or hand-edited partial is no filing, not a reason to stop
+        # the cycle: the file stage files from the plan as before.
+        partial = {}
+    issues = partial.get("issues")
+    if not isinstance(issues, list):
+        # The same for an issues collection that is not a list: a number
+        # survives `or []` and dies on iteration, a string dies on .get.
+        issues = []
+    if (day / "filed.json").exists() or any(r.get("number") for r in issues if isinstance(r, dict)):
         # Issues are already public: filing finishes the plan it began with. An exists.json
         # from before is what chose that plan, so it stays as it is.
         if not (day / "exists.json").exists():
