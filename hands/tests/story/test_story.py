@@ -109,6 +109,28 @@ class SeedTest(StoryScratch):
             self.assertIsNone(JARGON.search(item["premise"]), (item["key"], item["premise"]))
             self.assertTrue(item["open_question"].endswith("?"), item["key"])
 
+    def test_a_seed_file_that_is_not_readable_as_storylines_is_a_clean_error(self):
+        # The seed file is hand-edited TOML. seeds() already turns a missing
+        # file and broken TOML into a HandError, but a file saved in another
+        # encoding crashed with UnicodeDecodeError, a `storyline` that is
+        # not a list of tables with TypeError, and a state/next written as
+        # a number passed seeds() only to crash seed() on .strip() -- each
+        # a traceback where the checked reader promises a clean error.
+        path = self.root / "brain" / "narrative" / "STORYLINES.toml"
+        good = ('[[storyline]]\nkey = "rent"\ntitle = "rent"\npremise = "a bill"\n'
+                'open_question = "will it clear?"\n')
+        for raw in (b"\xff\xfe" + good.encode(),
+                    b"storyline = 3\n",
+                    b"storyline = 0\n",
+                    b'storyline = ""\n',
+                    b"storyline = false\n",
+                    b"storyline = {}\n",
+                    (good + "state = 3\n").encode(),
+                    (good + "next = 3\n").encode()):
+            path.write_bytes(raw)
+            with self.assertRaises(hand.HandError, msg=raw):
+                store.seed()
+
     def test_seed_is_idempotent_and_never_overwrites_a_moved_storyline(self):
         first = store.seed()
         self.assertEqual(len(first["added"]), 6)
