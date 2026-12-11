@@ -281,7 +281,10 @@ def _cache_dir() -> Path:
 
 
 def _path(key: str) -> Path:
-    return _cache_dir() / (key.replace(":", "_") + ".json")
+    # "%" is outside the key alphabet (trend.top._KEY), so encoding ":" as
+    # "%3A" can never collide with a literal key: "a:b" and "a_b" are
+    # different slots and must not share one cache file.
+    return _cache_dir() / (key.replace(":", "%3A") + ".json")
 
 
 def _write(key: str, answer: Json) -> None:
@@ -307,10 +310,12 @@ def _write(key: str, answer: Json) -> None:
         old.unlink(missing_ok=True)
 
 
-def _read(path: Path) -> Json | None:
+def _read(path: Path, key: str | None = None) -> Json | None:
     try:
         kept = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
+        return None
+    if key is not None and (not isinstance(kept, dict) or kept.get("key") != key):
         return None
     ok = isinstance(kept, dict) and isinstance(kept.get("candidates"), list) and kept["candidates"]
     return kept if ok else None
@@ -327,7 +332,7 @@ def top(slot: str | None, limit: int, fresh: bool = False, ingest: Any = None,
     key = cache_key(slot)
     path = _path(key)
     if not fresh and path.is_file():
-        kept = _read(path)
+        kept = _read(path, key)
         if kept is not None:
             return {**_served(kept, limit), "cached": True}
     api_key = hand.setting("YOUTUBE_API_KEY")
