@@ -26,6 +26,28 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("[::ffff:10.0.0.1]:80"), "[[host]]:80")
         self.assertEqual(scrub("plain 192.0.2.1:8080 stays one host"), "plain [host] stays one host")
 
+    def test_a_jwt_is_taken_out_whole(self):
+        # Each segment is under the keyish length on its own, so the
+        # dotted token stood whole: a credential that looks like a key.
+        self.assertEqual(
+            scrub("auth failed for eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.ZZZZYYYYXXXXWWWW retry"),
+            "auth failed for [redacted] retry")
+
+    def test_a_schemeless_url_query_is_taken_out(self):
+        # No scheme, so the URL pattern never fired and the query string
+        # -- the part that carries the session -- stayed in the line.
+        self.assertEqual(
+            scrub("GET api.example.com/v1/x?session=ZZZZYYYYXXXX failed"),
+            "GET [url] failed")
+        self.assertEqual(scrub("see example.com?session=ZZZZYYYYXXXX ok"),
+                         "see [url] ok")
+        # A bare host with no query is not a URL here, and a filename
+        # with a question after it is not one either.
+        self.assertEqual(scrub("host api.example.com is down"),
+                         "host api.example.com is down")
+        self.assertEqual(scrub("did test_tags.py? it passed"),
+                         "did test_tags.py? it passed")
+
     def test_clock_times_and_scope_separators_survive(self):
         self.assertEqual(scrub("meet at 12:34:56 today"),
                          "meet at 12:34:56 today")

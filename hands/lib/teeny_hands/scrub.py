@@ -10,6 +10,16 @@ import re
 MAX_CHARS = 300
 
 _URL = re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
+#: The same URL with no scheme ("api.example.com/v1/x?session=..."): the
+#: query string is the part that carries the secret, so a dotted host
+#: followed by a query goes whole, path or not. A bare host with no
+#: query stays -- it names a place, not a credential.
+_SCHEMELESS_URL = re.compile(
+    r"\b[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,}(?::\d+)?(?:/\S*)?\?\S+")
+#: A JWT: three base64url segments, the first the "{" header every one
+#: starts with. Each segment alone is under the keyish length, so left
+#: to _KEYISH the whole credential stood.
+_JWT = re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]+")
 _HOST = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 #: An email is an address too; chan/reads already took these out locally,
 #: but every other scrub consumer (moltbook material, bin/health) left
@@ -34,7 +44,9 @@ _KEYISH = re.compile(r"\b(?:sk|pk|ghp|gho|github_pat|xox[a-z]?|AKIA)[-_A-Za-z0-9
 def scrub(text: str, max_chars: int = MAX_CHARS) -> str:
     line = " ".join(str(text).split())
     line = _URL.sub("[url]", line)
+    line = _JWT.sub("[redacted]", line)
     line = _EMAIL.sub("[address]", line)
+    line = _SCHEMELESS_URL.sub("[url]", line)
     line = _IPV6_QUAD.sub("[host]", line)
     line = _IPV6.sub("[host]", line)
     line = _HOST.sub("[host]", line)
