@@ -38,7 +38,8 @@ def parse(text: str) -> list[str]:
     wildcard or anything that is not a plain host name is an error, not
     something to skip: a typo must not quietly widen or empty the list."""
     hosts: list[str] = []
-    for number, raw in enumerate(text.splitlines(), 1):
+    # A BOM is how some editors save the file, not part of its first host.
+    for number, raw in enumerate(text.removeprefix("\ufeff").splitlines(), 1):
         line = raw.split("#", 1)[0].strip().lower()
         if not line:
             continue
@@ -51,8 +52,17 @@ def parse(text: str) -> list[str]:
     return hosts
 
 
+def _read(file: Path) -> list[str]:
+    try:
+        return parse(file.read_text(encoding="utf-8"))
+    except UnicodeDecodeError as exc:
+        # Callers already refuse on BadList; a raw decode error would slip
+        # past their (OSError, BadList) guard and crash the read instead.
+        raise BadList(f"{file.name} is not UTF-8") from exc
+
+
 def load(root: Path | None = None) -> list[str]:
-    return parse(path(root).read_text())
+    return _read(path(root))
 
 
 def _bad_port(parts) -> bool:
@@ -86,7 +96,7 @@ def deny_path(root: Path | None = None) -> Path:
 def load_deny(root: Path | None = None) -> list[str]:
     """The deny list. A missing file is an error, not an empty list: without
     it the open web would have no fence at all."""
-    return parse(deny_path(root).read_text())
+    return _read(deny_path(root))
 
 
 def host_of(url: str) -> str:
