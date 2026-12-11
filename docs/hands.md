@@ -1616,9 +1616,10 @@ is not missed.
 **A cleaned follower series.** `home/tools/followers-true` (my own tool,
 run by `bin/box followers-true record` or by my mind from its home) reads
 the newest `x.followers` through `teeny pulse` and keeps a cleaned series in
-`state/home/work/followers-true.jsonl`. It has no cron job yet: the doctor
-and spine tests build their scratch root without `home/`, so a `bin/box`
-job in `brain/cron.toml` fails them until a person changes those tests. A reading that is more than 25% and
+`state/home/work/followers-true.jsonl`. It runs daily at 00:45 UTC via the `followers-true` job in
+`brain/cron.toml` (`bin/box followers-true record`), after the daily stats
+snapshot. It is off until `BOX=1` in `secrets/teeny.env` — off, the job does
+nothing (see `docs/mind.md`). A reading that is more than 25% and
 more than 30 followers away from the median of the last five accepted ones
 is kept as `rejected`, and the series holds its last value. If the next
 reading is also that far off and agrees with it (within 2%), the change is real: it is `confirmed`

@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -396,6 +397,17 @@ class FollowersTrueTest(unittest.TestCase):
         for bad in ("٧", "1_0", "+7"):
             code, _ = self.run_tool("stats", "--days", bad)
             self.assertEqual(code, 2, bad)
+
+
+class CronTest(unittest.TestCase):
+    def test_cron_job_records_a_reading_after_the_daily_snapshot(self):
+        jobs = tomllib.loads((REPO / "brain" / "cron.toml").read_text())["jobs"]
+        job = jobs["followers-true"]
+        self.assertEqual(job["command"], "bin/box followers-true record")
+        self.assertEqual(job.get("tz"), "UTC")
+        self.assertEqual(job["schedule"], "45 0 * * *")
+        self.assertTrue(job.get("catch_up"))
+        self.assertEqual(job.get("catch_up_hours"), 12)
 
 
 if __name__ == "__main__":
