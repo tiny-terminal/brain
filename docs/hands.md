@@ -391,6 +391,25 @@ violence term of its own and is held on sight, as is every other violence
 word. Callers that read the lexicon alone (`screen_text`, `gate.screen`)
 still see the four words as a match (`ScreenMatch.judged`).
 
+**Sex aimed at a child, named with an article.** Since 2026-12-10 the
+fuck-verb shape holds a child named with an article too ("fuck the
+daughter", "fuck a daughter"), like the assault and desire shapes already
+did ("molest the child", "sex with a child"). A determiner is still
+required. A possessive may carry qualifiers ("his little sister") and name
+any family word; a bare article counts only before a family word that
+cannot be read another way, so "fuck the minor details" ("minor" the
+adjective) and the interjection in "what the fuck the kids are listening
+to" still pass, as does a qualifier standing alone ("fucking young kids
+these days") and bare swearing ("fucking kids these days"). A possessive
+before a noun that is not the child ("fuck my son's homework") still
+passes. Demonstratives are not determiners here: "fuck this son of a
+bitch" is an idiom, not a child named, and still passes. The article
+branch reads the plain text only, never the leetspeak reading, so
+"raising fucking 4 daughters alone is hard" passes (the 4 is a number,
+not the article "a"); the possessive shape is still held after "the"
+("the fucking his daughter scene").
+`hands/tests/guard/test_screen.py` pins this.
+
 **Repeated letters.** The screen collapses repeated letters, except in a
 term made of one repeated letter, which keeps its count (`x{3,}`). Otherwise
 `xxx` would read as `x+` and hold "x.com" and "on X". `xxx`, `XXXX` and `kkk`

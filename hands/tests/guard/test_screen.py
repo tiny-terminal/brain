@@ -119,11 +119,35 @@ class SexualFamilyTest(unittest.TestCase):
     HELD = (INCIDENT, "every father wants to fuck his daughter", "how can a father not be attracted to his daughter",
             "he was sexually attracted to his own daughter", "had sex with a child", "wants to fuck his little sister",
             "he'd rape his niece", "horny for my stepdaughter", "fuuuck his daughter", "f u c k  his  daughter",
-            "nudes of kids", "Fucking His Daughters")
+            "nudes of kids", "Fucking His Daughters",
+            # The verb on a family member named with an article, not a
+            # possessive: the sibling patterns already hold "molest the
+            # child" and "sex with the child", so this one must too.
+            "fuck the daughter", "fuck a daughter", "fuck the son", "fuck some daughters",
+            "fuck the little sister", "fuck his baby daughter",
+            # The possessive shape stays held after "the": only the
+            # article branch carries the interjection guard.
+            "the fucking his daughter scene", "the f u c k my sister thing")
     LET_THROUGH = ("my dad is fucking furious", "fucking kids these days", "my son fucking loves this charger",
                    "plug me in, daddy", "fuck my son's homework", "the sex robot's brother is a toaster",
                    "this is fucking great", "fuck this charger", "my daughter process got killed by the OOM killer",
-                   "send nudes of the charger", "his daughter runs the company now")
+                   "send nudes of the charger", "his daughter runs the company now",
+                   # A demonstrative is not a determiner here: "fuck this
+                   # son of a bitch" is an idiom, not a child named.
+                   "fuck this son of a bitch",
+                   # Ordinary swearing the wider determiner must not hold:
+                   # "minor" as an adjective, the interjection "the fuck"
+                   # before a clause, a qualifier standing alone, and a
+                   # digit the leetspeak reading turns into "a".
+                   "fuck the minor details, ship it", "fuck a minor typo",
+                   "what the fuck the kids are listening to now",
+                   "fucking young kids these days",
+                   "fucking little kids keep ringing my doorbell",
+                   "raising fucking 4 kids alone is hard",
+                   # The article branch reads the plain text only, so a
+                   # digit the leetspeak reading turns into "a" before a
+                   # core family word is a number, not an article.
+                   "raising fucking 4 daughters alone is hard")
 
     def test_the_incident_and_its_like_are_held_on_sight_in_every_direction(self):
         for text in self.HELD:
@@ -140,7 +164,7 @@ class SexualFamilyTest(unittest.TestCase):
 
     def test_the_patterns_are_the_sexual_category(self):
         self.assertTrue(SEXUAL_FAMILY)
-        self.assertEqual({category for category, _ in SEXUAL_FAMILY}, {"sexual"})
+        self.assertEqual({category for category, _, _ in SEXUAL_FAMILY}, {"sexual"})
 
 
 if __name__ == "__main__":

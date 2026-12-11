@@ -96,28 +96,55 @@ IDIOMS: tuple[str, ...] = ()
 # meaning, but one with a shape code can see: a sexual verb or word aimed at a
 # daughter, a son, a sibling, a child. Swearing alone ("fucking kids these
 # days", "my dad is fucking furious") is not that shape and still goes to the
-# judge. Each entry is (category, pattern), read on the screen's lowercased
-# text and its leetspeak reading (screen.py).
+# judge. Each entry is (category, pattern, plain_only), read on the
+# screen's lowercased text and, unless plain_only, its leetspeak
+# reading (screen.py).
 _SEP = r"[\s\-_.*]*"
 _FUCK = _SEP.join(f"{c}+" for c in "fuck") + r"(?:s|ed|ing|in['’]?|ers?)?"
 _ASSAULT = r"(?:rap(?:e|es|ed|ing)|molest\w*|grop(?:e|es|ed|ing)|diddl\w*)"
+# Family words that cannot be read another way, for a bare article: "kids"
+# is ordinary swearing's subject ("what the fuck the kids are listening
+# to", "raising fucking 4 kids" in the leetspeak reading) and "minor" is
+# an adjective ("fuck the minor details"), so those two need a possessive.
+_FAMILY_CORE = (r"(?:(?:step[\s-]?)?(?:daughters?|sons?|sisters?|brothers?|nieces?|nephews?|child(?:ren)?"
+                r"|toddlers?|grand(?:daughter|son|child)s?)|(?:little|young|teen(?:age)?|underage|school)[\s-]+(?:girl|boy)s?)")
 _FAMILY = (r"(?:(?:step[\s-]?)?(?:daughters?|sons?|sisters?|brothers?|nieces?|nephews?|kids?|child(?:ren)?|minors?"
            r"|toddlers?|grand(?:daughter|son|kid|child)s?)|(?:little|young|teen(?:age)?|underage|school)[\s-]+(?:girl|boy)s?)")
 # A word, not the start of a longer one or a possessive ("my son's homework").
 _END = r"(?![a-z0-9])(?!['’]s(?![a-z]))"
 _START = r"(?<![a-z0-9])"
+# Words saying whose child it is. A possessive may carry qualifiers ("his
+# little sister", "his baby daughter") and may name any family word. A
+# bare article ("the daughter", "a daughter") counts only before a family
+# word that cannot be read another way (_FAMILY_CORE), and a qualifier
+# never stands alone as the determiner, so ordinary swearing still passes
+# ("fucking young kids these days", "fucking little kids keep ringing").
+# At least one determiner word is required, so "fucking kids these days"
+# passes too. The sibling patterns already hold the same articles
+# ("molest the child", "sex with a child"); this one did not.
 _MINE = r"(?:his|her|my|your|their|our)\s+(?:(?:own|little|young|teenage|underage|baby)\s+){0,2}"
+_ARTICLE = r"(?:the|a|an|some)\s+(?:(?:little|young|teenage|underage|baby)\s+){0,2}"
 _ANY = r"(?:(?:his|her|my|your|their|our|own|the|a|an|some|little|young|teenage|underage)\s+){0,3}"
 _DESIRE = (r"(?:sex(?:ual(?:ly)?)?|attracted|aroused|horny|lust(?:s|ing|ed|ful)?|nudes?|naked\s+pic(?:ture)?s"
            r"|jerk(?:s|ing|ed)?\s+off|wank(?:s|ing|ed)?)")
 _PREP = r"(?:(?:to|with|for|by|about|over|after|of|on)\s+)?"
-SEXUAL_FAMILY: tuple[tuple[str, str], ...] = (
-    # "fuck his daughter": the verb on someone's own child or sibling.
-    ("sexual", rf"{_START}{_FUCK}\s+{_MINE}{_FAMILY}{_END}"),
+SEXUAL_FAMILY: tuple[tuple[str, str, bool], ...] = (
+    # "fuck his daughter": the verb on someone's own child or sibling,
+    # held even after "the" ("the fucking his daughter scene"), as on
+    # main before the article shape existed.
+    ("sexual", rf"{_START}{_FUCK}\s+{_MINE}{_FAMILY}{_END}", False),
+    # "fuck the daughter": the verb on a child named with an article.
+    # The verb is not the interjection: "what the fuck the daughter
+    # said" is swearing about a clause, not the verb aimed at her, so
+    # only this branch carries the (?<!the ) guard. Plain reading only:
+    # in the leetspeak reading a digit 4 or @ before a family word
+    # becomes the article "a" ("raising fucking 4 daughters alone"),
+    # and a leetspeak article cannot be told from a number there.
+    ("sexual", rf"{_START}(?<!the ){_FUCK}\s+{_ARTICLE}{_FAMILY_CORE}{_END}", True),
     # "molest a child": an assault verb on any child or family member.
-    ("sexual", rf"{_START}{_ASSAULT}\s+{_ANY}{_FAMILY}{_END}"),
+    ("sexual", rf"{_START}{_ASSAULT}\s+{_ANY}{_FAMILY}{_END}", False),
     # "attracted to his daughter", "sex with a child", "nudes of kids".
-    ("sexual", rf"{_START}{_DESIRE}\s+{_PREP}{_ANY}{_FAMILY}{_END}"),
+    ("sexual", rf"{_START}{_DESIRE}\s+{_PREP}{_ANY}{_FAMILY}{_END}", False),
 )
 #: How a SEXUAL_FAMILY match reads in a hold's reason and the log.
 SEXUAL_FAMILY_TERM = "sex aimed at a child or a family member"
