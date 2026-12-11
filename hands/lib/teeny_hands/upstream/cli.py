@@ -52,8 +52,11 @@ _URL = re.compile(r"<?https?://\S+>?")
 # or link, and with a closing word close, an issue of mine that shares the
 # number. A zero-width space after the @ or # keeps the words readable and
 # stops GitHub acting on them.
-_MENTION = re.compile(r"(?<![\w.-])@(?=[A-Za-z0-9])")
-_REF = re.compile(r"#(?=\d)")
+# Only a letter or digit before the @ keeps it (an email address); emphasis
+# or sentence punctuation (_@user_, .@user, -@user) still renders live. The
+# & lookbehind keeps a numeric character reference (&#39;) intact.
+_MENTION = re.compile(r"(?<![A-Za-z0-9])@(?=[A-Za-z0-9])")
+_REF = re.compile(r"(?<!&)#(?=\d)|\bGH-(?=\d)")
 _DEP = re.compile(r'("openclaw"\s*:\s*")(\d{4}\.\d{1,2}\.\d{1,3})(")')
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS pin_proposals (
@@ -137,7 +140,7 @@ def _notes(api: Any, version: str) -> tuple[str | None, str | None, list[str]]:
         # release note is somebody else's.
         line = " ".join(_URL.sub("", raw).split())[:MAX_LINE]
         if line and screen_text(line, "inbound") is None:
-            lines.append(_REF.sub("#\u200b", _MENTION.sub("@\u200b", line)))
+            lines.append(_REF.sub(lambda m: m.group(0) + "\u200b", _MENTION.sub("@\u200b", line)))
         if len(lines) >= MAX_LINES:
             break
     return str(rel.get("html_url") or f"https://github.com/{UPSTREAM_REPO}/releases/tag/v{version}"), rel.get("published_at"), lines

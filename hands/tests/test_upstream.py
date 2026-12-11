@@ -136,16 +136,24 @@ class UpstreamTest(unittest.TestCase):
         # pull request as-is, the first pings every contributor named and
         # the second links (and, merged, could close) an issue of mine.
         self.gh = FakeGitHub(notes="Thanks [@alice](https://github.com/alice) and @openclaw/team\n"
-                                   "- Fixes #123, see openclaw/openclaw#9\n")
+                                   "- Fixes #123, see openclaw/openclaw#9 and GH-42\n"
+                                   "- _@bob_ and .@carol and -@dave reviewed it&#39;s parser; mail alice@example.com\n")
         out = cli.releases(gh=self.gh, fetch=registry())
         joined = "\n".join(out["changelog"])
         self.assertIn("@\u200balice", joined)
         self.assertIn("@\u200bopenclaw/team", joined)
         self.assertIn("#\u200b123", joined)
         self.assertIn("openclaw/openclaw#\u200b9", joined)
+        self.assertIn("GH-\u200b42", joined)
+        self.assertIn("_@\u200bbob_", joined)
+        self.assertIn(".@\u200bcarol", joined)
+        self.assertIn("-@\u200bdave", joined)
+        self.assertIn("it&#39;s", joined)  # a character reference, not a ref
+        self.assertIn("alice@example.com", joined)
         body = cli.propose(None, {"version": NEW, "why": "faster startup"}, self.gh, registry(), self.runner())["body"]
         self.assertNotRegex(body, r"(?<![\w\u200b])@[A-Za-z0-9]")
-        self.assertNotRegex(body, r"#\d")
+        self.assertNotRegex(body, r"(?<!&)#\d")
+        self.assertNotRegex(body, r"GH-\d")
 
     def test_nothing_is_newer_when_the_pin_is_the_latest(self):
         out = cli.releases(gh=self.gh, fetch=registry(PIN))
