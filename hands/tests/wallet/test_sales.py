@@ -56,6 +56,25 @@ class SalesTest(Scratch):
         self.assertEqual(sales.prices(), {"build_request": PRICE, "refund_max": 50_000_000, "refund_day": 50_000_000})
         self.assertEqual(sales.price_list()["build_request_usdc"], "5.00")
 
+    def test_a_prices_file_saved_with_a_bom_reads_and_an_unreadable_one_is_named(self):
+        # An editor that saves UTF-8 with a BOM puts one U+FEFF before the
+        # first key, and tomllib fails on it; a missing, unparsable or
+        # non-UTF-8 file crashed raw where a bad value in it is a HandError.
+        good = ('[prices]\nbuild_request_usdc = "5"\n[refunds]\n'
+                'max_per_refund_usd = "50"\nmax_per_day_usd = "50"\n')
+        path = Path(self.root) / "prices.toml"
+        path.write_text("\ufeff" + good, encoding="utf-8")
+        self.assertEqual(sales.prices(path),
+                         {"build_request": PRICE, "refund_max": 50_000_000, "refund_day": 50_000_000})
+        for data in (b"[prices\n", b"\xff\xfe[prices]"):
+            path.write_bytes(data)
+            with self.assertRaises(hand.HandError) as caught:
+                sales.prices(path)
+            self.assertIn("evals/prices.toml", str(caught.exception))
+        with self.assertRaises(hand.HandError) as caught:
+            sales.prices(Path(self.root) / "nope.toml")
+        self.assertIn("evals/prices.toml", str(caught.exception))
+
     def test_only_a_request_number_is_read_from_a_memo(self):
         for memo, want in (("request 12", 12), ("for req #7 thanks", 7), ("#3", 3), ("Request#44", 44),
                            ("12 bucks for you", None), ("", None), (None, None)):

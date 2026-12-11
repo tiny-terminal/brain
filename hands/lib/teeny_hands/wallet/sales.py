@@ -73,8 +73,16 @@ def db():
 
 
 def prices_raw(path: Path | None = None) -> Json:
-    """evals/prices.toml as it is (paywall.py reads its endpoint price here)."""
-    return tomllib.loads((path or PRICES_FILE).read_text())
+    """evals/prices.toml as it is (paywall.py reads its endpoint price here).
+    A file that cannot be read or parsed is a HandError naming it, like a
+    bad value in it: frozen config never fails open, and never crashes raw."""
+    try:
+        # A UTF-8 BOM is how some editors save the file, not part of its
+        # first key: left on, tomllib will not parse it.
+        text = (path or PRICES_FILE).read_text(encoding="utf-8").removeprefix("\ufeff")
+        return tomllib.loads(text)
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise hand.HandError(f"evals/prices.toml: {exc}") from None
 
 
 def prices(path: Path | None = None) -> Json:
