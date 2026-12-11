@@ -37,7 +37,13 @@ class TagsTest(Scratch):
         self.assertEqual((row["body"], row["format"], row["experiment"]), ("a counter-example", "counter", None))
 
     def test_a_bad_tag_is_an_error_before_anything_is_sent(self):
-        for tags in ({"format": "Not A Tag!"}, {"experiment": 0}, {"experiment": "x"}, {"format": 3}):
+        # An experiment id past SQLite's INTEGER range cannot be kept in
+        # the ledger, so it is a bad tag too -- refused here, before the
+        # post is sent, not an OverflowError from the insert after it (and
+        # a digit string past int()'s own limit is the same refusal, not
+        # a ValueError out of split).
+        for tags in ({"format": "Not A Tag!"}, {"experiment": 0}, {"experiment": "x"}, {"format": 3},
+                     {"experiment": 2**63}, {"experiment": str(2**63)}, {"experiment": "9" * 5000}):
             with self.assertRaises(hand.HandError):
                 actions.post({"submolt": "general", "title": "t", **tags})
         self.assertEqual(self.mb.seen, [])

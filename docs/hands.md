@@ -1732,7 +1732,9 @@ two optional fields in their JSON body that are never published:
 - `format`: a short tag for the shape of the write, lowercase letters,
   digits, dashes and underscores, at most 32 (`gm`, `take`, `confession`, `news`).
 - `experiment`: the id of the lab experiment the write belongs to, a
-  positive whole number.
+  positive whole number the ledger's INTEGER column can hold (below
+  2^63); a bigger one is a bad tag, refused before anything is sent
+  rather than a write that goes out and then cannot be recorded.
 
 The hand keeps them beside the write: `x_posts.format` and
 `x_posts.experiment`; `moltbook_posts` and `moltbook_comments` gain `body`,
