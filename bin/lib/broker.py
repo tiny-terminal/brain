@@ -550,7 +550,12 @@ def _oh(method: str, params: Json) -> Any:
                           timeout=OH_TIMEOUT_SECS)
     if proc.returncode != 0:
         raise RuntimeError(f"the core's {method} failed: {proc.stderr.strip()[-300:] or f'exit {proc.returncode}'}")
-    return json.loads(proc.stdout) if proc.stdout.strip() else None
+    if not proc.stdout.strip():
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except (ValueError, RecursionError):
+        raise RuntimeError(f"the core's {method} did not answer JSON: {proc.stdout.strip()[:200]}") from None
 
 
 def _wakes() -> list[Json]:
@@ -1689,8 +1694,14 @@ def sweep() -> int:
     this stops the ones only the core knows. Never another job."""
     if mind_on():
         return 0
+    try:
+        jobs = _wakes()
+    except (RuntimeError, OSError, subprocess.SubprocessError, ValueError) as exc:
+        print(f"[broker] the mind is off: could not list its wakes ({exc}); still scheduled, and tried again at the "
+              "next boot", file=sys.stderr)
+        return 1
     removed, stuck = 0, []
-    for job in _wakes():
+    for job in jobs:
         if not isinstance(job.get("id"), (str, int)) or isinstance(job.get("id"), bool):
             stuck.append(job["name"])
             continue

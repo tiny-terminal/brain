@@ -57,6 +57,8 @@ import json, os, sys
 method, params = sys.argv[1], json.loads(sys.argv[2] if len(sys.argv) > 2 else "{}")
 with open(os.environ["FAKE_CALLS"], "a") as fh:
     fh.write(json.dumps({"method": method, "params": params}) + "\n")
+if os.environ.get("FAKE_OH_GARBAGE"):
+    print(os.environ["FAKE_OH_GARBAGE"]); sys.exit(0)
 jobs = json.load(open(os.environ["FAKE_JOBS"]))
 if method == "cron_list":
     print(json.dumps(jobs))
@@ -791,6 +793,17 @@ class SwitchTest(BrokerCase):
         self.assertIn("mind.stuck", out.stderr)
         self.assertEqual(sorted(j["name"] for j in self.jobs()), ["mind.stuck", "teeny.tick"])
 
+    def test_sweep_reports_a_core_answer_that_is_not_json_instead_of_crashing(self):
+        daily = {"kind": "cron", "expr": "0 9 * * *", "tz": "UTC"}
+        self.set_jobs([TICK_JOB, _mind_job("morning", daily, 1)])
+        self.settings(MIND="0")
+        out = self.broker("sweep", env={"FAKE_OH_GARBAGE": "core restarted, please retry"})
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertIn("could not list its wakes", out.stderr)
+        self.assertIn("did not answer JSON", out.stderr)
+        self.assertEqual(len(self.jobs()), 2, "nothing is removed when the list itself fails")
+
     def test_sweep_leaves_the_wakes_while_the_mind_is_on(self):
         daily = {"kind": "cron", "expr": "0 9 * * *", "tz": "UTC"}
         self.set_jobs([TICK_JOB, _mind_job("morning", daily, 1)])
@@ -988,6 +1001,12 @@ class WakeTest(BrokerCase):
         self.assertEqual((code, out["status"]), (200, "ok"))
         self.assertEqual(out["wakes"], [{"name": "morning", "job": "mind.morning", "schedule": daily, "prompt": "p",
                                          "enabled": True}])
+
+    def test_a_core_answer_that_is_not_json_is_an_error_not_a_traceback(self):
+        self.start(env={"FAKE_OH_GARBAGE": "core restarted, please retry"})
+        code, out = self.post("/wakes")
+        self.assertEqual((code, out["status"]), (500, "error"), out)
+        self.assertTrue(out["error"].startswith("RuntimeError: the core's cron_list did not answer JSON"), out)
 
 
 class DropWakeTest(BrokerCase):
