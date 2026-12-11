@@ -72,11 +72,26 @@ def _db() -> sqlite3.Connection:
     return conn
 
 
+#: Shared-hosting suffixes: the label under one is a different person's
+#: site (alice.github.io is not bob.github.io), so the tenant label is part
+#: of the site and no account lives on the suffix itself. A curated short
+#: list of the common ones, not the whole public suffix list. Services
+#: where people log in on the apex itself (tumblr.com, wordpress.com)
+#: are not here: their apex is a site of its own.
+_PUBLIC_SUFFIXES = frozenset({
+    "appspot.com", "bitbucket.io", "blogspot.com", "deno.dev", "firebaseapp.com",
+    "fly.dev", "github.io", "gitbook.io", "gitlab.io", "glitch.me", "herokuapp.com",
+    "hf.space", "netlify.app", "notion.site", "onrender.com", "pages.dev",
+    "railway.app", "readthedocs.io", "repl.co", "replit.dev", "streamlit.app",
+    "surge.sh", "vercel.app", "web.app", "webflow.io", "workers.dev",
+})
+
+
 def site(value: Any) -> str:
     text = str(value or "").strip().lower().rstrip(".")
     if text.startswith("www."):
         text = text[4:]
-    if not _SITE.match(text):
+    if not _SITE.match(text) or text in _PUBLIC_SUFFIXES:
         raise hand.HandError("--site is a site's domain, like example.com")
     return text
 
@@ -189,7 +204,9 @@ def secret_for(host: str, handle_: str | None = None) -> str:
         sites = [r[0] for r in conn.execute("SELECT DISTINCT site FROM keychain")]
     finally:
         conn.close()
-    matching = sorted((s for s in sites if host == s or host.endswith("." + s)), key=len, reverse=True)
+    # A legacy row on a shared-hosting suffix itself fills no tenant's page.
+    matching = sorted((s for s in sites if s not in _PUBLIC_SUFFIXES
+                       and (host == s or host.endswith("." + s))), key=len, reverse=True)
     if not matching:
         raise hand.Refused(f"no password for {host}", rule="unknown", site=host)
     return _open(matching[0], handle_)[1]
@@ -201,10 +218,13 @@ _TWO_LEVEL = ("co", "com", "org", "net", "ac", "gov", "edu", "ne", "or")
 
 def site_of(host: str) -> str:
     """The site a page host belongs to: its registrable name, roughly (the
-    last two labels, three under a country's `co.`/`com.` and the like), so
-    a login page on accounts.example.com fills the example.com password."""
+    last two labels, three under a country's `co.`/`com.` and the like, and
+    three under a shared-hosting suffix, where the tenant label is the
+    site), so a login page on accounts.example.com fills the example.com
+    password and one on alice.github.io never fills bob.github.io's."""
     labels = host.strip().lower().rstrip(".").split(".")
-    keep = 3 if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in _TWO_LEVEL else 2
+    keep = 3 if len(labels) >= 3 and ((len(labels[-1]) == 2 and labels[-2] in _TWO_LEVEL)
+                                      or ".".join(labels[-2:]) in _PUBLIC_SUFFIXES) else 2
     return ".".join(labels[-keep:])
 
 
