@@ -102,7 +102,15 @@ def _clean(body: Any) -> dict[str, str]:
         if len(value) > limit:
             raise hand.Refused(f"{name} is over {limit} characters", rule="shape")
         out[name] = value.strip()
+    out["title"] = " ".join(out["title"].split())
     return out
+
+
+def _quote(text: str) -> str:
+    """The model's words, quoted line by line: a heading, a `---` rule or a
+    second 'What the ladder says' section inside them stays inside the
+    quote, so the only sections and footer in the issue are this code's."""
+    return "\n".join("> " + line if line.strip() else ">" for line in text.splitlines())
 
 
 def build(fields: Mapping[str, str]) -> dict[str, str]:
@@ -126,9 +134,11 @@ def build(fields: Mapping[str, str]) -> dict[str, str]:
         ladder = ["- this is a fence, not a level: it moves only by the operator's pull request"]
     else:
         raise hand.Refused(f"no fence {fence!r} in docs/governance.md (hands/ladder fences)", rule="fence")
-    lines = [f"**Fence:** {named}", "", "## What I am asking for", "", fields["ask"], "",
-             "## My evidence", "", fields["evidence"], "", "## What the ladder says (frozen code, not me)", "", *ladder,
-             "", "## What I would do with it", "", fields["would_do"], "", "## What could go wrong", "", fields["risk"],
+    lines = [f"**Fence:** {named}", "", "## What I am asking for", "", _quote(fields["ask"]), "",
+             "## My evidence", "", _quote(fields["evidence"]), "",
+             "## What the ladder says (frozen code, not me)", "", *ladder,
+             "", "## What I would do with it", "", _quote(fields["would_do"]), "",
+             "## What could go wrong", "", _quote(fields["risk"]),
              "", "---", "A fence proposal from Teeny (docs/governance.md, \"How a fence changes\"). It changes nothing "
              "by itself: the operator answers here, and lands any change in a pull request of their own."]
     return {"title": f"fence-proposal: {fields['title']}", "body": "\n".join(lines)}
