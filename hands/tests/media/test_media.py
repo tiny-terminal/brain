@@ -5,6 +5,7 @@ import base64
 import math
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import json
@@ -520,14 +521,36 @@ class ImageEstimateTest(unittest.TestCase):
         ]}
         self.assertEqual(self.estimate(market), 16000)
 
-    def test_a_big_ask_keeps_its_order_and_fits_the_ledger(self):
+    def test_a_big_ask_keeps_its_order_and_is_capped_past_every_budget(self):
+        # The cheaper megapixel ask wins on its raw value (rounding it
+        # through float first would tie it with the image ask), and the
+        # doubled estimate is capped just past the $100 ceiling _usd
+        # puts on every budget: past every budget, so the next cap check
+        # refuses, but small enough that SUM(cost_micro) over the day's
+        # rows cannot overflow SQLite.
+        market = {"offers": [
+            {"available": True, "media_unit_price": 60_000_001, "media_unit": "image"},
+            {"available": True, "media_unit_price": 60_000_000, "media_unit": "megapixel"},
+        ]}
+        self.assertEqual(self.estimate(market), 100_000_001)
         market = {"offers": [
             {"available": True, "media_unit_price": 9007199254740993, "media_unit": "image"},
             {"available": True, "media_unit_price": 9007199254740992, "media_unit": "megapixel"},
         ]}
-        self.assertEqual(self.estimate(market), 18014398509481984)
+        self.assertEqual(self.estimate(market), 100_000_001)
         market = {"offers": [{"available": True, "media_unit_price": 1e308, "media_unit": "megapixel"}]}
-        self.assertEqual(self.estimate(market), 2**63 - 1)
+        self.assertEqual(self.estimate(market), 100_000_001)
+
+    def test_a_capped_estimate_sums_beside_a_paid_row(self):
+        market = {"offers": [{"available": True, "media_unit_price": 1e308, "media_unit": "megapixel"}]}
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE media_assets (id INTEGER, kind TEXT, status TEXT, source_id INTEGER,"
+                     " cost_micro INTEGER, created_at REAL)")
+        for cost in (16_000, self.estimate(market)):
+            conn.execute("INSERT INTO media_assets (kind, status, source_id, cost_micro, created_at)"
+                         " VALUES ('image', 'done', NULL, ?, ?)", (cost, hand.now()))
+        self.assertEqual(assets._spent_today(conn), 100_016_001)
 
 
 if __name__ == "__main__":
