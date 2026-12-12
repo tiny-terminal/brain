@@ -88,12 +88,13 @@ class Outbox(unittest.TestCase):
             "kept.md": {"id": "out-7", "at": T0 - 3 * DAY, "answered": "yes"},
             "torn.md": "oops",
             "gone.md": {"id": "out-9", "at": "soon", "answered": None},
+            "huge.md": {"id": "out-11", "at": 10**309, "answered": None},
         }}))
         got = outbox.sync()
         self.assertEqual([(r["name"], r["id"]) for r in got],
-                         [("kept.md", "out-7"), ("torn.md", "out-8")])
-        self.assertEqual([u["id"] for u in outbox.unanswered()], ["out-7", "out-8"])
-        for bad_next in (-3, 1.5, True):
+                         [("kept.md", "out-7"), ("torn.md", "out-12")])
+        self.assertEqual([u["id"] for u in outbox.unanswered()], ["out-7", "out-12"])
+        for bad_next in (-3, 1.5, True, 1):  # 1 is positive but would re-issue out-7
             ledger.write_text(json.dumps({"next": bad_next, "notes": {
                 "kept.md": {"id": "out-7", "at": T0 - 3 * DAY, "answered": None}}}))
             self.assertEqual(outbox._load()["next"], 8)
