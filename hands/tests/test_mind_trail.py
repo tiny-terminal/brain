@@ -113,6 +113,39 @@ class Scratch(unittest.TestCase):
         self.assertIn("- gm: 37 runs (0 ran, 32 skipped, 5 failed)", section)
         self.assertNotIn("raw words", section, "a failure's class, never its stderr")
 
+    def test_a_torn_row_or_title_loses_only_itself_not_its_section(self):
+        # One row nested too deeply, a projects list holding non-titles, an
+        # actions field that is not a list, a studio stamp that is not a
+        # finite number: each is left out or read by its other stamp, and
+        # the good rows beside them still reach the dream.
+        state = self.root / "state"
+        (state / "broker").mkdir(parents=True)
+        (state / "broker" / "ledger.jsonl").write_text(
+            "[" * 20000 + "]" * 20000 + "\n"
+            + json.dumps({"ts": stamp(T0 - 10), "path": "/do", "verb": "post_x", "status": "ok"}) + "\n")
+        self.notes.mkdir(parents=True)
+        (self.notes / "PROJECTS.md").write_text("# projects\n\n- [x] receipts page\n")
+        (state / "dream").mkdir(parents=True)
+        (state / "dream" / "projects.json").write_text(
+            json.dumps({"projects": ["gone thing", 123, ["nested"], {"a": 1}]}))
+        act = state / "act" / "reply"
+        act.mkdir(parents=True)
+        (act / "runs.jsonl").write_text(
+            json.dumps({"at": stamp(T0 - 8), "ok": True, "actions": 123}) + "\n")
+        (state / "studio").mkdir(parents=True)
+        (state / "studio" / "runs.jsonl").write_text(
+            json.dumps({"kind": "run", "at_unix": "soon", "at": stamp(T0 - 7), "outcome": "published"}) + "\n"
+            + json.dumps({"kind": "run", "at_unix": float("nan"), "at": stamp(T0 - 6), "outcome": "picked"}) + "\n"
+            + json.dumps({"kind": "run", "at_unix": 0, "at": stamp(T0 - 5), "outcome": "published"}) + "\n"
+            + '{"kind": "run", "at_unix": 1' + "0" * 400 + ', "at": "' + stamp(T0 - 4)
+            + '", "outcome": "published"}\n')
+        text = "\n".join(mt.sections(T0 - 3600))
+        self.assertIn("intent post_x: ok", text)
+        self.assertIn("gone from the list (finished or dropped): gone thing", text)
+        self.assertIn("marked done or dropped: [x] receipts page", text)
+        self.assertIn("reply: 1 runs (1 ran, 0 skipped, 0 failed)", text)
+        self.assertIn("studio: 4 runs (picked: 1, published: 3)", text)
+
     def test_a_broken_part_leaves_only_itself_out(self):
         (self.root / "state" / "broker").mkdir(parents=True)
         (self.root / "state" / "broker" / "ledger.jsonl").write_text(
