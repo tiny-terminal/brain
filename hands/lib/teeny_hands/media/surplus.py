@@ -182,8 +182,24 @@ def _whole(response, limit: int) -> bytes:
     raising, so a truncated picture or track would pass as whole."""
     data = response.read(limit + 1)
     expected = response.headers.get("content-length")
-    if expected and expected.isdigit() and len(data) <= limit and len(data) < int(expected):
-        raise http.client.IncompleteRead(data, int(expected) - len(data))
+        if expected and expected.isascii() and expected.isdigit() and len(data) <= limit:
+        # A Content-Length that is not plain ASCII digits names no length:
+        # str.isdigit() is wider than int() ("²" passes it, then raises),
+        # so such a header is unknown, not a failure, and the bytes that
+        # arrived are the answer. A digit string longer than any length
+        # this read could have reached is certainly short of what was
+        # promised, however it is read; past Python's digit limit int()
+        # raises ValueError, so the exact remainder is read only when the
+        # string converts.
+        digits = expected.lstrip("0") or "0"
+        if len(digits) > len(str(limit)):
+            try:
+                remaining = int(digits) - len(data)
+            except ValueError:
+                remaining = None
+            raise http.client.IncompleteRead(data, remaining)
+        if len(data) < int(expected):
+            raise http.client.IncompleteRead(data, int(expected) - len(data))
     return data
 
 

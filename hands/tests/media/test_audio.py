@@ -3,6 +3,7 @@ Market (narration with word times, a score, effects, a transcript), and the
 Surplus client's byte-and-upload call it rides on."""
 
 import base64
+import http.client
 import json
 import os
 import sys
@@ -17,7 +18,7 @@ sys.path.insert(0, str(HERE.parent.parent / "lib"))
 
 from teeny_hands import hand  # noqa: E402
 from teeny_hands.media import audio  # noqa: E402
-from teeny_hands.media.surplus import Surplus, SurplusError  # noqa: E402
+from teeny_hands.media.surplus import Surplus, SurplusError, _whole  # noqa: E402
 
 MP3 = b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\xff\xfb" * 64
 
@@ -325,6 +326,101 @@ class CutShortTest(unittest.TestCase):
     def test_a_download_cut_short_is_a_surplus_error(self):
         with self.assertRaises(SurplusError):
             self.api.download(self.base + "/file.png", 1024 * 1024)
+
+
+class WholeTest(unittest.TestCase):
+    """_whole() against a Content-Length that is not a plain number.
+
+    str.isdigit() is wider than int(): "²" passes it and then raises, as
+    does a digit string past Python's conversion limit, so a host answering
+    either made a fully-downloaded artifact fail as a ValueError. A
+    declared length that is not plain ASCII digits is unknown, not a
+    failure: the bytes that arrived are the answer. A digit string longer
+    than any length this read could have reached is certainly short of
+    what was promised, so it is refused as cut short without calling int().
+    """
+
+    def _response(self, body, length):
+        class Response:
+            def __init__(self, body, length):
+                self._body = body
+                self.headers = {"content-length": length} if length is not None else {}
+
+            def read(self, n=-1):
+                return self._body[:n] if n >= 0 else self._body
+
+        return Response(body, length)
+
+    def test_a_superscript_length_is_no_length(self):
+        self.assertEqual(_whole(self._response(b"hello", "²"), 1024), b"hello")
+
+    def test_a_digit_string_past_the_conversion_limit_is_cut_short(self):
+        with self.assertRaises(http.client.IncompleteRead) as caught:
+            _whole(self._response(b"hello", "9" * 5000), 32 * 1024 * 1024)
+        self.assertEqual(caught.exception.partial, b"hello")
+
+    def test_a_plain_length_still_refuses_a_cut_short_answer(self):
+        with self.assertRaises(http.client.IncompleteRead) as caught:
+            _whole(self._response(b"hi", "100"), 1024)
+        self.assertEqual((caught.exception.partial, caught.exception.expected), (b"hi", 98))
+
+    def test_a_plain_length_that_matches_is_whole(self):
+        self.assertEqual(_whole(self._response(b"hello", "5"), 1024), b"hello")
+
+    def test_leading_zeros_do_not_change_the_length(self):
+        self.assertEqual(_whole(self._response(b"hello", "0000000005"), 1024), b"hello")
+
+    def test_a_moderate_length_over_the_limit_keeps_its_remainder(self):
+        with self.assertRaises(http.client.IncompleteRead) as caught:
+            _whole(self._response(b"0123456789", "100"), 10)
+        self.assertEqual((caught.exception.partial, caught.exception.expected), (b"0123456789", 90))
+
+
+class _LengthHost:
+    """A loopback host answering MP3 under a chosen Content-Length."""
+
+    def __init__(self, declared: str) -> None:
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):  # noqa: ANN001, ANN202, D102
+                pass
+
+            def do_GET(self):  # noqa: ANN202, D102
+                self.send_response(200)
+                self.send_header("x-si-buyer-cost-micro", "1500")
+                self.send_header("content-length", declared)
+                self.end_headers()
+                self.wfile.write(MP3)
+                self.close_connection = True
+
+            do_POST = do_GET
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.api = Surplus(key="k", base=f"http://127.0.0.1:{self.server.server_address[1]}")
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class WholeLengthTest(unittest.TestCase):
+    """Surplus.send against a host whose Content-Length is not a plain number."""
+
+    def test_a_superscript_length_comes_back_whole(self):
+        host = _LengthHost("²")
+        try:
+            self.assertEqual(host.api.send("/x", {"x": 1}), (MP3, 1500))
+        finally:
+            host.close()
+
+    def test_a_digit_string_past_the_conversion_limit_is_cut_short(self):
+        host = _LengthHost("9" * 5000)
+        try:
+            with self.assertRaises(SurplusError) as caught:
+                host.api.send("/x", {"x": 1})
+            self.assertIn("(IncompleteRead)", str(caught.exception))
+        finally:
+            host.close()
 
 
 class ExpressionTest(AudioCase):
