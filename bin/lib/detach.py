@@ -101,10 +101,13 @@ def start(log: str, command: list[str], lock: str | None = None) -> dict:
         return {"ok": True, "kind": "busy", "skipped": f"the last {lock} is still running", "log": shown}
     tmp = str(_tmpdir(state, log, empty=bool(lock)))
     env = dict(os.environ, TMPDIR=tmp, TEMP=tmp, TMP=tmp)
+    # Read the last run's ending before _open_log can rotate the log
+    # away: past LOG_MAX_BYTES the old log moves to <log>.1 and the new
+    # one is empty, so a killed run's start line would leave no note.
+    last = _unfinished(path) if lock else None
     with _open_log(path) as fh:
         # With the lock free, a run that ended without a line never will
         # write one: say so, so the log never reads as if it were running.
-        last = _unfinished(path) if lock else None
         if last:
             fh.write(json.dumps({"ok": False, "error": f"the run started {last[4:].strip()[:200]} left no result: it "
                                  "was killed or died before it could say how it ended"}, ensure_ascii=False) + "\n")

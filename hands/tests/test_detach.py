@@ -128,6 +128,22 @@ class DetachTmpdirTest(unittest.TestCase):
         self.assertIn("2026-11-23T08:30:11Z", note["error"])
         self.assertTrue(lines[2].startswith("--- "))
 
+    def test_a_killed_run_is_still_said_when_its_log_rotates(self):
+        # The note is read from the old log before rotation moves it to
+        # run.log.1; read after, the new log is empty and the killed
+        # run leaves no word anywhere.
+        log = self.root / "state" / "job" / "run.log"
+        log.parent.mkdir(parents=True)
+        log.write_text("x" * 1_000_001 + "\n--- 2026-11-23T08:30:11Z bin/dream --light\n")
+        self.detach(Path(self.tmp.name) / "scratch", "--lock", "job")
+        self.child_result()
+        lines = log.read_text().splitlines()
+        note = json.loads(lines[0])
+        self.assertFalse(note["ok"])
+        self.assertIn("2026-11-23T08:30:11Z", note["error"])
+        self.assertTrue(lines[1].startswith("--- "), lines)
+        self.assertTrue((log.parent / "run.log.1").exists())
+
     def test_a_run_that_said_how_it_ended_gets_no_note(self):
         log = self.root / "state" / "job" / "run.log"
         log.parent.mkdir(parents=True)
