@@ -86,6 +86,8 @@ class ClockTest(unittest.TestCase):
             narration.clock([{"narration": "one"}], timed((0.0, float("nan"))))
         with self.assertRaises(hand.Refused):
             narration.clock([{"narration": "one"}], timed((1.0, 0.5)))
+        with self.assertRaises(hand.Refused):
+            narration.clock([{"narration": "one"}], timed((0.0, 10**309)))
 
     def test_a_clip_is_bought_at_the_shortest_length_that_covers_its_beat(self):
         self.assertEqual(narration.buy({"t0": 2.0, "t1": 9.2}, [5, 10, 15]), 10)
