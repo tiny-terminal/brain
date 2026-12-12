@@ -24,6 +24,7 @@ any jail and a link the mind left could point anywhere.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import stat
@@ -51,11 +52,32 @@ def ledger_path() -> Path:
 def _load() -> dict[str, Any]:
     try:
         data = json.loads(ledger_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {"next": 1, "notes": {}}
     if not isinstance(data, dict) or not isinstance(data.get("notes"), dict):
         return {"next": 1, "notes": {}}
-    data["next"] = int(data.get("next") or 1)
+    # A ledger that parses but holds the wrong shape (a hand edit, or a
+    # torn write another tool repaired) reads as the rows that are still
+    # notes: a row that is not an object with a plain out-<n> id and a
+    # finite written-at is dropped and re-ided by sync(), an answered
+    # mark that is not an object is no answer, and a next that is not a
+    # positive whole number is rebuilt past every id still held, so no
+    # id is ever handed out twice or as out--3.
+    notes = {}
+    for name, row in data["notes"].items():
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not ID.fullmatch(row["id"]):
+            continue
+        at = row.get("at")
+        if isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at):
+            continue
+        if not isinstance(row.get("answered"), dict):
+            row["answered"] = None
+        notes[name] = row
+    data["notes"] = notes
+    nxt = data.get("next")
+    if isinstance(nxt, bool) or not isinstance(nxt, int) or nxt < 1:
+        nxt = 1 + max((int(row["id"].split("-")[1]) for row in notes.values()), default=0)
+    data["next"] = nxt
     return data
 
 
