@@ -326,7 +326,9 @@ def playbook_runs(since: float) -> list[str]:
                                  + (f"; actions: {did}" if did else "")))
     def studio_at(row: Json) -> float:
         at = row.get("at_unix")
-        if isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at):
+        # 0 is the unset spelling of an epoch field, not a run at 1970:
+        # read such a row by its other stamp, like a torn one.
+        if isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at) and at > 0:
             return float(at)
         return _epoch(row.get("at")) or 0
 
