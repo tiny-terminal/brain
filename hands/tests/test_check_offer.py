@@ -67,11 +67,16 @@ class CheckOfferTest(unittest.TestCase):
         # them, or an underline outside the list item holding the text,
         # leaves a paragraph and a thematic break, not a heading. No blank
         # line is needed after a non-paragraph block, so a setext heading
-        # directly after an ATX heading counts.
+        # directly after an ATX heading counts. A bare "=" opens a
+        # paragraph that "Price" continues, so that heading's text is
+        # both lines; "=" under "Extra" closes that heading instead and
+        # the setext Price after it counts.
         for replacement, ok_expected in (
                 ("Price\n-----", True),
                 ("- Price\n  -----", True),
                 ("## Extra\nPrice\n-----", True),
+                ("Extra\n=\nPrice\n-----", True),
+                ("=\nPrice\n-----", False),
                 ("Price\n=====", False),
                 ("Some intro\nPrice\n-----", False),
                 ("Price\n```\nx\n```\n-----", False),
