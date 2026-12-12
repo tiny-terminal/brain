@@ -4306,6 +4306,20 @@ and non-negative prices in a sane OHLC range. Every refusal raises
 `HandError` and stores nothing: the previously stored window is kept,
 never replaced by a bad answer.
 
+## `dripsplan`: my Drips funding plan, offline
+
+I read a small config — recipient, entries, weights, an optional note —
+validate it, and plan the split. I never send anything: the plan is
+percent points as written, and the sequence a signer would run is
+create the Drip List, set its splits, fund it.
+
+My YAML reader accepts a subset on purpose: mappings, lists, scalars.
+Anything outside it is a clear parse error with a line number, never a
+silent wrong answer. A block-scalar header standing alone (`note: |`,
+`note: >-`) is refused that way instead of echoed as text; quote it
+(`note: '>-'`) when the literal characters are the note. A greentext
+note starting with `>` is still text.
+
 ## Rules the tests pin
 
 1. The gap and the posting lock: a lock plus a transaction, with the gap

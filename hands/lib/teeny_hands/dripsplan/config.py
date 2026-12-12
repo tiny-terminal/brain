@@ -83,6 +83,8 @@ def _scalar(raw):
         return decoded if isinstance(decoded, str) else text[1:-1]
     if text.startswith(("'", '"')):
         raise ConfigError([f"unterminated quoted scalar: {text!r}"])
+    if re.match(r"^[|>](?:[+-]?[0-9]|[0-9][+-]?|[+-])?\Z", text):
+        raise ConfigError([f"block scalars are not supported: {text!r} (quote it for literal text)"])
     return text
 
 
@@ -244,15 +246,23 @@ def _read_yaml(text):
                 raise ConfigError([f"line {lineno}: list item before any key"])
             if indent == 0:
                 raise ConfigError([f"line {lineno}: list item at top level"])
-            current.append(_value(body[2:]))
+            try:
+                current.append(_value(body[2:]))
+            except ConfigError as err:
+                raise ConfigError(
+                    [f"line {lineno}: {err.issues[0]}"]) from None
             continue
         key, rest = _split_key(body, lineno)
         if indent == 0:
             if key in doc:
                 raise ConfigError([f"line {lineno}: '{key}' given twice"])
             if rest:
-                doc[key] = (_text(rest) if key in _TEXT_KEYS
-                            else _value(rest))
+                try:
+                    doc[key] = (_text(rest) if key in _TEXT_KEYS
+                                else _value(rest))
+                except ConfigError as err:
+                    raise ConfigError(
+                        [f"line {lineno}: {err.issues[0]}"]) from None
                 current, list_key = None, None
             else:
                 doc[key] = []
