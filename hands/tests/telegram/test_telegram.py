@@ -180,11 +180,34 @@ class TelegramTest(unittest.TestCase):
         # never reaches the mind. Filing first is safe: stimuli.add is
         # idempotent on the message key.
         self.updates(msg(1, OWNER, 10, "hey teeny", sender_id=OWNER, username="steve"))
-        with unittest.mock.patch.object(stimuli, "add", side_effect=RuntimeError("store down")):
+        def fail_the_dm(surface, kind, ref, text, who=None, payload=None, **more):
+            self.assertEqual((surface, kind, ref), ("telegram", "dm", "42:10"))
+            self.assertEqual(payload, {"chat_id": OWNER, "message_id": 10, "chat": "42",
+                                       "chat_type": "private", "owner": True})
+            raise RuntimeError("store down")
+        with unittest.mock.patch.object(stimuli, "add", side_effect=fail_the_dm):
             with self.assertRaises(RuntimeError):
                 inbox.ingest()
         inbox.ingest()
         self.assertIn("telegram:dm:42:10", self.pending())
+
+    def test_a_failed_chatter_digest_is_offered_again_on_the_next_read(self):
+        # The seen rows are the read-once record for chatter too: committing
+        # them before the aggregated digest is filed means a failure in
+        # stimuli.add loses the talk silently, every later read skipping
+        # the rows as already read.
+        self.configure(TELEGRAM_GROUPS="1")
+        self.updates(msg(1, GROUP, 5, "anyone tried rust?"), msg(2, GROUP, 6, "yes, love it", username="bo"))
+        def fail_the_digest(surface, kind, ref, text, who=None, payload=None, **more):
+            self.assertEqual((surface, kind, ref), ("telegram", "chatter", f"{GROUP}:6"))
+            raise RuntimeError("store down")
+        with unittest.mock.patch.object(stimuli, "add", side_effect=fail_the_digest):
+            with self.assertRaises(RuntimeError):
+                inbox.ingest()
+        inbox.ingest()
+        [chatter] = self.pending().values()
+        self.assertEqual(chatter["payload"]["message_ids"], [5, 6])
+        self.assertIn("- @ana: anyone tried rust?", chatter["text"])
 
     def test_bots_and_groups_not_allowed_are_skipped(self):
         self.configure(TELEGRAM_GROUPS="1", TELEGRAM_CHATS="-100555")
