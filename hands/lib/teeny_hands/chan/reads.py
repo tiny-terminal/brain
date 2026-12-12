@@ -25,7 +25,7 @@ from typing import Any, Mapping
 from .. import hand
 from ..readcache import ReadCache
 from ..rest import RestApi
-from ..scrub import scrub
+from ..scrub import EMAIL, scrub
 from . import client
 
 MINUTE = 60.0
@@ -48,9 +48,19 @@ PREMISE_MIN = 24
 #: Of a board's catalog, the liveliest threads a spark is drawn from.
 POOL = 40
 _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
-#: An email address: scrub takes URLs, IP addresses and key-like strings,
-#: but an email is an address too and must not leave the hand.
-_EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: A link, scheme or not: a www. link is an address too and must not
+#: leave the hand. Prose punctuation in front of it ("...www.",
+#: "(www.", "see:www.") must not hide it, and a dotted label in
+#: front of the www. goes with the host, while an email holding a
+#: www. (bob@www.example.com, bobwww.example@host.net,
+#: bob.www.example@host.net, www.bob@example.com) is kept for EMAIL
+#: to take out whole: the lookahead refuses a www. whose host part
+#: runs into an @, so taken as a link first the name in front of
+#: the @ cannot leak. Trailing prose punctuation stays.
+_URL = re.compile(
+    r"https?://\S*[^\s.,;:!?)\]}'\"]"
+    r"|(?<![\w%+@-])(?:[\w-]+\.)*www\.(?![\w.%+-]*@)\S*[^\s.,;:!?)\]}'\"]",
+    re.IGNORECASE)
 #: An IPv6 literal: scrub takes out a dotted-quad host, but a coloned
 #: address sailed through verbatim. Full form is eight hex groups; the
 #: compressed form must hold "::" with hex on at least one side, so a clock
@@ -107,7 +117,17 @@ def plain(value: Any) -> str:
     parser.feed(value)
     parser.close()
     text = _REPLY_LINK.sub("", "".join(parser.parts))
-    lines = [_IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000))) for line in text.split("\n")]
+    # Order matters: URL first (an address inside a link goes with it),
+    # then EMAIL before scrub (scrub would turn bob@[127.0.0.1] into
+    # bob@[[host]], which no email pattern can then take out whole),
+    # then the embedded-quad IPv6, then scrub, then plain IPv6.
+    lines = []
+    for line in text.split("\n"):
+        line = _URL.sub("[url]", line)
+        line = EMAIL.sub("[address]", line)
+        line = _EMBEDDED.sub("[host]", line)
+        line = scrub(line, 10_000)
+        lines.append(_IPV6.sub("[host]", line))
     out: list[str] = []
     for line in lines:
         if line or (out and out[-1]):
