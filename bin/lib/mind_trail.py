@@ -328,8 +328,13 @@ def playbook_runs(since: float) -> list[str]:
         at = row.get("at_unix")
         # 0 is the unset spelling of an epoch field, not a run at 1970:
         # read such a row by its other stamp, like a torn one.
-        if isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at) and at > 0:
-            return float(at)
+        if isinstance(at, (int, float)) and not isinstance(at, bool):
+            try:
+                at = float(at)
+            except OverflowError:  # an int too large for a float is torn, not fatal
+                at = 0.0
+            if math.isfinite(at) and at > 0:
+                return at
         return _epoch(row.get("at")) or 0
 
     studio = [r for r in _jsonl(_read_tail(hand.state_dir() / "studio" / "runs.jsonl"))
