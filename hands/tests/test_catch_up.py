@@ -378,13 +378,23 @@ class CatchUpTest(unittest.TestCase):
     def test_a_broken_ledger_is_read_as_empty(self):
         self.job("j1", SELF_IMPROVE, "2026-11-15T09:40")
         for text in ("{not json", "[1, 2]", '"x"', '{"done": [1], "since": 3, "log": {}}',
-                     '{"done": {"teeny.self-improve": "soon"}}', "[" * 20000 + "]" * 20000):
+                     '{"done": {"teeny.self-improve": "soon"}}',
+                     '{"done": {"teeny.self-improve": NaN}}',
+                     '{"since": {"teeny.self-improve": Infinity}}',
+                     '{"done": {"teeny.self-improve": 1e999}}',
+                     '{"since": {"teeny.self-improve": 1' + "0" * 309 + "}}",
+                     '{"done": {"teeny.self-improve": -1' + "0" * 309 + "}}",
+                     "[" * 20000 + "]" * 20000):
             with self.subTest(text=text):
                 self.core.calls.clear()
                 (self.root / "state" / "catch-up.json").write_text(text)
                 out = self.catch_up("2026-11-14T10:00", [SELF_IMPROVE])
                 self.assertEqual([c["name"] for c in out["caught_up"]], ["teeny.self-improve"])
                 self.assertEqual(self.core.methods(), ["cron_run"])
+                # The bad part is dropped and noted, not silently kept: a
+                # stamp like -10**309 would also let catch-up run (it is
+                # less than the slot), so the note is what pins rejection.
+                self.assertIn("ledger", out["errors"])
 
     def test_a_ledger_held_by_someone_else_is_reported_busy(self):
         import fcntl
