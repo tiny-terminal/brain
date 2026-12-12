@@ -217,17 +217,20 @@ def said_lately(brain: Path) -> str:
     try:
         conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
         try:
-            for table, sql, params, label in (
-                ("x", "SELECT created_at, text FROM x_posts WHERE kind IN ('post', 'quote') ORDER BY created_at DESC LIMIT ?",
-                 (SAID_X,), "X"),
-                ("moltbook", "SELECT at, title FROM moltbook_posts WHERE status IN (?, ?) ORDER BY at DESC LIMIT ?",
-                 (*MOLTBOOK_VISIBLE, SAID_MOLTBOOK), "Moltbook"),
+            for table, sql, params, label, limit in (
+                ("x", "SELECT created_at, text FROM x_posts WHERE kind IN ('post', 'quote') ORDER BY created_at DESC",
+                 (), "X", SAID_X),
+                ("moltbook", "SELECT at, title FROM moltbook_posts WHERE status IN (?, ?) ORDER BY at DESC",
+                 MOLTBOOK_VISIBLE, "Moltbook", SAID_MOLTBOOK),
             ):
                 try:
-                    rows = conn.execute(sql, params).fetchall()
+                    rows = conn.execute(sql, params)
                 except sqlite3.OperationalError:  # that hand has never written
                     continue
+                kept = 0
                 for at, text in rows:
+                    if kept >= limit:
+                        break
                     words = " ".join(str(text).split())
                     if len(words) > SAID_CHARS:
                         words = words[:SAID_CHARS].rstrip() + "..."
@@ -236,6 +239,7 @@ def said_lately(brain: Path) -> str:
                     except (TypeError, ValueError, OverflowError, OSError):
                         continue  # a row with no readable stamp is skipped, not the whole section
                     lines.append(f"- {label}, {day}: {words}")
+                    kept += 1
         finally:
             conn.close()
     except sqlite3.Error:
