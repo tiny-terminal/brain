@@ -448,7 +448,10 @@ def _jobs(path: Path, default_tz: str, pinned: bool, brain: Path | None = None, 
         day_values = []
         for spec, low, high, field in zip(day_specs, (1, 1, 0), (31, 12, 7),
                                           ("day of month", "month", "day of week")):
-            day_values.append(None if any(char.isalpha() for char in spec)
+            # Extension syntax the core supports (MON, 1#2, 5L) is the
+            # core's to judge, like a named field; plain numeric syntax
+            # is validated here.
+            day_values.append(None if any(char.isalpha() or char == "#" for char in spec)
                               else _field(spec, low, high, f"{where}: {field}"))
         # Each field in range is not enough: the 31st of February (or of a
         # 30-day month) names no day either, and with the weekday field

@@ -62,7 +62,7 @@ class ScheduleDayFields(unittest.TestCase):
 
     def test_a_real_day_field_still_loads(self):
         for schedule in ("0 6 29 2 0", "0 6 * * 7", "0 6 */2 1-6 1-5", "0 6 * * MON",
-                         "0 6 29 2 *", "0 6 31 1,2 *", "0 6 31 2 1"):
+                         "0 6 29 2 *", "0 6 31 1,2 *", "0 6 31 2 1", "0 6 * * 1#2", "0 6 * * 5L"):
             with self.subTest(schedule=schedule):
                 self.assertEqual(len(self.load(schedule)), 1)
 
