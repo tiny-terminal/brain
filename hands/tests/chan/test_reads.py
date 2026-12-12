@@ -17,6 +17,16 @@ class PlainTextTest(Scratch):
                'it&#039;s &quot;listening&quot; <wbr>to me')
         self.assertEqual(reads.plain(com), ">be me\n>a toaster\n\nit's \"listening\" to me")
 
+    def test_an_unclosed_quotelink_does_not_swallow_the_post(self):
+        # I only drop a reply link once its closing tag shows up; without
+        # one, the words after it are still my post.
+        com = ('<a href="#p123" class="quotelink">&gt;&gt;123<br>'
+               'still here<br>and here')
+        self.assertEqual(reads.plain(com), "still here\nand here")
+        self.assertEqual(
+            reads.plain('<a href="#p123" class="quotelink">&gt;&gt;123 still here'),
+            "still here")
+
     def test_addresses_and_cross_board_links_are_taken_out(self):
         self.assertEqual(reads.plain("see https://example.com/a?b=1 and &gt;&gt;&gt;/x/9999 ok"),
                          "see [url] and ok")

@@ -82,9 +82,16 @@ class _Text(html.parser.HTMLParser):
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
         self._skip = 0
+        self._skipped: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == "br":
+            if self._skip:
+                # A reply link never spans a line: no closing tag by here
+                # means it was never a link, and what I buffered is my post.
+                self.parts.extend(self._skipped)
+                self._skipped.clear()
+                self._skip = 0
             self.parts.append("\n")
         elif tag == "a" and "quotelink" in (dict(attrs).get("class") or ""):
             self._skip += 1
@@ -92,10 +99,23 @@ class _Text(html.parser.HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag == "a" and self._skip:
             self._skip -= 1
+            if not self._skip:
+                self._skipped.clear()
 
     def handle_data(self, data: str) -> None:
-        if not self._skip:
+        if self._skip:
+            self._skipped.append(data)
+        else:
             self.parts.append(data)
+
+    def close(self) -> None:
+        super().close()
+        if self._skipped:
+            # The same at the end of my post: an unclosed quotelink's
+            # words are mine to keep (plain still strips the >>123).
+            self.parts.extend(self._skipped)
+            self._skipped.clear()
+            self._skip = 0
 
 
 def plain(value: Any) -> str:
