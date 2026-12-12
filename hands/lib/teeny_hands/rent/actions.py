@@ -787,7 +787,7 @@ def _download(url: Any, dest: Path) -> int:
                 if time.monotonic() > deadline:
                     raise hand.HandError("an evidence file took too long to download")
                 out.write(chunk)
-        if declared and declared.isdigit() and size != int(declared):
+        if declared and declared.isascii() and declared.isdigit() and size != int(declared):
             raise hand.HandError("an evidence file ended before its declared length")
         os.replace(part, dest)
     except BaseException:
