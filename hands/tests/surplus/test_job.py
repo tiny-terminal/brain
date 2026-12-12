@@ -59,6 +59,13 @@ class SettingsTest(unittest.TestCase):
         self.bad("SURPLUS_ADDRESS is not set", SURPLUS_SWEEP="1")
         self.bad("0x and 40 hex", SURPLUS_SWEEP="1", SURPLUS_ADDRESS="DJuTSGxVrD9mHwmiWCFcEtnWhFF6ssNopxtBMT4kiVKZ")
 
+    def test_the_zero_address_is_not_a_surplus_wallet(self):
+        # The zero address is 40 hex digits, so the shape check alone let
+        # doctor report the sweep on, paying out to an address nobody
+        # holds. The wallet's own address check refuses it too.
+        self.bad("zero address", SURPLUS_SWEEP="1", SURPLUS_ADDRESS="0x" + "0" * 40)
+        self.bad("zero address", SURPLUS_ADDRESS="0x" + "0" * 40)
+
     def test_the_base_reserve_never_undercuts_the_x402_rail(self):
         rail = {"X402_FUND": "1", "X402_FUND_FLOOR_USD": "2", "X402_FUND_TARGET_USD": "10", "X402_FUND_MAX_PER_DAY_USD": "10"}
         self.bad("X402_FUND_TARGET_USD", SURPLUS_SWEEP="1", SURPLUS_ADDRESS=SURPLUS, SURPLUS_KEEP_BASE_USD="5", **rail)
