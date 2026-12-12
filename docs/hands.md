@@ -2017,7 +2017,7 @@ instead, the old per-surface agents.
 A follow-up is `pending` until it is `raised` (came due), `dropped` (the mind
 cleared it with `drop_follow_up`, or this verb) or `resolved` (`bin/tick`
 answered the thing its `ref` names before it came due; `stimuli.resolve`,
-docs/architecture.md, 4a).
+docs/architecture.md, 4a). The follow-up answer is the clipped `about` that was kept.
 
 It writes only `state/hands.db` (`stimuli`, `follow_ups`, `mind_notes`) and
 tells nobody, so `DRY_RUN` does not apply.
