@@ -997,7 +997,8 @@ cron.toml, and new files only under hands/, hands/lib/teeny_hands/ and
 hands/tests/test_*.py; brain/agents/act.toml, brain/agents/judge.toml, the
 existing hands/lib/teeny_hands/**, hands/guard and hands/x stay frozen);
 getting out of that set some other way (a symlink, a rename or copy into a
-frozen path, a deleted frozen file, a mode change, a binary file, a path
+frozen path, a deleted frozen file, a mode change, a binary file (judged
+on the whole file, not git's prefix heuristic), a path
 containing `...`, a file under hands/lib/ beside teeny_hands/, a new
 package directory beside an existing module of the same name, such as
 hands/lib/teeny_hands/hand/ beside hand.py, which Python imports in the
