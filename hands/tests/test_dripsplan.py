@@ -108,6 +108,21 @@ class DripsplanTest(unittest.TestCase):
         self.assertEqual(got["recipient"], "O'Brien")
         self.assertEqual(got["note"], 'say "hi" # kept')
 
+    def test_a_yaml_bool_or_null_is_refused_not_echoed(self):
+        # Unquoted true/false/null/~ are YAML values, not words: a text
+        # field refuses them instead of echoing one as a name or note.
+        for word in ("true", "false", "null", "~"):
+            with self.subTest(word=word):
+                with self.assertRaises(config.ConfigError) as ctx:
+                    config.validate(config.read_text(GOOD.replace(
+                        "note: funding my own repos", f"note: {word}")))
+                self.assertIn("note: must be text",
+                              "; ".join(ctx.exception.issues))
+        # Quoted, the same word is text and is kept as written.
+        got = config.validate(config.read_text(GOOD.replace(
+            "note: funding my own repos", 'note: "true"')))
+        self.assertEqual(got["note"], "true")
+
     def test_a_bad_quoted_scalar_is_refused_not_echoed(self):
         for note in ('"bad\\qescape"', '"unterminated', "'unterminated",
                      # '' inside is one escaped apostrophe, so this never
