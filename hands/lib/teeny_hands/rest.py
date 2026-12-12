@@ -101,35 +101,84 @@ def _secrets(key: str | None, headers: Mapping[str, str] | None) -> tuple[str, .
 #: escaped quote inside a quoted value (serialized JSON in a message) is
 #: part of the value too, not its end: the quoted branch is escape-aware
 #: and stops only at the unescaped closing quote.
+#: A quoted value with no closing quote (a body cut off mid-value) goes
+#: to the end of its line: everything after the opening quote may be
+#: credential, and nothing after it can be trusted as a following field.
+#:
+#: Authorization is matched apart: its value is a scheme and the
+#: credential that follows it (`Token <secret>`, `Digest username=...,
+#: response=...`), so the scheme word and every `name=value` parameter
+#: after it go with the credential, whatever scheme the service names.
+#: Cookie is matched apart too: every `name=value` pair in it is a
+#: credential, so the whole pair sequence goes. Set-Cookie keeps the
+#: single-token rule: only its first pair is the credential, and the
+#: attributes after it (`Path=/`, `HttpOnly`) are not secrets.
 _HEADER_ECHO = re.compile(
-    r"(?i)\b(authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token)"
-    r"([\"']?)(\s*:\s*)"
-    r"(?:([\"'])((?:\\.|(?!\4)[^\\])*)\4|((?:bearer|basic)\s+)?([^\s;,\"'<>]+))")
+    r"(?i)\b(?P<auth_name>authorization)(?P<auth_key_quote>[\"']?)(?P<auth_sep>\s*:\s*)"
+    r"(?:(?P<auth_quote>[\"'])(?P<auth_quoted>(?:\\.|(?!(?P=auth_quote))[^\\\n])*)(?P=auth_quote)"
+    r"|(?P<auth_open_quote>[\"'])(?P<auth_unterminated>(?:\\.|(?!(?P=auth_open_quote))[^\\\n])*)(?=\n|\Z)"
+    r"|(?P<auth_scheme>[A-Za-z][A-Za-z0-9+._-]*\s+)?"
+    r"(?P<auth_token>[A-Za-z0-9._-]+=(?:\"[^\"]*\"|[^\s;,\"'<>]+)|[^\s;,\"'<>]+)"
+    r"(?P<auth_params>(?:\s*,\s*[A-Za-z0-9._-]+=(?:\"[^\"]*\"|[^\s;,\"'<>]+))*)?)"
+    r"|\b(?P<name>set-cookie|x-api-key|api-key|x-auth-token)(?P<key_quote>[\"']?)(?P<sep>\s*:\s*)"
+    r"(?:(?P<quote>[\"'])(?P<quoted>(?:\\.|(?!(?P=quote))[^\\\n])*)(?P=quote)"
+    r"|(?P<open_quote>[\"'])(?P<unterminated>(?:\\.|(?!(?P=open_quote))[^\\\n])*)(?=\n|\Z)"
+    r"|(?P<token>[^\s;,\"'<>]+))"
+    r"|\b(?P<cookie_name>cookie)(?P<cookie_key_quote>[\"']?)(?P<cookie_sep>\s*:\s*)"
+    r"(?:(?P<cookie_quote>[\"'])(?P<cookie_quoted>(?:\\.|(?!(?P=cookie_quote))[^\\\n])*)(?P=cookie_quote)"
+    r"|(?P<cookie_open_quote>[\"'])(?P<cookie_unterminated>(?:\\.|(?!(?P=cookie_open_quote))[^\\\n])*)(?=\n|\Z)"
+    r"|(?P<cookie_pairs>[^\s;,\"'<>]+(?:\s*;\s*[^\s;,\"'<>]+)*))")
 
 
 def _header_echo_repl(match: re.Match[str]) -> str:
     """One _HEADER_ECHO match with only its credential value cut out.
 
-    A scheme word (`Bearer`, `Basic`) goes with the token it introduces.
-    An unquoted short plain word is left alone: `Missing cookie: sign in
-    again` is a message, not a header echo, and a word under the same
-    8-character floor `_secrets` uses for credential pieces is not a
-    credential value (a literal secret that short is still cut by the
-    secrets pass in `_scrub`). Trailing sentence punctuation stays.
+    A scheme word (`Bearer`, `Token`, ...) goes with the credential it
+    introduces, and so do an authorization value's `name=value`
+    parameters. An unquoted short plain word is left alone: `Missing
+    cookie: sign in again` is a message, not a header echo, and a word
+    under the same 8-character floor `_secrets` uses for credential
+    pieces is not a credential value (a literal secret that short is
+    still cut by the secrets pass in `_scrub`). Trailing sentence
+    punctuation stays.
     """
-    name, key_quote, sep = match.group(1, 2, 3)
-    if match.group(4) is not None:
-        if not match.group(5):
+    groups = match.groupdict()
+    if groups["auth_name"] is not None:
+        name, key_quote, sep = groups["auth_name"], groups["auth_key_quote"], groups["auth_sep"]
+        quoted, quoted_value = groups["auth_quote"], groups["auth_quoted"]
+        open_quote, value = groups["auth_open_quote"], groups["auth_unterminated"]
+    elif groups["cookie_name"] is not None:
+        name, key_quote, sep = groups["cookie_name"], groups["cookie_key_quote"], groups["cookie_sep"]
+        quoted, quoted_value = groups["cookie_quote"], groups["cookie_quoted"]
+        open_quote, value = groups["cookie_open_quote"], groups["cookie_unterminated"]
+    else:
+        name, key_quote, sep = groups["name"], groups["key_quote"], groups["sep"]
+        quoted, quoted_value = groups["quote"], groups["quoted"]
+        open_quote, value = groups["open_quote"], groups["unterminated"]
+    if quoted is not None:
+        if not quoted_value:
             return match.group(0)
-        return f"{name}{key_quote}{sep}{match.group(4)}[the key]{match.group(4)}"
-    token = match.group(7)
-    core = token.rstrip(".!?)]}\"")
+        return f"{name}{key_quote}{sep}{quoted}[the key]{quoted}"
+    if open_quote is not None:
+        if not value:
+            return match.group(0)
+        return f"{name}{key_quote}{sep}{open_quote}[the key]"
+    if groups["auth_name"] is not None:
+        span = (groups["auth_scheme"] or "") + groups["auth_token"] + (groups["auth_params"] or "")
+        shaped = groups["auth_scheme"] is not None
+    elif groups["cookie_name"] is not None:
+        span = groups["cookie_pairs"]
+        shaped = "=" in span
+    else:
+        span = groups["token"]
+        shaped = False
+    core = span.rstrip(".!?)] }")
     if not core or core.startswith("[the"):
         return match.group(0)
     plain = core.replace("-", "")
-    if match.group(6) is None and plain.isalpha() and len(plain) < 8:
+    if not shaped and plain.isalpha() and len(plain) < 8:
         return match.group(0)
-    return f"{name}{key_quote}{sep}[the key]{token[len(core):]}"
+    return f"{name}{key_quote}{sep}[the key]{span[len(core):]}"
 
 
 #: A credential named in a URL query string (or fragment) in a body: the
