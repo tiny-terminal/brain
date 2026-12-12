@@ -3328,7 +3328,7 @@ check. Then 200 with the resource and `X-PAYMENT-RESPONSE`, one
 category `sale`, ref `x402:stats`, which the weekly accounts count. Off
 until `X402_ENDPOINT=1` (404 until then).
 
-### Runway
+## `runway`: how long the wallet lasts, and what a low tier cuts
 
 Runway as a sense (docs/roadmap.md, S2; `teeny_hands/runway.py`, frozen).
 Once a day `bin/health runway` measures the USDC the wallet holds (Solana,
@@ -3348,7 +3348,11 @@ run` makes at most the tier's candidates and says so in its result and
 `generation.json` (`runway`), and every beat header of the mind carries one
 `Runway:` line with the reason. A balance or a cost that could not be read
 is not measured; a runway not measured for 3 days counts as `low`. Off
-until `RUNWAY=1`: then nothing is measured and nothing is cut.
+until `RUNWAY=1`: then nothing is measured and nothing is cut. A stored
+measure whose `at` or `days` is not a finite number (a word, a bool, a
+huge integer, infinity), whose `at` sits in the future, or that holds no
+`days` at all reads as unmeasured, never as fresh; and the tier is always
+derived from the `days` beside it, never trusted from a stored tier name.
 
 ## `x402`: the x402 rail, kept funded and spent on web search
 
