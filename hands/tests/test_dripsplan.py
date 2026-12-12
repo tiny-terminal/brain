@@ -405,6 +405,21 @@ class DripsplanTest(unittest.TestCase):
         got = config.validate(config.read(path), path)
         self.assertEqual(got["weights"], [70, 30])
 
+    def test_a_double_quoted_yaml_escape_reads_as_its_character(self):
+        # YAML spells escapes JSON never had: \x41 is "A", \e is ESC,
+        # \_ a no-break space. Refusing them refused a config YAML
+        # reads fine; an escape YAML does not define still refuses.
+        path = self.write("escapes.yaml",
+                          'recipient: "\\x41\\e\\_"\n'
+                          "entries: [a/one]\nweights: [100]\n")
+        got = config.validate(config.read(path), path)
+        self.assertEqual(got["recipient"], "A\x1b\xa0")
+        bad = self.write("bad-escape.yaml",
+                         'recipient: "\\q"\n'
+                         "entries: [a/one]\nweights: [100]\n")
+        with self.assertRaises(config.ConfigError):
+            config.read(bad)
+
     def test_a_list_item_after_a_top_level_key_is_refused(self):
         # `- c/two` belongs to no list once `note:` has begun a new key;
         # it must not be silently appended to `entries`.
