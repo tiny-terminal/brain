@@ -173,6 +173,18 @@ def ingest(limit: int = 100, bot: client.Bot | None = None) -> Mapping[str, Any]
                     status, note, hold_id = "held", verdict.reason, verdict.hold_id
             if status is None:
                 status = "seen" if kind == "chatter" else "offered"
+            who = client.name_of(sender)
+            payload = {"chat_id": chat_id, "message_id": mid, "chat": _chat_name(chat), "chat_type": chat.get("type")}
+            if status == "offered":
+                # File the stimulus before the message row: the row is the
+                # read-once record, so recording it first and then failing
+                # to file would mark the message offered and skip it on
+                # every later read. stimuli.add is idempotent on the key,
+                # so a retry after a failure here files it once.
+                if owner:
+                    payload["owner"] = True
+                where = "in a DM" if private else f"in {_chat_name(chat)}"
+                stimuli.add("telegram", kind, key, f"{who} {where}:\n{text[:TEXT_CHARS]}", who=who, payload=payload)
             now = hand.now()
             with hand.transaction(conn):
                 if status != "skipped" or private:
@@ -186,14 +198,7 @@ def ingest(limit: int = 100, bot: client.Bot | None = None) -> Mapping[str, Any]
                     (key, chat_id, mid, sender_id, client.name_of(sender), text[:TEXT_CHARS], kind, status, note,
                      hold_id, date, now, now))
             counts[status] += 1
-            who = client.name_of(sender)
-            payload = {"chat_id": chat_id, "message_id": mid, "chat": _chat_name(chat), "chat_type": chat.get("type")}
-            if status == "offered":
-                if owner:
-                    payload["owner"] = True
-                where = "in a DM" if private else f"in {_chat_name(chat)}"
-                stimuli.add("telegram", kind, key, f"{who} {where}:\n{text[:TEXT_CHARS]}", who=who, payload=payload)
-            elif status == "seen":
+            if status == "seen":
                 chatter.setdefault(chat_id, []).append({**payload, "who": who, "text": text})
         for chat_id, lines in chatter.items():
             lines = lines[-CHATTER_LINES:]

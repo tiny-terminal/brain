@@ -19,6 +19,7 @@ from teeny_hands.telegram import actions, inbox  # noqa: E402
 
 import tempfile  # noqa: E402
 import unittest  # noqa: E402
+import unittest.mock  # noqa: E402
 import logging  # noqa: E402
 
 logging.getLogger("teeny_hands.guard").addHandler(logging.NullHandler())
@@ -171,6 +172,19 @@ class TelegramTest(unittest.TestCase):
         offsets = [s.json()["offset"] for s in self.tg.requests("POST", f"{BOT}/getUpdates")]
         self.assertEqual(offsets, [0, 2])
         self.assertEqual(len(self.pending()), 1)
+
+    def test_a_failed_offer_is_offered_again_on_the_next_read(self):
+        # The message row is the read-once record: recording it before the
+        # stimulus is filed means a failure in between marks the DM
+        # offered, and every later read skips it as already read, so it
+        # never reaches the mind. Filing first is safe: stimuli.add is
+        # idempotent on the message key.
+        self.updates(msg(1, OWNER, 10, "hey teeny", sender_id=OWNER, username="steve"))
+        with unittest.mock.patch.object(stimuli, "add", side_effect=RuntimeError("store down")):
+            with self.assertRaises(RuntimeError):
+                inbox.ingest()
+        inbox.ingest()
+        self.assertIn("telegram:dm:42:10", self.pending())
 
     def test_bots_and_groups_not_allowed_are_skipped(self):
         self.configure(TELEGRAM_GROUPS="1", TELEGRAM_CHATS="-100555")
