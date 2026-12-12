@@ -61,6 +61,27 @@ def _safe(read: Callable[[], Any], fallback: Any) -> Any:
         return fallback
 
 
+def _rows(rows: Any, render: Callable[[Json], str]) -> list[str]:
+    """One line per readable row; a torn row is left out, not the section."""
+    if not isinstance(rows, list):
+        return []
+    out = []
+    for row in rows:
+        if isinstance(row, dict):
+            line = _safe(lambda row=row: render(row), None)
+            if line:
+                out.append(line)
+    return out
+
+
+def _list(value: Any) -> list:
+    return value if isinstance(value, list) else []
+
+
+def _dict(value: Any) -> Json:
+    return value if isinstance(value, dict) else {}
+
+
 def _board(days: int = 7) -> Json:
     from teeny_hands.stats import board
 
@@ -114,14 +135,16 @@ def block() -> list[str]:
     if board is None and experiments is None and lessons is None:
         return []
     lines = ["## scoreboard", ""]
-    lines += [_clip(line) for line in (board or {}).get("lines", [])]
+    lines += [_clip(line) for line in _list(_dict(board).get("lines"))]
     if experiments is not None:
-        lines.append("Open experiments: none. Propose one with `propose_experiment`." if not experiments
+        shown = _rows(experiments, experiment_line)
+        lines.append("Open experiments: none. Propose one with `propose_experiment`." if not shown
                      else "Open experiments:")
-        lines += [f"- {experiment_line(e)}" for e in experiments]
-    if lessons:
+        lines += [f"- {line}" for line in shown]
+    shown_lessons = _rows(lessons, lesson_line)
+    if shown_lessons:
         lines.append("Latest lessons:")
-        lines += [f"- {lesson_line(l)}" for l in lessons]
+        lines += [f"- {line}" for line in shown_lessons]
     text = "\n".join(lines)
     if len(text) > BLOCK_CHARS:
         text = text[: BLOCK_CHARS - 3].rstrip() + "..."
@@ -158,11 +181,11 @@ def balances() -> list[str]:
         got = _run_hand("wallet", "balance")
         sol = [f"{name.upper()} {_display(got.get(name))}" for name in ("sol", "usdc", "tiny") if _display(got.get(name))]
         out.append("wallet on Solana: " + (", ".join(sol) or "nothing readable"))
-        for net, entry in sorted(((got.get("evm") or {}).get("networks") or {}).items()):
-            held = [f"{k.upper()} {_display(v)}" for k, v in entry.items() if _display(v)]
+        for net, entry in sorted(_dict(_dict(got.get("evm")).get("networks")).items()):
+            held = [f"{k.upper()} {_display(v)}" for k, v in _dict(entry).items() if _display(v)]
             if held:
                 out.append(f"wallet on {net}: {', '.join(held)}")
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, RecursionError, RuntimeError, subprocess.SubprocessError) as exc:
         out.append(f"wallet: could not be read just now ({_clip(exc, 120)}); say nothing about its balance")
     try:
         got = _run_hand("x402", "fund", "status")
@@ -170,7 +193,7 @@ def balances() -> list[str]:
             out.append(f"x402 rail (USDC on Base, what paid search spends): {got['base_usdc']}")
         else:
             out.append("x402 rail: could not be read just now; say nothing about it")
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+    except (OSError, ValueError, RecursionError, RuntimeError, subprocess.SubprocessError):
         out.append("x402 rail: could not be read just now; say nothing about it")
     return out
 
@@ -183,29 +206,31 @@ def sections(score: bool = True) -> list[str]:
     lessons = _safe(lambda: _lessons(DREAM_LESSONS), [])
     out = []
     if board is not None:
-        items = list(board.get("lines", []))
+        items = list(_list(_dict(board).get("lines")))
         for surface in ("x", "moltbook"):
-            for g in board.get(surface, {}).get("formats", [])[:6]:
-                items.append(f"{surface} format {g['format']}: {g['n']} measured, avg result {g['avg']}")
+            for g in _list(_dict(_dict(board).get(surface)).get("formats"))[:6]:
+                if isinstance(g, dict):
+                    items.append(f"{surface} format {g.get('format')}: {g.get('n')} measured, avg result {g.get('avg')}")
         out.append(_section("the scoreboard", "Counted in code from your ledgers (hands/stats board). The last 7 days.",
                             items))
     out.append(_section("your experiments", "Open, scored in code just now. `due` ones are ready for a verdict.",
-                        [experiment_line(e) for e in experiments]))
+                        _rows(experiments, experiment_line)))
     out.append(_section("what the lab has learned", "Concluded experiments, newest first.",
-                        [lesson_line(l) for l in lessons]))
+                        _rows(lessons, lesson_line)))
     moltbook = _safe(_moltbook_formats, None)
     if moltbook is not None:
         out.append(_section("moltbook: what worked and what flopped",
                             "Your own posts and comments by format and by submolt, counted in code from the ledger:"
                             " how many were measured, median and best score, median comments; best first, worst last."
-                            " Keep in the page which format and room did best and which did worst.", moltbook))
+                            " Keep in the page which format and room did best and which did worst.", _list(moltbook)))
     x = _safe(_x_formats, None)
     if x:
         out.append(_section("x: what worked and what flopped",
                             "Your own X posts, quotes and replies with their latest measured numbers, counted in code"
                             " from the ledger (eng = likes + replies + reposts + quotes); groups best first. Keep in"
-                            " the page which kind of original did best and worst, and who your X regulars are.", x))
-    people = [f"{a['metric']}: {a['value']} (as of {a['date']})" for a in (board or {}).get("audience", [])]
+                            " the page which kind of original did best and worst, and who your X regulars are.", _list(x)))
+    people = [f"{a.get('metric')}: {a.get('value')} (as of {a.get('date')})"
+              for a in _list(_dict(board).get("audience")) if isinstance(a, dict)]
     out.append(_section("true right now", "Read just now. Where your memory page says otherwise, this is right:"
                         " fix the page, never copy an old number into it.", _safe(balances, []) + people))
     return out
