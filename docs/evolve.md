@@ -1001,6 +1001,9 @@ frozen path, a deleted frozen file, a mode change, a binary file, a path
 containing `...`, a file under hands/lib/ beside teeny_hands/, a new
 package directory beside an existing module of the same name, such as
 hands/lib/teeny_hands/hand/ beside hand.py, which Python imports in the
+module's place, and a test package named like a module the hands' tests
+import — hands/tests/json/ or hands/tests/teeny_hands/ — which test
+discovery, whose top-level directory is hands/tests/, imports in that
 module's place);
 `bin/seed-cron --check` fails on the candidate's brain/cron.toml;
 `bin/doctor --root CANDIDATE` fails offline; an invariant anchor stops
