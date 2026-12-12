@@ -75,6 +75,10 @@ class SettingsTest(unittest.TestCase):
         self.bad("X402_EXA_MAX_USD", X402_EXA_MAX_USD="abc")
         self.bad("ceiling", X402_FIRECRAWL_MAX_USD="2")
         self.bad("X402_TEXT_CHARS", X402_TEXT_CHARS="100")
+        # Past int()'s digit limit a wrong key is still a SettingsError,
+        # and leading zeros do not change the number named.
+        self.bad("X402_TEXT_CHARS", X402_TEXT_CHARS="9" * 5000)
+        self.ok(X402_TEXT_CHARS="0" * 5000 + "4000")
         self.bad("is 1 or 0", X402_FIRECRAWL="maybe")
 
 

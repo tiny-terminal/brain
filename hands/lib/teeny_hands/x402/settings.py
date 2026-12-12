@@ -152,9 +152,14 @@ def _whole(env: Mapping[str, str], spec: tuple[str, int, int, int]) -> int:
     raw = _raw(env, key)
     if not raw:
         return default
-    if not (raw.isascii() and raw.isdigit()) or not low <= int(raw) <= high:
+    # A digit string past Python's int() conversion limit is a wrong key
+    # like any other, not a ValueError out of check(): read the length
+    # first (leading zeros name the same number however many there are).
+    digits = raw.lstrip("0") or "0"
+    if not (raw.isascii() and raw.isdigit()) or len(digits) > len(str(high)) \
+            or not low <= int(digits) <= high:
         raise SettingsError(f"{key} is a whole number, {low}..{high}")
-    return int(raw)
+    return int(digits)
 
 
 def fund_on(env: Mapping[str, str]) -> bool:
