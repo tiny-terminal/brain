@@ -123,6 +123,7 @@ class FakeRpc:
         self.genesis = onchain.GENESIS[cluster]
         self.accounts: dict[str, bytes] = {}
         self.height = 100
+        self.last_valid: Any = 250
         self.status: dict | None = {"err": None, "confirmationStatus": "confirmed"}
         self.signatures: list[dict] = []
         self.calls: list[str] = []
@@ -132,7 +133,7 @@ class FakeRpc:
         if method == "getGenesisHash":
             return self.genesis
         if method == "getLatestBlockhash":
-            return {"context": {"slot": 1}, "value": {"blockhash": VECTORS["recent_blockhash"], "lastValidBlockHeight": 250}}
+            return {"context": {"slot": 1}, "value": {"blockhash": VECTORS["recent_blockhash"], "lastValidBlockHeight": self.last_valid}}
         if method == "getSignatureStatuses":
             return {"value": [self.status]}
         if method == "getAccountInfo":
@@ -334,6 +335,19 @@ class InDoubtTest(ChainCase):
         out = self.impl.create_distribution(self.plan())
         self.assertEqual(out["txs"], {"create": SIG})
         self.assertEqual([a["state"] for a in self.attempts()], ["dead", "done"])
+
+    def test_a_last_valid_height_that_is_not_a_height_is_refused_before_any_attempt(self):
+        # A bool is an int in Python: stored as last_valid it read as height
+        # 1 (or 0), so _expired fired at once and a sent attempt was marked
+        # dead and retried while its blockhash could still land. A negative
+        # height did the same. Neither is a height the RPC may hand me.
+        for bad in (True, False, -5, 0):
+            with self.subTest(lastValidBlockHeight=bad):
+                self.rpc.last_valid = bad
+                with self.assertRaises(hand.HandError) as caught:
+                    self.impl.create_distribution(self.plan())
+                self.assertIn("did not give a recent blockhash", str(caught.exception))
+                self.assertEqual(self.attempts(), [])
 
     def test_a_sent_transaction_that_fails_on_chain_is_failed_and_one_never_confirmed_stays_sent(self):
         self.rpc.status = {"err": {"InstructionError": [0, "Custom"]}, "confirmationStatus": "confirmed"}
