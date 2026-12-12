@@ -162,6 +162,21 @@ class WanderTest(unittest.TestCase):
         self.assertEqual(state["mood"], "")
         self.assertNotIn("wander_turn", state)
 
+    def test_a_mind_state_with_the_wrong_shape_reads_as_fresh_defaults(self):
+        # mind.json that parses but holds words/lists/a bool where the
+        # numbers belong: load() handed them on and energy()/spent() died
+        # on float()/int() in every beat's header, instead of the fresh
+        # defaults a missing or broken state already gets. The mood, which
+        # is the right shape, survives.
+        for energy in ("full", [], True, float("nan")):
+            (hand.state_dir() / "mind.json").write_text(json.dumps(
+                {"day": "2026-09-14", "energy": energy, "energy_at": [],
+                 "actions_today": "many", "mood": "calm"}))
+            state = rhythm.load()
+            self.assertEqual(rhythm.energy(state), rhythm.FULL_ENERGY)
+            self.assertEqual(state["actions_today"], 0)
+            self.assertEqual(state["mood"], "calm")
+
     def test_a_source_that_is_down_or_empty_falls_through_to_the_next(self):
         self.look(0)
         self.answers[("hn", "top")] = (1, {"ok": False, "error": "boom"})
