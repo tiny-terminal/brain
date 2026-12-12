@@ -314,6 +314,23 @@ class Receiver:
                 self.work.task_done()
 
 
+def _content_length(headers: Mapping[str, str]) -> int | None:
+    """The request body's length: 0 when the request carries no
+    Content-Length (a GET CRC challenge has none), None when the header is
+    there but is not plain ASCII digits. int() alone is wider than the
+    header's shape: a superscript isdigit() accepts but int() refuses, and
+    a negative one reaches rfile.read() as a length it refuses. The same
+    check hands/wallet/paywall.py's read_body makes, before a body byte is
+    read."""
+    raw = headers.get("content-length")
+    if raw is None:
+        return 0
+    raw = raw.strip()
+    if not raw.isascii() or not raw.isdigit():
+        return None
+    return int(raw)
+
+
 def serve(host: str, port: int) -> None:
     secret = hand.require("X_API_SECRET")
     receiver = Receiver(secret, _identity())
@@ -324,8 +341,10 @@ def serve(host: str, port: int) -> None:
             pass
 
         def _answer(self, method: str) -> None:
-            length = int(self.headers.get("content-length") or 0)
-            if length > MAX_BODY:
+            length = _content_length(self.headers)
+            if length is None:
+                status, body = 400, {"error": "content-length is not a number"}
+            elif length > MAX_BODY:
                 status, body = 413, {"error": "too large"}
             else:
                 raw = self.rfile.read(length) if length else b""
