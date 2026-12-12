@@ -121,6 +121,21 @@ class DripsplanTest(unittest.TestCase):
                 config.validate(config.read_text(
                     f"note: {note}\nentries: [a/b]\nweights: [100]\n"))
 
+    def test_a_block_scalar_header_is_refused_not_echoed(self):
+        # `note: |` is an empty literal block in YAML, not the string
+        # "|": the subset refuses the header instead of echoing it.
+        # Quoted, it stays literal text; a greentext note is text too.
+        for note in ("|", ">", ">-", "|+", "|2", ">2-", "|-2"):
+            with self.assertRaises(config.ConfigError, msg=note):
+                config.validate(config.read_text(
+                    f"note: {note}\nentries: [a/b]\nweights: [100]\n"))
+        got = config.validate(config.read_text(
+            "note: '>-' # quoted stays literal\n"
+            "recipient: >implying the moon is cheese\n"
+            "entries: [a/b]\nweights: [100]\n"))
+        self.assertEqual(got["note"], ">-")
+        self.assertEqual(got["recipient"], ">implying the moon is cheese")
+
     def test_the_close_error_says_which_case_it_hit(self):
         # 'abc'' never closes, so the error says unterminated; 'a' b'
         # does close, after a, so the error names the text after the
