@@ -95,9 +95,18 @@ class SkipsThatLeanOnTheMemoryPage(unittest.TestCase):
                 self.assertIn("memory page", reason)
 
     def test_the_memory_file_is_found_under_any_of_its_spellings(self):
-        for where in ("MEMORY.md", "./brain/MEMORY.md", "brain/MEMORY.seed.md", "brain/MEMORY.md,", "`brain/MEMORY.md`", "brain/MEMORY.md.", "(brain/MEMORY.md)", "`./MEMORY.md`", "brain/MEMORY.md:42", "brain/MEMORY.md#L42", "brain/MEMORY.md:42-50"):
+        for where in ("MEMORY.md", "./brain/MEMORY.md", "brain/MEMORY.seed.md", "brain/MEMORY.md,", "`brain/MEMORY.md`", "brain/MEMORY.md.", "(brain/MEMORY.md)", "`./MEMORY.md`", "brain/MEMORY.md:42", "brain/MEMORY.md#L42", "brain/MEMORY.md:42-50",
+                      "/srv/teeny/brain/MEMORY.md", "repo/brain/MEMORY.md", "state/home/repo/brain/MEMORY.md",
+                      "/home/teeny/brain/MEMORY.seed.md", "brain//MEMORY.md", "brain/./MEMORY.md",
+                      "brain/../brain/MEMORY.md", "brain/MEMORY.md/"):
             with self.subTest(where=where):
                 self.assertIsNotNone(wr.memory_skip_reason("already", where, "it is written down"))
+
+    def test_a_memory_file_elsewhere_is_not_the_page(self):
+        # Only brain/MEMORY.md (under any prefix) is the page: another
+        # folder's MEMORY.md is a file like any other.
+        self.assertIsNone(wr.memory_skip_reason("already", "docs/MEMORY.md", "it is handled"))
+        self.assertIsNone(wr.memory_skip_reason("already", "brain/notes/MEMORY.md", "it is handled"))
 
     def test_an_already_naming_no_file_is_refused(self):
         for where in ("", "   "):

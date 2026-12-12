@@ -72,14 +72,29 @@ def _first_path(where: object) -> str:
     # A citation of a line in the file (`brain/MEMORY.md:42`, `#L42`) names
     # the same file; the line is not part of the path.
     path = path.split("#", 1)[0]
-    return re.sub(r":\d+(?:-\d+)?$", "", path)
+    path = re.sub(r":\d+(?:-\d+)?$", "", path)
+    # The same file under a longer or folded spelling: an absolute or
+    # repo-prefixed path, brain//MEMORY.md, brain/./MEMORY.md,
+    # brain/../brain/MEMORY.md, a trailing slash. Folded here, the
+    # brain/MEMORY.md tail is what memory_skip_reason matches on.
+    parts: list[str] = []
+    for part in path.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if parts:
+                parts.pop()
+            continue
+        parts.append(part)
+    return "/".join(parts)
 
 
 def memory_skip_reason(why: str, where: str, note: str) -> str | None:
     """Why a skip is refused, or None when it stands. `frozen` always
     stands: a file the candidate cannot touch is no memory page."""
     path = _first_path(where)
-    on_page = path in {p.lower() for p in MEMORY_PATHS}
+    on_page = path in {p.lower() for p in MEMORY_PATHS} or path.endswith(
+        ("/brain/memory.md", "/brain/memory.seed.md"))
     if why == "already":
         if not path:
             return _NO_FILE
