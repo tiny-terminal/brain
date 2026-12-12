@@ -75,8 +75,16 @@ def counts(title: str) -> set[str]:
     out = set()
     for n in _NUMBER.findall(title or ""):
         if "," in n or "." in n or len(n) >= 2:
-            value = Decimal(n.replace(",", ""))
-            out.add(format(value.normalize(), "f") if value else "0")
+            # Canonicalise as a string, never through Decimal.normalize():
+            # that rounds to the context precision (28 significant digits),
+            # so two different large counts would read as one. The number
+            # regex only admits digits, thousands commas and one point, so
+            # dropping the commas, the leading zeros and the trailing
+            # fractional zeros is the whole job, at any length.
+            whole, _, frac = n.replace(",", "").partition(".")
+            whole = whole.lstrip("0") or "0"
+            frac = frac.rstrip("0")
+            out.add(f"{whole}.{frac}" if frac else whole)
     return out
 
 
