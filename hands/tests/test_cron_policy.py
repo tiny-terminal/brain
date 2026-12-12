@@ -4,6 +4,7 @@ schedule) is read by its value or refused as a PolicyError, never a raw
 ValueError past the callers that only catch PolicyError."""
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -32,6 +33,29 @@ class CronFieldWithTooManyDigits(unittest.TestCase):
 
     def test_a_plain_field_still_reads(self):
         self.assertEqual(cron_policy.fire_minutes("5 3 * * *", "cron"), [185])
+
+
+class ScheduleDayFields(unittest.TestCase):
+    """fire_minutes reads minute/hour only, so a numeric day field naming
+    no day used to pass the policy check and be seeded as-is."""
+
+    def load(self, schedule):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cron.toml"
+            path.write_text(f'[jobs.wake]\nschedule = "{schedule}"\ncommand = "bin/heartbeat"\n')
+            return cron_policy.load(path, None)
+
+    def test_a_day_field_naming_no_day_is_refused(self):
+        for schedule in ("0 6 32 * *", "0 6 0 * *", "0 6 * 13 *", "0 6 * 0 *",
+                         "0 6 * * 8", "0 6 */0 * *", "0 6 5-2 * *", "0 6 * * 1,9"):
+            with self.subTest(schedule=schedule):
+                with self.assertRaises(cron_policy.PolicyError):
+                    self.load(schedule)
+
+    def test_a_real_day_field_still_loads(self):
+        for schedule in ("0 6 29 2 0", "0 6 * * 7", "0 6 */2 1-6 1-5", "0 6 * * MON"):
+            with self.subTest(schedule=schedule):
+                self.assertEqual(len(self.load(schedule)), 1)
 
 
 if __name__ == "__main__":

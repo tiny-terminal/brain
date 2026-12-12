@@ -439,6 +439,15 @@ def _jobs(path: Path, default_tz: str, pinned: bool, brain: Path | None = None, 
         if len(expr.split()) != 5:
             raise PolicyError(f"{where}: schedule must be a five-field cron expression, got {expr!r}")
         minutes = fire_minutes(expr, where)
+        # fire_minutes reads only the minute and hour (the most a job can
+        # fire in a day), so a numeric day field naming no day -- the 32nd,
+        # a 13th month, an 8th weekday, a zero step -- passed this check
+        # and was seeded for the core to refuse (or never fire). A field
+        # written with names is the core's to judge, as before.
+        for spec, low, high, field in zip(expr.split()[2:], (1, 1, 0), (31, 12, 7),
+                                          ("day of month", "month", "day of week")):
+            if not any(char.isalpha() for char in spec):
+                _field(spec, low, high, f"{where}: {field}")
         if min_gap(minutes) < MIN_GAP_MINUTES:
             raise PolicyError(f"{where}: {expr!r} fires more often than every {MIN_GAP_MINUTES} minutes")
         if "agent" in job or "prompt" in job:
