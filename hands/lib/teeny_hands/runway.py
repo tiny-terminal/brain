@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import math
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -146,9 +147,22 @@ def daily() -> Json:
 def load() -> Json | None:
     try:
         state = json.loads(_path().read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
-    return state if isinstance(state, dict) else None
+    if not isinstance(state, dict):
+        return None
+    at, days = state.get("at"), state.get("days")
+    # A measure that parses but holds the wrong shape (a hand edit, a torn
+    # write another tool repaired) is no measure: `at: "soon"` crashed
+    # limits() in float(), `days: "many"` in its why-line, and an `at` of
+    # 1e999 read back as infinity, fresh forever, so the low tier a stale
+    # measure falls to never applied. Unmeasured is the safe side.
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at):
+        return None
+    if days is not None and (isinstance(days, bool) or not isinstance(days, (int, float))
+                             or not math.isfinite(days) or days < 0):
+        return None
+    return state
 
 
 def limits() -> Json:
