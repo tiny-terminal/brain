@@ -42,6 +42,26 @@ class TornRows(unittest.TestCase):
         self.assertIn("#1 x `take`", text)
         self.assertIn("followers: 10 (as of 2026-09-14)", text)
         self.assertIn("wallet: unread", text)
+        # Torn format/audience rows are left out, not rendered as None
+        # facts; lessons that came back unreadable are not "- none".
+        self.assertNotIn("None", text)
+        self.assertIn("could not be read", text)
+
+    def test_all_torn_experiments_are_not_none(self):
+        with mock.patch.object(scoreboard, "_board", return_value={}), \
+                mock.patch.object(scoreboard, "_open", return_value=[{"id": 9}]), \
+                mock.patch.object(scoreboard, "_lessons", return_value=[]):
+            text = "\n".join(scoreboard.block())
+        self.assertIn("Open experiments: could not be read.", text)
+        self.assertNotIn("Open experiments: none", text)
+        with mock.patch.object(scoreboard, "_board", return_value=None), \
+                mock.patch.object(scoreboard, "_open", return_value=[]), \
+                mock.patch.object(scoreboard, "_lessons", return_value=[]), \
+                mock.patch.object(scoreboard, "_moltbook_formats", return_value=None), \
+                mock.patch.object(scoreboard, "_x_formats", return_value=None), \
+                mock.patch.object(scoreboard, "balances", return_value=[]):
+            text = "\n".join(scoreboard.sections(score=False))
+        self.assertIn("- none", text)
 
     def test_balances_read_a_torn_evm_shape_as_nothing_held(self):
         answers = [{"sol": {"display": "0.42 SOL"}, "evm": {"networks": {"base": ["junk"], "arb": "junk"}}},

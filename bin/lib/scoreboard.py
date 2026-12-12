@@ -74,6 +74,15 @@ def _rows(rows: Any, render: Callable[[Json], str]) -> list[str]:
     return out
 
 
+def _section_rows(rows: Any, render: Callable[[Json], str]) -> list[str]:
+    """Rows for a dream section: [] only for a read that came back empty,
+    so the section's "- none" is never claimed over unreadable rows."""
+    shown = _rows(rows, render)
+    if shown or (isinstance(rows, list) and not rows):
+        return shown
+    return ["could not be read"]
+
+
 def _list(value: Any) -> list:
     return value if isinstance(value, list) else []
 
@@ -138,9 +147,14 @@ def block() -> list[str]:
     lines += [_clip(line) for line in _list(_dict(board).get("lines"))]
     if experiments is not None:
         shown = _rows(experiments, experiment_line)
-        lines.append("Open experiments: none. Propose one with `propose_experiment`." if not shown
-                     else "Open experiments:")
-        lines += [f"- {line}" for line in shown]
+        if shown:
+            lines.append("Open experiments:")
+            lines += [f"- {line}" for line in shown]
+        elif isinstance(experiments, list) and not experiments:
+            lines.append("Open experiments: none. Propose one with `propose_experiment`.")
+        else:
+            # Rows came back but none could be read: that is not "none".
+            lines.append("Open experiments: could not be read.")
     shown_lessons = _rows(lessons, lesson_line)
     if shown_lessons:
         lines.append("Latest lessons:")
@@ -202,21 +216,21 @@ def sections(score: bool = True) -> list[str]:
     """The dream's sections. `score` first records the open experiments'
     numbers (code), so the night dream concludes from today's."""
     board = _safe(_board, None)
-    experiments = _safe(lambda: _open(score), [])
-    lessons = _safe(lambda: _lessons(DREAM_LESSONS), [])
+    experiments = _safe(lambda: _open(score), None)
+    lessons = _safe(lambda: _lessons(DREAM_LESSONS), None)
     out = []
     if board is not None:
         items = list(_list(_dict(board).get("lines")))
         for surface in ("x", "moltbook"):
             for g in _list(_dict(_dict(board).get(surface)).get("formats"))[:6]:
-                if isinstance(g, dict):
-                    items.append(f"{surface} format {g.get('format')}: {g.get('n')} measured, avg result {g.get('avg')}")
+                if isinstance(g, dict) and all(g.get(k) is not None for k in ("format", "n", "avg")):
+                    items.append(f"{surface} format {g['format']}: {g['n']} measured, avg result {g['avg']}")
         out.append(_section("the scoreboard", "Counted in code from your ledgers (hands/stats board). The last 7 days.",
                             items))
     out.append(_section("your experiments", "Open, scored in code just now. `due` ones are ready for a verdict.",
-                        _rows(experiments, experiment_line)))
+                        _section_rows(experiments, experiment_line)))
     out.append(_section("what the lab has learned", "Concluded experiments, newest first.",
-                        _rows(lessons, lesson_line)))
+                        _section_rows(lessons, lesson_line)))
     moltbook = _safe(_moltbook_formats, None)
     if moltbook is not None:
         out.append(_section("moltbook: what worked and what flopped",
@@ -229,8 +243,9 @@ def sections(score: bool = True) -> list[str]:
                             "Your own X posts, quotes and replies with their latest measured numbers, counted in code"
                             " from the ledger (eng = likes + replies + reposts + quotes); groups best first. Keep in"
                             " the page which kind of original did best and worst, and who your X regulars are.", _list(x)))
-    people = [f"{a.get('metric')}: {a.get('value')} (as of {a.get('date')})"
-              for a in _list(_dict(board).get("audience")) if isinstance(a, dict)]
+    people = [f"{a['metric']}: {a['value']} (as of {a['date']})"
+              for a in _list(_dict(board).get("audience"))
+              if isinstance(a, dict) and all(a.get(k) is not None for k in ("metric", "value", "date"))]
     out.append(_section("true right now", "Read just now. Where your memory page says otherwise, this is right:"
                         " fix the page, never copy an old number into it.", _safe(balances, []) + people))
     return out
