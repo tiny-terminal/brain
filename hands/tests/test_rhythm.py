@@ -168,7 +168,7 @@ class WanderTest(unittest.TestCase):
         # on float()/int() in every beat's header, instead of the fresh
         # defaults a missing or broken state already gets. The mood, which
         # is the right shape, survives.
-        for energy in ("full", [], True, float("nan")):
+        for energy in ("full", [], True, float("nan"), 10**309):
             (hand.state_dir() / "mind.json").write_text(json.dumps(
                 {"day": "2026-09-14", "energy": energy, "energy_at": [],
                  "actions_today": "many", "mood": "calm"}))

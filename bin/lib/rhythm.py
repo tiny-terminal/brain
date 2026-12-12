@@ -122,7 +122,12 @@ def _path() -> Path:
 
 
 def _finite(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # a JSON int too large for a float, e.g. 10**309
+        return False
 
 
 def load() -> Json:
