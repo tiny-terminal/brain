@@ -205,5 +205,13 @@ class RestApi:
 
 
 def quote(part: str) -> str:
-    """One path segment, so nothing a caller passes can add a segment."""
-    return urllib.parse.quote(str(part), safe="")
+    """One path segment, so nothing a caller passes can add a segment.
+
+    A dot segment is a parent reference, not a name: quote() leaves "."
+    alone (it is unreserved), so "." and ".." are encoded by hand --
+    otherwise an id of ".." deletes the segment before it instead of
+    naming a segment of its own."""
+    part = str(part)
+    if part in (".", ".."):
+        return "%2E" * len(part)
+    return urllib.parse.quote(part, safe="")
