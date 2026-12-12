@@ -219,6 +219,11 @@ PLAYBOOK_LOOKBACK_SECS = 7 * 86400
 #: job's 15 minutes, as the model's).
 MEMORY_OUTAGE_SECS = 900
 MEMORY_FAILURES_TO_ALARM = 2
+#: X's credit pause is a person's to fix. One health episode is one alarm,
+#: even when its wait ends and a refused probe starts a longer wait.
+X_CREDIT_ALARM_SECS = 2 * 3600
+X_CREDIT_STRIKES_TO_ALARM = 2
+X_CREDIT_INACTIVE_RUNS_TO_CLEAR = 2
 MEMORY_TIMEOUT = 10.0
 
 Json = dict[str, Any]
@@ -399,7 +404,8 @@ def rearm(stale: list[Json]) -> tuple[list[str], dict[str, str]]:
 # --- state ------------------------------------------------------------------------------------
 
 FRESH: Json = {"failures": 0, "first_failed_at": None, "last_failed_at": None, "last_ok_at": None,
-               "last_error": None, "alarm": None, "cron_alarm": None, "act_alarm": None}
+               "last_error": None, "alarm": None, "cron_alarm": None, "act_alarm": None,
+               "x_credit_alarm": None}
 
 
 def _path() -> Path:
@@ -894,6 +900,155 @@ def _watch_memory(state: Json, now: float) -> Json:
     return out
 
 
+# --- X's credit pause ---------------------------------------------------------------------------
+
+
+def _x_credit_active(row: Mapping[str, Any], now: float) -> bool:
+    """A row still blocks calls, including the lease of its one probe."""
+    try:
+        return float(row.get("until") or 0) > now or float(row.get("probe_until") or 0) > now
+    except (TypeError, ValueError):
+        return False
+
+
+def _x_credit_number(row: Mapping[str, Any] | None, key: str, default: float = 0.0) -> float:
+    try:
+        value = row.get(key) if row is not None else None
+        return default if value is None else float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _x_credit_issue(alarm: Mapping[str, Any], row: Mapping[str, Any], now: float) -> Json:
+    since = _x_credit_number(row, "since", float(alarm["episode_started"]))
+    hours = max(0.0, (now - since) / 3600)
+    until = row.get("until")
+    return {
+        "repo": _repo(),
+        "title": f"X credit pause: posting blocked since {_when(since)}",
+        "body": (
+            "The pinned health check (bin/health) reads the X credit-pause row every 15 minutes. "
+            "The pause has lasted at least two hours or X has refused its probe twice.\n\n"
+            f"- since: {_when(since)}\n"
+            f"- strikes: {int(_x_credit_number(row, 'strikes'))}\n"
+            f"- until: {_when(until) if until is not None else 'none'}\n"
+            f"- hours blocked: {hours:.2f}\n\n"
+            "A person needs to top up the X API credit; Teeny cannot. "
+            "This issue is closed by the same check after two consecutive runs see the pause inactive."
+        ),
+    }
+
+
+def _watch_x_credit(state: Json, now: float) -> Json:
+    """Read X's pause row and return one episode's raise/keep/clear action.
+
+    This is a sense, never an X call or a pause write. The two-hour clock
+    starts at the first active observation; `since` in the issue is the
+    pause row's own timestamp. Unknown reads leave every state field alone.
+    """
+    from teeny_hands.x import credit
+
+    alarm = state.get("x_credit_alarm")
+    last = alarm.get("last_row") if isinstance(alarm, dict) else None
+    row: Mapping[str, Any] | None = None
+    out: Json = {"kind": "x-credit-pause", "active": False,
+                 "episode_started": alarm.get("episode_started") if alarm else None,
+                 "hours": max(0.0, (now - _x_credit_number(last, "since", now)) / 3600) if alarm else 0.0,
+                 "strikes": int(_x_credit_number(last, "strikes")), "action": "none"}
+    try:
+        row = credit.pause_state()
+    except Exception as error:  # noqa: BLE001 - a broken sense never stops health
+        out["action"] = "unknown"
+        out["x_credit_error"] = scrub(f"{type(error).__name__}: {error}")
+        return out
+
+    out["active"] = active = row is not None and _x_credit_active(row, now)
+    out["strikes"] = int(_x_credit_number(row, "strikes"))
+    if active:
+        if alarm is None:
+            alarm = {"ref": f"x-credit-pause:{int(now)}", "episode_started": now,
+                     "issue": None, "inactive_runs": 0, "announced": False}
+        alarm["inactive_runs"] = 0
+        alarm["clear_pending"] = False
+        alarm["recovery_announced"] = False
+        alarm["last_seen_at"] = now
+        alarm["last_row"] = {key: row.get(key) for key in ("since", "strikes", "until", "probe_until")}
+        state["x_credit_alarm"] = alarm
+        started = float(alarm["episode_started"])
+        since = _x_credit_number(row, "since", started)
+        out.update(episode_started=started, hours=max(0.0, (now - since) / 3600))
+        due = (now - started >= X_CREDIT_ALARM_SECS
+               or int(_x_credit_number(row, "strikes")) >= X_CREDIT_STRIKES_TO_ALARM)
+        out["action"] = "keep" if alarm.get("announced") else "raise" if due else "none"
+        return out
+
+    if alarm is None:
+        return out
+    alarm["inactive_runs"] = int(alarm.get("inactive_runs") or 0) + 1
+    state["x_credit_alarm"] = alarm
+    if alarm["inactive_runs"] >= X_CREDIT_INACTIVE_RUNS_TO_CLEAR:
+        out["action"] = "clear"
+        alarm["clear_pending"] = True
+    elif alarm.get("announced"):
+        out["action"] = "keep"
+    return out
+
+
+def _apply_x_credit(state: Json, now: float, watched: Mapping[str, Any]) -> Json:
+    """Apply an X-credit action through the same issue helpers as cron alarms."""
+    out = dict(watched)
+    action = watched["action"]
+    alarm = state.get("x_credit_alarm")
+    if action == "raise":
+        row = alarm["last_row"]
+        alarm["opened_at"] = now
+        _open_issue(alarm, _x_credit_issue(alarm, row, now))
+        since = _x_credit_number(row, "since", alarm["episode_started"])
+        until = row.get("until")
+        stimuli.add(
+            "health", "alarm", alarm["ref"],
+            f"health alarm: X credit pause has blocked posting since {_when(since)} "
+            f"({int(_x_credit_number(row, 'strikes'))} strikes, until {_when(until) if until is not None else 'none'}). "
+            f"A person needs to top up the X API credit; Teeny cannot. {_issue_line(alarm)}",
+            payload={"since": since, "strikes": row.get("strikes"), "until": until,
+                     "hours": watched["hours"], "issue": alarm.get("issue")},
+        )
+        alarm["announced"] = True
+        alarm["clear_pending"] = False
+        alarm["alarm_pending"] = not alarm.get("issue") and not alarm.get("issue_dry_run")
+    elif action == "keep" and alarm and alarm.get("announced"):
+        if not alarm.get("issue") and not alarm.get("issue_dry_run"):
+            _open_issue(alarm, _x_credit_issue(alarm, alarm["last_row"], now))
+        alarm["alarm_pending"] = not alarm.get("issue") and not alarm.get("issue_dry_run")
+    elif action == "clear" and alarm:
+        since = _x_credit_number(alarm.get("last_row"), "since", float(alarm["episode_started"]))
+        hours = max(0.0, (now - since) / 3600)
+        out["hours"] = hours
+        if not alarm.get("recovery_announced"):
+            if alarm.get("announced"):
+                stimuli.add("health", "recovered", alarm["ref"],
+                            f"health: X credit pause is inactive again after {hours:.2f} hours blocked.",
+                            payload={"since": since, "recovered_at": now, "hours": hours,
+                                     "issue": alarm.get("issue")})
+            alarm["recovery_announced"] = True
+        if alarm.get("announced"):
+            closed = _close_issue(alarm, f"The X credit pause is inactive again after {hours:.2f} hours blocked. Closing.")
+            if closed.get("issue_error"):
+                out["x_credit_issue_error"] = closed["issue_error"]
+                alarm["clear_pending"] = True
+                out["action"] = "keep"
+                out["clear_pending"] = True
+                return out
+        state["x_credit_alarm"] = None
+        out["episode_started"] = None
+        out["strikes"] = 0
+    out["x_credit_alarm"] = {"raise": "raised", "keep": "open", "clear": "cleared"}.get(out["action"])
+    if alarm:
+        out.update(x_credit_issue=alarm.get("issue"), x_credit_issue_error=alarm.get("issue_error"),
+                   x_credit_issue_dry_run=alarm.get("issue_dry_run"))
+    return out
+
+
 # --- playbooks that fail for their own reasons ---------------------------------------------------
 
 
@@ -1318,6 +1473,8 @@ def check() -> Json:
         out.update(watched)
         out.update(_watch_playbooks(state, now))
         out.update(_watch_memory(state, now))
+        x_credit = _watch_x_credit(state, now)
+        out.update(_apply_x_credit(state, now, x_credit))
         out.update(_watch_crons(state, now, provider_back=error is None and outage["runs"] == 0))
         save(state)
         return out
