@@ -111,6 +111,7 @@ import argparse
 import datetime as dt
 import fcntl
 import json
+import math
 import os
 import subprocess
 import sys
@@ -292,7 +293,8 @@ class Ledger:
             if not isinstance(value, dict):
                 return {}
             return {str(k): int(v) for k, v in value.items()
-                    if isinstance(v, (int, float)) and not isinstance(v, bool)}
+                    if isinstance(v, (int, float)) and not isinstance(v, bool)
+                    and (isinstance(v, int) or math.isfinite(v))}
 
         log = data.get("log")
         self.data = {"done": stamps(data.get("done")), "since": stamps(data.get("since")),

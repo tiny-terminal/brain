@@ -378,7 +378,11 @@ class CatchUpTest(unittest.TestCase):
     def test_a_broken_ledger_is_read_as_empty(self):
         self.job("j1", SELF_IMPROVE, "2026-11-15T09:40")
         for text in ("{not json", "[1, 2]", '"x"', '{"done": [1], "since": 3, "log": {}}',
-                     '{"done": {"teeny.self-improve": "soon"}}', "[" * 20000 + "]" * 20000):
+                     '{"done": {"teeny.self-improve": "soon"}}',
+                     '{"done": {"teeny.self-improve": NaN}}',
+                     '{"since": {"teeny.self-improve": Infinity}}',
+                     '{"done": {"teeny.self-improve": 1e999}}',
+                     "[" * 20000 + "]" * 20000):
             with self.subTest(text=text):
                 self.core.calls.clear()
                 (self.root / "state" / "catch-up.json").write_text(text)
