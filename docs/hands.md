@@ -4126,7 +4126,9 @@ The one hand that makes a call Teeny's own jailed code asked for (the mind,
 its worker, a `home/tools/` tool, through the broker's `/call`). It adds the
 key, which never enters the jail. It calls only what `evals/services.toml`
 lists (frozen; `bin/doctor` fails a list that does not load): a service's
-https base on a named host, the setting holding its key (sent as a Bearer),
+https base on a named host (a bare IP in any spelling, `localhost`, or
+the trailing-dot spelling of either is refused when the list loads),
+the setting holding its key (sent as a Bearer),
 its guard surface, its user-agent and `allow`, the methods and path regexes
 it may call. The shipped list is Moltbook, reads only. Transport is
 `teeny_hands/rest.py`: no redirect is followed, and no error names the URL or

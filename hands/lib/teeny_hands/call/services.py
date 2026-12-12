@@ -97,13 +97,22 @@ def _base(name: str, value: object, loopback: bool) -> str:
     except ValueError:
         raise _bad(name, "base's port is not a number") from None
     if not local:
+        # A trailing dot is the same host to a resolver (root-anchored FQDN),
+        # so 127.1. and localhost. are read as 127.1 and localhost here.
+        bare = host.rstrip(".")
         try:
-            ipaddress.ip_address(host.strip("[]"))
+            ipaddress.ip_address(bare.strip("[]"))
             is_ip = True
         except ValueError:
             is_ip = False
-        if (is_ip or not host or host == "localhost" or host.endswith(".localhost") or "." not in host
-                or not re.fullmatch(r"[a-z0-9.-]+", host)):
+        # Resolvers also read 127.1, 0177.0.0.1 and 0x7f.1 as IPv4 addresses,
+        # which ip_address rejects: a public name never ends in a numeric or
+        # hex label, so those spellings are bare IPs here too (as websites.py
+        # already reads them for a page host).
+        last = bare.rsplit(".", 1)[-1]
+        numeric_tail = last.isdigit() or re.fullmatch(r"0x[0-9a-f]*", last) is not None
+        if (is_ip or numeric_tail or not bare or bare == "localhost" or bare.endswith(".localhost")
+                or "." not in bare or not re.fullmatch(r"[a-z0-9.-]+", host)):
             raise _bad(name, f"base's host must be a public name, not {host or 'nothing'!r}")
     return value.rstrip("/")
 
