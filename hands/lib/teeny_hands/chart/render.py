@@ -66,7 +66,7 @@ def _fmt(price: float) -> str:
     if magnitude >= 2:
         return f"{price:.2f}"
     digits = min(9, max(2, 5 - magnitude))
-    if abs(price) >= 10**-digits:
+    if abs(price) >= 10 ** (2 - digits):
         return f"{price:.{digits}f}"
     return f"{price:.2e}"  # smaller than the digits reach: exponent form, never a false zero
 

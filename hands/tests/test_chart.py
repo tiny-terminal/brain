@@ -215,6 +215,18 @@ class ChartTest(unittest.TestCase):
         self.assertEqual(out["high"], 1.9)
         self.assertEqual(out["low"], 0.9)
 
+    def test_the_chart_label_keeps_a_tiny_price_real(self) -> None:
+        # Just above the old fixed/exponent threshold the label kept one
+        # significant figure: 1.49e-9 drew as 0.000000001, a different
+        # price. Below three significant figures it is exponent form;
+        # ordinary labels are unchanged.
+        self.assertEqual(render._fmt(1.49e-9), "1.49e-09")
+        self.assertEqual(render._fmt(1.23e-9), "1.23e-09")
+        self.assertEqual(render._fmt(9.99e-8), "9.99e-08")
+        self.assertEqual(render._fmt(1.23e-7), "0.000000123")
+        self.assertEqual(render._fmt(0.0012), "0.00120000")
+        self.assertEqual(render._fmt(123.456), "123.46")
+
     def test_render_refuses_a_change_percent_that_overflows(self) -> None:
         path = render.path_for("tiny", 7)
         with self.assertRaises(hand.Refused):
