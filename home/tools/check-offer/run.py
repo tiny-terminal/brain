@@ -230,6 +230,21 @@ def check_offer(page_path, readme_path):
         for line in lines
         if _indent(line)[0] <= 3
     }
+    # A setext level-2 heading ("Price" over a line of dashes) is the same
+    # section as "## Price": CommonMark gives both level 2, and the visible
+    # lines above already keep a setext underline out of code blocks. The
+    # heading text is the whole paragraph, so only a one-line paragraph
+    # counts: the line before it must be blank (or the start of the page),
+    # or "Some intro / Price / -----" would pass as a Price section. A line
+    # of "=" is level 1, not the required level 2, and never counts here.
+    for i in range(len(lines) - 1):
+        text = lines[i].strip()
+        if (text and not text.startswith("#")
+                and re.fullmatch(r"-+", lines[i + 1].strip())
+                and _indent(lines[i])[0] <= 3
+                and _indent(lines[i + 1])[0] <= 3
+                and (i == 0 or not lines[i - 1].strip())):
+            headings.add(f"## {text}")
     text = "\n".join(lines)
     for section in REQUIRED_SECTIONS:
         # A required heading must be a heading: as a substring, "## Price"
