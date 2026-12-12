@@ -277,6 +277,14 @@ class AnswerTest(FetchCase):
         self.assertEqual(self.fetch("https://example.com/latin")["text"], "caféÿ")
         self.assertEqual(self.fetch("https://example.com/broken")["text"], "ok �� bad")
 
+    def test_a_charset_that_is_no_text_encoding_is_read_as_utf8(self):
+        # rot13/base64/hex name bytes-to-bytes codecs: codecs.lookup finds
+        # them, but decoding text with one raises LookupError, which used
+        # to escape fetch() instead of answering with the page.
+        for charset in ("rot13", "base64", "hex", "zlib"):
+            got = self.fetch(f"https://example.com/type?text/plain;%20charset={charset}")
+            self.assertEqual(got["text"], '{"a": 1}', charset)
+
     def test_past_2_mib_the_text_is_cut_and_says_so(self):
         got = self.fetch("https://example.com/big")
         self.assertEqual((len(got["text"]), got["truncated"]), (webfetch.MAX_BYTES, True))
