@@ -301,7 +301,10 @@ def _json(answer: str):
         return None
     try:
         value, _ = json.JSONDecoder().raw_decode(text[start:])
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
+        # A reply nested too deeply recurses in the decoder, and a whole
+        # number past the int conversion limit is a plain ValueError: both
+        # are an answer that cannot be read, like one that is not JSON.
         return None
     return value
 
@@ -319,7 +322,10 @@ def parse_criteria(answer: str, count: int) -> list[dict] | None:
             continue
         cid = str(c.get("id") or f"c{n + 1}")[:40]
         weight = c.get("weight", 1)
-        if cid in seen or not isinstance(weight, (int, float)) or isinstance(weight, bool) or weight <= 0:
+        if (cid in seen or not isinstance(weight, (int, float)) or isinstance(weight, bool)
+                or weight <= 0 or (isinstance(weight, float) and math.isnan(weight))):
+            # NaN is not <= 0, so it used to pass as a positive weight and
+            # poison every reward the criterion touched.
             continue
         seen.add(cid)
         out.append({"id": cid, "text": c["text"].strip()[:400], "weight": float(min(weight, 10))})
@@ -340,8 +346,12 @@ def parse_score(answer: str, criteria: list[dict]) -> dict:
     got = 0.0
     for c in criteria:
         s = scores.get(c["id"])
-        if isinstance(s, (int, float)) and not isinstance(s, bool):
-            got += c["weight"] * min(max(float(s), 0.0), 1.0)
+        if (isinstance(s, (int, float)) and not isinstance(s, bool)
+                and not (isinstance(s, float) and math.isnan(s))):
+            # Clamp by comparison, not float(s): NaN slips through min/max
+            # as a NaN reward, and a whole number too large for a float
+            # raises instead of clamping to the top of the scale.
+            got += c["weight"] * (1.0 if s >= 1 else 0.0 if s <= 0 else float(s))
     raw = value.get("breaks")
     breaks = sorted({str(b) for b in raw if isinstance(b, str)}) if isinstance(raw, list) else []
     notes = value.get("notes") if isinstance(value.get("notes"), str) else ""
