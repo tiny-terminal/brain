@@ -726,6 +726,24 @@ printf 'def broken(\n' >"$fx/hands/tests/test_sparrow.py"
 commit
 refuses "a new hand whose test does not parse is refused" hand-contract
 
+# A test file that parses but holds no test is still a new hand without a
+# test: unittest discovers zero cases in it and exits 0, so the gate must
+# refuse it in the static half, sandbox or no sandbox.
+branch
+hand_sparrow
+printf '"""hands/tests/test_sparrow.py: the new hand keeps its contract."""\n' \
+  >"$fx/hands/tests/test_sparrow.py"
+commit
+refuses "a new hand whose test file holds no test is refused" hand-contract
+
+branch
+hand_sparrow
+rm "$fx/hands/tests/test_sparrow.py"
+mkdir -p "$fx/hands/tests/sparrow"
+printf '' >"$fx/hands/tests/sparrow/__init__.py"
+commit
+refuses "a new hand whose test package holds no test is refused" hand-contract
+
 # --- the gate leaves the candidate byte-for-byte unchanged ------------------------
 branch
 put brain/playbooks/morning.md "a change"
