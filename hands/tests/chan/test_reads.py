@@ -53,6 +53,11 @@ class PlainTextTest(Scratch):
             "connect to [host] now")
         self.assertEqual(reads.plain("loopback ::1 here"),
                          "loopback [host] here")
+        # A zone id is part of the address, not a word left behind it.
+        self.assertEqual(reads.plain("ping fe80::1%eth0 now"),
+                         "ping [host] now")
+        self.assertEqual(reads.plain("host [fe80::1%25eth0]:8080"),
+                         "host [[host]]:8080")
         # An IPv6 literal with an embedded dotted quad: scrub eats the
         # quad first, so the six hex groups leaked through plain().
         self.assertEqual(
