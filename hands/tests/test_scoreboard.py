@@ -46,6 +46,9 @@ class TornRows(unittest.TestCase):
         # facts; lessons that came back unreadable are not "- none".
         self.assertNotIn("None", text)
         self.assertIn("could not be read", text)
+        x_section = text.split("## x: what worked and what flopped", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("- could not be read", x_section)
+        self.assertNotIn("- none", x_section)
 
     def test_all_torn_experiments_are_not_none(self):
         with mock.patch.object(scoreboard, "_board", return_value={}), \

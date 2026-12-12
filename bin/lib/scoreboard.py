@@ -91,6 +91,14 @@ def _dict(value: Any) -> Json:
     return value if isinstance(value, dict) else {}
 
 
+def _summary(value: Any) -> list[str]:
+    """Summary lines for a section: a torn (non-list) summary reads as
+    unreadable, never as the section's "- none" empty claim."""
+    if isinstance(value, list):
+        return [line for line in value if isinstance(line, str)]
+    return ["could not be read"]
+
+
 def _board(days: int = 7) -> Json:
     from teeny_hands.stats import board
 
@@ -220,7 +228,8 @@ def sections(score: bool = True) -> list[str]:
     lessons = _safe(lambda: _lessons(DREAM_LESSONS), None)
     out = []
     if board is not None:
-        items = list(_list(_dict(board).get("lines")))
+        lines = _dict(board).get("lines")
+        items = list(_list(lines)) if isinstance(lines, list) else ["could not be read"]
         for surface in ("x", "moltbook"):
             for g in _list(_dict(_dict(board).get(surface)).get("formats"))[:6]:
                 if isinstance(g, dict) and all(g.get(k) is not None for k in ("format", "n", "avg")):
@@ -236,13 +245,13 @@ def sections(score: bool = True) -> list[str]:
         out.append(_section("moltbook: what worked and what flopped",
                             "Your own posts and comments by format and by submolt, counted in code from the ledger:"
                             " how many were measured, median and best score, median comments; best first, worst last."
-                            " Keep in the page which format and room did best and which did worst.", _list(moltbook)))
+                            " Keep in the page which format and room did best and which did worst.", _summary(moltbook)))
     x = _safe(_x_formats, None)
-    if x:
+    if x is not None and x != []:
         out.append(_section("x: what worked and what flopped",
                             "Your own X posts, quotes and replies with their latest measured numbers, counted in code"
                             " from the ledger (eng = likes + replies + reposts + quotes); groups best first. Keep in"
-                            " the page which kind of original did best and worst, and who your X regulars are.", _list(x)))
+                            " the page which kind of original did best and worst, and who your X regulars are.", _summary(x)))
     people = [f"{a['metric']}: {a['value']} (as of {a['date']})"
               for a in _list(_dict(board).get("audience"))
               if isinstance(a, dict) and all(a.get(k) is not None for k in ("metric", "value", "date"))]
