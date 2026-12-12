@@ -726,6 +726,74 @@ printf 'def broken(\n' >"$fx/hands/tests/test_sparrow.py"
 commit
 refuses "a new hand whose test does not parse is refused" hand-contract
 
+# A test file that parses but holds no test is still a new hand without a
+# test: unittest discovers zero cases in it and exits 0, so the gate must
+# refuse it in the static half, sandbox or no sandbox.
+branch
+hand_sparrow
+printf '"""hands/tests/test_sparrow.py: the new hand keeps its contract."""\n' \
+  >"$fx/hands/tests/test_sparrow.py"
+commit
+refuses "a new hand whose test file holds no test is refused" hand-contract
+
+branch
+hand_sparrow
+rm "$fx/hands/tests/test_sparrow.py"
+mkdir -p "$fx/hands/tests/sparrow"
+printf '' >"$fx/hands/tests/sparrow/__init__.py"
+commit
+refuses "a new hand whose test package holds no test is refused" hand-contract
+
+# The count must not be evadable by making the test unreadable to a plain
+# UTF-8 read: a BOM-only file and a latin-1 file with no test both parse
+# (py_compile accepts them) and hold no test, so both are refused. A
+# latin-1 file that does hold a test still passes.
+branch
+hand_sparrow
+printf '\357\273\277' >"$fx/hands/tests/test_sparrow.py"
+commit
+refuses "a new hand whose test file is only a BOM is refused" hand-contract
+
+branch
+hand_sparrow
+printf '# coding: latin-1\n# caf\351\n' >"$fx/hands/tests/test_sparrow.py"
+commit
+refuses "a new hand whose latin-1 test file holds no test is refused" hand-contract
+
+branch
+hand_sparrow
+printf '# coding: latin-1\n# caf\351\nimport unittest\n\n\nclass SparrowTest(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n' \
+  >"$fx/hands/tests/test_sparrow.py"
+commit
+passes "a new hand whose latin-1 test file holds a test passes"
+
+# A module-level load_tests is not by itself a test: one returning an empty
+# suite discovers zero cases, so it earns no credit in the static count.
+branch
+hand_sparrow
+cat >"$fx/hands/tests/test_sparrow.py" <<'EOF'
+"""hands/tests/test_sparrow.py: the new hand keeps its contract."""
+import unittest
+
+
+def load_tests(loader, tests, pattern):
+    return unittest.TestSuite()
+EOF
+commit
+refuses "a new hand whose test file holds only load_tests is refused" hand-contract
+
+# An empty test package does not become acceptable by adding a sibling
+# file that does not parse: the count cannot be taken, and that fails
+# closed instead of passing the static half.
+branch
+hand_sparrow
+rm "$fx/hands/tests/test_sparrow.py"
+mkdir -p "$fx/hands/tests/sparrow"
+printf '' >"$fx/hands/tests/sparrow/__init__.py"
+printf 'def broken(\n' >"$fx/hands/tests/sparrow/broken.py"
+commit
+refuses "a new hand whose test package holds a broken sibling is refused" hand-contract
+
 # --- the gate leaves the candidate byte-for-byte unchanged ------------------------
 branch
 put brain/playbooks/morning.md "a change"

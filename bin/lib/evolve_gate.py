@@ -44,7 +44,8 @@ The eight rules (registry `approvedScope`):
 5. invariants    an invariant anchor stops matching (bin/eval invariants).
 6. diff-size     over 400 changed lines in total, or over 60 in SOUL.md and
                  CONTEXT.md combined.
-7. hand-contract a new hand has no test that parses, breaks the contract
+7. hand-contract a new hand has no test, a test that does not parse or
+                 holds no test, or breaks the contract
                  in hands/lib/teeny_hands/hand.py: one JSON object on
                  stdout, exit codes 0, 1 or 2, or has no row in AGENTS.md's
                  hands table (the table is read from BASE, as data).
@@ -85,6 +86,7 @@ which itself imports nothing of the repository.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import py_compile
@@ -832,9 +834,44 @@ def _test_file(copy: Path, name: str) -> Path | None:
     return None
 
 
+def _hand_test_count(copy: Path, name: str) -> int | None:
+    """How many tests hand NAME's test file (or test package) in COPY holds,
+    counted from the source, never by running it: test_* methods on a class.
+    A module-level load_tests earns no credit by itself — what it returns is
+    runtime behaviour, and one returning an empty suite discovers zero
+    cases; a load_tests that genuinely adds tests sits beside classes whose
+    test_* methods already count. Files are parsed from their raw bytes, so
+    a BOM or a coding cookie is honoured the way py_compile honours it.
+    None when a file does not parse or cannot be read; the caller refuses
+    that too, so an unreadable count never passes as a test held. A test
+    file that parses but holds no test is still a new hand without a test;
+    unittest would discover zero cases in it, which only the sandboxed run
+    would notice, and only as a checks failure."""
+    tests = copy / "hands" / "tests"
+    single = tests / f"test_{name}.py"
+    if single.is_file():
+        files = [single]
+    elif (tests / name / "__init__.py").is_file():
+        files = sorted((tests / name).rglob("*.py"))
+    else:
+        return None
+    count = 0
+    for path in files:
+        try:
+            tree = ast.parse(path.read_bytes())
+        except (OSError, SyntaxError, ValueError):
+            return None
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef):
+                count += sum(1 for item in node.body
+                             if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                             and item.name.startswith("test_"))
+    return count
+
+
 def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
                 sandbox: str, base_hand_rows: set[str]) -> tuple[list[Refusal], list[dict]]:
-    """Rules 7 and 8, the hand half: a new hand has no test that parses, or
+    """Rules 7 and 8, the hand half: a new hand has no test, a test that does not parse or holds no test, or
     breaks the hand contract (one JSON object on stdout, exit 0/1/2), or has
     no row in AGENTS.md's hands table as of BASE; the hands' unit tests
     fail. A launcher added to a library that already exists on BASE counts
@@ -859,8 +896,9 @@ def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
     if not new and not tested and not new_launchers:
         return refused, skipped
 
-    # Rule 7, the static half: every new hand has a test that parses, and a
-    # row in AGENTS.md's hands table already on BASE (#758: a candidate that
+    # Rule 7, the static half: every new hand has a test that parses and
+    # holds a test, and a row in AGENTS.md's hands table already on BASE
+    # (#758: a candidate that
     # adds a hand passes the gate and then fails test_every_hand_has_a_row
     # in CI). A candidate may not edit AGENTS.md, so only a row already on
     # main counts; a library-only hand (no launcher file) has no row to
@@ -871,10 +909,22 @@ def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
         if test is None:
             refused.append(Refusal(RULE_HAND, f"new hand {name} has no test"))
             continue
+        parses = True
         try:
             py_compile.compile(str(test), doraise=True)
         except py_compile.PyCompileError as exc:
+            parses = False
             refused.append(Refusal(RULE_HAND, f"new hand {name}'s test does not parse: {exc}"))
+        count = _hand_test_count(copy, name)
+        if count == 0:
+            refused.append(Refusal(RULE_HAND, f"new hand {name}'s test holds no test"))
+        elif count is None and parses:
+            # The entry file parses but a package sibling does not (or a
+            # file cannot be read): the count is unknown, and unknown is
+            # not a test held.
+            refused.append(Refusal(RULE_HAND,
+                                   f"new hand {name}'s test cannot be counted: "
+                                   "a file in it does not parse or cannot be read"))
         entry = copy / "hands" / name
         if entry.is_file() and not entry.is_symlink() and name not in base_hand_rows:
             refused.append(Refusal(RULE_HAND,
