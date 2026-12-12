@@ -425,6 +425,25 @@ class CoreConfigTest(unittest.TestCase):
         inbound_config.write(self.config, brain)
         self.assertEqual(self.config.read_text(), once)
 
+    def test_inbound_keeps_neighbours_and_multiline_values(self):
+        # A quoted neighbour key holding a bracket or a quote character is
+        # a different table, and a header-shaped line inside a multiline
+        # string is content: none of them may be dropped or start a skip.
+        brain = Path(self.tmp.name) / "brain"
+        (brain / "playbooks").mkdir(parents=True)
+        (brain / "playbooks" / "mentions.md").write_text("Answer the mentions.\n")
+        self.config.write_text(
+            '[agent]\nnote = """\n[dashboard.event_stream] # example\n"""\n\n'
+            '[dashboard.event_stream]\nenabled = false\n'
+            '["neighbor]key"]\nx = 1\n'
+            '[dashboard."event_stream\'"]\ny = 2\n')
+        inbound_config.write(self.config, brain)
+        doc = tomllib.loads(self.config.read_text())
+        self.assertIn("[dashboard.event_stream] # example", doc["agent"]["note"])
+        self.assertEqual(doc["dashboard"]["event_stream"], {"enabled": True})
+        self.assertEqual(doc["neighbor]key"], {"x": 1})
+        self.assertEqual(doc["dashboard"]["event_stream'"], {"y": 2})
+
     def test_drop_takes_subtables_and_arrays_of_tables(self):
         text = "[a]\nx = 1\n[a.b]\ny = 2\n[[a.c]]\nz = 3\n[ab]\nw = 4\n"
         self.assertEqual(core_config.drop(text, "a"), "[ab]\nw = 4\n")
