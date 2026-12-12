@@ -93,9 +93,21 @@ def row(conn: sqlite3.Connection, job_id: int) -> dict[str, Any] | None:
 
 
 def need(conn: sqlite3.Connection, job_id: Any) -> dict[str, Any]:
+    # int() alone would read True and 1.9 as job 1, and "1_0" as job 10:
+    # accept, review (approve pays) and message take `job` from a JSON body,
+    # so a value that is not a plain job number must refuse, not act on the
+    # first job it truncates to.
+    if isinstance(job_id, bool) or not isinstance(job_id, (int, str)) \
+            or (isinstance(job_id, str) and not (job_id.isascii() and job_id.isdigit())):
+        raise hand.Refused("job is a rent job's number (hands/rent list)")
+    if isinstance(job_id, str) and len(job_id.lstrip("0")) > 19:
+        raise hand.Refused("job is a rent job's number (hands/rent list)")
     try:
+        # A padded string passes the significant-digit guard above, but
+        # int() counts every digit toward its 4300-digit cap and raises
+        # ValueError instead of converting.
         number = int(job_id)
-    except (TypeError, ValueError):
+    except ValueError:
         raise hand.Refused("job is a rent job's number (hands/rent list)") from None
     if number > 2**63 - 1:
         # Past SQLite's INTEGER range it names no job; binding it would
