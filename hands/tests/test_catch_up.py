@@ -391,6 +391,10 @@ class CatchUpTest(unittest.TestCase):
                 out = self.catch_up("2026-11-14T10:00", [SELF_IMPROVE])
                 self.assertEqual([c["name"] for c in out["caught_up"]], ["teeny.self-improve"])
                 self.assertEqual(self.core.methods(), ["cron_run"])
+                # The bad part is dropped and noted, not silently kept: a
+                # stamp like -10**309 would also let catch-up run (it is
+                # less than the slot), so the note is what pins rejection.
+                self.assertIn("ledger", out["errors"])
 
     def test_a_ledger_held_by_someone_else_is_reported_busy(self):
         import fcntl
