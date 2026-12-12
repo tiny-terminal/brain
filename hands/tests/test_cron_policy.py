@@ -52,8 +52,17 @@ class ScheduleDayFields(unittest.TestCase):
                 with self.assertRaises(cron_policy.PolicyError):
                     self.load(schedule)
 
+    def test_a_day_that_never_occurs_is_refused(self):
+        # In range field by field, yet no such date: February's 30th/31st
+        # and a 30-day month's 31st, with no weekday to fire instead.
+        for schedule in ("0 6 31 2 *", "0 6 30 2 *", "0 6 31 4 *", "0 6 31 2,4,6,9,11 *"):
+            with self.subTest(schedule=schedule):
+                with self.assertRaises(cron_policy.PolicyError):
+                    self.load(schedule)
+
     def test_a_real_day_field_still_loads(self):
-        for schedule in ("0 6 29 2 0", "0 6 * * 7", "0 6 */2 1-6 1-5", "0 6 * * MON"):
+        for schedule in ("0 6 29 2 0", "0 6 * * 7", "0 6 */2 1-6 1-5", "0 6 * * MON",
+                         "0 6 29 2 *", "0 6 31 1,2 *", "0 6 31 2 1"):
             with self.subTest(schedule=schedule):
                 self.assertEqual(len(self.load(schedule)), 1)
 
