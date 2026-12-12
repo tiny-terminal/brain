@@ -142,6 +142,36 @@ class Kinds(Scratch):
             {"at": float("nan"), "inbox": {"idea.md": [NOW]}, "quiet_streak": float("inf")}))
         self.assertIn("idea.md", self.wake(at=NOW + 3600))
 
+    def test_a_torn_streak_on_a_quiet_wake_counts_from_no_streak(self):
+        # No new note or other work, so the streak itself is read:
+        # a streak that is not a count starts again at one quiet
+        # wake, and one past the project wake starts the project
+        # and then counts from one again.
+        wd.state_path().parent.mkdir(parents=True, exist_ok=True)
+        for torn in ("junk", float("inf")):
+            wd.state_path().write_text(json.dumps(
+                {"at": NOW - 3600, "inbox": {}, "quiet_streak": torn}))
+            self.assertIn("Quiet wakes since your last project: 1", self.wake())
+            self.assertEqual(wd.load_last()["quiet_streak"], 1)
+        wd.state_path().write_text(json.dumps(
+            {"at": NOW - 3600, "inbox": {}, "quiet_streak": 99}))
+        self.assertIn("starts a project", self.wake())
+        self.assertEqual(wd.load_last()["quiet_streak"], 0)
+        self.assertIn("Quiet wakes since your last project: 1", self.wake(at=NOW + 3600))
+
+    def test_a_note_with_a_nonpositive_mtime_is_new_once_not_every_wake(self):
+        # Zero and negative are mtimes a filesystem can record, so
+        # a note seen with one is not new again on the next wake.
+        for name, mtime in (("epoch.md", 0), ("before.md", -3600)):
+            note = self.notes / "inbox" / name
+            note.write_text("a thing")
+            os.utime(note, (mtime, mtime))
+        self.assertIn("before.md", self.wake(at=NOW - 3600))
+        text = self.wake()
+        self.assertIn("Nothing new", text)
+        self.assertNotIn("epoch.md", text)
+        self.assertNotIn("before.md", text)
+
     def test_waiting_replies_make_it_owed_and_reset_the_streak(self):
         self.wake(at=NOW - 7200)
         self.wake(at=NOW - 3600)

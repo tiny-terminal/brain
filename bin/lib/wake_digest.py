@@ -482,6 +482,22 @@ def _stamp(value: Any) -> float | None:
     return None
 
 
+def _mtime(value: Any) -> float | None:
+    """A seen inbox note's mtime from the last wake's record, or None
+    when it is torn. Unlike a wake stamp, a filesystem mtime may be
+    zero or negative and still be the mtime that was recorded, so
+    only a non-number, a bool, a non-finite value, or an int too
+    large for a float reads as unseen."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            value = float(value)
+        except OverflowError:
+            return None
+        if math.isfinite(value):
+            return value
+    return None
+
+
 def _streak(value: Any) -> int:
     """The quiet streak from the last wake's record: a torn one counts
     from 0, and one past the project wake (the record itself never
@@ -517,7 +533,7 @@ def compute(owed: int, now: float | None = None, last: dict[str, Any] | None = N
 
     notes = inbox_notes()
     new_notes = [n for n, mtime in notes.items()
-                 if _stamp(seen.get(n)) is None or mtime > (_stamp(seen.get(n)) or 0)]
+                 if (was := _mtime(seen.get(n))) is None or mtime > was]
 
     folder = _folder_fd(*HOME)
     texts: dict[str, str | None] = {"CHECKS.md": None, "blocked.json": None}
