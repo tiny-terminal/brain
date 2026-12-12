@@ -34,6 +34,15 @@ class PlainTextTest(Scratch):
             reads.plain("mail josé@example.com or jane@exämple.com please"),
             "mail [address] or [address] please")
 
+    def test_a_quoted_local_part_email_is_taken_out(self):
+        # A quoted-string local part is a real address form: the spaces
+        # (and an @ or an escaped quote) inside the quotes must not let
+        # it sail through as ordinary words.
+        for text in ('"jane doe"@example.com', '"jane@doe"@example.com',
+                     r'"jane\"doe"@example.com'):
+            self.assertEqual(reads.plain("write " + text + " now"),
+                             "write [address] now", text)
+
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.
@@ -303,3 +312,13 @@ class SparksTest(Scratch):
 
     def test_there_are_never_more_sparks_than_threads(self):
         self.assertEqual(len(reads.sparks("lit", 20, seed="s")["sparks"]), 10)
+
+class QuotedEmailOrderTest(Scratch):
+    def test_a_quoted_email_holding_a_url_is_taken_out_whole(self):
+        # The address goes before URL scrubbing, or the URL inside the
+        # quotes is eaten first and the rest of the address leaks.
+        self.assertEqual(
+            reads.plain('write "https://jane doe"@example.com now'),
+            "write [address] now")
+        # A run of escaped quotes with no address is left standing.
+        self.assertEqual(reads.plain(r'\"' * 20), r'\"' * 20)
