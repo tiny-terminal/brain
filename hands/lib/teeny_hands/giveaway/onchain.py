@@ -303,7 +303,11 @@ class CoreChain:
         value = answer.get("value") if isinstance(answer, Mapping) else None
         blockhash = value.get("blockhash") if isinstance(value, Mapping) else None
         last_valid = value.get("lastValidBlockHeight") if isinstance(value, Mapping) else None
-        if not solana.is_address(blockhash) or not isinstance(last_valid, int):
+        # A bool is an int in Python and a zero or negative height is no height: either
+        # one stored as last_valid makes _expired fire at once, marking a sent
+        # attempt dead while its blockhash may still land.
+        if not solana.is_address(blockhash) or not isinstance(last_valid, int) \
+                or isinstance(last_valid, bool) or last_valid <= 0:
             raise hand.HandError("the giveaway RPC did not give a recent blockhash")
         return blockhash, last_valid
 
@@ -449,7 +453,10 @@ class CoreChain:
 
     def _expired(self, attempt: Mapping[str, Any]) -> bool:
         height = self.rpc("getBlockHeight", [FINALIZED])
-        return isinstance(height, int) and attempt["last_valid"] is not None and height > int(attempt["last_valid"])
+        # A bool height is no height: it must never expire an attempt, which
+        # is resent on a guess the moment it is marked dead.
+        return isinstance(height, int) and not isinstance(height, bool) \
+            and attempt["last_valid"] is not None and height > int(attempt["last_valid"])
 
     def _first_signature(self, address: str, newest: bool) -> str | None:
         try:
