@@ -52,6 +52,10 @@ MOLTBOOK_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 #: An X post or user id.
 X_ID = re.compile(r"[0-9]{10,20}")
 _X_IDS = re.compile(r"(?<![0-9])[0-9]{10,20}(?![0-9])")
+#: A Moltbook id standing alone in text: one glued into a longer hex or
+#: hyphenated token is part of that token, not an id that was shown (the
+#: same rule _X_IDS already keeps for digits inside a longer number).
+_MOLTBOOK_IDS = re.compile(r"(?<![0-9a-f-])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-f-])")
 #: A cron job's name as the pulse shows it (`moltbook-owed`), or its core name (`teeny.moltbook-owed`).
 JOB_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 #: The most free text any field may hold.
@@ -144,7 +148,7 @@ _SHOWN: frozenset[str] | None = None
 def ids_in(text: str) -> set[str]:
     """Every Moltbook id and X id in TEXT."""
     text = str(text or "")
-    return set(MOLTBOOK_ID.findall(text.lower())) | set(_X_IDS.findall(text))
+    return set(_MOLTBOOK_IDS.findall(text.lower())) | set(_X_IDS.findall(text))
 
 
 def show(message: str | None) -> None:
