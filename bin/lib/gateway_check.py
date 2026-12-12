@@ -38,16 +38,21 @@ _MISSING = object()
 #: The plugin that owns the memory slot when CortexDB is configured (core/plugins/teeny-cortexdb).
 MEMORY_PLUGIN = "teeny-cortexdb"
 #: Keys that would be a secret value in a plugin's config: the CortexDB key stays sealed in state/memory-engine.json.
-_SECRET_KEY_PARTS = ("apikey", "api_key", "bearer", "password", "secret", "token")
+_SECRET_KEY_PARTS = ("apikey", "bearer", "password", "secret", "token")
 _LOOPBACK = ("localhost", "::1")
 
 
 def _safe_endpoint(url: str) -> bool:
-    """https anywhere, plain http only on this machine: the rule the core's assertSafeEndpoint holds."""
+    """https anywhere, plain http only on this machine: the rule the core's assertSafeEndpoint holds.
+    No credentials in the URL either: the config file holds no secret value, and
+    userinfo is one (the key stays sealed in state/memory-engine.json)."""
     try:
         parts = urlsplit(url)
         host = (parts.hostname or "").lower()
+        parts.port  # noqa: B018 - raises on a bad port
     except ValueError:
+        return False
+    if parts.username or parts.password:
         return False
     if parts.scheme == "https":
         return bool(host)
@@ -65,15 +70,29 @@ def _walk(doc, path: str):
     return node
 
 
+def _key_words(key: str) -> list[str]:
+    """A config key as its words: "clientSecretValue" and "api_key_value" both
+    split, so a secret name is found wherever it sits in the key, not only at
+    its end ("secretKey" and "tokenValue" name secrets too)."""
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", key)
+    spaced = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", spaced)
+    return [word.lower() for word in re.split(r"[^A-Za-z0-9]+", spaced) if word]
+
+
 def _secret_keys(node, path="") -> list[str]:
     """Paths in a plugin's config whose key names a secret and whose value is not a SecretRef."""
     found = []
     if isinstance(node, dict):
         for key, value in node.items():
             here = f"{path}.{key}" if path else key
-            low = key.lower()
-            # "budgetTokens"-style counts are not secrets: only a key that is, or ends in, a secret name.
-            named = any(low == part or low.endswith(part) for part in _SECRET_KEY_PARTS) and not low.endswith("tokens")
+            words = _key_words(key)
+            # "budgetTokens"-style counts are not secrets: a key ending in a
+            # count word names a number, however it is spelled.
+            counted = bool(words) and words[-1] in ("tokens", "count", "limit", "budget", "max", "total")
+            named = not counted and (
+                any(word in _SECRET_KEY_PARTS for word in words)
+                or any(pair == ("api", "key") for pair in zip(words, words[1:]))
+            )
             if named and isinstance(value, str) and value:
                 found.append(here)
             else:
