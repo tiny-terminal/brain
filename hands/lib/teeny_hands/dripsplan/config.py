@@ -83,6 +83,8 @@ def _scalar(raw):
         return decoded if isinstance(decoded, str) else text[1:-1]
     if text.startswith(("'", '"')):
         raise ConfigError([f"unterminated quoted scalar: {text!r}"])
+    if re.match(r"^[|>](?:[+-]?\d|\d[+-]?|[+-])?\Z", text):
+        raise ConfigError([f"block scalars are not supported: {text!r} (quote it for literal text)"])
     return text
 
 
