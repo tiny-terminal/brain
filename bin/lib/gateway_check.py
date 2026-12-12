@@ -38,7 +38,7 @@ _MISSING = object()
 #: The plugin that owns the memory slot when CortexDB is configured (core/plugins/teeny-cortexdb).
 MEMORY_PLUGIN = "teeny-cortexdb"
 #: Keys that would be a secret value in a plugin's config: the CortexDB key stays sealed in state/memory-engine.json.
-_SECRET_KEY_PARTS = ("apikey", "bearer", "password", "secret", "token")
+_SECRET_KEY_PARTS = ("apikey", "api_key", "bearer", "password", "secret", "token")
 _LOOPBACK = ("localhost", "::1")
 
 
@@ -89,8 +89,12 @@ def _secret_keys(node, path="") -> list[str]:
             # "budgetTokens"-style counts are not secrets: a key ending in a
             # count word names a number, however it is spelled.
             counted = bool(words) and words[-1] in ("tokens", "count", "limit", "budget", "max", "total")
+            # A concatenated spelling ("clientsecret", "secretkey") is one
+            # word, so a secret part at either end of a word names it too.
             named = not counted and (
                 any(word in _SECRET_KEY_PARTS for word in words)
+                or key.lower().endswith(_SECRET_KEY_PARTS)
+                or any(word.startswith(part) for word in words for part in _SECRET_KEY_PARTS)
                 or any(pair == ("api", "key") for pair in zip(words, words[1:]))
             )
             if named and isinstance(value, str) and value:

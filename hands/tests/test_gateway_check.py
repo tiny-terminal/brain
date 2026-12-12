@@ -50,6 +50,19 @@ class SecretInPluginConfigTest(unittest.TestCase):
         for path in ("secretKey", "tokenValue", "apiKeyValue", "nested.client_secret_value"):
             self.assertTrue(any(f"config.{path} holds a secret value" in line for line in wrong), (path, wrong))
 
+    def test_a_concatenated_secret_name_is_named_too(self):
+        doc = config({
+            "url": "https://cortex.example.com",
+            "clientsecret": "shh",
+            "dbpassword": "hunter2",
+            "secretkey": "k3y",
+            "accesstoken": "t0ken",
+            "myapi_key": "k3y",
+        })
+        wrong = gateway_check.lockdown(doc)
+        for path in ("clientsecret", "dbpassword", "secretkey", "accesstoken", "myapi_key"):
+            self.assertTrue(any(f"config.{path} holds a secret value" in line for line in wrong), (path, wrong))
+
     def test_counts_and_a_clean_config_still_hold(self):
         doc = config({
             "url": "http://127.0.0.1:8080",
