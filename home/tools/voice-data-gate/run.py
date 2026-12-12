@@ -63,7 +63,18 @@ def squeeze(value):
     if isinstance(value, list):
         return [squeeze(v) for v in value]
     if isinstance(value, dict):
-        return {k: squeeze(v) for k, v in value.items()}
+        # Keys are text too: a field name written with combining marks
+        # is the same field, so it canonicalises like a string value.
+        # Two keys in one object that canonicalise to the same field
+        # have no one meaning -- keeping either value would discard
+        # the other -- so the record is refused, like a key named twice.
+        out = {}
+        for k, v in value.items():
+            key = squeeze(k)
+            if key in out:
+                raise ValueError("two field names are the same field")
+            out[key] = squeeze(v)
+        return out
     return value
 
 
@@ -98,6 +109,8 @@ def check(data, manifest, min_own, train=None):
             content = json.dumps(squeeze(record.get("messages", record)), sort_keys=True)
         except RecursionError:
             raise Unreadable(f"line {number} is nested too deeply") from None
+        except ValueError:
+            raise Unreadable(f"line {number} names one field twice") from None
         contents.add(content)
         if train is not None and ((isinstance(key, str) and key in train[0]) or content in train[1]):
             overlap += 1
