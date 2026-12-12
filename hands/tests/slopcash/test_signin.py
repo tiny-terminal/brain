@@ -120,7 +120,7 @@ class SignInTest(Scratch):
 
     def test_scrub_keeps_the_tail_after_a_credential_word(self):
         # Only the credential value token goes, up to the first
-        # semicolon, comma, quote or whitespace (a Bearer/Basic scheme
+        # semicolon, comma, quote or whitespace (an authorization scheme
         # word goes with its token): the rest of the line is the
         # message and stays. A credential word in a plain message is
         # not a header echo, so the message stays whole.
@@ -131,8 +131,8 @@ class SignInTest(Scratch):
             "Missing cookie: sign in again",
         )
         self.assertEqual(
-            rest._scrub("cookie: session=abc123secret; Path=/, retry later", ()),
-            "cookie: [the key]; Path=/, retry later",
+            rest._scrub("set-cookie: session=abc123secret; Path=/, retry later", ()),
+            "set-cookie: [the key]; Path=/, retry later",
         )
         self.assertEqual(
             rest._scrub("bad authorization: Basic dXNlcjpzZWNyZXQ=, try again", ()),
@@ -177,6 +177,56 @@ class SignInTest(Scratch):
         self.assertEqual(
             rest._scrub('{"cookie": "a\\\\bSECRET", "detail": "x"}', ()),
             '{"cookie": "[the key]", "detail": "x"}',
+        )
+
+    def test_scrub_redacts_every_cookie_pair_but_keeps_set_cookie_attributes(self):
+        # Every pair in a Cookie echo is a credential, so the whole
+        # pair sequence goes; a Set-Cookie echo's attributes after its
+        # first pair are not secrets and stay.
+        from teeny_hands import rest
+
+        self.assertEqual(
+            rest._scrub("cookie: a=firstSECRET; b=secondSECRET, retry later", ()),
+            "cookie: [the key], retry later",
+        )
+        self.assertEqual(
+            rest._scrub("set-cookie: session=abc123secret; Path=/; HttpOnly, retry later", ()),
+            "set-cookie: [the key]; Path=/; HttpOnly, retry later",
+        )
+
+    def test_scrub_recognizes_any_authorization_scheme(self):
+        # The scheme and the credential after it go together, whatever
+        # scheme the service names: `Token` like `Bearer`, and a
+        # `Digest` value's parameters with it. The tail after the
+        # credential stays.
+        from teeny_hands import rest
+
+        self.assertEqual(
+            rest._scrub("bad authorization: Token serverSECRET, try again", ()),
+            "bad authorization: [the key], try again",
+        )
+        self.assertEqual(
+            rest._scrub('authorization: Digest username="u", response="respSECRET", try again', ()),
+            "authorization: [the key], try again",
+        )
+
+    def test_scrub_redacts_an_unterminated_quoted_credential(self):
+        # A body cut off mid-value has no closing quote to stop at:
+        # everything after the opening quote on its line may be
+        # credential, so it goes; the next line is not part of it.
+        from teeny_hands import rest
+
+        self.assertEqual(
+            rest._scrub('{"cookie": "session=abc123secret', ()),
+            '{"cookie": "[the key]',
+        )
+        self.assertEqual(
+            rest._scrub("authorization: 'Token abc123secret", ()),
+            "authorization: '[the key]",
+        )
+        self.assertEqual(
+            rest._scrub('{\"cookie\": \"abc123secret\n\"detail\": \"retry\"}', ()),
+            '{\"cookie\": \"[the key]\n\"detail\": \"retry\"}',
         )
 
     def test_scrub_known_token_leaks_no_suffix(self):
