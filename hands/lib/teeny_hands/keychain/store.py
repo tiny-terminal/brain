@@ -189,7 +189,11 @@ def secret_for(host: str, handle_: str | None = None) -> str:
         sites = [r[0] for r in conn.execute("SELECT DISTINCT site FROM keychain")]
     finally:
         conn.close()
-    matching = sorted((s for s in sites if host == s or host.endswith("." + s)), key=len, reverse=True)
+    # A stored shared-hosting suffix (github.io) is not a site its tenants
+    # share: it fills only its own host, never a tenant under it. A stored
+    # tenant (alice.github.io) still fills its own subdomains.
+    matching = sorted((s for s in sites if host == s or (host.endswith("." + s) and s not in _SHARED_SUFFIXES)),
+                      key=len, reverse=True)
     if not matching:
         raise hand.Refused(f"no password for {host}", rule="unknown", site=host)
     return _open(matching[0], handle_)[1]
@@ -198,12 +202,29 @@ def secret_for(host: str, handle_: str | None = None) -> str:
 #: Second-level labels under which a site is one label deeper (example.co.uk).
 _TWO_LEVEL = ("co", "com", "org", "net", "ac", "gov", "edu", "ne", "or")
 
+#: Shared-hosting suffixes under which each tenant is its own site, the way
+#: the public suffix list reads them: alice.github.io and bob.github.io are
+#: different people's sites, so a password made for one is never the other's.
+_SHARED_SUFFIXES = (
+    "github.io", "gitlab.io", "bitbucket.io", "netlify.app", "vercel.app",
+    "herokuapp.com", "appspot.com", "blogspot.com", "wordpress.com",
+    "firebaseapp.com", "web.app", "pages.dev", "workers.dev", "r2.dev",
+    "deno.dev", "fly.dev", "onrender.com", "azurewebsites.net",
+    "cloudfront.net", "s3.amazonaws.com", "glitch.me", "replit.dev",
+    "surge.sh",
+)
+
 
 def site_of(host: str) -> str:
     """The site a page host belongs to: its registrable name, roughly (the
     last two labels, three under a country's `co.`/`com.` and the like), so
     a login page on accounts.example.com fills the example.com password."""
-    labels = host.strip().lower().rstrip(".").split(".")
+    host = host.strip().lower().rstrip(".")
+    labels = host.split(".")
+    for suffix in _SHARED_SUFFIXES:
+        if host.endswith("." + suffix):
+            keep = suffix.count(".") + 2  # the suffix and the tenant on it
+            return ".".join(labels[-keep:])
     keep = 3 if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in _TWO_LEVEL else 2
     return ".".join(labels[-keep:])
 
