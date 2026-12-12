@@ -76,22 +76,25 @@ Json = dict[str, Any]
 
 class _Text(html.parser.HTMLParser):
     """4chan's HTML as text: `<br>` is a new line, a reply link is dropped,
-    every other tag is dropped and every entity decoded."""
+    a script or style body is dropped, every other tag is dropped and
+    every entity decoded."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
-        self._skip = 0
+        self._skip: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == "br":
             self.parts.append("\n")
-        elif tag == "a" and "quotelink" in (dict(attrs).get("class") or ""):
-            self._skip += 1
+        elif tag in ("script", "style") or (
+            tag == "a" and "quotelink" in (dict(attrs).get("class") or "")
+        ):
+            self._skip.append(tag)
 
     def handle_endtag(self, tag: str) -> None:
-        if tag == "a" and self._skip:
-            self._skip -= 1
+        if self._skip and tag == self._skip[-1]:
+            self._skip.pop()
 
     def handle_data(self, data: str) -> None:
         if not self._skip:
