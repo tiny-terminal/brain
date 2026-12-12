@@ -130,6 +130,8 @@ def ingest(limit: int = 100, bot: client.Bot | None = None) -> Mapping[str, Any]
         owners, chats_allowed, dms_open = client.owners(), client.allowed_chats(), client.open_dms()
         groups = client.groups_on()
         counts = {s: 0 for s in STATUSES}
+        entries: list[dict[str, Any]] = []
+        filings: list[dict[str, Any]] = []
         chatter: dict[int, list[Mapping[str, Any]]] = {}
         newest = offset
         for update in updates:
@@ -153,6 +155,8 @@ def ingest(limit: int = 100, bot: client.Bot | None = None) -> Mapping[str, Any]
             if not isinstance(chat_id, int) or not isinstance(mid, int):
                 continue
             key = f"{chat_id}:{mid}"
+            if any(e["key"] == key for e in entries):
+                continue
             if conn.execute("SELECT 1 FROM telegram_messages WHERE id = ?", (key,)).fetchone():
                 continue
             private = chat.get("type") == "private"
@@ -173,40 +177,57 @@ def ingest(limit: int = 100, bot: client.Bot | None = None) -> Mapping[str, Any]
                     status, note, hold_id = "held", verdict.reason, verdict.hold_id
             if status is None:
                 status = "seen" if kind == "chatter" else "offered"
-            now = hand.now()
-            with hand.transaction(conn):
-                if status != "skipped" or private:
-                    conn.execute(
-                        "INSERT INTO telegram_chats (chat_id, type, title, first_seen, last_seen) VALUES (?,?,?,?,?)"
-                        " ON CONFLICT(chat_id) DO UPDATE SET title = excluded.title, last_seen = excluded.last_seen",
-                        (chat_id, str(chat.get("type")), _chat_name(chat), now, now))
-                conn.execute(
-                    "INSERT INTO telegram_messages (id, chat_id, message_id, sender_id, sender, text, kind, status, note,"
-                    " hold_id, sent_at, seen_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (key, chat_id, mid, sender_id, client.name_of(sender), text[:TEXT_CHARS], kind, status, note,
-                     hold_id, date, now, now))
-            counts[status] += 1
             who = client.name_of(sender)
             payload = {"chat_id": chat_id, "message_id": mid, "chat": _chat_name(chat), "chat_type": chat.get("type")}
             if status == "offered":
                 if owner:
                     payload["owner"] = True
                 where = "in a DM" if private else f"in {_chat_name(chat)}"
-                stimuli.add("telegram", kind, key, f"{who} {where}:\n{text[:TEXT_CHARS]}", who=who, payload=payload)
-            elif status == "seen":
+                filings.append({"kind": kind, "ref": key, "who": who, "payload": payload,
+                                "text": f"{who} {where}:\n{text[:TEXT_CHARS]}"})
+            entries.append({"key": key, "chat_id": chat_id, "mid": mid, "sender_id": sender_id,
+                            "sender": who, "text": text[:TEXT_CHARS], "kind": kind, "status": status,
+                            "note": note, "hold_id": hold_id, "date": date, "private": private,
+                            "chat_type": str(chat.get("type")), "chat_name": _chat_name(chat)})
+            counts[status] += 1
+            if status == "seen":
                 chatter.setdefault(chat_id, []).append({**payload, "who": who, "text": text})
         for chat_id, lines in chatter.items():
             lines = lines[-CHATTER_LINES:]
             body = "\n".join(f"- {l['who']}: {l['text'][:400]}" for l in lines)[-CHATTER_CHARS:]
             last = lines[-1]
-            stimuli.add("telegram", "chatter", f"{chat_id}:{last['message_id']}",
-                        f"The talk in {last['chat']} since you last looked:\n{body}\n"
-                        f"Join in only if you have something to add (reply_to one of these message ids, or just say it).",
-                        payload={"chat_id": chat_id, "chat": last["chat"], "message_ids": [l["message_id"] for l in lines]})
-        if newest != offset:
-            conn.execute(
-                "INSERT INTO telegram_cursor (name, offset, at) VALUES ('updates', ?, ?)"
-                " ON CONFLICT(name) DO UPDATE SET offset = excluded.offset, at = excluded.at", (newest, hand.now()))
+            filings.append({"kind": "chatter", "ref": f"{chat_id}:{last['message_id']}", "who": None,
+                            "payload": {"chat_id": chat_id, "chat": last["chat"],
+                                        "message_ids": [l["message_id"] for l in lines]},
+                            "text": f"The talk in {last['chat']} since you last looked:\n{body}\n"
+                                    f"Join in only if you have something to add (reply_to one of these message ids, or just say it)."})
+        # Registration and publication commit together, in one transaction
+        # on the shared store: a filing failure rolls the read-once rows
+        # (and the cursor) back, so the next read offers the message or
+        # the chatter digest again instead of skipping it as already read;
+        # a row failure likewise publishes no stimulus the mind could act
+        # on before its chat/message rows exist.
+        conn.executescript(stimuli.SCHEMA)
+        now = hand.now()
+        with hand.transaction(conn):
+            for e in entries:
+                if e["status"] != "skipped" or e["private"]:
+                    conn.execute(
+                        "INSERT INTO telegram_chats (chat_id, type, title, first_seen, last_seen) VALUES (?,?,?,?,?)"
+                        " ON CONFLICT(chat_id) DO UPDATE SET title = excluded.title, last_seen = excluded.last_seen",
+                        (e["chat_id"], e["chat_type"], e["chat_name"], now, now))
+                conn.execute(
+                    "INSERT INTO telegram_messages (id, chat_id, message_id, sender_id, sender, text, kind, status, note,"
+                    " hold_id, sent_at, seen_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (e["key"], e["chat_id"], e["mid"], e["sender_id"], e["sender"], e["text"], e["kind"],
+                     e["status"], e["note"], e["hold_id"], e["date"], now, now))
+            for f in filings:
+                stimuli.add("telegram", f["kind"], f["ref"], f["text"], who=f["who"],
+                            payload=f["payload"], conn=conn)
+            if newest != offset:
+                conn.execute(
+                    "INSERT INTO telegram_cursor (name, offset, at) VALUES ('updates', ?, ?)"
+                    " ON CONFLICT(name) DO UPDATE SET offset = excluded.offset, at = excluded.at", (newest, now))
         return {"read": len(updates), "new": {s: n for s, n in counts.items() if n}, "chatter": len(chatter),
                 "cursor": newest, "bot": me.get("username")}
 
