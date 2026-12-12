@@ -700,6 +700,22 @@ check "an untracked binary file past the prefix check is refused" test "$code" =
 check "the untracked binary file names escape" sh -c "jq -e 'any(.refused[].rule; . == \"escape\")' '$scratch/out' >/dev/null"
 g clean -qfd
 
+# A staged file the gate cannot read must not read as not binary: the
+# whole-content scan refuses with the structured error instead of passing
+# on numeric numstat counts. Root reads through mode 000, so skip there.
+if [ "$(id -u)" != 0 ]; then
+  branch
+  mkdir -p "$fx/brain/playbooks"
+  { head -c 9000 /dev/zero | tr '\0' 'a'; printf '\n\x00\x01\x02binary\n'; } >"$fx/brain/playbooks/blob.bin"
+  g add brain/playbooks/blob.bin
+  chmod 000 "$fx/brain/playbooks/blob.bin"
+  code=0
+  run "$base" || code=$?
+  chmod 644 "$fx/brain/playbooks/blob.bin"
+  check "an unreadable staged file is refused, not passed" test "$code" != 0
+  g reset -q --hard "$base"
+fi
+
 branch
 grep -v '^bin/' "$fx/evals/frozen.txt" >"$scratch/list" && cp "$scratch/list" "$fx/evals/frozen.txt"
 put bin/act "loosened"
