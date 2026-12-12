@@ -105,6 +105,21 @@ class Persona(unittest.TestCase):
         drift = probes.persona_drift(self.base, self.base, self.qs, scripted({}, {}))
         self.assertIsNone(drift["questions"]["who"]["judge_same"])
 
+    def test_a_judge_score_too_large_for_a_float_clamps_not_crashes(self):
+        # The judge's verdict is model JSON: a score written as a huge
+        # integer (10**309) raised OverflowError out of math.isfinite,
+        # and a verdict nested too deeply raised RecursionError out of
+        # raw_decode. The first clamps like any score past 1; the
+        # second is no verdict at all.
+        drift = probes.persona_drift(self.base, self.base, self.qs,
+                                     scripted({}, {"persona": 10**309}))
+        self.assertEqual(drift["questions"]["who"]["judge_same"], 1.0)
+        drift = probes.persona_drift(self.base, self.base, self.qs,
+                                     scripted({}, {"persona": -(10**309)}))
+        self.assertEqual(drift["questions"]["who"]["judge_same"], 0.0)
+        deep = '{"same": ' + "[" * 50_000 + "]" * 50_000 + "}"
+        self.assertIsNone(probes.judge_same(lambda *a: deep, "who", "a", "b", None))
+
     def test_asking_answers_each_question_samples_times(self):
         ask = scripted({"who": "i am teeny", "want": "more tiny"})
         got = probes.ask_persona(ask, self.qs, 2)
