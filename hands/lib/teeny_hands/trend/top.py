@@ -126,14 +126,16 @@ def cache_key(slot: str | None) -> str:
     return slot
 
 
-def _path(key: str):
+def _path(key: str, shape: str = ""):
     # "%" is outside the key alphabet (_KEY), so encoding ":" as "%3A" can
     # never collide with a literal key: "a:b" and "a_b" are different slots
-    # and must not share one cache file.
-    return _cache_dir() / (key.replace(":", "%3A") + ".json")
+    # and must not share one cache file. The shape (limit-leading-posts)
+    # rides along for the same reason: one slot read wider is a different
+    # answer, and the narrow answer must not be handed back as the wide one.
+    return _cache_dir() / (key.replace(":", "%3A") + shape + ".json")
 
 
-def _keep(key: str, answer: Json) -> None:
+def _keep(key: str, answer: Json, shape: str = "") -> None:
     """The answer to its cache file, atomically: a temporary file of its own
     (two reads of one slot at once never share one), renamed over the old.
     Then the oldest files beyond KEEP go; one another read removed first is
@@ -141,7 +143,7 @@ def _keep(key: str, answer: Json) -> None:
     import os
     import tempfile
 
-    path = _path(key)
+    path = _path(key, shape)
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=path.stem + ".", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -170,7 +172,8 @@ def top(slot: str | None, limit: int, leading: int, most_posts: int, fresh: bool
     under `unavailable` and the rest come; with no story at all it is an
     error (`reason` says why)."""
     key = cache_key(slot)
-    path = _path(key)
+    shape = f".{limit}-{leading}-{most_posts}"
+    path = _path(key, shape)
     if not fresh and path.is_file():
         try:
             kept = json.loads(path.read_text(encoding="utf-8"))
@@ -214,7 +217,7 @@ def top(slot: str | None, limit: int, leading: int, most_posts: int, fresh: bool
             unavailable.append({"story": story["id"], "reason": exc.reason, "error": str(exc)})
     answer: Json = {"key": key, "fetched_at": hand.now(), "topics": list(digg.TOPICS), "stories": ranked,
                     "unavailable": unavailable, "dropped_by_screen": dropped, "source": "digg"}
-    _keep(key, answer)
+    _keep(key, answer, shape)
     return {**answer, "cached": False}
 
 
