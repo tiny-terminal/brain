@@ -193,11 +193,16 @@ def is_on(value: str | None, when: str) -> bool:
 def _day_of(at: Any) -> dt.date | None:
     if at is None:
         return None
+    if isinstance(at, bool):
+        return None
     if isinstance(at, (int, float)):
-        return dt.datetime.fromtimestamp(float(at), dt.timezone.utc).date()
+        try:
+            return dt.datetime.fromtimestamp(float(at), dt.timezone.utc).date()
+        except (OverflowError, ValueError, OSError):  # no day: a nan, or far out of range
+            return None
     try:
         return dt.datetime.fromisoformat(str(at).replace("Z", "+00:00")).date()
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
 
