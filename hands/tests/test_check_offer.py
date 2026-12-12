@@ -62,11 +62,20 @@ class CheckOfferTest(unittest.TestCase):
         # as "## Price"; a complete page written that way is not missing
         # its Price section. A line of "=" is level 1, and a multi-line
         # paragraph ending in "Price" is a heading whose text is the whole
-        # paragraph, so neither of those counts.
+        # paragraph, so neither of those counts. The text and underline
+        # must be one paragraph in one container: a fenced block between
+        # them, or an underline outside the list item holding the text,
+        # leaves a paragraph and a thematic break, not a heading. No blank
+        # line is needed after a non-paragraph block, so a setext heading
+        # directly after an ATX heading counts.
         for replacement, ok_expected in (
                 ("Price\n-----", True),
+                ("- Price\n  -----", True),
+                ("## Extra\nPrice\n-----", True),
                 ("Price\n=====", False),
-                ("Some intro\nPrice\n-----", False)):
+                ("Some intro\nPrice\n-----", False),
+                ("Price\n```\nx\n```\n-----", False),
+                ("- Price\n-----", False)):
             with tempfile.TemporaryDirectory() as tmp:
                 page, readme = self._copy_page(tmp, "## Price")
                 page.write_text(page.read_text(encoding="utf-8").replace(
