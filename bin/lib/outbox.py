@@ -24,6 +24,7 @@ any jail and a link the mind left could point anywhere.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import stat
@@ -51,11 +52,39 @@ def ledger_path() -> Path:
 def _load() -> dict[str, Any]:
     try:
         data = json.loads(ledger_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {"next": 1, "notes": {}}
     if not isinstance(data, dict) or not isinstance(data.get("notes"), dict):
         return {"next": 1, "notes": {}}
-    data["next"] = int(data.get("next") or 1)
+    # A ledger that parses but holds the wrong shape (a hand edit, or a
+    # torn write another tool repaired) reads as the rows that are still
+    # notes: a row that is not an object with a plain out-<n> id and a
+    # finite written-at is dropped and re-ided by sync(), an answered
+    # mark that is not an object is no answer, and a next that is not a
+    # positive whole number past every recognisable id (dropped rows
+    # reserve theirs too) is rebuilt past them, so no
+    # id is ever handed out twice or as out--3.
+    notes = {}
+    reserved = 0  # highest recognisable id, kept or dropped: never re-issued
+    for name, row in data["notes"].items():
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not ID.fullmatch(row["id"]):
+            continue
+        reserved = max(reserved, int(row["id"].split("-")[1]))
+        at = row.get("at")
+        try:
+            finite = not isinstance(at, bool) and isinstance(at, (int, float)) and math.isfinite(at)
+        except OverflowError:  # a JSON int too large for a float, e.g. 10**309
+            finite = False
+        if not finite or any(r["id"] == row["id"] for r in notes.values()):
+            continue
+        if not isinstance(row.get("answered"), dict):
+            row["answered"] = None
+        notes[name] = row
+    data["notes"] = notes
+    nxt = data.get("next")
+    if isinstance(nxt, bool) or not isinstance(nxt, int) or nxt <= reserved:
+        nxt = reserved + 1
+    data["next"] = nxt
     return data
 
 
