@@ -371,7 +371,14 @@ def read_body(headers: Mapping[str, str], rfile: Any) -> bytes:
     value = value.strip()
     if not (value.isascii() and value.isdigit()):
         raise BodyRefused(400, "Content-Length is not a number")
-    length = int(value)
+    # Refuse an over-long digit string here, before int():  past Python's
+    # digit limit int() raises ValueError, which would answer 500 instead
+    # of the 413 a length past the cap gets. A digit string longer than
+    # the cap, leading zeros aside, is past the cap however it is read.
+    digits = value.lstrip("0") or "0"
+    if len(digits) > len(str(MAX_BODY)):
+        raise BodyRefused(413, f"the body is over {MAX_BODY} bytes")
+    length = int(digits)
     if length > MAX_BODY:
         raise BodyRefused(413, f"the body is over {MAX_BODY} bytes")
     return rfile.read(length) if length else b""
