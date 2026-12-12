@@ -67,6 +67,23 @@ _IPV6 = re.compile(r"\b(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}\b"
 #: the boundary refuses only a longer digit or a dot followed by a digit,
 #: so "...192.0.2.1." and "[...]:80" still go.
 _EMBEDDED = re.compile(r"(?:[0-9A-Fa-f]{1,4}:){6}(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
+#: An IBAN, spaced in fours as it is usually written or unspaced: an
+#: account address, and the spaces break it into pieces too short for
+#: scrub's key-like pattern, so it left the hand whole. The mod-97 check
+#: digits are what tell one from a run of grouped numbers, so only a
+#: candidate that passes them is taken out.
+_IBAN = re.compile(r"\b[A-Za-z]{2}\d{2}(?: ?[A-Za-z0-9]{4}){2,7}(?: ?[A-Za-z0-9]{1,3})?\b")
+
+
+def _iban_out(match: re.Match) -> str:
+    compact = match.group(0).replace(" ", "").upper()
+    if not 15 <= len(compact) <= 34:
+        return match.group(0)
+    rearranged = compact[4:] + compact[:4]
+    digits = "".join(str(int(ch, 36)) for ch in rearranged)
+    return "[address]" if int(digits) % 97 == 1 else match.group(0)
+
+
 #: A board's standing threads ("/hor/ - Horror General", "/ng/ - Nobody
 #: General"): a hangout reposted every few days, never a premise.
 _GENERAL = re.compile(r"(^/\w+/\s*-|\bgeneral\b|\bthread\b|#\d+)", re.IGNORECASE)
@@ -107,7 +124,7 @@ def plain(value: Any) -> str:
     parser.feed(value)
     parser.close()
     text = _REPLY_LINK.sub("", "".join(parser.parts))
-    lines = [_IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000))) for line in text.split("\n")]
+    lines = [_IPV6.sub("[host]", _EMAIL.sub("[address]", _IBAN.sub(_iban_out, scrub(_EMBEDDED.sub("[host]", line), 10_000)))) for line in text.split("\n")]
     out: list[str] = []
     for line in lines:
         if line or (out and out[-1]):

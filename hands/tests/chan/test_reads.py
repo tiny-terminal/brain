@@ -34,6 +34,21 @@ class PlainTextTest(Scratch):
             reads.plain("mail josé@example.com or jane@exämple.com please"),
             "mail [address] or [address] please")
 
+    def test_an_iban_is_taken_out(self):
+        # An account address spaced in fours breaks into pieces too
+        # short for scrub's key-like pattern, so it left the hand
+        # whole. The mod-97 check digits tell a real one from grouped
+        # numbers, which stay.
+        self.assertEqual(
+            reads.plain("pay GB29 NWBK 6016 1331 9268 19 please"),
+            "pay [address] please")
+        self.assertEqual(
+            reads.plain("pay DE89370400440532013000 please"),
+            "pay [address] please")
+        self.assertEqual(
+            reads.plain("ref GB29 NWBK 6016 1331 9268 18 please"),
+            "ref GB29 NWBK 6016 1331 9268 18 please")
+
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.
