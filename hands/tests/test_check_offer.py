@@ -57,6 +57,39 @@ class CheckOfferTest(unittest.TestCase):
                 self.assertFalse(ok, renamed)
                 self.assertTrue(any("Price" in m for m in missing), missing)
 
+    def test_a_setext_level_two_heading_is_the_required_section(self):
+        # CommonMark gives "Price" over a line of dashes level 2, the same
+        # as "## Price"; a complete page written that way is not missing
+        # its Price section. A line of "=" is level 1, and a multi-line
+        # paragraph ending in "Price" is a heading whose text is the whole
+        # paragraph, so neither of those counts. The text and underline
+        # must be one paragraph in one container: a fenced block between
+        # them, or an underline outside the list item holding the text,
+        # leaves a paragraph and a thematic break, not a heading. No blank
+        # line is needed after a non-paragraph block, so a setext heading
+        # directly after an ATX heading counts. A bare "=" opens a
+        # paragraph that "Price" continues, so that heading's text is
+        # both lines; "=" under "Extra" closes that heading instead and
+        # the setext Price after it counts.
+        for replacement, ok_expected in (
+                ("Price\n-----", True),
+                ("- Price\n  -----", True),
+                ("## Extra\nPrice\n-----", True),
+                ("Extra\n=\nPrice\n-----", True),
+                ("=\nPrice\n-----", False),
+                ("Price\n=====", False),
+                ("Some intro\nPrice\n-----", False),
+                ("Price\n```\nx\n```\n-----", False),
+                ("- Price\n-----", False)):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace(
+                    "REMOVED", replacement), encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertEqual(ok, ok_expected, (replacement, missing))
+                if not ok_expected:
+                    self.assertTrue(any("Price" in m for m in missing), missing)
+
     def test_a_section_inside_a_code_block_is_not_the_required_section(self):
         # "## Price" inside a fenced code block is an example, not the
         # required level-2 Price section.
