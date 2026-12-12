@@ -6,6 +6,11 @@ header or the key: an error says the status and Surplus's own short message.
 Two differences: generations take longer than rest.py's 30 s, and a finished
 video's artifact URL answers a redirect to short-lived storage, which is
 followed here once, without the key (the key never goes to another host).
+An artifact address on another host -- given outright, or as that redirect
+-- is fetched only when it is a public https address with no credentials
+in it (websites.open_web, the open-web fence): the address comes out of a
+seller's answer, so a plain-http, private or credential-carrying one is
+refused before anything is fetched, never followed into the box.
 """
 
 from __future__ import annotations
@@ -18,7 +23,7 @@ import urllib.request
 import uuid
 from typing import Any
 
-from .. import hand
+from .. import hand, websites
 
 BASE = "https://api.surplusintelligence.ai"
 AGENT = "teeny-hands/1 (+https://github.com/tiny-terminal/brain)"
@@ -136,20 +141,19 @@ class Surplus:
         return data, billed
 
     def download(self, path_or_url: str, limit: int, timeout: float = 120.0) -> bytes:
-        """An artifact: on Surplus's host with the key; a redirect it answers
-        is followed once, to wherever it points, without the key."""
+        """An artifact: on Surplus's host with the key; an address on another
+        host, or a redirect Surplus's host answers, is fetched once without
+        the key, and only as a public https address (_fetch_public)."""
         parsed = urllib.parse.urlparse(path_or_url)
         own = urllib.parse.urlparse(self._base)
         if parsed.scheme and parsed.netloc and parsed.netloc != own.netloc:
-            return _fetch(urllib.request.Request(path_or_url, headers={"user-agent": AGENT}), limit, timeout)
+            return _fetch_public(path_or_url, limit, timeout)
         path = parsed.path if parsed.scheme else path_or_url
         request, timeout = self._request("GET", path, None, timeout, {"accept": "*/*"})
         try:
             return _fetch(request, limit, timeout)
         except _Redirect as moved:
-            if not moved.location.startswith("https://"):
-                raise SurplusError("Surplus redirected the download somewhere that is not https") from None
-            return _fetch(urllib.request.Request(moved.location, headers={"user-agent": AGENT}), limit, timeout)
+            return _fetch_public(moved.location, limit, timeout, followed=True)
 
 
 def _billed(header: str | None) -> int | None:
@@ -186,6 +190,24 @@ def _whole(response, limit: int) -> bytes:
         raise http.client.IncompleteRead(data, int(expected) - len(data))
     return data
 
+
+def _fetch_public(url: str, limit: int, timeout: float, followed: bool = False) -> bytes:
+    """An artifact at another host's address, without the key. The address
+    is a seller's words, so it is held to the open-web fence first: https, a
+    public host name, no credentials in it. Anything else is refused before
+    a fetch, and the address itself is never named in the error (it may
+    carry a signature, or the credentials it was refused for)."""
+    why = websites.open_web(url)
+    if why is not None:
+        raise SurplusError(f"the artifact address is not one I fetch ({why})")
+    try:
+        return _fetch(urllib.request.Request(url, headers={"user-agent": AGENT}), limit, timeout)
+    except _Redirect as moved:
+        # One redirect is followed, to an address held to the same fence; a
+        # second is a refusal, never the bare _Redirect escaping the hand.
+        if followed:
+            raise SurplusError("the artifact address redirected more than once") from None
+        return _fetch_public(moved.location, limit, timeout, followed=True)
 
 
 def _fetch(request: urllib.request.Request, limit: int, timeout: float) -> bytes:

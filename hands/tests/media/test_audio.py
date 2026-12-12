@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent / "lib"))
 
 from teeny_hands import hand  # noqa: E402
-from teeny_hands.media import audio  # noqa: E402
+from teeny_hands.media import audio, surplus  # noqa: E402
 from teeny_hands.media.surplus import Surplus, SurplusError  # noqa: E402
 
 MP3 = b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\xff\xfb" * 64
@@ -325,6 +325,79 @@ class CutShortTest(unittest.TestCase):
     def test_a_download_cut_short_is_a_surplus_error(self):
         with self.assertRaises(SurplusError):
             self.api.download(self.base + "/file.png", 1024 * 1024)
+
+
+class DownloadAddressTest(unittest.TestCase):
+    """An artifact address on another host is a seller's words: only a
+    public https address is fetched, without the key. A plain-http, private
+    or credential-carrying one -- given outright or as Surplus's redirect --
+    is refused before anything is fetched, so it cannot point the hand at
+    a service on the box."""
+
+    def setUp(self):
+        seen = self.seen = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append(self.path)
+                if self.path == "/redirect":
+                    self.send_response(302)
+                    self.send_header("location", f"https://127.0.0.1:{self.server.server_address[1]}/file.png")
+                    self.end_headers()
+                    return
+                payload = b"\x89PNG\r\n\x1a\n"
+                self.send_response(200)
+                self.send_header("content-length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.port = self.server.server_address[1]
+        self.api = Surplus(key="k", base=f"http://127.0.0.1:{self.port}")
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def test_an_artifact_address_that_is_not_public_https_is_never_fetched(self):
+        for url in (f"http://localhost:{self.port}/file.png",
+                    "https://127.0.0.1:9/file.png",
+                    "https://user:secret@storage.example.com/file.png",
+                    "https://storage.local/file.png"):
+            with self.subTest(url=url):
+                with self.assertRaises(SurplusError):
+                    self.api.download(url, 1024)
+        self.assertEqual(self.seen, [])
+
+    def test_a_redirect_to_a_private_address_is_never_fetched(self):
+        with self.assertRaises(SurplusError):
+            self.api.download("/redirect", 1024)
+        self.assertEqual(self.seen, ["/redirect"])
+
+    def test_an_external_artifact_may_redirect_once_to_a_public_address(self):
+        # Before, a redirect from an external artifact address escaped as
+        # the bare _Redirect, which no caller catches. One is followed,
+        # without the key; a second is a SurplusError.
+        requests = []
+
+        def moved(request, limit, timeout):
+            requests.append(request)
+            if len(requests) == 1:
+                raise surplus._Redirect("https://cdn.example.com/file.png")
+            return b"png"
+
+        real, surplus._fetch = surplus._fetch, moved
+        try:
+            self.assertEqual(self.api.download("https://storage.example.com/file.png", 1024), b"png")
+        finally:
+            surplus._fetch = real
+        self.assertEqual([r.full_url for r in requests],
+                         ["https://storage.example.com/file.png", "https://cdn.example.com/file.png"])
+        self.assertTrue(all(not r.has_header("Authorization") for r in requests))
 
 
 class ExpressionTest(AudioCase):
