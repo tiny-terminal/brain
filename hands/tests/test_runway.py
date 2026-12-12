@@ -128,12 +128,20 @@ class RunwayTest(Scratch):
                       {"at": {"x": 1}, "days": 10, "tier": "low"},
                       {"at": T0, "days": "many", "tier": "low"},
                       {"at": float("inf"), "days": 999, "tier": None},
+                      {"at": 10**309, "days": 999, "tier": None},
+                      {"at": T0, "days": 10**309, "tier": None},
+                      {"at": T0 + 365 * DAY, "days": 999, "tier": None},
+                      {"at": T0, "tier": "low"},
                       {"at": T0, "days": -1, "tier": None}):
             path.write_text(json.dumps(state))
             self.assertIsNone(runway.load(), state)
             self.assertEqual(runway.limits()["tier"], "low", state)
         path.write_text("[" * 50_000 + "]" * 50_000)
         self.assertEqual(runway.limits()["tier"], "low")
+        # A stored tier name is never trusted over the days beside it:
+        # days of 0 is the critical tier whatever the file calls it.
+        path.write_text(json.dumps({"at": T0, "days": 0, "tier": "bogus"}))
+        self.assertEqual(runway.limits()["tier"], "critical")
 
     def test_off_by_default_nothing_is_measured_or_cut(self):
         self.hold(1)
