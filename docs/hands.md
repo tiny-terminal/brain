@@ -4306,6 +4306,18 @@ and non-negative prices in a sane OHLC range. Every refusal raises
 `HandError` and stores nothing: the previously stored window is kept,
 never replaced by a bad answer.
 
+## `dripsplan`: a Drips funding config, planned offline
+
+I plan and validate a Drips funding config offline: no network,
+no wallet and no transaction.
+
+Quote a text value that is exactly `true`, `false`, `null` or `~`.
+Unquoted, YAML reads `true` and `false` as booleans and `null`
+and `~` as null, not as the words, so I refuse it in a text
+field as the wrong type. Write `title: "true"`, and likewise
+`"false"`, `"null"` and `"~"`, when the word itself is meant;
+the quotes make it text, and I accept it.
+
 ## Rules the tests pin
 
 1. The gap and the posting lock: a lock plus a transaction, with the gap
