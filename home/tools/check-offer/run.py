@@ -100,11 +100,13 @@ def _scan_visible(page):
     """
     lines = []
     containers = []  # list-item content columns enclosing each visible line
+    paragraph_starts = []  # whether each visible line opens a paragraph
     list_stack = []  # [content_col, is_empty]
 
-    def emit(text):
+    def emit(text, starts_paragraph=False):
         lines.append(text)
         containers.append(tuple(col for col, _ in list_stack))
+        paragraph_starts.append(starts_paragraph)
 
     fence_char = None
     fence_len = 0
@@ -217,12 +219,13 @@ def _scan_visible(page):
                     cur_marker = nested
                     continue
                 in_paragraph = True
-                emit(rest)
+                emit(rest, starts_paragraph=True)
                 break
             continue
+        emit((" " * (lead - base)) + after,
+             starts_paragraph=not in_paragraph)
         in_paragraph = True
-        emit((" " * (lead - base)) + after)
-    return lines, containers
+    return lines, containers, paragraph_starts
 
 
 def _visible_lines(page):
@@ -236,7 +239,7 @@ def check_offer(page_path, readme_path):
         page = Path(page_path).read_text(encoding="utf-8")
     except (OSError, ValueError) as e:
         return False, [f"cannot read offer page {page_path}: {e}"]
-    lines, containers = _scan_visible(page)
+    lines, containers, paragraph_starts = _scan_visible(page)
     headings = {
         line.strip()
         for line in lines
@@ -246,24 +249,16 @@ def check_offer(page_path, readme_path):
     # section as "## Price": CommonMark gives both level 2, and the visible
     # lines above already keep a setext underline out of code blocks. The
     # heading text is the whole paragraph, so only a one-line paragraph
-    # counts: the line before it must end the previous block (blank, the
-    # start of the page, or a non-paragraph block such as an ATX heading),
-    # or "Some intro / Price / -----" would pass as a Price section. The
+    # counts: the scanner must have seen it open a paragraph, or
+    # "Some intro / Price / -----" would pass as a Price section. That
+    # state, not the previous line's shape, decides: a bare "=" opens a
+    # paragraph that "Price" continues, while "=" under "Extra" closes
+    # that heading and lets "Price" open a new paragraph. The
     # text and its underline must also sit in the same container: in
     # "- Price / -----" the underline is outside the list item and is a
-    # thematic break, not this paragraph's underline, while the indented
-    # an indented underline is a heading inside the item. A line of "=" is
+    # thematic break, not this paragraph's underline, while an indented
+    # underline is a heading inside the item. A line of "=" is
     # level 1, not the required level 2, and never counts here.
-    def starts_paragraph(i):
-        if i == 0:
-            return True
-        prev = lines[i - 1].strip()
-        return (not prev
-                or _THEMATIC_BREAK.match(prev) is not None
-                or _SETEXT_UNDERLINE.match(prev) is not None
-                or (_indent(lines[i - 1])[0] <= 3
-                    and _ATX_HEADING.match(prev) is not None))
-
     for i in range(len(lines) - 1):
         text = lines[i].strip()
         if (text and not text.startswith("#")
@@ -271,7 +266,7 @@ def check_offer(page_path, readme_path):
                 and _indent(lines[i])[0] <= 3
                 and _indent(lines[i + 1])[0] <= 3
                 and containers[i] == containers[i + 1]
-                and starts_paragraph(i)):
+                and paragraph_starts[i]):
             headings.add(f"## {text}")
     text = "\n".join(lines)
     for section in REQUIRED_SECTIONS:
