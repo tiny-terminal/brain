@@ -66,6 +66,15 @@ class TornRows(unittest.TestCase):
             text = "\n".join(scoreboard.sections(score=False))
         self.assertIn("- none", text)
 
+    def test_a_summary_list_of_non_strings_is_not_none(self):
+        # [123] is a torn summary, not a confirmed empty one: filtering it
+        # to [] rendered "- none", the claim _summary exists to prevent.
+        self.assertEqual(scoreboard._summary([123]), ["could not be read"])
+        self.assertEqual(scoreboard._summary(["good line", None]),
+                         ["good line", "could not be read"])
+        self.assertEqual(scoreboard._summary([]), [])
+        self.assertEqual(scoreboard._summary(["good line"]), ["good line"])
+
     def test_balances_read_a_torn_evm_shape_as_nothing_held(self):
         answers = [{"sol": {"display": "0.42 SOL"}, "evm": {"networks": {"base": ["junk"], "arb": "junk"}}},
                    {"base_usdc": "3.00"}]
