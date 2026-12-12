@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { apiUrl } from "./api"
-import { grandTotal, loadLedger, loadTotals } from "./ledger"
+import { countingSince, grandTotal, lastCall, loadLedger, loadTotals, type Totals } from "./ledger"
 import { loadMind } from "./mind"
 
 const saved = { api: process.env.MIND_API_URL, feed: process.env.MIND_FEED_URL }
@@ -283,3 +283,24 @@ describe("malformed upstream API payloads and blank env fallback", () => {
   })
 })
 
+
+describe("countingSince and lastCall", () => {
+  it("order lane times by the instant they name, not their spelling", () => {
+    const lane = (first: string, last: string) => ({
+      calls: 1,
+      tokens: { input: 1, output: 1, reasoning: 0, cached: 0, total: 2 },
+      first,
+      last,
+    })
+    const totals: Totals = {
+      lanes: {
+        // 02:00+02:00 is midnight UTC: before 01:00Z, though it sorts after it.
+        mascot: lane("2026-01-01T02:00:00+02:00", "2026-01-01T02:00:00+02:00"),
+        brain: lane("2026-01-01T01:00:00Z", "2026-01-01T01:00:00Z"),
+      },
+      sources: {},
+    }
+    expect(countingSince(totals)).toBe("2026-01-01T02:00:00+02:00")
+    expect(lastCall(totals)).toBe("2026-01-01T01:00:00Z")
+  })
+})
