@@ -92,10 +92,13 @@ def _dict(value: Any) -> Json:
 
 
 def _summary(value: Any) -> list[str]:
-    """Summary lines for a section: a torn (non-list) summary reads as
-    unreadable, never as the section's "- none" empty claim."""
+    """Summary lines for a section: a torn summary reads as unreadable,
+    never as the section's "- none" empty claim. A list whose lines are
+    not all strings is torn the same way a non-list is: its readable
+    lines are kept, and the rest is named, so [123] is not "none"."""
     if isinstance(value, list):
-        return [line for line in value if isinstance(line, str)]
+        lines = [line for line in value if isinstance(line, str)]
+        return lines + ["could not be read"] if len(lines) != len(value) else lines
     return ["could not be read"]
 
 
