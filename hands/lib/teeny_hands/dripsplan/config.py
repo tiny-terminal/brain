@@ -96,6 +96,15 @@ def _value(text, _depth=0):
         if not inner:
             return []
         return [_value(part, _depth + 1) for part in inner.split(",")]
+    # YAML reads an unquoted true/false/null/~ as a value, not as the
+    # word: hand validate the value, so a text field refuses it (quote
+    # the word to keep it as text) instead of echoing it as a name.
+    if text in ("true", "True", "TRUE"):
+        return True
+    if text in ("false", "False", "FALSE"):
+        return False
+    if text in ("null", "Null", "NULL", "~"):
+        return None
     scalar = _scalar(text)
     if _INT.match(scalar):
         try:
