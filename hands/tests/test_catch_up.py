@@ -382,6 +382,8 @@ class CatchUpTest(unittest.TestCase):
                      '{"done": {"teeny.self-improve": NaN}}',
                      '{"since": {"teeny.self-improve": Infinity}}',
                      '{"done": {"teeny.self-improve": 1e999}}',
+                     '{"since": {"teeny.self-improve": 1' + "0" * 309 + "}}",
+                     '{"done": {"teeny.self-improve": -1' + "0" * 309 + "}}",
                      "[" * 20000 + "]" * 20000):
             with self.subTest(text=text):
                 self.core.calls.clear()
