@@ -51,11 +51,11 @@ RunHand = Callable[[str, list[str], Any], tuple[int, Json]]
 MOLTBOOK_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 #: An X post or user id.
 X_ID = re.compile(r"[0-9]{10,20}")
-_X_IDS = re.compile(r"(?<![0-9])[0-9]{10,20}(?![0-9])")
-#: A Moltbook id standing alone in text: one glued into a longer hex or
-#: hyphenated token is part of that token, not an id that was shown (the
-#: same rule _X_IDS already keeps for digits inside a longer number).
-_MOLTBOOK_IDS = re.compile(r"(?<![0-9a-f-])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-f-])")
+_X_IDS = re.compile(r"(?<![0-9A-Za-z])[0-9]{10,20}(?![0-9A-Za-z])")
+#: A Moltbook id standing alone in text: one glued into a longer
+#: alphanumeric or hyphenated token is part of that token, not an id that
+#: was shown (the same rule _X_IDS keeps for an X id in a longer token).
+_MOLTBOOK_IDS = re.compile(r"(?<![0-9A-Za-z-])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9A-Za-z-])")
 #: A cron job's name as the pulse shows it (`moltbook-owed`), or its core name (`teeny.moltbook-owed`).
 JOB_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 #: The most free text any field may hold.
