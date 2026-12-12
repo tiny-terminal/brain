@@ -241,15 +241,18 @@ def _file_binary(path: Path) -> bool:
             while chunk := handle.read(65536):
                 if b"\0" in chunk:
                     return True
-    except OSError:
-        return False
+    except OSError as exc:
+        # A file the gate cannot read is a file it cannot judge: refuse
+        # with the structured error rather than read as not binary.
+        raise GateError(f"cannot read {path} to judge it binary: {exc}") from None
     return False
 
 
 def _blob_binary(root: Path, blob: str | None) -> bool:
     """Whether the git blob BLOB holds a NUL anywhere, streamed the same
-    way. A gitlink's id names a commit, not a blob: cat-file fails, this
-    says False, and the numstat `-` for that path refuses it anyway."""
+    way. A gitlink never reaches here (its numstat `-` sets binary first);
+    any other cat-file failure is a blob the gate cannot judge, so it
+    refuses with the structured error rather than read as not binary."""
     if not blob or set(blob) == {"0"}:
         return False
     proc = subprocess.Popen(
@@ -261,9 +264,11 @@ def _blob_binary(root: Path, blob: str | None) -> bool:
             if b"\0" in chunk:
                 proc.kill()
                 return True
-        return False
     finally:
         proc.wait()
+    if proc.returncode != 0:
+        raise GateError(f"cannot read blob {blob} to judge it binary")
+    return False
 
 
 def _count_lines(data: bytes) -> int:
@@ -427,8 +432,14 @@ def _changes_worktree(root: Path, base: str) -> list[Change]:
         if change.status == "D" or change.new_mode == "120000":
             continue
         full = root / change.path
-        change.binary = change.added is None or (
-            full.is_file() and not full.is_symlink() and _file_binary(full))
+        if full.is_symlink():
+            change.binary = change.added is None
+        elif full.is_file():
+            change.binary = change.added is None or _file_binary(full)
+        else:
+            # In the diff but gone from disk: unjudgeable, so refuse it
+            # as binary rather than let numeric numstat counts pass it.
+            change.binary = True
     # Untracked files: new by definition, their content is on disk.
     for path in (p for p in _git(root, "ls-files", "-z", "--others", "--exclude-standard").split("\0") if p):
         full = root / path
@@ -439,7 +450,11 @@ def _changes_worktree(root: Path, base: str) -> list[Change]:
         if (st.st_mode & 0o170000) == 0o120000:
             changes[path] = Change(status="?", path=path, new_mode="120000", blob=None)
             continue
-        data = full.read_bytes() if full.is_file() else b""
+        try:
+            data = full.read_bytes() if full.is_file() else b""
+        except OSError as exc:
+            raise GateError(
+                f"cannot read {full} to judge it binary: {exc}") from None
         mode = "100755" if (st.st_mode & 0o111) else "100644"
         changes[path] = Change(
             status="?", path=path, new_mode=mode,
