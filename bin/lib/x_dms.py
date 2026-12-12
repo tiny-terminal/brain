@@ -92,9 +92,12 @@ def run_hand(name: str, argv: list[str], body: Any) -> tuple[int, Json]:
 
 
 def _when(at: Any) -> str | None:
-    if not isinstance(at, (int, float)):
+    if isinstance(at, bool) or not isinstance(at, (int, float)):
         return None
-    return dt.datetime.fromtimestamp(at, dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    try:
+        return dt.datetime.fromtimestamp(at, dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    except (OverflowError, ValueError, OSError):  # no time: a nan, or far out of range
+        return None
 
 
 def _undelivered_path() -> Path:
