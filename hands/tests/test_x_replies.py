@@ -292,6 +292,21 @@ class Answering(Scratch):
                          send=lambda to, text: (sent.append(text) or (0, {"id": "9"})))
         self.assertEqual(sent, ["gm yourself"])
 
+    def test_a_held_draft_with_a_torn_stamp_is_no_draft_not_a_crash(self):
+        # One torn "at" in held.json used to raise out of _fresh, so
+        # every answer and every new hold failed on it; an infinite
+        # or future stamp instead kept its draft fresh forever.
+        path = x_replies._held_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for at in ("junk", [NOW], True, float("inf"), float("nan"), NOW + 3600):
+            path.write_text(json.dumps({"101": {"text": "gm", "at": at}}))
+            self.assertFalse(x_replies._fresh(x_replies._held()["101"]), repr(at))
+        path.write_text('{"101": {"text": "gm", "at": 1' + "0" * 400 + "}}")
+        self.assertFalse(x_replies._fresh(x_replies._held()["101"]))
+        # Holding a new draft drops the torn one instead of crashing.
+        x_replies._hold("102", "gm yourself")
+        self.assertEqual(list(x_replies._held()), ["102"])
+
     def test_no_turn_is_spent_while_x_is_paused(self):
         from unittest import mock
 
