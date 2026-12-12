@@ -91,6 +91,25 @@ class OpenNotes(Scratch):
         found = operator_notes._records()
         self.assertEqual(sorted(found), ["host-1796044552-9b84de", "host-1796044553-9b84df"])
 
+    def test_a_torn_stamp_or_byte_loses_only_itself_not_the_note(self):
+        # The sha proves a note is my operator's; the stamp only orders
+        # it. A stamp too large for a float, NaN, or a bool, and torn
+        # bytes on another line, must neither crash the wake nor demote
+        # a recorded note to a stray.
+        text = "from: operator\n\nNo at line here.\n"
+        (self.inbox / "operator-host-1-ab.md").write_text(text)
+        path = self.root / "state" / "broker" / "operator-notes.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        rows = [json.dumps({"ref": "host-2-bb", "sha256": "b" * 64, "at": float("nan")}),
+                json.dumps({"ref": "host-3-cc", "sha256": "c" * 64, "at": True}),
+                '{"ref": "host-1-ab", "sha256": "%s", "at": %s}'
+                % (operator_notes.digest(text), "1" + "0" * 400)]
+        path.write_bytes(b"torn \xff bytes\n" + ("\n".join(rows) + "\n").encode())
+        notes, strays = operator_notes.open_notes()
+        self.assertEqual([n.ref for n in notes], ["host-1-ab"])
+        self.assertEqual(strays, [])
+        self.assertEqual(sorted(operator_notes._records()), ["host-1-ab", "host-2-bb", "host-3-cc"])
+
     def test_a_note_moved_to_done_is_no_longer_open(self):
         path = self.send("host-1-ab", SEED)
         (self.inbox / "done").mkdir()
