@@ -97,6 +97,14 @@ class SchemaTest(Scratch):
         self.assertEqual(lookups.shown(), frozenset({POST, COMMENT, TWEET}))
         # Digits inside a longer number are not an id.
         self.assertEqual(lookups.ids_in("x 12345678901234567890123 y"), set())
+        # Neither is a uuid glued into a longer alphanumeric or hyphenated
+        # token: it was never shown standing alone, so it earns no membership.
+        for glued in (f"f{POST}", f"{POST}f", f"a-{POST}", f"{POST}-a",
+                      f"z{POST}", f"{POST}z", f"z{TWEET}", f"{TWEET}z"):
+            self.assertEqual(lookups.ids_in(f"x {glued} y"), set(), glued)
+        # Standing alone -- bare, bracketed, or at a URL's end -- it is.
+        for shown in (POST, f"({POST})", f"https://www.moltbook.com/post/{POST}"):
+            self.assertEqual(lookups.ids_in(f"x {shown} y"), {POST}, shown)
 
     def test_the_mind_was_shown_what_came_into_its_inbox_lately(self):
         lookups.show(None)
