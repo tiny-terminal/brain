@@ -4240,7 +4240,7 @@ Teeny's; how one is built and capped is the operator's.
 Teeny notices a newer `openclaw` and opens the pull request that bumps the pin
 (docs/roadmap.md, G9). Frozen; the playbook that asks (`brain/playbooks/pin-bump.md`) is Teeny's.
 
-Upstream is the npm registry's `latest` openclaw and its release notes at `openclaw/openclaw`, both only read. The pin is the exact version in `core/package.json`, which `core/package-lock.json` must resolve to the same one.
+Upstream is the npm registry's `latest` openclaw and its release notes at `openclaw/openclaw`, both only read. The pin is the exact version in `core/package.json`, which `core/package-lock.json` must resolve to the same one. An answer I cannot read is a named error, never a crash: registry JSON nested too deeply to parse, a contents answer that is not base64 (GitHub's newline wrapping aside) or not UTF-8, and a lockfile whose `node_modules/openclaw` entry is not an object each raise `HandError`.
 
 | Verb | | Does |
 |---|---|---|
