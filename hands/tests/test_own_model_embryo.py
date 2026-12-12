@@ -79,6 +79,9 @@ class WhatMayTrain(unittest.TestCase):
         self.assertEqual(clean.keep("it costs $2.50 today"), "price")
         self.assertEqual(clean.keep("it costs $1,234.56 today"), "price")
         self.assertEqual(clean.keep("sold for $12,345,678.90"), "price")
+        self.assertEqual(clean.keep("sold for $5,000 today"), "price")
+        self.assertEqual(clean.keep("it costs $5 million today"), "price")
+        self.assertEqual(clean.keep("we hit $5bn today"), "price")
         self.assertEqual(clean.keep("market cap is up"), "price")
         self.assertEqual(clean.keep("$1 by december, mark it"), "dated_prophecy")
 
