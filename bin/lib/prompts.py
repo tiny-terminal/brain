@@ -231,7 +231,10 @@ def said_lately(brain: Path) -> str:
                     words = " ".join(str(text).split())
                     if len(words) > SAID_CHARS:
                         words = words[:SAID_CHARS].rstrip() + "..."
-                    day = dt.datetime.fromtimestamp(float(at), dt.timezone.utc).strftime("%Y-%m-%d")
+                    try:
+                        day = dt.datetime.fromtimestamp(float(at), dt.timezone.utc).strftime("%Y-%m-%d")
+                    except (TypeError, ValueError, OverflowError, OSError):
+                        continue  # a row with no readable stamp is skipped, not the whole section
                     lines.append(f"- {label}, {day}: {words}")
         finally:
             conn.close()
