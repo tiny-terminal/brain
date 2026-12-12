@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 from x import support  # noqa: F401  (puts hands/lib on the path)
-from teeny_hands import hand
+from teeny_hands import hand, tags
 from teeny_hands.lab import ledger
 from teeny_hands.moltbook import rules as moltbook_rules
 from teeny_hands.x import metrics as x_metrics
@@ -62,12 +62,25 @@ class LabTest(unittest.TestCase):
 
     def test_propose_checks_its_fields(self):
         for bad in (body(surface="tiktok"), body(format="Not A Tag"), body(posts=0), body(posts=21),
-                    body(deadline_days=31), body(deadline_days="²"), body(posts="²"), body(metric="views", surface="moltbook"), body(hypothesis=""),
+                    body(deadline_days=31), body(deadline_days="²"), body(posts="²"), body(posts="9" * 5000), body(metric="views", surface="moltbook"), body(hypothesis=""),
                     body(extra=1), {k: v for k, v in body().items() if k != "deadline_days"}):
             with self.assertRaises(hand.HandError, msg=bad):
                 ledger.propose(bad)
         out = ledger.propose(body(deadline_days=None, deadline="2026-09-20"), source="dream")
         self.assertEqual((out["proposed"], out["deadline"]), (1, "2026-09-21"))
+
+    def test_an_experiment_tag_too_long_to_read_is_no_id(self):
+        with self.assertRaises(hand.HandError):
+            tags.split({"experiment": "9" * 5000})
+        self.assertEqual(tags.split({"experiment": "7"})[1]["experiment"], 7)
+        # A string id at the bound reads like the same number; past it, no id.
+        self.assertEqual(tags.split({"experiment": str(2**63 - 1)})[1]["experiment"], 2**63 - 1)
+        with self.assertRaises(hand.HandError):
+            tags.split({"experiment": str(2**63)})
+        # Leading zeros in another script's digits read as the number
+        # they spell, as int() read them before the length check.
+        self.assertEqual(tags.split({"experiment": "\u0660" * 19 + "\u0661"})[1]["experiment"], 1)
+        self.assertEqual(ledger.propose(body(posts="\u0660" * 10 + "\u0661"))["proposed"], 1)
 
     def test_at_most_five_open_and_one_per_surface_and_format(self):
         ledger.propose(body())

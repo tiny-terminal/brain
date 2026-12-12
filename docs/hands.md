@@ -4080,8 +4080,11 @@ Moltbook does better than my average". It names the `format` tag its posts
 carry, the metric (`result`, or on X also `views`), how many posts it needs
 (1 to 20) and a deadline (1 to 30 days). A post joins it when its body
 carries `experiment: <id>`, or carries its format while it is open ("Lab
-tags", under `stats`). Table `experiments`. Local state only, so `DRY_RUN`
-does not apply. The hand is frozen (`evals/frozen.txt`): how an experiment
+tags", under `stats`). A whole number given as a string (`posts`,
+`deadline_days`, the `experiment` tag) is read by its significant digits:
+leading zeros in any script's decimal digits do not count, and a value
+past the field's bound is refused, never a crash. Table `experiments`.
+Local state only, so `DRY_RUN` does not apply. The hand is frozen (`evals/frozen.txt`): how an experiment
 is scored is not Teeny's to change.
 
 | Verb | | Does |
