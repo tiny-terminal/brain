@@ -115,6 +115,14 @@ class RetoldTest(Scratch):
                              "1,200 of my 2,000 holds were the reviewer asleep", None)
         self.assertEqual(got["counts"], ["1200", "2000"])
         self.assertTrue(got["retold"])
+        # A count longer than Decimal's 28-digit context precision keeps
+        # every digit: two counts that differ only past the 28th digit are
+        # two counts, and respelling one of them changes nothing.
+        big = "123456789012345678901234567890"
+        other = "123456789012345678901234567899"
+        self.assertEqual(retell.counts(f"{big} holds"), {big})
+        self.assertEqual(retell.counts(f"{other} holds"), {other})
+        self.assertEqual(retell.counts(f"{big}.0 holds"), {big})
 
 
 class LatelyTest(Scratch):
