@@ -106,18 +106,25 @@ export function grandTotal(totals: Totals): { calls: number; tokens: Tokens } {
   return { calls, tokens }
 }
 
+// first/last are timestamps the validator accepts in any offset, so they
+// order by the instant they name, not by their spelling: 02:00+02:00 is
+// midnight UTC, an hour before 01:00Z, however the strings sort.
+function byInstant(a: string, b: string): number {
+  return Date.parse(a) - Date.parse(b)
+}
+
 /** The oldest call counted, across lanes; undefined until there is one. */
 export function countingSince(totals: Totals): string | undefined {
   return LANES.map((lane) => totals.lanes[lane].first)
     .filter((v): v is string => Boolean(v))
-    .sort()[0]
+    .sort(byInstant)[0]
 }
 
 /** The newest call counted, across lanes. */
 export function lastCall(totals: Totals): string | undefined {
   return LANES.map((lane) => totals.lanes[lane].last)
     .filter((v): v is string => Boolean(v))
-    .sort()
+    .sort(byInstant)
     .reverse()[0]
 }
 
