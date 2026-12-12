@@ -27,7 +27,7 @@ def caps(lanes_toml: Path) -> dict[str, dict[str, int | None]]:
     """Each lane's daily caps from brain/lanes.toml; none when it is missing or broken."""
     try:
         lanes = tomllib.loads(lanes_toml.read_text(encoding="utf-8")).get("lane", [])
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, ValueError, RecursionError):  # undecodable or too deeply nested is broken too
         return {}
     out: dict[str, dict[str, int | None]] = {}
     for lane in lanes if isinstance(lanes, list) else []:
@@ -42,12 +42,12 @@ def rows(ledger: Path, days: list[str]) -> list[tuple[str, dict[str, Any]]]:
     for day in days:
         try:
             text = (ledger / f"usage-{day}.jsonl").read_text(encoding="utf-8")
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             continue
         for line in text.splitlines():
             try:
                 row = json.loads(line)
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):  # torn, over-long int, or nested too deeply
                 continue
             if isinstance(row, dict) and isinstance(row.get("lane"), str) and isinstance(row.get("session"), str) \
                     and isinstance(row.get("total"), int) and not isinstance(row.get("total"), bool) and row["total"] >= 0:
@@ -56,9 +56,9 @@ def rows(ledger: Path, days: list[str]) -> list[tuple[str, dict[str, Any]]]:
 
 
 def report(lanes_toml: Path, ledger: Path, days: int, today: dt.date | None = None) -> dict[str, Any]:
-    if days < 1:
-        raise ValueError("DAYS must be at least 1")
     today = today or dt.datetime.now(dt.timezone.utc).date()
+    if days < 1 or days > (today - dt.date.min).days + 1:
+        raise ValueError("DAYS must be at least 1 and reach no earlier than year 1")
     span = [(today - dt.timedelta(days=n)).isoformat() for n in range(days - 1, -1, -1)]
     limits = caps(lanes_toml)
     lane_day: dict[tuple[str, str], int] = {}

@@ -111,6 +111,26 @@ class LanesReportTest(unittest.TestCase):
         bad = subprocess.run([sys.executable, "-I", str(script), str(self.toml), str(self.ledger), "zero"], capture_output=True, text=True)
         self.assertEqual(bad.returncode, 2)
 
+    def test_an_undecodable_toml_or_ledger_day_and_torn_rows_are_skipped_not_fatal(self):
+        # A lanes.toml or a usage day saved in another encoding, a row nested
+        # too deeply, and a row whose total is past the int conversion limit
+        # are torn input like the half-written line above: the good rows
+        # beside them still count, and the caps read as none.
+        self.toml.write_bytes(b"\xff\xfe[[lane]]")
+        (self.ledger / "usage-2026-11-27.jsonl").write_bytes(b"\xff\xfe")
+        self.day("2026-11-28", row("wake", "agent:mind:cron:teeny.mind", 500),
+                 "[" * 20000 + "]" * 20000, '{"lane": "wake", "session": "s", "total": ' + "1" * 5000 + "}")
+        out = lanes_report.report(self.toml, self.ledger, 2, today=TODAY)
+        self.assertEqual((out["lanes"]["wake"]["tokens"], out["lanes"]["wake"]["calls"],
+                          out["lanes"]["wake"]["daily_cap"]), (500, 1, None))
+
+    def test_a_day_count_reaching_before_year_1_is_refused_not_an_overflow(self):
+        with self.assertRaises(ValueError):
+            lanes_report.report(self.toml, self.ledger, 10 ** 9, today=TODAY)
+        bad = subprocess.run([sys.executable, "-I", str(REPO / "bin" / "lib" / "lanes_report.py"),
+                              str(self.toml), str(self.ledger), "1000000000"], capture_output=True, text=True)
+        self.assertEqual(bad.returncode, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
