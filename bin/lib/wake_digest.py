@@ -72,6 +72,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import re
 import stat
@@ -466,6 +467,29 @@ def goal_deadlines(since: float, now: float) -> tuple[list[str], bool]:
     return out, crossed
 
 
+def _stamp(value: Any) -> float | None:
+    """A stamp from the last wake's record, or None when it is torn
+    (not a number, a bool, non-finite, unset 0, or an int too large
+    for a float): a torn field reads as no earlier wake, never as a
+    digest that fails open on every wake after it."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            value = float(value)
+        except OverflowError:
+            return None
+        if math.isfinite(value) and value > 0:
+            return value
+    return None
+
+
+def _streak(value: Any) -> int:
+    """The quiet streak from the last wake's record: a torn one counts
+    from 0, and one past the project wake (the record itself never
+    stores more) is capped there instead of carried forever."""
+    stamp = _stamp(value) if value else None
+    return min(int(stamp), PROJECT_EVERY) if stamp is not None else 0
+
+
 def load_last() -> dict[str, Any]:
     try:
         last = json.loads(state_path().read_text(encoding="utf-8"))
@@ -488,11 +512,12 @@ def compute(owed: int, now: float | None = None, last: dict[str, Any] | None = N
     is the core cron job this run is, when teeny-guardrails knew it."""
     now = hand.now() if now is None else now
     last = load_last() if last is None else last
-    since = last.get("at") if isinstance(last.get("at"), (int, float)) else None
+    since = _stamp(last.get("at"))
     seen = last.get("inbox") if isinstance(last.get("inbox"), dict) else {}
 
     notes = inbox_notes()
-    new_notes = [n for n, mtime in notes.items() if n not in seen or mtime > float(seen.get(n) or 0)]
+    new_notes = [n for n, mtime in notes.items()
+                 if _stamp(seen.get(n)) is None or mtime > (_stamp(seen.get(n)) or 0)]
 
     folder = _folder_fd(*HOME)
     texts: dict[str, str | None] = {"CHECKS.md": None, "blocked.json": None}
@@ -564,7 +589,7 @@ def compute(owed: int, now: float | None = None, last: dict[str, Any] | None = N
         kind = "work"
     else:
         kind = "quiet"
-    streak = int(last.get("quiet_streak") or 0) + 1 if kind == "quiet" else 0
+    streak = _streak(last.get("quiet_streak")) + 1 if kind == "quiet" else 0
     digest = Digest(kind=kind, since=since, quiet_streak=streak, new_notes=new_notes, due_checks=due,
                     checks_big=checks_big, unblocked=unblocked, soonest_until=soonest, pr_activity=activity, owed=owed,
                     unreadable=unreadable, stale_asks=stale, settled_asks=settled, reopened=reopened,
