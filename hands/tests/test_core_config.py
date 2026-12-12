@@ -21,6 +21,9 @@ if str(REPO / "hands" / "lib") not in sys.path:
 spec = importlib.util.spec_from_file_location("core_config", REPO / "bin" / "lib" / "core_config.py")
 core_config = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(core_config)  # type: ignore[union-attr]
+spec = importlib.util.spec_from_file_location("inbound_config", REPO / "bin" / "lib" / "inbound_config.py")
+inbound_config = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(inbound_config)  # type: ignore[union-attr]
 
 from teeny_hands import websites  # noqa: E402
 
@@ -398,6 +401,29 @@ class CoreConfigTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             core_config.write(self.config, self.root)
         self.assertEqual(self.config.read_text(), "[agent]\nx = 1\n")
+
+    def test_inbound_replaces_its_tables_however_their_headers_were_spelled(self):
+        # A header the core or a hand spelled with spaces or a trailing
+        # comment is the same table: leaving it for the fresh one to collide
+        # with is a duplicate table, refused at every boot. A stale subtable
+        # under an owned table goes with it.
+        brain = Path(self.tmp.name) / "brain"
+        (brain / "playbooks").mkdir(parents=True)
+        (brain / "playbooks" / "mentions.md").write_text("Answer the mentions.\n")
+        self.config.write_text(
+            "[agent]\nx = 1\n\n"
+            '[ inbound.sources."x:mentions" ] # old spelling\nagent_id = "old"\n'
+            '[inbound.sources."x:mentions".extra]\ny = 2\n\n'
+            "[dashboard.event_stream] # turned on by hand\nenabled = false\n")
+        inbound_config.write(self.config, brain)
+        doc = tomllib.loads(self.config.read_text())
+        self.assertEqual(doc["agent"], {"x": 1})
+        self.assertEqual(doc["inbound"]["sources"]["x:mentions"]["agent_id"], "teeny-mentions")
+        self.assertNotIn("extra", doc["inbound"]["sources"]["x:mentions"])
+        self.assertEqual(doc["dashboard"]["event_stream"], {"enabled": True})
+        once = self.config.read_text()
+        inbound_config.write(self.config, brain)
+        self.assertEqual(self.config.read_text(), once)
 
     def test_drop_takes_subtables_and_arrays_of_tables(self):
         text = "[a]\nx = 1\n[a.b]\ny = 2\n[[a.c]]\nz = 3\n[ab]\nw = 4\n"

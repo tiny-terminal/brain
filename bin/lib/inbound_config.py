@@ -102,10 +102,51 @@ def tables(brain: Path) -> str:
     return out + "[dashboard.event_stream]\nenabled = true\n"
 
 
+_HEADER = re.compile(r"^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$")
+
+
+def _segments(raw: str) -> tuple[str, ...]:
+    """A table name as its segments, however it was written: spaces around
+    the dots and quotes around a segment (`inbound . sources . "x:mentions"`)
+    name the same table as the plain spelling."""
+    parts, current, quote = [], "", ""
+    for char in raw:
+        if quote:
+            current += char
+            if char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+            current += char
+        elif char == ".":
+            parts.append(current)
+            current = ""
+        else:
+            current += char
+    parts.append(current)
+    return tuple(part.strip().strip("\"'") for part in parts)
+
+
 def _drop(text: str, header: str) -> str:
-    """Removes one table: its header line up to the next table header."""
-    pattern = re.compile(r"^" + re.escape(header) + r"[ \t]*\n(?:(?!\[).*\n?)*", re.MULTILINE)
-    return pattern.sub("", text)
+    """Removes one table and every table under it, each from its header line
+    up to the next table header. The header is matched as TOML, not as the
+    exact spelling this module writes: the core (or a hand) may leave the
+    same table as `[ dashboard.event_stream ] # note`, and an exact match
+    would leave it in place for the fresh table to collide with — a
+    duplicate table the tomllib check in write() then refuses, at every
+    boot."""
+    match = _HEADER.match(header)
+    target = _segments(match.group(1)) if match else ()
+    out: list[str] = []
+    skipping = False
+    for line in text.splitlines(keepends=True):
+        found = _HEADER.match(line)
+        if found:
+            name = _segments(found.group(1))
+            skipping = name[:len(target)] == target
+        if not skipping:
+            out.append(line)
+    return "".join(out)
 
 
 def write(config: Path, brain: Path) -> None:
