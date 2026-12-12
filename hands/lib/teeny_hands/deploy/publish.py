@@ -29,6 +29,7 @@ whole old site or the whole new one.
 
 from __future__ import annotations
 
+import html.parser
 import os
 import re
 import shutil
@@ -49,8 +50,52 @@ MAX_FILES = 500
 #: Names nobody's build may take: they mean something on any domain.
 RESERVED = ("www", "api", "mail", "admin", "app", "wallet", "pay", "login", "auth", "teeny", "x402", "status")
 SLUG = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?")
-FORM = re.compile(r"<\s*form\b", re.IGNORECASE)
-REMOTE_SCRIPT = re.compile(r"<\s*script\b[^>]*\bsrc\s*=\s*[\"']?\s*(?:https?:)?//", re.IGNORECASE)
+#: A script source a browser would load from elsewhere: an http(s) or
+#: protocol-relative URL, read after the character references in the
+#: attribute value are decoded and the tabs and newlines a URL parser
+#: drops are gone (`&#104;ttps://…` and `ht\ttps://…` load exactly what
+#: `https://…` loads, so a pattern over the raw text never sees them).
+#: A URL parser also reads a backslash as a slash in a special scheme, so
+#: the two separators may each be either spelling (`https:\\…`, `\\…`).
+_REMOTE_SRC = re.compile(r"(?:https?:)?[/\\]{2}", re.IGNORECASE)
+
+
+class _Page(html.parser.HTMLParser):
+    """The forms and remote scripts a page holds, as a browser reads it:
+    tag and attribute names lowercased, attribute values with their
+    character references decoded."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.form = False
+        self.remote_script = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "form":
+            self.form = True
+        if tag == "script":
+            seen: set[str] = set()
+            for name, value in attrs:
+                if name in ("src", "href", "xlink:href") and value and name not in seen:
+                    # The first of each name is the one a browser uses;
+                    # later duplicates of that name are ignored, but a
+                    # harmless href must not hide a remote src (or the
+                    # xlink:href an SVG script loads), so each name is
+                    # read on its own.
+                    seen.add(name)
+                    url = re.sub(r"^[\x00-\x20]+", "", re.sub(r"[\t\r\n]", "", value))
+                    self.remote_script = self.remote_script or bool(_REMOTE_SRC.match(url))
+
+    handle_startendtag = handle_starttag
+
+
+def _page(text: str) -> _Page:
+    page = _Page()
+    page.feed(text)
+    page.close()
+    return page
+
+
 DEFAULT_DOMAIN = "teeny.enamakel.com"
 
 SCHEMA = """
@@ -144,9 +189,10 @@ def check(folder: Path) -> list[tuple[Path, int]]:
             if path.suffix.lower() in TEXT or path.suffix.lower() in (".js", ".mjs"):
                 text = path.read_text(encoding="utf-8", errors="replace")
                 if path.suffix.lower() in (".html", ".htm", ".svg"):
-                    if FORM.search(text):
+                    page = _page(text)
+                    if page.form:
                         raise hand.Refused(f"{rel}: a static site collects nothing (no forms)", rule="form")
-                    if REMOTE_SCRIPT.search(text):
+                    if page.remote_script:
                         raise hand.Refused(f"{rel}: no script loaded from elsewhere", rule="remote_script")
                 if path.suffix.lower() in TEXT:
                     found = screen_text(re.sub(r"<[^>]+>", " ", text), OUTBOUND)
