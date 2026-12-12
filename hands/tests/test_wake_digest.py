@@ -142,6 +142,20 @@ class Kinds(Scratch):
             {"at": float("nan"), "inbox": {"idea.md": [NOW]}, "quiet_streak": float("inf")}))
         self.assertIn("idea.md", self.wake(at=NOW + 3600))
 
+    def test_a_last_wake_stamp_in_the_future_is_a_first_wake(self):
+        # A clock stepped back (or a torn write) leaves `at` ahead of
+        # now: every (since, now] window is then empty and the record
+        # rewrite drops it for good, so it reads as no earlier wake.
+        note = self.notes / "inbox" / "idea.md"
+        note.write_text("a thing")
+        os.utime(note, (NOW - 60, NOW - 60))
+        wd.state_path().parent.mkdir(parents=True, exist_ok=True)
+        wd.state_path().write_text(json.dumps(
+            {"at": NOW + 3600, "inbox": {"idea.md": NOW - 60}, "quiet_streak": 0}))
+        text = self.wake()
+        self.assertIn("No earlier wake on record", text)
+        self.assertEqual(wd.load_last()["at"], NOW)
+
     def test_a_torn_streak_on_a_quiet_wake_counts_from_no_streak(self):
         # No new note or other work, so the streak itself is read:
         # a streak that is not a count starts again at one quiet
