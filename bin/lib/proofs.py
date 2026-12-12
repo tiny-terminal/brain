@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import math
 import os
 import sqlite3
 import sys
@@ -153,7 +154,7 @@ def near_duplicates(texts: list[tuple[float, str]], threshold: float = NEAR_DUPL
 def _detail(raw: Any) -> Json:
     try:
         value = json.loads(raw) if isinstance(raw, str) else {}
-    except ValueError:
+    except (ValueError, RecursionError):
         return {}
     return value if isinstance(value, dict) else {}
 
@@ -169,7 +170,7 @@ def _archive() -> list[Json]:
     for line in lines:
         try:
             entry = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(entry, dict) and entry.get("id") is not None:
             entries[str(entry["id"])] = {**entries.get(str(entry["id"]), {}), **entry}
@@ -264,8 +265,13 @@ def audience(db: Ledgers, t: float) -> tuple[float, str]:
     keys = {f"{s}.{m}" for s, m in AUDIENCE}
     for r in db.rows("SELECT date, source, metric, value FROM stats"):
         if f"{r['source']}.{r['metric']}" in keys:
-            day = dt.date.fromisoformat(r["date"])
-            totals[day] = totals.get(day, 0.0) + float(r["value"])
+            try:
+                day = dt.date.fromisoformat(r["date"])
+                value = float(r["value"])
+            except (TypeError, ValueError, OverflowError):
+                continue  # a torn stats row is no reading, not a dead report
+            if math.isfinite(value):
+                totals[day] = totals.get(day, 0.0) + value
     if not totals:
         return 0, "no stats rows yet (bin/stats-snapshot)"
     rises = _weekly_rises(list(totals.items()), _day(t))
@@ -358,7 +364,7 @@ def _self_merged(db: Ledgers) -> set[int]:
     approval (hands/babysit's `self_merge`, the `self-merge` rung at L5). Its
     plain `merge` is of a head a person approved, so that one is a person's."""
     rows = db.rows("SELECT number FROM babysit_actions WHERE verb = 'self_merge' AND repo IN (?, ?)", recorded_slugs(BRAIN_REPO))
-    return {int(r["number"]) for r in rows if r["number"] is not None}
+    return {r["number"] for r in rows if isinstance(r["number"], int)}
 
 
 def _pr_number(entry: Json) -> int | None:
@@ -366,7 +372,9 @@ def _pr_number(entry: Json) -> int | None:
     if isinstance(number, int) and not isinstance(number, bool):
         return number
     tail = str(entry.get("pr_url") or "").rstrip("/").rsplit("/", 1)[-1]
-    return int(tail) if tail.isdigit() else None
+    # isdigit() alone lets a superscript through to an int() that refuses
+    # it, and a tail past the int conversion limit raises there too.
+    return int(tail) if tail.isascii() and tail.isdigit() and len(tail) <= 18 else None
 
 
 def human_merged(db: Ledgers, t: float) -> tuple[float, str]:
