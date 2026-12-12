@@ -29,7 +29,9 @@ def post(text: str, anchor: str) -> Json:
         raise hand.HandError(f"hands/x post: {type(exc).__name__}") from None
     try:
         answer = json.loads(done.stdout.strip().splitlines()[-1])
-    except (ValueError, IndexError):
+    except (ValueError, IndexError, RecursionError):
+        # RecursionError too: an answer nested too deeply for json to read
+        # is no JSON object I can act on, not a crash in the caller.
         raise hand.HandError(f"hands/x post answered no JSON (exit {done.returncode})") from None
     if not isinstance(answer, dict):
         raise hand.HandError(f"hands/x post answered no JSON object (exit {done.returncode})")
