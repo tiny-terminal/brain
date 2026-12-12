@@ -209,6 +209,19 @@ class DoctorCheckTest(Scratch):
             json.dumps({"id": "gen-1", "promoted_at": "2026-11-01T10:00:00Z"}) + "\n")
         self.assertEqual(self.check()["status"], "ok")
 
+    def test_a_promotion_with_no_readable_time_drops_nothing_and_crashes_nothing(self):
+        # json.loads reads NaN/Infinity/1e999 as non-finite floats; a torn
+        # archive line must be no drop event, not a crashed doctor check.
+        self.env("evolve.env", EVOLVE="1")
+        (self.state / "evolve").mkdir()
+        (self.state / "evolve" / "archive.jsonl").write_text(
+            '{"id": "gen-nan", "promoted_at": NaN}\n'
+            '{"id": "gen-inf", "promoted_at": Infinity}\n'
+            '{"id": "gen-big", "promoted_at": 1e999}\n'
+            '{"id": "gen-huge", "promoted_at": 1000000000000000000000000000000}\n'
+            '{"id": "gen-bool", "promoted_at": true}\n')
+        self.assertEqual(self.check()["status"], "ok")
+
     def test_the_cli_exits_1_on_a_fail_and_0_on_a_warn(self):
         self.env("evolve.env", EVOLVE_AUTO_PROMOTE="1")
         args = ["check", "--root", str(self.root), "--secrets", str(self.secrets), "--state", str(self.state)]
