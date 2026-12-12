@@ -92,6 +92,21 @@ class CheckOfferTest(unittest.TestCase):
             ok, missing = check_offer.check_offer(page, readme)
             self.assertTrue(ok, missing)
 
+    def test_a_required_line_inside_an_html_comment_is_not_the_line(self):
+        # A comment renders as nothing: the requests line and the order
+        # link inside one leave the page without either, however the
+        # source reads.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "[order]")
+            text = page.read_text(encoding="utf-8")
+            text = text.replace("Taking requests, not payment",
+                                "<!-- Taking requests, not payment [order] -->")
+            page.write_text(text, encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok)
+            self.assertTrue(any("[order]" in m for m in missing), missing)
+            self.assertTrue(any("Taking requests" in m for m in missing), missing)
+
     def test_fails_when_the_order_prefix_is_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             page, readme = self._copy_page(tmp, "[order]")
