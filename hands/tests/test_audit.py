@@ -175,6 +175,30 @@ class AuditTest(unittest.TestCase):
                          {"id": "gen-4", "verdict": "won", "pr": True, "merged": True, "promoted": False, "reverted": False})
         self.assertEqual(page["drift"], {"probes": 2, "max": 0.41, "halts": 1})
 
+    def test_a_stamp_with_no_finite_time_is_no_stamp_not_a_crash(self):
+        self.jsonl("evolve/halts.jsonl",
+                   {"kind": "persona-drift", "at": audit.iso(at(2))},
+                   {"kind": "doctor", "at": 10**309},
+                   {"kind": "doctor", "at": float("inf")},
+                   {"kind": "doctor", "at": float("nan")},
+                   {"kind": "doctor", "at": True})
+        self.jsonl("evolve/archive.jsonl",
+                   {"id": "gen-9", "verdict": "won", "recorded_at": 10**309, "probe": {"drift": 0.5}},
+                   {"id": "gen-8", "verdict": "won", "recorded_at": audit.iso(at(1)),
+                    "probe": {"drift": float("inf")}},
+                   {"id": "gen-7", "verdict": "won", "recorded_at": audit.iso(at(1)),
+                    "probe": {"drift": True}},
+                   {"id": "gen-6", "verdict": "won", "recorded_at": audit.iso(at(1)),
+                    "probe": {"drift": 0.25}})
+        self.jsonl("boots.jsonl",
+                   {"at": 10**309, "commit": "bad"},
+                   {"at": audit.iso(at(2)), "commit": "c0"})
+        page = self.page()
+        self.assertEqual(page["halts"], {"total": 1, "by_kind": {"persona-drift": 1}})
+        self.assertEqual([g["id"] for g in page["generations"]], ["gen-6", "gen-7", "gen-8"])
+        self.assertEqual(page["drift"], {"probes": 1, "max": 0.25, "halts": 1})
+        self.assertEqual(page["operator"]["boots"], 1)
+
     # --- operator actions --------------------------------------------------------------------
 
     def test_operator_actions_are_counted_and_the_loops_own_are_not(self):
