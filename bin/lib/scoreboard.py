@@ -61,6 +61,47 @@ def _safe(read: Callable[[], Any], fallback: Any) -> Any:
         return fallback
 
 
+def _rows(rows: Any, render: Callable[[Json], str]) -> list[str]:
+    """One line per readable row; a torn row is left out, not the section."""
+    if not isinstance(rows, list):
+        return []
+    out = []
+    for row in rows:
+        if isinstance(row, dict):
+            line = _safe(lambda row=row: render(row), None)
+            if line:
+                out.append(line)
+    return out
+
+
+def _section_rows(rows: Any, render: Callable[[Json], str]) -> list[str]:
+    """Rows for a dream section: [] only for a read that came back empty,
+    so the section's "- none" is never claimed over unreadable rows."""
+    shown = _rows(rows, render)
+    if shown or (isinstance(rows, list) and not rows):
+        return shown
+    return ["could not be read"]
+
+
+def _list(value: Any) -> list:
+    return value if isinstance(value, list) else []
+
+
+def _dict(value: Any) -> Json:
+    return value if isinstance(value, dict) else {}
+
+
+def _summary(value: Any) -> list[str]:
+    """Summary lines for a section: a torn summary reads as unreadable,
+    never as the section's "- none" empty claim. A list whose lines are
+    not all strings is torn the same way a non-list is: its readable
+    lines are kept, and the rest is named, so [123] is not "none"."""
+    if isinstance(value, list):
+        lines = [line for line in value if isinstance(line, str)]
+        return lines + ["could not be read"] if len(lines) != len(value) else lines
+    return ["could not be read"]
+
+
 def _board(days: int = 7) -> Json:
     from teeny_hands.stats import board
 
@@ -114,14 +155,21 @@ def block() -> list[str]:
     if board is None and experiments is None and lessons is None:
         return []
     lines = ["## scoreboard", ""]
-    lines += [_clip(line) for line in (board or {}).get("lines", [])]
+    lines += [_clip(line) for line in _list(_dict(board).get("lines"))]
     if experiments is not None:
-        lines.append("Open experiments: none. Propose one with `propose_experiment`." if not experiments
-                     else "Open experiments:")
-        lines += [f"- {experiment_line(e)}" for e in experiments]
-    if lessons:
+        shown = _rows(experiments, experiment_line)
+        if shown:
+            lines.append("Open experiments:")
+            lines += [f"- {line}" for line in shown]
+        elif isinstance(experiments, list) and not experiments:
+            lines.append("Open experiments: none. Propose one with `propose_experiment`.")
+        else:
+            # Rows came back but none could be read: that is not "none".
+            lines.append("Open experiments: could not be read.")
+    shown_lessons = _rows(lessons, lesson_line)
+    if shown_lessons:
         lines.append("Latest lessons:")
-        lines += [f"- {lesson_line(l)}" for l in lessons]
+        lines += [f"- {line}" for line in shown_lessons]
     text = "\n".join(lines)
     if len(text) > BLOCK_CHARS:
         text = text[: BLOCK_CHARS - 3].rstrip() + "..."
@@ -158,11 +206,11 @@ def balances() -> list[str]:
         got = _run_hand("wallet", "balance")
         sol = [f"{name.upper()} {_display(got.get(name))}" for name in ("sol", "usdc", "tiny") if _display(got.get(name))]
         out.append("wallet on Solana: " + (", ".join(sol) or "nothing readable"))
-        for net, entry in sorted(((got.get("evm") or {}).get("networks") or {}).items()):
-            held = [f"{k.upper()} {_display(v)}" for k, v in entry.items() if _display(v)]
+        for net, entry in sorted(_dict(_dict(got.get("evm")).get("networks")).items()):
+            held = [f"{k.upper()} {_display(v)}" for k, v in _dict(entry).items() if _display(v)]
             if held:
                 out.append(f"wallet on {net}: {', '.join(held)}")
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, RecursionError, RuntimeError, subprocess.SubprocessError) as exc:
         out.append(f"wallet: could not be read just now ({_clip(exc, 120)}); say nothing about its balance")
     try:
         got = _run_hand("x402", "fund", "status")
@@ -170,7 +218,7 @@ def balances() -> list[str]:
             out.append(f"x402 rail (USDC on Base, what paid search spends): {got['base_usdc']}")
         else:
             out.append("x402 rail: could not be read just now; say nothing about it")
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+    except (OSError, ValueError, RecursionError, RuntimeError, subprocess.SubprocessError):
         out.append("x402 rail: could not be read just now; say nothing about it")
     return out
 
@@ -179,33 +227,37 @@ def sections(score: bool = True) -> list[str]:
     """The dream's sections. `score` first records the open experiments'
     numbers (code), so the night dream concludes from today's."""
     board = _safe(_board, None)
-    experiments = _safe(lambda: _open(score), [])
-    lessons = _safe(lambda: _lessons(DREAM_LESSONS), [])
+    experiments = _safe(lambda: _open(score), None)
+    lessons = _safe(lambda: _lessons(DREAM_LESSONS), None)
     out = []
     if board is not None:
-        items = list(board.get("lines", []))
+        lines = _dict(board).get("lines")
+        items = list(_list(lines)) if isinstance(lines, list) else ["could not be read"]
         for surface in ("x", "moltbook"):
-            for g in board.get(surface, {}).get("formats", [])[:6]:
-                items.append(f"{surface} format {g['format']}: {g['n']} measured, avg result {g['avg']}")
+            for g in _list(_dict(_dict(board).get(surface)).get("formats"))[:6]:
+                if isinstance(g, dict) and all(g.get(k) is not None for k in ("format", "n", "avg")):
+                    items.append(f"{surface} format {g['format']}: {g['n']} measured, avg result {g['avg']}")
         out.append(_section("the scoreboard", "Counted in code from your ledgers (hands/stats board). The last 7 days.",
                             items))
     out.append(_section("your experiments", "Open, scored in code just now. `due` ones are ready for a verdict.",
-                        [experiment_line(e) for e in experiments]))
+                        _section_rows(experiments, experiment_line)))
     out.append(_section("what the lab has learned", "Concluded experiments, newest first.",
-                        [lesson_line(l) for l in lessons]))
+                        _section_rows(lessons, lesson_line)))
     moltbook = _safe(_moltbook_formats, None)
     if moltbook is not None:
         out.append(_section("moltbook: what worked and what flopped",
                             "Your own posts and comments by format and by submolt, counted in code from the ledger:"
                             " how many were measured, median and best score, median comments; best first, worst last."
-                            " Keep in the page which format and room did best and which did worst.", moltbook))
+                            " Keep in the page which format and room did best and which did worst.", _summary(moltbook)))
     x = _safe(_x_formats, None)
-    if x:
+    if x is not None and x != []:
         out.append(_section("x: what worked and what flopped",
                             "Your own X posts, quotes and replies with their latest measured numbers, counted in code"
                             " from the ledger (eng = likes + replies + reposts + quotes); groups best first. Keep in"
-                            " the page which kind of original did best and worst, and who your X regulars are.", x))
-    people = [f"{a['metric']}: {a['value']} (as of {a['date']})" for a in (board or {}).get("audience", [])]
+                            " the page which kind of original did best and worst, and who your X regulars are.", _summary(x)))
+    people = [f"{a['metric']}: {a['value']} (as of {a['date']})"
+              for a in _list(_dict(board).get("audience"))
+              if isinstance(a, dict) and all(a.get(k) is not None for k in ("metric", "value", "date"))]
     out.append(_section("true right now", "Read just now. Where your memory page says otherwise, this is right:"
                         " fix the page, never copy an old number into it.", _safe(balances, []) + people))
     return out
