@@ -529,6 +529,11 @@ def compute(owed: int, now: float | None = None, last: dict[str, Any] | None = N
     now = hand.now() if now is None else now
     last = load_last() if last is None else last
     since = _stamp(last.get("at"))
+    if since is not None and since > now:
+        # A stamp ahead of now (a clock stepped back, a torn write) is no
+        # last wake either: every (since, now] window would be empty and
+        # the rewrite below would drop that window for good.
+        since = None
     seen = last.get("inbox") if isinstance(last.get("inbox"), dict) else {}
 
     notes = inbox_notes()
