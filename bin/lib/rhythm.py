@@ -154,6 +154,18 @@ def load() -> Json:
         state["energy"] = FULL_ENERGY
     if not _finite(state["energy_at"]):
         state["energy_at"] = hand.now()
+        # A repaired timestamp that only lives in memory is repaired again
+        # on the next load, so a valid low energy never regenerates until
+        # some other write happens to save the state. Persist just the
+        # timestamp, re-reading first so a concurrent update that already
+        # holds a real timestamp (or anything else) is not overwritten.
+        try:
+            raw = json.loads(_path().read_text())
+            if isinstance(raw, dict) and not _finite(raw.get("energy_at")):
+                raw["energy_at"] = state["energy_at"]
+                save(raw)
+        except (OSError, ValueError, RecursionError):
+            pass
     actions = state["actions_today"]
     if isinstance(actions, bool) or not isinstance(actions, int) or actions < 0:
         state["actions_today"] = 0

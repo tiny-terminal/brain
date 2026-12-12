@@ -177,6 +177,20 @@ class WanderTest(unittest.TestCase):
             self.assertEqual(state["actions_today"], 0)
             self.assertEqual(state["mood"], "calm")
 
+    def test_a_repaired_energy_at_is_kept_so_energy_regenerates(self):
+        # energy is a real low reading but energy_at is the wrong shape:
+        # repairing the timestamp only in memory meant every load reset
+        # it to now, so the energy stayed low until an unrelated save.
+        (hand.state_dir() / "mind.json").write_text(json.dumps(
+            {"day": "2026-09-14", "energy": 20, "energy_at": [], "mood": "calm"}))
+        state = rhythm.load()
+        self.assertEqual(rhythm.energy(state), 20)
+        kept = json.loads((hand.state_dir() / "mind.json").read_text())
+        self.assertEqual(kept["energy_at"], T0)
+        self.assertEqual(kept["mood"], "calm")
+        os.environ["TEENY_NOW"] = str(T0 + 3600)
+        self.assertEqual(rhythm.energy(rhythm.load()), 20 + rhythm.REGEN_PER_HOUR)
+
     def test_a_source_that_is_down_or_empty_falls_through_to_the_next(self):
         self.look(0)
         self.answers[("hn", "top")] = (1, {"ok": False, "error": "boom"})
