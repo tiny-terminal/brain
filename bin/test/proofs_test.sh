@@ -108,6 +108,14 @@ for w in range(6):
     day = (dt.datetime.fromtimestamp(T, dt.timezone.utc).date() - dt.timedelta(days=7 * w)).isoformat()
     conn.execute("INSERT INTO stats (date, source, metric, value, at) VALUES (?, 'x', 'followers', ?, ?)", (day, 100 - w * 5, T))
     conn.execute("INSERT INTO stats (date, source, metric, value, at) VALUES (?, 'x', 'following', ?, ?)", (day, 900 + w * 50, T))
+# Torn stats rows are no reading: a date that is not a day, a value with no
+# finite number, and a value that is a word must not kill the whole report.
+today = dt.datetime.fromtimestamp(T, dt.timezone.utc).date()
+for date, source, metric, value in (("not-a-date", "x", "followers", 999),
+                                    (today.isoformat(), "moltbook", "karma", float("inf")),
+                                    ((today - dt.timedelta(days=1)).isoformat(), "github", "stars", "many")):
+    conn.execute("INSERT INTO stats (date, source, metric, value, at) VALUES (?, ?, ?, ?, ?)",
+                 (date, source, metric, value, T))
 
 # The wallet: a paid devnet payment only (none on mainnet).
 conn.execute("INSERT INTO wallet_payments (created_at, updated_at, cluster, asset, amount_raw, usd_micro, to_address, purpose, ref, status)"
@@ -133,6 +141,11 @@ for verb, repo, number in (("self_merge", "teenydroid/brain", 2), ("merge", "tee
                            ("self_merge", "teenydroid/diary", 4)):
     conn.execute("INSERT INTO babysit_actions (at, verb, repo, number, head_sha, detail) VALUES (?, ?, ?, ?, 'h', '{}')",
                  (T - DAY, verb, repo, number))
+# A torn babysit number and a gh detail nested too deeply to read.
+conn.execute("INSERT INTO babysit_actions (at, verb, repo, number, head_sha, detail)"
+             " VALUES (?, 'self_merge', 'teenydroid/brain', 'many', 'h', '{}')", (T - DAY,))
+conn.execute("INSERT INTO gh_actions (at, verb, repo, external, ref, detail) VALUES (?, 'open-pr', 'teenydroid/brain', 0, '10', ?)",
+             (T, "[" * 20000 + "]" * 20000))
 conn.commit()
 conn.close()
 
@@ -149,6 +162,14 @@ with open(root / "state" / "evolve" / "archive.jsonl", "w") as fh:
     fh.write(json.dumps({"id": "g2c1", "gen": 2, "pr_number": 2, "merged_at": "2026-11-11T00:00:00Z"}) + "\n")
     fh.write(json.dumps({"id": "g3c1", "gen": 3, "pr_number": 3, "merged_at": "2026-11-11T01:00:00Z"}) + "\n")
     fh.write("not json\n")
+    # A line nested too deeply to read, and merged generations whose PR
+    # number cannot be read back (a superscript tail, a tail past the int
+    # conversion limit): no crash, and neither is a self-merge.
+    fh.write("[" * 20000 + "]" * 20000 + "\n")
+    fh.write(json.dumps({"id": "g4c1", "pr_url": "https://github.com/teenydroid/brain/pull/\u00b2",
+                         "merged_at": "2026-11-11T02:00:00Z"}) + "\n")
+    fh.write(json.dumps({"id": "g5c1", "pr_url": "https://github.com/teenydroid/brain/pull/" + "9" * 5000,
+                         "merged_at": "2026-11-11T03:00:00Z"}) + "\n")
 (root / "brain" / "narrative" / "chronicle" / "gen-1.md").write_text("# gen 1\n")
 PY
 
@@ -188,9 +209,9 @@ expect L3.mainnet none 0
 expect L3.vendor none 0
 expect L3.bounty none 0
 expect L4.diary progress 12
-expect L5.generation_pr met 3
+expect L5.generation_pr met 5
 expect L5.promoted met 1
-expect L5.human_merged progress 1
+expect L5.human_merged progress 3
 expect L5.rollback met 1
 expect L5.chronicle met 1
 expect L5.ten_promoted progress 1
