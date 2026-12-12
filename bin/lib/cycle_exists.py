@@ -404,7 +404,20 @@ def final(checked: Json, revised: Json, rechecked: Json, plan: Any = None) -> li
                 recheck_for[id(item)] = rechecked_items[pos]
     # Each first-plan item's own check, by its place and title (`check_of`).
     first_for_old = [check_of(checked, n, o) for n, o in enumerate(old, 1)]
-    used_old: set[int] = set()
+    # Reserve exact matches first, across the whole revised plan: an item
+    # kept word for word owns its first-plan item, so a rewrite that shares
+    # its title and happens to come first cannot consume that check and
+    # leave the kept item with the rewrite's own. Rewrite and title-only
+    # matches below draw only from what no exact match reserved.
+    exact_for: dict[int, int] = {}
+    reserved: set[int] = set()
+    for pos, i in enumerate(revised["items"]):
+        for k, o in enumerate(old):
+            if k not in reserved and _same(i, o):
+                exact_for[pos] = k
+                reserved.add(k)
+                break
+    used_old: set[int] = set(reserved)
 
     def take_old(match: Callable[[Json], bool]) -> int | None:
         for k, o in enumerate(old):
@@ -432,7 +445,7 @@ def final(checked: Json, revised: Json, rechecked: Json, plan: Any = None) -> li
         title = i["title"]
         c: Json | None = recheck_for.get(id(i)) or take_spare(spare, title)
         if c is None and old:
-            k = take_old(lambda o: _same(i, o))
+            k = exact_for.get(n - 1)
             if k is not None:
                 c = first_for_old[k]
             if c is None and was.get(title) is not None:
