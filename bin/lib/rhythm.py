@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import random
 import secrets
@@ -120,6 +121,15 @@ def _path() -> Path:
     return hand.state_dir() / "mind.json"
 
 
+def _finite(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # a JSON int too large for a float, e.g. 10**309
+        return False
+
+
 def load() -> Json:
     try:
         state = json.loads(_path().read_text())
@@ -135,6 +145,30 @@ def load() -> Json:
     state.setdefault("actions_today", 0)
     state.setdefault("energy", FULL_ENERGY)
     state.setdefault("energy_at", hand.now())
+    # A state file that parses can still hold the wrong shape (a hand edit,
+    # a torn write another tool repaired): energy() and spent() do float()
+    # and int() on these, so a word or a list there crashed every beat's
+    # header instead of reading as the fresh defaults above. A bool is not
+    # a number here either: True read as one unit of energy.
+    if not _finite(state["energy"]):
+        state["energy"] = FULL_ENERGY
+    if not _finite(state["energy_at"]):
+        state["energy_at"] = hand.now()
+        # A repaired timestamp that only lives in memory is repaired again
+        # on the next load, so a valid low energy never regenerates until
+        # some other write happens to save the state. Persist just the
+        # timestamp, re-reading first so a concurrent update that already
+        # holds a real timestamp (or anything else) is not overwritten.
+        try:
+            raw = json.loads(_path().read_text())
+            if isinstance(raw, dict) and not _finite(raw.get("energy_at")):
+                raw["energy_at"] = state["energy_at"]
+                save(raw)
+        except (OSError, ValueError, RecursionError):
+            pass
+    actions = state["actions_today"]
+    if isinstance(actions, bool) or not isinstance(actions, int) or actions < 0:
+        state["actions_today"] = 0
     return state
 
 
