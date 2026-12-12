@@ -37,7 +37,7 @@ def home() -> Path:
 
 def _step(parent: int, name: str) -> int:
     """NAME under the folder PARENT is open on, as a real folder's descriptor."""
-    if name in ("", ".", "..") or "/" in name:
+    if name in ("", ".", "..") or "/" in name or "\0" in name:
         raise HomeError(f"not a folder name: {name!r}")
     try:
         found = os.stat(name, dir_fd=parent, follow_symlinks=False)
@@ -91,7 +91,7 @@ def ensure(*parts: str) -> Path:
 
 def write(parts: tuple[str, ...], name: str, text: str, mode: int = 0o644) -> Path:
     """Writes TEXT whole to state/home/<parts...>/NAME; never through a link."""
-    if name in ("", ".", "..") or "/" in name:
+    if name in ("", ".", "..") or "/" in name or "\0" in name:
         raise HomeError(f"not a file name: {name!r}")
     folder = _open(parts)
     tmp = f".{name}.{secrets.token_hex(8)}.tmp"
@@ -146,7 +146,7 @@ def head(parts: tuple[str, ...], name: str, most: int = HEAD_BYTES) -> str | Non
     """The first MOST bytes of a plain file state/home/<parts...>/NAME as
     text; None when it is not there or not a plain file. Never through a
     link, and a FIFO left there opens at once and is refused."""
-    if name in ("", ".", "..") or "/" in name:
+    if name in ("", ".", "..") or "/" in name or "\0" in name:
         return None
     try:
         folder = _folder(parts)
@@ -172,7 +172,7 @@ def move(src: tuple[str, ...], dst: tuple[str, ...], name: str) -> bool:
     """Moves the plain file NAME from state/home/<src...> to <dst...>, never
     through a link and never over a file already there. False when there
     is nothing plain to move or the name is taken."""
-    if name in ("", ".", "..") or "/" in name:
+    if name in ("", ".", "..") or "/" in name or "\0" in name:
         raise HomeError(f"not a file name: {name!r}")
     here = _open(src)
     try:

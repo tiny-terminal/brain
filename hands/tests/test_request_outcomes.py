@@ -346,6 +346,17 @@ class HomeMoveTest(Scratch):
         self.assertEqual(mind_home.names(("notes", "inbox")), ["a.md"])
         self.assertIsNone(mind_home.head(("notes", "inbox"), "b.md"))
 
+    def test_a_name_with_a_nul_is_no_name_not_a_crash(self):
+        # os.* raises ValueError on an embedded NUL, which is neither the
+        # HomeError write/move promise nor the None head promises.
+        self.assertIsNone(mind_home.head(("notes", "inbox"), "a\0b.md"))
+        with self.assertRaises(mind_home.HomeError):
+            mind_home.write(("notes", "inbox"), "a\0b.md", "one")
+        with self.assertRaises(mind_home.HomeError):
+            mind_home.move(("notes", "inbox"), ("notes", "inbox", "done"), "a\0b.md")
+        with self.assertRaises(mind_home.HomeError):
+            mind_home.ensure("notes", "in\0box")
+
 
 if __name__ == "__main__":
     unittest.main()
