@@ -49,6 +49,12 @@ class CliTest(Scratch):
             "http://[::1",
             "http://127.0.0.1:notaport",
             "http://a.4cdn.org",
+            # A query or fragment swallows every path the transport glues
+            # onto the base, and credentials in the base ride to its host.
+            "https://a.4cdn.org?x=1",
+            "https://a.4cdn.org#frag",
+            "https://user:pass@a.4cdn.org",
+            "http://127.0.0.1:9?x=1",
         ):
             self.configure(CHAN_API_BASE=bad)
             with self.subTest(bad=bad), self.assertRaises(hand.HandError):
