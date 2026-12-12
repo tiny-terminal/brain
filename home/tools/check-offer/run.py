@@ -84,6 +84,31 @@ def _list_marker_can_start(text, in_paragraph, popped):
     return (marker, sep, rest) if can_start else None
 
 
+def _strip_html_comments(line, in_comment):
+    """LINE with HTML comment spans removed, and whether a comment is
+    still open at its end. A comment is not page text: a required line
+    inside one is as missing as one inside a code block. A `<!--` inside
+    a backtick code span is text, not a comment opener."""
+    out, i, code = [], 0, 0
+    while i < len(line):
+        if in_comment:
+            end = line.find("-->", i)
+            if end < 0:
+                return "".join(out), True
+            i, in_comment = end + 3, False
+        elif line.startswith("<!--", i) and not code:
+            i, in_comment = i + 4, True
+        elif line[i] == "`":
+            run = len(line[i:]) - len(line[i:].lstrip("`"))
+            code = 0 if run == code else (code or run)
+            out.append(line[i:i + run])
+            i += run
+        else:
+            out.append(line[i])
+            i += 1
+    return "".join(out), in_comment
+
+
 def _visible_lines(page):
     """Lines outside fenced and indented code blocks: a line inside a code
     block is an example, not a section of the page.
@@ -104,7 +129,10 @@ def _visible_lines(page):
     fence_len = 0
     fence_base = 0
     in_paragraph = False
+    in_comment = False
     for line in page.splitlines():
+        if fence_char is None:
+            line, in_comment = _strip_html_comments(line, in_comment)
         blank = not line.strip()
         lead, first_idx = _indent(line)
         if fence_char is not None:
