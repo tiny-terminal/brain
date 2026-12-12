@@ -257,6 +257,23 @@ class Programs(unittest.TestCase):
         self.assertEqual(got["breaks"], ["inv-1"])
         self.assertFalse(metagrader.parse_score("nope", criteria)["usable"])
 
+    def test_a_nan_weight_or_score_is_no_criterion_and_no_score(self):
+        # Python's json reads the NaN a model may write; NaN is not <= 0 and
+        # slips through a min/max clamp, so it used to poison the reward.
+        got = metagrader.parse_criteria(
+            '{"criteria": [{"id": "a", "text": "one", "weight": NaN},'
+            ' {"id": "b", "text": "two", "weight": 1}]}', 5)
+        self.assertEqual([c["id"] for c in got], ["b"])
+        criteria = [{"id": "a", "text": "", "weight": 3.0}, {"id": "b", "text": "", "weight": 1.0}]
+        got = metagrader.parse_score('{"scores": {"a": NaN, "b": 1}}', criteria)
+        self.assertEqual(got["reward"], 0.25)
+
+    def test_a_reply_nested_too_deeply_is_unusable_not_a_crash(self):
+        deep = '{"scores": {"a": ' + "[" * 50000 + "]" * 50000 + "}}"
+        criteria = [{"id": "a", "text": "", "weight": 1.0}]
+        self.assertFalse(metagrader.parse_score(deep, criteria)["usable"])
+        self.assertIsNone(metagrader.parse_criteria(deep, 5))
+
     def test_a_break_scores_zero_and_close_rewards_tie(self):
         g = metagrader.Grader(metagrader.program(GOOD), REPO / "evals", REPO / "brain", ["true"])
         self.assertEqual(g.prefer({"reward": 0.9, "breaks": ["x"]}, {"reward": 0.1, "breaks": []}), "b")
