@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from decimal import Decimal
 from typing import Any
 
 from .. import hand
@@ -68,14 +69,29 @@ RULE = ("Your own posts there, seen by everyone: a story already told there is n
 
 
 def counts(title: str) -> set[str]:
-    """The numbers in a title that read as a count."""
-    return {n for n in _NUMBER.findall(title or "") if "," in n or "." in n or len(n) >= 2}
+    """The numbers in a title that read as a count, each in one spelling:
+    "1,200", "1200" and "1200.0" are the same count, so a retelling cannot
+    slip past by respelling its numbers."""
+    out = set()
+    for n in _NUMBER.findall(title or ""):
+        if "," in n or "." in n or len(n) >= 2:
+            # Canonicalise as a string, never through Decimal.normalize():
+            # that rounds to the context precision (28 significant digits),
+            # so two different large counts would read as one. The number
+            # regex only admits digits, thousands commas and one point, so
+            # dropping the commas, the leading zeros and the trailing
+            # fractional zeros is the whole job, at any length.
+            whole, _, frac = n.replace(",", "").partition(".")
+            whole = whole.lstrip("0") or "0"
+            frac = frac.rstrip("0")
+            out.add(f"{whole}.{frac}" if frac else whole)
+    return out
 
 
 def compare(title: str, body: str | None, old_title: str, old_body: str | None) -> dict[str, Any]:
     """How alike a new post is to an earlier one: the counts their titles
     share, their word-set Jaccard, and whether that is a retelling."""
-    shared = sorted(counts(title) & counts(old_title), key=lambda n: float(n.replace(",", "")))
+    shared = sorted(counts(title) & counts(old_title), key=Decimal)
     words = round(repeats.similarity(f"{title}\n{body or ''}", f"{old_title}\n{old_body or ''}"), 3)
     return {"counts": shared, "words": words, "retold": len(shared) >= SAME_COUNTS or words >= SAME_WORDS}
 
