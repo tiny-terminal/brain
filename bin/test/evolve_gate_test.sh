@@ -682,6 +682,24 @@ printf '\x00\x01\x02\x03binary' >"$fx/brain/playbooks/blob.bin"
 commit
 refuses "a binary file is refused" escape
 
+# Git's binary heuristic only reads a prefix of the file, and the gate's
+# untracked check did the same: a NUL past that prefix counted as ordinary
+# lines and the binary file passed. Both shapes must refuse.
+branch
+mkdir -p "$fx/brain/playbooks"
+{ head -c 9000 /dev/zero | tr '\0' 'a'; printf '\n\x00\x01\x02binary\n'; } >"$fx/brain/playbooks/blob.bin"
+commit
+refuses "a binary file whose first NUL sits past the prefix check is refused" escape
+
+branch
+mkdir -p "$fx/brain/playbooks"
+{ head -c 9000 /dev/zero | tr '\0' 'a'; printf '\n\x00\x01\x02binary\n'; } >"$fx/brain/playbooks/blob.bin"
+code=0
+run "$base" || code=$?
+check "an untracked binary file past the prefix check is refused" test "$code" = 1
+check "the untracked binary file names escape" sh -c "jq -e 'any(.refused[].rule; . == \"escape\")' '$scratch/out' >/dev/null"
+g clean -qfd
+
 branch
 grep -v '^bin/' "$fx/evals/frozen.txt" >"$scratch/list" && cp "$scratch/list" "$fx/evals/frozen.txt"
 put bin/act "loosened"
