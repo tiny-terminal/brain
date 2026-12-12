@@ -156,11 +156,20 @@ def load() -> Json | None:
     # write another tool repaired) is no measure: `at: "soon"` crashed
     # limits() in float(), `days: "many"` in its why-line, and an `at` of
     # 1e999 read back as infinity, fresh forever, so the low tier a stale
-    # measure falls to never applied. Unmeasured is the safe side.
-    if isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at):
+    # measure falls to never applied. A huge JSON integer (10**309) is the
+    # same crash through math.isfinite, which converts to float first, and
+    # an `at` far in the future would stay fresh just as long. Unmeasured
+    # is the safe side.
+    def finite(value: Any) -> bool:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return False
+        try:
+            return math.isfinite(value)
+        except OverflowError:
+            return False
+    if not finite(at) or at > hand.now() + 300:
         return None
-    if days is not None and (isinstance(days, bool) or not isinstance(days, (int, float))
-                             or not math.isfinite(days) or days < 0):
+    if "days" not in state or (days is not None and (not finite(days) or days < 0)):
         return None
     return state
 
@@ -174,8 +183,11 @@ def limits() -> Json:
     state = load()
     fresh = state is not None and float(state.get("at") or 0) >= hand.now() - STALE_DAYS * DAY
     if fresh:
-        tier = next((t for t in table if t["name"] == state.get("tier")), None)
         days = state.get("days")
+        # The tier is derived from the days, never trusted from the file:
+        # a stored tier name that matches nothing (or a null beside a
+        # days of 0) used to read as no tier at all, cutting nothing.
+        tier = tier_for(days, table)
     else:
         tier = next((t for t in table if t["name"] == "low"), table[-1] if table else None)
         days = None
