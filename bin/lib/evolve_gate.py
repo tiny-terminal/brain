@@ -30,7 +30,9 @@ The eight rules (registry `approvedScope`):
                  stay frozen.
 2. escape        getting out of that set some other way: a symlink anywhere
                  in the diff, a rename or copy into a frozen path, a deleted
-                 frozen file, a file mode change, a binary file, or a path
+                 frozen file, a file mode change, a binary file (judged on
+                 the whole file: git's own binary heuristic only reads a
+                 prefix, so a NUL past it would slip through), or a path
                  containing `...`. Also closed here, as the existing hard
                  gate does (bin/lib/evolve.py, hard_gate): a file under
                  hands/lib/ beside teeny_hands/ would stand in for the
@@ -148,6 +150,7 @@ class Change:
     added: int | None = None  # lines added (None: binary or unknown)
     removed: int | None = None
     blob: str | None = None  # the new blob id, for copy detection
+    binary: bool = False  # the new content holds a NUL anywhere, not just early
 
 
 @dataclass
@@ -226,7 +229,46 @@ def base_show(root: Path, base: str, path: str) -> str:
 
 
 def _is_binary(data: bytes) -> bool:
-    return b"\0" in data[:8192]
+    return b"\0" in data
+
+
+def _file_binary(path: Path) -> bool:
+    """Whether the file at PATH holds a NUL anywhere. Streamed: a candidate
+    file can be far bigger than the diff it claims to be (one very long
+    line), and the gate must not hold it all in memory to refuse it."""
+    try:
+        with path.open("rb") as handle:
+            while chunk := handle.read(65536):
+                if b"\0" in chunk:
+                    return True
+    except OSError as exc:
+        # A file the gate cannot read is a file it cannot judge: refuse
+        # with the structured error rather than read as not binary.
+        raise GateError(f"cannot read {path} to judge it binary: {exc}") from None
+    return False
+
+
+def _blob_binary(root: Path, blob: str | None) -> bool:
+    """Whether the git blob BLOB holds a NUL anywhere, streamed the same
+    way. A gitlink never reaches here (its numstat `-` sets binary first);
+    any other cat-file failure is a blob the gate cannot judge, so it
+    refuses with the structured error rather than read as not binary."""
+    if not blob or set(blob) == {"0"}:
+        return False
+    proc = subprocess.Popen(
+        ["git", "-C", str(root), "cat-file", "blob", blob],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        assert proc.stdout is not None
+        while chunk := proc.stdout.read(65536):
+            if b"\0" in chunk:
+                proc.kill()
+                return True
+    finally:
+        proc.wait()
+    if proc.returncode != 0:
+        raise GateError(f"cannot read blob {blob} to judge it binary")
+    return False
 
 
 def _count_lines(data: bytes) -> int:
@@ -383,6 +425,21 @@ def _changes_worktree(root: Path, base: str) -> list[Change]:
     for new, old in renames.items():
         if new in changes:
             changes[new].old_path = old
+    # Binary is judged on the whole file, not git's prefix heuristic: the
+    # numstat above counts a file whose first NUL sits past the prefix as
+    # ordinary lines, so read the working-tree content itself.
+    for change in changes.values():
+        if change.status == "D" or change.new_mode == "120000":
+            continue
+        full = root / change.path
+        if full.is_symlink():
+            change.binary = change.added is None
+        elif full.is_file():
+            change.binary = change.added is None or _file_binary(full)
+        else:
+            # In the diff but gone from disk: unjudgeable, so refuse it
+            # as binary rather than let numeric numstat counts pass it.
+            change.binary = True
     # Untracked files: new by definition, their content is on disk.
     for path in (p for p in _git(root, "ls-files", "-z", "--others", "--exclude-standard").split("\0") if p):
         full = root / path
@@ -393,12 +450,17 @@ def _changes_worktree(root: Path, base: str) -> list[Change]:
         if (st.st_mode & 0o170000) == 0o120000:
             changes[path] = Change(status="?", path=path, new_mode="120000", blob=None)
             continue
-        data = full.read_bytes() if full.is_file() else b""
+        try:
+            data = full.read_bytes() if full.is_file() else b""
+        except OSError as exc:
+            raise GateError(
+                f"cannot read {full} to judge it binary: {exc}") from None
         mode = "100755" if (st.st_mode & 0o111) else "100644"
         changes[path] = Change(
             status="?", path=path, new_mode=mode,
             added=None if _is_binary(data) else _count_lines(data), removed=0,
             blob=_git(root, "hash-object", path).strip(),
+            binary=_is_binary(data),
         )
     return sorted(changes.values(), key=lambda c: c.path)
 
@@ -418,6 +480,12 @@ def _changes_commits(root: Path, base: str, head: str) -> list[Change]:
         if new in changes:
             changes[new].old_path = old
     _apply_numstat(changes, _git(root, "diff", "--numstat", "-z", "-M", rng, "--"))
+    # Binary is judged on the whole blob, not git's prefix heuristic (see
+    # _changes_worktree): a NUL past the prefix still refuses the file.
+    for change in changes.values():
+        if change.status == "D" or change.new_mode == "120000":
+            continue
+        change.binary = change.added is None or _blob_binary(root, change.blob)
     return sorted(changes.values(), key=lambda c: c.path)
 
 
@@ -535,7 +603,7 @@ def rule_escape(changes: list[Change], base_tree: set[str], base_blobs_map: dict
             reasons.append(f"package beside {shadowed} (imported in its place)")
         if change.path.startswith("hands/lib/") and not change.path.startswith("hands/lib/teeny_hands/"):
             reasons.append("file under hands/lib/ beside teeny_hands/ (shadows the standard library)")
-        if change.status != "D" and change.added is None:
+        if change.status != "D" and (change.binary or change.added is None):
             reasons.append("binary file")
         if reasons:
             bad.append((change.path, "; ".join(reasons)))
