@@ -86,23 +86,93 @@ def parse_ascii_int(text, *, allow_negative=False):
         return None
 
 
+def _from_iso(text, *, stored=False):
+    # fmt_time once wrote years under 1000 unpadded ("500-01-01..."),
+    # which fromisoformat rejects. Stored rows get the short year
+    # padded back so rows the tool itself wrote stay readable;
+    # command-line input stays strict, so a mistyped "26-12-31..."
+    # is refused instead of being read as year 26.
+    if stored:
+        head, sep, rest = text.partition("-")
+        if sep and head.isdigit() and len(head) < 4:
+            text = head.zfill(4) + sep + rest
+    dt = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt
+
+
 def parse_time(text):
-    """Parse an ISO 8601 time into an aware UTC datetime, or None."""
+    """Parse an ISO 8601 time into an aware UTC datetime, or None.
+
+    Strict: this is the command-line parser, so a short year is
+    refused rather than padded. Stored rows read through
+    _stored_time, which keeps the legacy padding."""
     if not isinstance(text, str):
         return None
     try:
-        dt = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=datetime.timezone.utc)
-        return dt.astimezone(datetime.timezone.utc)
+        return _from_iso(text).astimezone(datetime.timezone.utc)
     except (ValueError, OverflowError):
         return None
+
+
+def _stored_time(value):
+    """A stored row's time, clamped when UTC conversion overflows.
+
+    A ready/next_try past the end of the calendar is effectively never
+    due and an expires before its start is long expired; reading either
+    as None would invert that (no gate / never expires), so clamp to
+    datetime.max/min instead. Garbage still reads as None, and
+    _stored_time_ok refuses it at load. This is also the one reader
+    that pads a legacy short year ("500-01-01...") back, so rows the
+    tool wrote before fmt_time padded its years stay readable;
+    command-line times keep using parse_time, which refuses both an
+    overflowing time and a short year outright.
+    """
+    if not isinstance(value, str):
+        return None
+    try:
+        local = _from_iso(value, stored=True)
+    except (ValueError, TypeError):
+        return None
+    try:
+        return local.astimezone(datetime.timezone.utc)
+    except OverflowError:
+        # A local time at the top of the range overflowed past
+        # datetime.max, one at the bottom underflowed before
+        # datetime.min.
+        bound = datetime.datetime.max if local.year > 1 else datetime.datetime.min
+        return bound.replace(tzinfo=datetime.timezone.utc)
+
+
+def _stored_time_ok(value):
+    """Whether a stored time field keeps its row usable. A real ISO time
+    whose UTC conversion overflows the datetime range (for example an
+    expiry of 9999-12-31T23:59:59-14:00) is clamped by _stored_time
+    to the bound in its direction, so the row stays usable instead of
+    blocking every command or inverting its meaning. A legacy short
+    year the tool itself once wrote is padded the same way. Garbage
+    text is still rejected."""
+    if not isinstance(value, str):
+        return False
+    try:
+        _from_iso(value, stored=True).astimezone(datetime.timezone.utc)
+    except OverflowError:
+        return True
+    except ValueError:
+        return False
+    return True
 
 
 def fmt_time(dt):
     if dt is None:
         return None
-    return dt.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    dt = dt.astimezone(datetime.timezone.utc)
+    # strftime %Y does not zero-pad years under 1000 on this platform,
+    # so new writes pad the year themselves and strict parse_time can
+    # read them back; only _stored_time still pads the old form.
+    return (f"{dt.year:04d}-{dt.month:02d}-{dt.day:02d}"
+            f"T{dt.hour:02d}:{dt.minute:02d}:{dt.second:02d}Z")
 
 
 def now_utc():
@@ -134,7 +204,7 @@ def _is_entry(row):
         if key in row and not isinstance(row[key], str):
             return False
     for key in ("added", "ready", "expires", "next_try"):
-        if key in row and row[key] is not None and not isinstance(row[key], str):
+        if key in row and row[key] is not None and not _stored_time_ok(row[key]):
             return False
     for key in ("priority", "refusal_count"):
         if key in row and (not isinstance(row[key], int)
@@ -226,7 +296,7 @@ def close_expired(entries, at):
     """Expire active entries whose expiry has passed; True if any changed."""
     changed = False
     for e in entries:
-        expires = parse_time(e.get("expires"))
+        expires = _stored_time(e.get("expires"))
         if e.get("status") in ACTIVE_STATUSES and expires is not None and expires <= at:
             e["status"] = "expired"
             e["next_try"] = None
@@ -283,13 +353,13 @@ def new_entry(ref, priority, expires, at, kind="thought", ready=None):
 def is_due(entry, at):
     if entry.get("status") not in ACTIVE_STATUSES:
         return False
-    expires = parse_time(entry.get("expires"))
+    expires = _stored_time(entry.get("expires"))
     if expires is not None and expires <= at:
         return False
-    ready = parse_time(entry.get("ready") or entry.get("added"))
+    ready = _stored_time(entry.get("ready") or entry.get("added"))
     if ready is not None and ready > at:
         return False
-    next_try = parse_time(entry.get("next_try"))
+    next_try = _stored_time(entry.get("next_try"))
     if next_try is not None and next_try > at:
         return False
     return True
@@ -298,13 +368,13 @@ def is_due(entry, at):
 def next_score(entry, at):
     """Releases, then entries stale within 24h, then oldest; legacy priority
     remains the final tie-breaker so old queue files and commands still work."""
-    expires = parse_time(entry.get("expires"))
+    expires = _stored_time(entry.get("expires"))
     stale = expires is not None and expires - at <= STALE_WINDOW
     return (
         0 if entry.get("kind", "thought") == "release" else 1,
         0 if stale else 1,
         fmt_time(expires) if stale else "",
-        (ready_dt.isoformat(timespec="microseconds") if (ready_dt := parse_time(entry.get("ready") or entry.get("added"))) else ""),
+        (ready_dt.isoformat(timespec="microseconds") if (ready_dt := _stored_time(entry.get("ready") or entry.get("added"))) else ""),
         -int(entry.get("priority", 0)),
         entry.get("id", ""),
     )
@@ -363,11 +433,11 @@ def cmd_next(flags, pos, at):
     for e in entries:
         if e.get("status") not in ACTIVE_STATUSES:
             continue
-        expires = parse_time(e.get("expires"))
+        expires = _stored_time(e.get("expires"))
         if expires is not None and expires <= when:
             continue
-        ready = parse_time(e.get("ready") or e.get("added"))
-        retry = parse_time(e.get("next_try"))
+        ready = _stored_time(e.get("ready") or e.get("added"))
+        retry = _stored_time(e.get("next_try"))
         available = max(t for t in (ready, retry) if t is not None) if ready or retry else None
         if available is not None and available > when:
             if expires is None or available < expires:
@@ -467,7 +537,7 @@ def cmd_stats(flags, pos, at):
     path = flags.get("queue") or os.environ.get("POST_QUEUE_FILE") or default_queue_path()
     entries = load_queue(path)
     if since is not None and days is None:
-        entries = [e for e in entries if (parse_time(e.get("added")) or since) >= since]
+        entries = [e for e in entries if (_stored_time(e.get("added")) or since) >= since]
     counts = {
         "total": len(entries),
         "queued": 0,
@@ -495,7 +565,7 @@ def cmd_stats(flags, pos, at):
             was_carried = carried_before
             if event.get("result") == "carried" and event.get("reason") == "no-slot":
                 carried_before = True
-            when = parse_time(event.get("at"))
+            when = _stored_time(event.get("at"))
             if since is not None and (when is None or when < since or (
                     days is not None and when > at)):
                 continue
@@ -516,7 +586,7 @@ def cmd_stats(flags, pos, at):
             if result == "carried" and event.get("reason") == "no-slot":
                 counts["no_slot_refused"] += 1
             if result == "posted" and days is not None and when is not None:
-                ready = parse_time(e.get("ready") or e.get("added"))
+                ready = _stored_time(e.get("ready") or e.get("added"))
                 if ready is not None:
                     wait = max(0, int((when - ready).total_seconds()))
                     counts["longest_ready_to_posted_seconds"] = max(
