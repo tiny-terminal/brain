@@ -551,6 +551,26 @@ class ReviewFixesTest(unittest.TestCase):
         kept, left = cycle_exists.apply(revised, {"items": got})
         self.assertEqual(([i["change"] for i in kept["items"]], len(left)), (["lower the reserve"], 1))
 
+    def test_a_rewrite_before_an_unchanged_same_title_item_keeps_its_own_check(self):
+        # Two first-plan items share the title "Cap": building it is
+        # already in code (`yes`), lowering it is not (`no`). The
+        # revised plan rewrites the second one first and keeps the
+        # first word for word after it. Matching by title in revised
+        # order handed the rewrite the kept item's `yes` (carried as
+        # `partly`) and the kept item the rewrite's `no`; the exact
+        # match must be reserved before the rewrite is matched.
+        first = {"items": [item(title="Cap", change="build a cap", files=["a.py"]),
+                           item(title="Cap", change="lower the reserve", files=["b.py"])]}
+        checked = {"items": [{"index": 1, "title": "Cap", "exists": "yes", "where": [self.REAL]},
+                             {"index": 2, "title": "Cap", "exists": "no"}]}
+        revised = {"items": [item(title="Cap", change="extend the cap", files=["b.py"]),
+                             item(title="Cap", change="build a cap", files=["a.py"])],
+                   "revision": [{"title": "Cap", "did": "rewritten", "now": "Cap"}]}
+        got = cycle_exists.final(checked, revised, {}, first)
+        self.assertEqual([c["exists"] for c in got], ["no", "yes"])
+        kept, left = cycle_exists.apply(revised, {"items": got})
+        self.assertEqual(([i["change"] for i in kept["items"]], len(left)), (["extend the cap"], 1))
+
     def test_two_new_items_with_one_title_keep_their_own_rechecks(self):
         first = {"items": [item(title="Old one"), item(title="Old two")]}
         checked = {"items": [{"index": 1, "title": "Old one", "exists": "no"},
