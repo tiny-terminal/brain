@@ -102,18 +102,27 @@ def tables(brain: Path) -> str:
     return out + "[dashboard.event_stream]\nenabled = true\n"
 
 
-_HEADER = re.compile(r"^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$")
+_SEGMENT = r"""(?:[A-Za-z0-9_-]+|"(?:\\.|[^"\\])*"|'[^']*')"""
+_HEADER = re.compile(
+    rf"^\s*\[\[?\s*({_SEGMENT}(?:\s*\.\s*{_SEGMENT})*)\s*\]\]?\s*(#.*)?$"
+)
 
 
 def _segments(raw: str) -> tuple[str, ...]:
     """A table name as its segments, however it was written: spaces around
     the dots and quotes around a segment (`inbound . sources . "x:mentions"`)
-    name the same table as the plain spelling."""
-    parts, current, quote = [], "", ""
+    name the same table as the plain spelling. A quoted segment is decoded
+    as TOML, so a quote character that belongs to the key itself
+    (`"event_stream'"`) stays part of it and names a different table."""
+    parts, current, quote, escaped = [], "", "", False
     for char in raw:
         if quote:
             current += char
-            if char == quote:
+            if escaped:
+                escaped = False
+            elif quote == '"' and char == "\\":
+                escaped = True
+            elif char == quote:
                 quote = ""
         elif char in "\"'":
             quote = char
@@ -124,7 +133,44 @@ def _segments(raw: str) -> tuple[str, ...]:
         else:
             current += char
     parts.append(current)
-    return tuple(part.strip().strip("\"'") for part in parts)
+    decoded = []
+    for part in parts:
+        part = part.strip()
+        if len(part) >= 2 and part[0] == part[-1] and part[0] in "\"'":
+            try:
+                part = tomllib.loads(f"key = {part}")["key"]
+            except tomllib.TOMLDecodeError:
+                part = part[1:-1]
+        decoded.append(part)
+    return tuple(decoded)
+
+
+def _multiline_after(line: str, inside: str) -> str:
+    """The multiline-string delimiter still open at the end of `line`,
+    given the one open at its start ("" for none). A header-shaped line
+    inside a multiline value is string content, not a table header, so
+    _drop must know where such values begin and end."""
+    index = 0
+    while index < len(line):
+        if inside:
+            end = line.find(inside, index)
+            if end < 0:
+                return inside
+            index, inside = end + 3, ""
+            continue
+        char = line[index]
+        if char == "#":
+            break
+        if line.startswith(('"""', "'''"), index):
+            inside = line[index:index + 3]
+            index += 3
+            continue
+        if char in "\"'":
+            index += 1
+            while index < len(line) and line[index] != char:
+                index += 2 if char == '"' and line[index] == "\\" else 1
+        index += 1
+    return inside
 
 
 def _drop(text: str, header: str) -> str:
@@ -134,20 +180,23 @@ def _drop(text: str, header: str) -> str:
     same table as `[ dashboard.event_stream ] # note`, and an exact match
     would leave it in place for the fresh table to collide with — a
     duplicate table the tomllib check in write() then refuses, at every
-    boot."""
+    boot. A header-shaped line inside a multiline string value is content,
+    not a header, and is left alone."""
     match = _HEADER.match(header)
     target = _segments(match.group(1)) if match else ()
     out: list[str] = []
     skipping = False
+    inside = ""
     for line in text.splitlines(keepends=True):
-        found = _HEADER.match(line)
-        if found:
-            name = _segments(found.group(1))
-            skipping = name[:len(target)] == target
+        if not inside:
+            found = _HEADER.match(line)
+            if found:
+                name = _segments(found.group(1))
+                skipping = name[:len(target)] == target
+        inside = _multiline_after(line, inside)
         if not skipping:
             out.append(line)
     return "".join(out)
-
 
 def write(config: Path, brain: Path) -> None:
     text = config.read_text() if config.exists() else ""
