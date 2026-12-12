@@ -278,7 +278,9 @@ class PushTest(Scratch):
     def test_refuses_secret_paths_and_names_them(self):
         self.remote("tiny-terminal/hello")
         for rel in (".env", ".env.local", "secrets/teeny.env", "state/hands.db", "deploy/key.pem", "id_ed25519",
-                    ".ENV", "SECRETS/notes.txt", "deploy/key.PEM", "ID_ED25519"):
+                    ".ENV", "SECRETS/notes.txt", "deploy/key.PEM", "ID_ED25519",
+                    # The leaf itself, and a secret name as a folder, count too.
+                    "secrets", ".env.d/prod", "teeny.env/backup.txt"):
             with self.subTest(rel=rel):
                 self.workdir(f"p{abs(hash(rel))}", {"README.md": "hi", rel: "x"})
                 error = self.refused(self.body(workdir=f"state/workbench/p{abs(hash(rel))}"), "secrets")
