@@ -181,6 +181,14 @@ class CodesTest(Scratch):
         self.assertEqual(codes.find_codes("Your code arrived in 2026"), [])  # a year
         self.assertEqual(codes.find_codes("CODE: VERIFY now"), [])  # no digit
         self.assertEqual(codes.find_codes("confirm at https://x.example/v?t=AB12CD34"), [])  # inside a URL
+        # Halves of a longer spaced number are not codes standing alone,
+        # any more than the halves of "1234-5678" are.
+        self.assertEqual(codes.find_codes("Your verification code is 1234 5678"), [])
+        self.assertEqual(codes.find_codes("Your verification code is 123 4567"), [])
+        self.assertEqual(codes.find_codes("Your one-time code: 123 456"), ["123456"])
+        # A digit across a line break is not part of the number.
+        self.assertEqual(codes.find_codes("Your verification code is 123456\n2 people"), ["123456"])
+        self.assertEqual(codes.find_codes("2026\n123456 is your verification code"), ["123456"])
 
     def test_links_only_on_the_allowlist(self):
         out = codes.extract("Verify your account: https://www.moltbook.com/verify/abc or https://evil.example/verify")
