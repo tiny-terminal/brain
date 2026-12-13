@@ -282,6 +282,25 @@ class FollowersTrueTest(unittest.TestCase):
         out = self.record(19)
         self.assertEqual((out["verdict"], out["accepted"]), ("rejected", 335))
 
+    def test_a_confirmed_line_whose_pending_raw_is_not_the_pending_reading_is_skipped(self):
+        # A confirmed line carries the pending reading it confirmed in
+        # pending_raw, and window() counts that value as an accepted
+        # reading. A stored confirmed line naming some other number
+        # there is corrupt the same way a disagreeing accepted value
+        # is: trusting it puts a number no reading ever gave into the
+        # median the next readings are judged against.
+        self.series(333, 334, 333, 333, 335)
+        with self.state.open("a") as fh:
+            fh.write(json.dumps({"at": "2026-12-06T00:00:00Z", "raw": 500, "accepted": 335,
+                                 "verdict": "rejected", "pending": True}) + "\n")
+            fh.write(json.dumps({"at": "2026-12-07T00:00:00Z", "raw": 505, "accepted": 505,
+                                 "verdict": "confirmed", "pending_raw": 999999}) + "\n")
+        out = self.record(506)
+        # The corrupt confirmed line is skipped, so 506 is judged
+        # against the old series and confirms the pending 500 itself.
+        self.assertEqual((out["verdict"], out["accepted"]), ("confirmed", 506))
+        self.assertEqual(out["pending_raw"], 500)
+
     def lines_kept(self):
         out = []
         for line in self.state.read_bytes().splitlines():

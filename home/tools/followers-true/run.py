@@ -158,6 +158,18 @@ def load(path):
                 continue
         elif row["accepted"] != row["raw"]:
             continue
+        # A confirmed line's pending_raw is the pending reading it
+        # confirmed, and window() counts it as an accepted reading: a
+        # value that is not the previous line's pending raw is corrupt
+        # the same way, and trusting it would put a number no reading
+        # ever gave into the median. A confirmed line with no
+        # pending_raw at all is an older row and still loads.
+        if row["verdict"] == "confirmed" and "pending_raw" in row:
+            previous = rows[-1] if rows else None
+            if (previous is None or previous["verdict"] != "rejected"
+                    or previous.get("pending") is not True
+                    or row["pending_raw"] != previous["raw"]):
+                continue
         rows.append(row)
     return rows
 
