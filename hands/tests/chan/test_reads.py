@@ -90,6 +90,50 @@ class PlainTextTest(Scratch):
                          "error::here fails")
 
 
+    def test_a_social_security_number_is_taken_out(self):
+        # 078-05-1120 is the number from the old Woolworth wallet card:
+        # issued once, long since retired, and the usual example. Both
+        # separators go.
+        self.assertEqual(
+            reads.plain("my number is 078-05-1120 ok"), "my number is [ssn] ok"
+        )
+        self.assertEqual(
+            reads.plain("my number is 078 05 1120 ok"), "my number is [ssn] ok"
+        )
+        # A letter or underscore stuck to either end must not hide it: a
+        # word boundary let SSN_078-05-1120 through whole.
+        self.assertEqual(
+            reads.plain("SSN_078-05-1120 here"), "SSN_[ssn] here"
+        )
+        self.assertEqual(reads.plain("x078-05-1120 here"), "x[ssn] here")
+        self.assertEqual(reads.plain("078-05-1120x here"), "[ssn]x here")
+        self.assertEqual(reads.plain("078-05-1120_ here"), "[ssn]_ here")
+        # A digit stuck to either end still can: then it is part of a
+        # longer number, not a number of its own.
+        self.assertEqual(
+            reads.plain("1078-05-1120 here"), "1078-05-1120 here"
+        )
+        self.assertEqual(
+            reads.plain("078-05-11209 here"), "078-05-11209 here"
+        )
+        # The look-alikes the SSA never issues stay: that shape is common
+        # in ordinary numbers, and taking those out would eat dates,
+        # scores and part numbers.
+        for lookalike in (
+            "000-05-1120",
+            "666-05-1120",
+            "900-05-1120",
+            "999-05-1120",
+            "078-00-1120",
+            "078-05-0000",
+        ):
+            with self.subTest(lookalike=lookalike):
+                self.assertEqual(
+                    reads.plain("code " + lookalike + " here"),
+                    "code " + lookalike + " here",
+                )
+
+
 class BoardFenceTest(Scratch):
     def test_only_safe_boards_are_read_whatever_is_asked(self):
         for name in ("pol", "b", "r9k", "/pol/", "s", "../x"):

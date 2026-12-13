@@ -51,6 +51,13 @@ _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
 #: An email address: scrub takes URLs, IP addresses and key-like strings,
 #: but an email is an address too and must not leave the hand.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: A Social Security number: three digits, two, then four, split by hyphens
+#: or spaces. That shape is common in ordinary numbers too, so _take_ssns
+#: only takes one the SSA could have issued (see there). I bound it by
+#: digits alone, not a word boundary, so a letter or underscore stuck to it
+#: (SSN_078-05-1120) cannot hide it; a digit stuck to it still can, because
+#: then it is part of a longer number.
+_SSN = re.compile(r"(?<!\d)(\d{3})[- ](\d{2})[- ](\d{4})(?!\d)")
 #: An IPv6 literal: scrub takes out a dotted-quad host, but a coloned
 #: address sailed through verbatim. Full form is eight hex groups; the
 #: compressed form must hold "::" with hex on at least one side, so a clock
@@ -98,6 +105,19 @@ class _Text(html.parser.HTMLParser):
             self.parts.append(data)
 
 
+def _take_ssns(text: str) -> str:
+    """Take out Social Security numbers, leaving look-alikes the SSA never
+    issues: area 000, 666 or 900-999, group 00, or serial 0000."""
+
+    def take(match: re.Match[str]) -> str:
+        area, group, serial = match.groups()
+        if area in {"000", "666"} or area[0] == "9" or group == "00" or serial == "0000":
+            return match.group(0)
+        return "[ssn]"
+
+    return _SSN.sub(take, text)
+
+
 def plain(value: Any) -> str:
     """A comment as plain text: no reply links, no addresses, nothing
     key-like; lines kept, blank runs folded. "" for a non-string."""
@@ -107,7 +127,7 @@ def plain(value: Any) -> str:
     parser.feed(value)
     parser.close()
     text = _REPLY_LINK.sub("", "".join(parser.parts))
-    lines = [_IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000))) for line in text.split("\n")]
+    lines = [_take_ssns(_IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000)))) for line in text.split("\n")]
     out: list[str] = []
     for line in lines:
         if line or (out and out[-1]):
