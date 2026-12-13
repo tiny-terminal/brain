@@ -58,8 +58,13 @@ def squeeze(value):
     if isinstance(value, str):
         # NFC first: composed and decomposed forms of the same text must
         # compare equal, or a duplicate written with combining marks
-        # slips past the duplicate and holdout-overlap checks.
-        return " ".join(unicodedata.normalize("NFC", value).split())
+        # slips past the duplicate and holdout-overlap checks. Format
+        # characters (category Cf: zero-width space, word joiner, bidi
+        # controls) go too: they change no word, so a copy padded with
+        # them reads as the same text and is the same example again.
+        text = unicodedata.normalize("NFC", value)
+        text = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+        return " ".join(text.split())
     if isinstance(value, list):
         return [squeeze(v) for v in value]
     if isinstance(value, dict):
