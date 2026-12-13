@@ -93,6 +93,17 @@ export function scheduleOf(job: OcJob): Schedule | { kind: string } | undefined 
   return { kind: s.kind };
 }
 
+/**
+ * An epoch-millisecond stamp the Gateway sent, or undefined when it is torn:
+ * not a finite number, or past the range a Date can hold. The job JSON is
+ * read unchecked, and `new Date(torn).toISOString()` throws, which would take
+ * the whole cron_list down over one job's stamp.
+ */
+function stampMs(ms: unknown): number | undefined {
+  if (typeof ms !== "number" || !Number.isFinite(ms)) return undefined;
+  return Number.isNaN(new Date(ms).getTime()) ? undefined : ms;
+}
+
 /** A job as the contract's callers read it. Absent values are left out, never null. */
 export function view(job: OcJob): Record<string, unknown> {
   const agent = job.payload?.kind === "agentTurn";
@@ -116,15 +127,19 @@ export function view(job: OcJob): Record<string, unknown> {
   }
   if (job.deleteAfterRun) out.delete_after_run = true;
   const st = job.state;
-  if (st?.nextRunAtMs !== undefined && job.enabled !== false) out.next_run = new Date(st.nextRunAtMs).toISOString();
-  if (st?.lastRunAtMs !== undefined) out.last_run = new Date(st.lastRunAtMs).toISOString();
+  const nextRunMs = stampMs(st?.nextRunAtMs);
+  const lastRunMs = stampMs(st?.lastRunAtMs);
+  const runningMs = stampMs(st?.runningAtMs);
+  const createdMs = stampMs(job.createdAtMs);
+  if (nextRunMs !== undefined && job.enabled !== false) out.next_run = new Date(nextRunMs).toISOString();
+  if (lastRunMs !== undefined) out.last_run = new Date(lastRunMs).toISOString();
   if (st?.lastRunStatus !== undefined) out.last_status = st.lastRunStatus;
-  if (st?.runningAtMs !== undefined) out.running = true;
+  if (runningMs !== undefined) out.running = true;
   // numeric twins for the Python readers (bin/lib/cron_store.py)
-  if (job.createdAtMs !== undefined) out.created_ms = job.createdAtMs;
-  if (st?.runningAtMs !== undefined) out.running_ms = st.runningAtMs;
-  if (st?.lastRunAtMs !== undefined) out.last_run_ms = st.lastRunAtMs;
-  if (st?.nextRunAtMs !== undefined) out.next_run_ms = st.nextRunAtMs;
+  if (createdMs !== undefined) out.created_ms = createdMs;
+  if (runningMs !== undefined) out.running_ms = runningMs;
+  if (lastRunMs !== undefined) out.last_run_ms = lastRunMs;
+  if (nextRunMs !== undefined) out.next_run_ms = nextRunMs;
   return out;
 }
 

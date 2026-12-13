@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createCron, type Cron } from "../../src/cron/index.js";
-import { commandOf, parseSchedule, shellArgv } from "../../src/cron/map.js";
+import { commandOf, parseSchedule, shellArgv, view } from "../../src/cron/map.js";
 import type { CoreContext } from "../../src/server/types.js";
 import { assertMatchesContract, loadContract } from "../contract.js";
 import { fakeOpenclaw } from "./fake.js";
@@ -84,6 +84,23 @@ describe("methods match the contract", () => {
     expect(() => parseSchedule({ kind: "at", at: "2026-12-11" })).toThrow(/RFC 3339/);
     expect(() => parseSchedule({ kind: "at", at: "Dec 11 2026" })).toThrow(/RFC 3339/);
     expect(parseSchedule({ kind: "at", at: "2028-02-29T12:00:00+07:00" })).toEqual({ kind: "at", at: "2028-02-29T05:00:00.000Z" });
+  });
+});
+
+describe("a torn timestamp from the Gateway", () => {
+  it("is left out of the view instead of throwing and taking the whole list down", () => {
+    // The job JSON comes from the openclaw CLI unchecked, so a stamp can be past
+    // the Date range or not a number at all; cron_list maps every job through view.
+    const torn = view({
+      id: "j",
+      createdAtMs: "soon" as unknown as number,
+      state: { nextRunAtMs: 8.64e15 + 1, lastRunAtMs: "soon" as unknown as number, runningAtMs: Number.NaN },
+    });
+    for (const key of ["next_run", "last_run", "next_run_ms", "last_run_ms", "created_ms", "running_ms", "running"]) {
+      expect(torn, key).not.toHaveProperty(key);
+    }
+    const sound = view({ id: "j", createdAtMs: 0, state: { nextRunAtMs: 0, lastRunAtMs: 1000, runningAtMs: 2000 } });
+    expect(sound).toMatchObject({ next_run: "1970-01-01T00:00:00.000Z", next_run_ms: 0, last_run_ms: 1000, created_ms: 0, running_ms: 2000, running: true });
   });
 });
 
