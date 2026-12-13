@@ -90,6 +90,54 @@ class PlainTextTest(Scratch):
                          "error::here fails")
 
 
+    def test_a_payment_card_number_is_taken_out(self):
+        # Grouped, run together and Amex-shaped: a card is a key-like
+        # thing and must not reach me verbatim.
+        for text in (
+            "card 4111 1111 1111 1111 ok",
+            "card 4111-1111-1111-1111 ok",
+            "card 5555555555554444 ok",
+            "card 3782 822463 10005 ok",
+        ):
+            self.assertEqual(reads.plain(text), "card [card] ok", text)
+        # A field grouped next to the card must not sink it: an expiry
+        # after it made an 18-digit candidate that failed whole, and a
+        # hyphen in front hid it outright. The field stays, the card goes.
+        self.assertEqual(
+            reads.plain("card 4111 1111 1111 1111 12/26 ok"),
+            "card [card] 12/26 ok",
+        )
+        self.assertEqual(
+            reads.plain("card-4111 1111 1111 1111 ok"), "card-[card] ok"
+        )
+        self.assertEqual(
+            reads.plain("card 3782 822463 10005 12/26 ok"),
+            "card [card] 12/26 ok",
+        )
+        self.assertEqual(
+            reads.plain("12 4111 1111 1111 1111 ok"), "12 [card] ok"
+        )
+        self.assertEqual(
+            reads.plain("card 4111 1111 1111 1111 5555 5555 5555 4444 ok"),
+            "card [card] [card] ok",
+        )
+        # But only a real card goes: a Luhn-invalid number, an order
+        # number, a date and a longer uninterrupted number are ordinary
+        # text and stay: I do not cut a card out of one, and a card-shaped
+        # span a hyphen joins to another digit group is a longer
+        # hyphenated identifier, not a card with punctuation in front.
+        for text in (
+            "card 4111 1111 1111 1112 ok",
+            "order 1234567890123456 shipped",
+            "on 2026-12-13 ok",
+            "card 411111111111111111 ok",
+            "card 41111111111111111111 ok",
+            "card 9-4111 1111 1111 1111 ok",
+            "card 4111 1111 1111 1111-9 ok",
+        ):
+            self.assertEqual(reads.plain(text), text, text)
+
+
 class BoardFenceTest(Scratch):
     def test_only_safe_boards_are_read_whatever_is_asked(self):
         for name in ("pol", "b", "r9k", "/pol/", "s", "../x"):

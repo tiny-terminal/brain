@@ -67,11 +67,102 @@ _IPV6 = re.compile(r"\b(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}\b"
 #: the boundary refuses only a longer digit or a dot followed by a digit,
 #: so "...192.0.2.1." and "[...]:80" still go.
 _EMBEDDED = re.compile(r"(?:[0-9A-Fa-f]{1,4}:){6}(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
+#: A payment card number: 13 to 19 digits, grouped with single spaces
+#: or hyphens or run together. This only finds candidates; _take_cards
+#: takes one out only when its network prefix and length agree and it
+#: passes Luhn, so an order number or a date stays where it was. I match
+#: the whole run of digit groups around it, however long, and let
+#: _take_cards pick the card out of it: a hyphen in front ("card-4111 ...")
+#: is not part of the number, and an expiry grouped after it
+#: ("4111 ... 1111 12/26") must not be swallowed into a candidate that then
+#: fails as a whole and leaks the card.
+_CARD = re.compile(r"(?<!\d)\d+(?:[ -]\d+)*(?!\d)")
 #: A board's standing threads ("/hor/ - Horror General", "/ng/ - Nobody
 #: General"): a hangout reposted every few days, never a premise.
 _GENERAL = re.compile(r"(^/\w+/\s*-|\bgeneral\b|\bthread\b|#\d+)", re.IGNORECASE)
 
 Json = dict[str, Any]
+
+
+def _take_cards(line: str) -> str:
+    """Take a payment card number out of a line, as [card].
+
+    A candidate goes only when its network prefix and length agree
+    (Visa, Mastercard, Amex, Discover, Diners, JCB or UnionPay) and
+    its digits pass Luhn. I pick the card out of the digit groups
+    around it, so a field grouped next to it -- an expiry after it, say --
+    stays behind instead of sinking the whole candidate. Anything else --
+    an order number, a date,
+    a mistyped card -- stays exactly as it was.
+    """
+
+    def card(digits: str) -> bool:
+        size = len(digits)
+        network = (
+            (digits.startswith("4") and size in {13, 16, 19})
+            or (size == 16 and (51 <= int(digits[:2]) <= 55 or 2221 <= int(digits[:4]) <= 2720))
+            or (size == 15 and digits[:2] in {"34", "37"})
+            or (size in {16, 19} and (digits.startswith(("6011", "65")) or 644 <= int(digits[:3]) <= 649))
+            or (size == 14 and (300 <= int(digits[:3]) <= 305 or digits[:2] in {"36", "38", "39"}))
+            or (size in {16, 17, 18, 19} and 3528 <= int(digits[:4]) <= 3589)
+            or (size in {16, 17, 18, 19} and digits.startswith("62"))
+        )
+        if not network:
+            return False
+        total = 0
+        for index, char in enumerate(reversed(digits)):
+            digit = int(char)
+            if index % 2:
+                digit = digit * 2 - 9 if digit > 4 else digit * 2
+            total += digit
+        return total % 10 == 0
+
+    def take(match: re.Match[str]) -> str:
+        # I look for a card among the whole digit groups in the run,
+        # longest first at each group, so a field grouped next to it stays
+        # behind instead of making the whole candidate fail. A run with no
+        # groups in it is taken whole or not at all: I do not cut a card
+        # out of a longer uninterrupted number. A hyphen joining the span
+        # to a digit group on either side makes it part of a longer
+        # hyphenated identifier, so I leave that whole; only a hyphen with
+        # no digit before it ("card-4111 ...") is mere punctuation.
+        groups = re.split(r"([ -])", match.group())
+        out: list[str] = []
+        index = 0
+        while index < len(groups):
+            found: tuple[int, int] | None = None
+            for start in range(index, len(groups), 2):
+                if start and groups[start - 1] == "-":
+                    continue
+                digits = ""
+                spans: list[tuple[int, str]] = []
+                for end in range(start, len(groups), 2):
+                    digits += groups[end]
+                    if len(digits) > 19:
+                        break
+                    if len(digits) >= 13:
+                        spans.append((end, digits))
+                for end, candidate in reversed(spans):
+                    if end + 1 < len(groups) and groups[end + 1] == "-":
+                        continue
+                    if card(candidate):
+                        found = (start, end)
+                        break
+                if found is not None:
+                    break
+            if found is None:
+                out.extend(groups[index:])
+                break
+            start, end = found
+            out.extend(groups[index:start])
+            out.append("[card]")
+            index = end + 1
+            if index < len(groups):
+                out.append(groups[index])
+                index += 1
+        return "".join(out)
+
+    return _CARD.sub(take, line)
 
 
 class _Text(html.parser.HTMLParser):
@@ -107,7 +198,7 @@ def plain(value: Any) -> str:
     parser.feed(value)
     parser.close()
     text = _REPLY_LINK.sub("", "".join(parser.parts))
-    lines = [_IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000))) for line in text.split("\n")]
+    lines = [_take_cards(_IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000)))) for line in text.split("\n")]
     out: list[str] = []
     for line in lines:
         if line or (out and out[-1]):
