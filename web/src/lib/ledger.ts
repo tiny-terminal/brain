@@ -156,13 +156,19 @@ function isValidTokens(value: unknown): value is Tokens {
   )
 }
 
-function isValidLaneTotals(value: unknown): value is LaneTotals {
+function isValidLaneTotals(value: unknown, generatedAt?: string): value is LaneTotals {
   if (!isRecord(value)) return false
   return (
     isCount(value.calls) &&
     isValidTokens(value.tokens) &&
     (value.first === undefined || isTimestamp(value.first)) &&
-    (value.last === undefined || isTimestamp(value.last))
+    (value.last === undefined || isTimestamp(value.last)) &&
+    // first/last name calls the feed counted, so neither can sit after
+    // the feed that carries them: countingSince/lastCall would date
+    // the counter from a call that has not happened yet.
+    (generatedAt === undefined ||
+      ((value.first === undefined || Date.parse(value.first as string) <= Date.parse(generatedAt)) &&
+        (value.last === undefined || Date.parse(value.last as string) <= Date.parse(generatedAt))))
   )
 }
 
@@ -186,10 +192,10 @@ function isValidInference(value: unknown): value is Inference {
   )
 }
 
-export function isValidTotals(value: unknown): value is Totals {
+export function isValidTotals(value: unknown, generatedAt?: string): value is Totals {
   if (!isRecord(value) || !isRecord(value.lanes)) return false
-  if (value.sources !== undefined && (!isRecord(value.sources) || !Object.values(value.sources).every(isValidLaneTotals))) return false
-  return LANES.every((lane) => Object.hasOwn(value.lanes as Record<string, unknown>, lane) && isValidLaneTotals((value.lanes as Record<string, unknown>)[lane]))
+  if (value.sources !== undefined && (!isRecord(value.sources) || !Object.values(value.sources).every((row) => isValidLaneTotals(row, generatedAt)))) return false
+  return LANES.every((lane) => Object.hasOwn(value.lanes as Record<string, unknown>, lane) && isValidLaneTotals((value.lanes as Record<string, unknown>)[lane], generatedAt))
 }
 
 /** The live ledger is GET /ledger on the bot. Unreachable, it is empty and says so. */
@@ -197,7 +203,7 @@ export async function loadLedger(options: { limit?: number; lane?: Lane } = {}):
   const query = new URLSearchParams({ limit: String(options.limit ?? 60) })
   if (options.lane) query.set('lane', options.lane)
   const feed = await readApi<LedgerFeed>(`/ledger?${query}`, {
-    check: (body) => isRecord(body) && isTimestamp(body.generatedAt) && Array.isArray(body.entries) && body.entries.every(isValidInference) && isValidTotals(body.totals),
+    check: (body) => isRecord(body) && isTimestamp(body.generatedAt) && Array.isArray(body.entries) && body.entries.every(isValidInference) && isValidTotals(body.totals, body.generatedAt as string),
   })
   if (!feed) return { source: 'unavailable', generatedAt: new Date().toISOString(), entries: [] }
   return { ...feed, source: 'live' }
@@ -209,7 +215,10 @@ export type TotalsReading = { source: 'live'; totals: Totals } | { source: 'unav
 export async function loadTotals(): Promise<TotalsReading> {
   const feed = await readApi<LedgerFeed>('/ledger?limit=1', {
     revalidate: 0,
-    check: (body) => isRecord(body) && isValidTotals(body.totals),
+    // The totals alone still arrive in a feed: without its generatedAt
+    // there is nothing to bound first/last by, the same refusal
+    // loadLedger makes for a feed whose generatedAt is not a time.
+    check: (body) => isRecord(body) && isTimestamp(body.generatedAt) && isValidTotals(body.totals, body.generatedAt as string),
   })
   return feed?.totals ? { source: 'live', totals: feed.totals } : { source: 'unavailable' }
 }

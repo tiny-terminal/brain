@@ -116,7 +116,7 @@ export async function loadMind(): Promise<MindFeed> {
       Array.isArray(body.reflections) &&
       body.reflections.every(isValidReflection) &&
       isValidStatus(body.status) &&
-      (body.totals === undefined || isValidTotals(body.totals)),
+      (body.totals === undefined || isValidTotals(body.totals, body.generatedAt as string)),
   })
   if (!feed) {
     return {

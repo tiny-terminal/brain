@@ -240,6 +240,31 @@ describe("malformed upstream API payloads and blank env fallback", () => {
     }
   })
 
+  it("loadTotals and loadLedger refuse lane totals dated after the feed", async () => {
+    process.env.MIND_API_URL = "https://bot.example"
+    // first/last name calls the feed counted; one dated after
+    // generatedAt is a call that has not happened yet, and
+    // countingSince/lastCall would date the counter from it. The
+    // bound holds for per-source rows too, and a feed with no
+    // readable generatedAt gives loadTotals nothing to bound by.
+    const lane = { calls: 1, tokens: { input: 1, output: 1, reasoning: 0, cached: 0, total: 2 } }
+    const brain = { calls: 0, tokens: { input: 0, output: 0, reasoning: 0, cached: 0, total: 0 } }
+    for (const totals of [
+      { lanes: { mascot: { ...lane, last: "2026-12-10T00:00:00Z" }, brain }, sources: {} },
+      { lanes: { mascot: { ...lane, first: "2026-12-10T00:00:00Z" }, brain }, sources: {} },
+      { lanes: { mascot: lane, brain }, sources: { reply: { ...lane, last: "2026-12-10T00:00:00Z" } } },
+    ]) {
+      vi.stubGlobal("fetch", vi.fn(async () => Response.json({ generatedAt: "2026-12-09T00:00:00Z", totals, entries: [] })))
+      expect((await loadTotals()).source).toBe("unavailable")
+      expect((await loadLedger()).source).toBe("unavailable")
+    }
+    const dated = { lanes: { mascot: { ...lane, first: "2026-12-08T00:00:00Z", last: "2026-12-09T00:00:00Z" }, brain }, sources: {} }
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ generatedAt: "2026-12-09T00:00:00Z", totals: dated, entries: [] })))
+    expect((await loadTotals()).source).toBe("live")
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ totals: dated, entries: [] })))
+    expect((await loadTotals()).source).toBe("unavailable")
+  })
+
   it("loadMind treats malformed reflections as unavailable", async () => {
     process.env.MIND_API_URL = "https://bot.example"
 
