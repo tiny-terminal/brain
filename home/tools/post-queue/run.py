@@ -70,6 +70,7 @@ REASONS = ("gap", "cap", "voice", "other")
 KINDS = ("release", "show", "news", "thought")
 RESULTS = ("posted", "carried", "expired", "refused")
 ACTIVE_STATUSES = ("queued", "waiting")
+STATUSES = ACTIVE_STATUSES + ("needs-rewrite", "parked", "expired", "sent")
 _ASCII_POS_INT = re.compile(r"[0-9]+")
 _ASCII_SIGNED_INT = re.compile(r"-?[0-9]+")
 
@@ -133,6 +134,15 @@ def _is_entry(row):
     for key in ("id", "ref", "kind", "status"):
         if key in row and not isinstance(row[key], str):
             return False
+    # A kind or status this tool never writes is corrupt the same way:
+    # left to load, a "Queued" entry is never due, never counted, and
+    # does not stop its reference being queued again beside it, and a
+    # "Release" entry silently loses the release's place in `next`.
+    # A missing kind is a legacy row and still loads.
+    if "kind" in row and row["kind"] not in KINDS:
+        return False
+    if "status" in row and row["status"] not in STATUSES:
+        return False
     for key in ("added", "ready", "expires", "next_try"):
         if key in row and row[key] is not None and not isinstance(row[key], str):
             return False

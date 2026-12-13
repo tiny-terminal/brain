@@ -54,7 +54,9 @@ shell and the tests.
   needs-rewrite, after a no-slot carry (a retryable refusal that later
   posts is not a loss), and
   `longest_ready_to_posted_seconds` measures the longest completed wait.
-  Legacy entries without events still load. `--since` retains the old
+  Legacy entries without events still load; a row whose kind or status
+  is not one this tool writes is unreadable (exit 2), never silently
+  skipped. `--since` retains the old
   status-count view for entries added since then.
 
 The queue file is `work/post-queue.jsonl` in my home folder

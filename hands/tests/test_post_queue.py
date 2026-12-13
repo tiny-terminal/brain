@@ -556,6 +556,30 @@ class PostQueueTest(unittest.TestCase):
         for bad in (123, True, 1.5, ["2026-01-01"]):
             self.assertIsNone(post_queue.parse_time(bad))
 
+    def test_a_row_with_an_unknown_status_or_kind_is_an_unreadable_line(self):
+        # A status or kind this tool never writes ("Queued", "Release")
+        # is a corrupt row, not a quiet one: left to load, the entry is
+        # never due, never counted, and its reference can be queued a
+        # second time beside it, with nothing saying why.
+        bad_rows = [
+            {"id": "a1", "ref": "r", "kind": "thought", "status": "Queued",
+             "added": T0, "ready": T0},
+            {"id": "a1", "ref": "r", "kind": "Release", "status": "queued",
+             "added": T0, "ready": T0},
+        ]
+        for row in bad_rows:
+            with self.subTest(row=row):
+                Path(self.queue).write_text(json.dumps(row) + "\n",
+                                            encoding="utf-8")
+                err = io.StringIO()
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(err):
+                    with self.assertRaises(SystemExit) as caught:
+                        post_queue.main(["--queue", self.queue,
+                                         "next", "--now", T1])
+                self.assertEqual(caught.exception.code, 2)
+                self.assertIn("unreadable line", err.getvalue())
+
     def test_a_queue_line_nested_too_deeply_is_an_unreadable_line_not_a_traceback(self):
         # A queue line nested deeper than this interpreter can parse (json
         # recurses per level) must read like an unreadable line — exit 2 —
