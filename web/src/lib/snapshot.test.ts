@@ -281,6 +281,38 @@ describe("checkSnapshot", () => {
       }),
     ).toBeTruthy()
   })
+  it("refuses a window that starts after a receipt it lists", () => {
+    // assemble sets window.from to the oldest counted receipt's at and
+    // cuts the latest list from the counted receipts, so a window
+    // starting after a listed receipt would print a tally "since" a
+    // time later than the latest acts under it.
+    const live = {
+      ...HOME,
+      receipts: {
+        ...HOME.receipts,
+        head: 3,
+        latest: [
+          { seq: 3, kind: "x.post", at: "2026-11-28T10:00:00Z" },
+          { seq: 2, kind: "x.reply", at: "2026-11-28T09:00:00Z" },
+        ],
+        tally: [{ kind: "x.post", count: 3 }],
+        window: { from: "2026-11-28T08:00:00Z", count: 3, complete: true },
+      },
+    }
+    expect(checkSnapshot(live)).toBeTruthy()
+    expect(
+      checkSnapshot({
+        ...live,
+        receipts: { ...live.receipts, window: { ...live.receipts.window, from: "2026-11-28T09:00:00Z" } },
+      }),
+    ).toBeTruthy()
+    expect(
+      checkSnapshot({
+        ...live,
+        receipts: { ...live.receipts, window: { ...live.receipts.window, from: "2026-11-28T11:00:00Z" } },
+      }),
+    ).toBeUndefined()
+  })
   it("refuses a live snapshot with a tally but no window", () => {
     expect(
       checkSnapshot({

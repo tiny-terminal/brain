@@ -114,7 +114,7 @@ function isStatEntry(value: unknown): boolean {
   * add up to the window's count, and a complete window covers the whole chain.
   * A live snapshot with no window must carry no tally or latest entries, unless head is 0. */
 function isConsistentReceipts(receipts: Record<string, unknown>): boolean {
-    const latest = receipts.latest as Array<{ seq: number }>
+    const latest = receipts.latest as Array<{ seq: number; at: string }>
     const tally = receipts.tally as Array<{ kind: string; count: number }>
     // assemble reads one receipt per seq and tallies one row per kind, so a
     // repeated seq or kind is a snapshot it never produced: the page would
@@ -124,7 +124,7 @@ function isConsistentReceipts(receipts: Record<string, unknown>): boolean {
     if (receipts.source !== 'live') return true
     const head = receipts.head as number
     if (head > 0 && latest.some((entry) => entry.seq > head)) return false
-    const window = receipts.window as { count: number; complete: boolean } | undefined
+    const window = receipts.window as { from: string; count: number; complete: boolean } | undefined
     if (window === undefined) return head === 0 || tally.length === 0 && latest.length === 0
     // The window counts receipts read from the chain, so it cannot hold
     // more of them than the chain's head seq: the counter would print a
@@ -138,6 +138,12 @@ function isConsistentReceipts(receipts: Record<string, unknown>): boolean {
     if (latest.length > window.count) return false
     if (tally.reduce((sum, row) => sum + row.count, 0) !== window.count) return false
     if (window.complete && window.count !== head) return false
+    // The window starts at the oldest receipt it counted (assemble sets
+    // from to that receipt's at), and the latest list is cut from the
+    // counted receipts, so the window cannot start after a receipt it
+    // lists: the page would print a tally "since" a time later than
+    // the latest acts under it.
+    if (latest.length > 0 && Date.parse(window.from) > Math.min(...latest.map((entry) => Date.parse(entry.at)))) return false
     return true
 }
 
