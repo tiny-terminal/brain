@@ -178,6 +178,11 @@ export function checkSnapshot(body: unknown): HomeSnapshot | undefined {
   if (
     stats.source === 'live' &&
     (!realDate(stats.date) ||
+      // The stats are read before the snapshot is generated, and their
+      // date is the UTC day they were read: a later day is a snapshot
+      // claiming numbers from its own future, which parseStats refuses
+      // and this check must not wave through.
+      stats.date > new Date(Date.parse(body.generatedAt)).toISOString().slice(0, 10) ||
       !Array.isArray(stats.stats) ||
       !stats.stats.every(isStatEntry) ||
       // parseStats reads each source's metric once, so a repeated

@@ -63,6 +63,9 @@ describe("checkSnapshot", () => {
     expect(checkSnapshot({ ...HOME, stats: { source: "live" } })).toBeUndefined()
     expect(checkSnapshot({ ...HOME, stats: { ...HOME.stats, stats: "not-an-array" } })).toBeUndefined()
     expect(checkSnapshot({ ...HOME, stats: { ...HOME.stats, date: "yesterday" } })).toBeUndefined()
+    // HOME was generated on 2026-11-28: stats dated the day after are
+    // numbers from the snapshot's own future.
+    expect(checkSnapshot({ ...HOME, stats: { ...HOME.stats, date: "2026-11-29" } })).toBeUndefined()
     expect(
       checkSnapshot({
         ...HOME,
