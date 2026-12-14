@@ -150,6 +150,26 @@ export function checkSnapshot(body: unknown): HomeSnapshot | undefined {
     if (!isObject(body[key])) return undefined
   }
   const receipts = body.receipts as Record<string, unknown>
+  // A receipt in the snapshot was published before the snapshot was
+  // generated, and the tally window starts at the oldest of them: a
+  // latest entry or a window dated after generatedAt is a snapshot
+  // from its own future, the same refusal the stats date gets.
+  const generatedAt = Date.parse(body.generatedAt)
+  if (
+    Array.isArray(receipts.latest) &&
+    receipts.latest.some(
+      (entry) => isObject(entry) && typeof entry.at === 'string' && Date.parse(entry.at) > generatedAt,
+    )
+  ) {
+    return undefined
+  }
+  if (
+    isObject(receipts.window) &&
+    typeof receipts.window.from === 'string' &&
+    Date.parse(receipts.window.from) > generatedAt
+  ) {
+    return undefined
+  }
   if (
     typeof receipts.source !== 'string' ||
     !RECEIPT_SOURCES.has(receipts.source) ||

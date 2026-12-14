@@ -121,6 +121,31 @@ describe("checkSnapshot", () => {
       }),
     ).toBeTruthy()
   })
+  it("refuses a snapshot whose receipts are dated after it was generated", () => {
+    const live = {
+      ...HOME,
+      receipts: {
+        ...HOME.receipts,
+        head: 1,
+        latest: [{ seq: 1, kind: "x.post", at: "2026-11-28T12:00:00Z" }],
+        tally: [{ kind: "x.post", count: 1 }],
+        window: { from: "2026-11-28T12:00:00Z", count: 1, complete: true },
+      },
+    }
+    expect(checkSnapshot(live)).toBeTruthy()
+    expect(
+      checkSnapshot({
+        ...live,
+        receipts: { ...live.receipts, latest: [{ seq: 1, kind: "x.post", at: "2026-11-29T00:00:00Z" }] },
+      }),
+    ).toBeUndefined()
+    expect(
+      checkSnapshot({
+        ...live,
+        receipts: { ...live.receipts, window: { from: "2026-11-29T00:00:00Z", count: 1, complete: true } },
+      }),
+    ).toBeUndefined()
+  })
   it("refuses a live snapshot whose head is below its newest latest seq", () => {
         expect(
                 checkSnapshot({
