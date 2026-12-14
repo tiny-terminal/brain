@@ -110,9 +110,13 @@ function isStatEntry(value: unknown): boolean {
 }
 
 /** A live snapshot's figures must agree with each other: the chain head is
- * the highest seq (head 0 is unstamped, assemble derives it), the tally rows
-  * add up to the window's count, and a complete window covers the whole chain.
-  * A live snapshot with no window must carry no tally or latest entries, unless head is 0. */
+ * the highest seq, the tally rows add up to the window's count, and a
+ * complete window covers the whole chain. A live snapshot with no window
+ * must carry no tally or latest entries, and head 0 is an empty chain:
+ * loadReceipts answers it with no latest, tally or window, and assemble
+ * derives the head from the receipts it read, so head 0 carrying any of
+ * them is a snapshot neither produced -- the counter would print "no
+ * receipts yet" over a tally of the last few. */
 function isConsistentReceipts(receipts: Record<string, unknown>): boolean {
     const latest = receipts.latest as Array<{ seq: number; kind: string }>
     const tally = receipts.tally as Array<{ kind: string; count: number }>
@@ -134,14 +138,14 @@ function isConsistentReceipts(receipts: Record<string, unknown>): boolean {
       return receipts.head === undefined && latest.length === 0 && tally.length === 0 && receipts.window === undefined
     }
     const head = receipts.head as number
-    if (head > 0 && latest.some((entry) => entry.seq > head)) return false
+    if (head === 0) return latest.length === 0 && tally.length === 0 && receipts.window === undefined
+    if (latest.some((entry) => entry.seq > head)) return false
     const window = receipts.window as { count: number; complete: boolean } | undefined
-    if (window === undefined) return head === 0 || tally.length === 0 && latest.length === 0
+    if (window === undefined) return tally.length === 0 && latest.length === 0
     // The window counts receipts read from the chain, so it cannot hold
     // more of them than the chain's head seq: the counter would print a
-    // head of 3 over a tally of the last 11. Head 0 is unstamped (above),
-    // so only a stamped head bounds the window.
-    if (head > 0 && window.count > head) return false
+    // head of 3 over a tally of the last 11.
+    if (window.count > head) return false
     // The latest list is cut from the same receipts the window counted
     // (assemble slices it out of them), so it cannot list more of them
     // than the window holds: the page would show two newest receipts

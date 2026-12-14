@@ -51,6 +51,7 @@ describe("checkSnapshot", () => {
         ...HOME,
         receipts: {
           ...HOME.receipts,
+          head: 3,
           tally: [{ kind: "x.post", count: 3 }],
           window: { from: "2026-11-28T00:00:00Z", count: 3, complete: false },
         },
@@ -106,10 +107,13 @@ describe("checkSnapshot", () => {
         ...HOME,
         receipts: {
           ...HOME.receipts,
+          head: 2,
           latest: [
             { seq: 2, kind: "x.post", at: "2026-11-28T00:00:00Z" },
             { seq: 1, kind: "x.post", at: "2026-11-28T00:00:00Z", url: "https://x.com/tinyterminal_/status/1" },
           ],
+          tally: [{ kind: "x.post", count: 2 }],
+          window: { from: "2026-11-28T00:00:00Z", count: 2, complete: true },
         },
       }),
     ).toBeTruthy()
@@ -433,6 +437,40 @@ describe("checkSnapshot", () => {
           ...live.receipts,
           latest: live.receipts.latest.map((entry) => ({ ...entry, kind: "x.reply" })),
         },
+      }),
+    ).toBeUndefined()
+  })
+  it("refuses a head of zero that still carries receipts", () => {
+    // Head 0 is an empty chain: loadReceipts answers it with no latest,
+    // tally or window, and assemble derives the head from the receipts
+    // it read. A head of zero carrying any of them would print "no
+    // receipts yet" over a tally of the last few.
+    expect(checkSnapshot(HOME)).toBeTruthy()
+    expect(
+      checkSnapshot({
+        ...HOME,
+        receipts: {
+          ...HOME.receipts,
+          tally: [{ kind: "x.post", count: 3 }],
+          window: { from: "2026-11-28T00:00:00Z", count: 3, complete: false },
+        },
+      }),
+    ).toBeUndefined()
+    expect(
+      checkSnapshot({
+        ...HOME,
+        receipts: {
+          ...HOME.receipts,
+          latest: [{ seq: 2, kind: "x.post", at: "2026-11-28T00:00:00Z" }],
+          tally: [{ kind: "x.post", count: 2 }],
+          window: { from: "2026-11-28T00:00:00Z", count: 2, complete: false },
+        },
+      }),
+    ).toBeUndefined()
+    expect(
+      checkSnapshot({
+        ...HOME,
+        receipts: { ...HOME.receipts, latest: [{ seq: 1, kind: "x.post", at: "2026-11-28T00:00:00Z" }] },
       }),
     ).toBeUndefined()
   })
