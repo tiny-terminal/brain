@@ -242,6 +242,16 @@ def parse_time(value) -> dt.datetime | None:
         return None
 
 
+def canonical_id(value) -> str:
+    """An X id as one spelling: padded space and leading zeros are the
+    same post (" 0201 " is "201"), as the receipts writer's digit shape
+    allows both. A non-numeric id keeps its stripped spelling."""
+    text = str(value).strip()
+    if _ASCII_DIGITS.fullmatch(text):
+        return text.lstrip("0") or "0"
+    return text
+
+
 def read_head(read) -> int:
     head_text = read("head.json")
     if head_text is None:
@@ -342,7 +352,7 @@ def count(head_seq: int, lines: list[dict], start: dt.date, end: dt.date) -> dic
             if kind in ("x.post", "x.quote", "x.reply", "x.thread") \
                     and not isinstance(post_id, bool) \
                     and isinstance(post_id, (str, int)) and str(post_id).strip():
-                mine.add(str(post_id).strip())
+                mine.add(canonical_id(post_id))
             continue
         if newest is None or when > newest:
             newest = when
@@ -355,9 +365,10 @@ def count(head_seq: int, lines: list[dict], start: dt.date, end: dt.date) -> dic
                 or not str(post_id).strip():
             skipped += 1
             continue
-        # Normalize like quote_of below, so a padded local id and a
-        # padded quote_of still recognize each other as a self-quote.
-        post_id = str(post_id).strip()
+        # Normalize like quote_of below, so a padded or zero-padded
+        # local id and quote_of still recognize each other as a
+        # self-quote.
+        post_id = canonical_id(post_id)
         if kind in ("x.post", "x.quote", "x.reply", "x.thread"):
             mine.add(post_id)
         quote_of = ref.get("quote_of")
@@ -380,7 +391,7 @@ def count(head_seq: int, lines: list[dict], start: dt.date, end: dt.date) -> dic
         if post_id in seen:
             continue
         seen.add(post_id)
-        posts.append((when, post_id, kind, None if quote_of is None else str(quote_of).strip()))
+        posts.append((when, post_id, kind, None if quote_of is None else canonical_id(quote_of)))
 
     days = {}
     day = start

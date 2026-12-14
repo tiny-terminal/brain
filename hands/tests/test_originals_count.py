@@ -212,6 +212,21 @@ class CountTest(Base):
         self.assertEqual(out["days"][0]["originals"], 1)
         self.assertEqual(out["days"][0]["ids"], ["1"])
 
+    def test_a_leading_zero_id_is_the_same_post(self):
+        # An X id is a number: "0201" and "201" are one post, so a quote
+        # of "201" after my post "0201" is a self-quote, not an original,
+        # and the post itself counts once under its plain spelling.
+        self.diary.write("2026-12-04", [
+            receipt(1, "2026-12-03T08:00:00Z", "x.post", id="0201"),
+            receipt(2, "2026-12-03T09:00:00Z", "x.quote", id="0202", quote_of="201"),
+            receipt(3, "2026-12-04T08:00:00Z", "github.comment", id=1),
+        ], head=3)
+        code, out, _ = self.run_tool("days=1", "until=2026-12-03")
+        self.assertEqual(code, 0)
+        self.assertEqual(out["days"][0]["originals"], 1)
+        self.assertEqual(out["days"][0]["quotes"], 0)
+        self.assertEqual(out["days"][0]["ids"], ["201"])
+
     def test_same_seq_twice_counts_once(self):
         # The chain gives each receipt one seq: a second line repeating a
         # seq, even naming a different post, is that receipt again, not a
