@@ -64,6 +64,54 @@ def _single_closed(text):
     return "unterminated"
 
 
+_YAML_ESCAPES = {
+    "0": "\0", "a": "\a", "b": "\b", "t": "\t", "\t": "\t",
+    "n": "\n", "v": "\v", "f": "\f", "r": "\r", "e": "\x1b",
+    " ": " ", '"': '"', "/": "/", "\\": "\\", "_": "\xa0",
+    "N": "\x85", "L": "\u2028", "P": "\u2029",
+}
+_YAML_HEX_ESCAPES = {"x": 2, "u": 4, "U": 8}
+
+
+def _yaml_double(text):
+    """A double-quoted YAML scalar's value, escapes and all.
+
+    Raises ConfigError on an escape YAML does not define, a short or
+    non-hex digit run, or a code point that is not a character."""
+    inner, out, i = text[1:-1], [], 0
+    while i < len(inner):
+        ch = inner[i]
+        if ch != "\\":
+            if ch == '"':
+                raise ConfigError([f"bad double-quoted scalar: {text!r}"])
+            out.append(ch)
+            i += 1
+            continue
+        i += 1
+        if i >= len(inner):
+            raise ConfigError([f"bad double-quoted scalar: {text!r}"])
+        esc = inner[i]
+        i += 1
+        if esc in _YAML_ESCAPES:
+            out.append(_YAML_ESCAPES[esc])
+        elif esc in _YAML_HEX_ESCAPES:
+            digits = inner[i:i + _YAML_HEX_ESCAPES[esc]]
+            i += _YAML_HEX_ESCAPES[esc]
+            try:
+                code = int(digits, 16)
+                if (len(digits) != _YAML_HEX_ESCAPES[esc]
+                        or not all(c in "0123456789abcdefABCDEF" for c in digits)
+                        or 0xD800 <= code <= 0xDFFF):
+                    raise ValueError
+                out.append(chr(code))
+            except ValueError:
+                raise ConfigError(
+                    [f"bad double-quoted scalar: {text!r}"]) from None
+        else:
+            raise ConfigError([f"bad double-quoted scalar: {text!r}"])
+    return "".join(out)
+
+
 def _scalar(raw):
     text = raw.strip()
     if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
@@ -76,10 +124,22 @@ def _scalar(raw):
                 raise ConfigError(
                     [f"text after closing quote in single-quoted scalar: {text!r}"])
             return text[1:-1].replace("''", "'")
+        # A raw control character is not YAML-printable (tab excepted):
+        # json.loads refuses a raw C0 byte, which would send it to the
+        # fallback below to be echoed verbatim, and it happily takes a
+        # raw DEL or C1. An escaped one (\x01, \e) is YAML's way to
+        # spell it and stays fine; the raw byte is a torn paste.
+        if any(ch != "\t" and (ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x84
+                                or 0x86 <= ord(ch) <= 0x9F)
+               for ch in text[1:-1]):
+            raise ConfigError([f"bad double-quoted scalar: {text!r}"])
         try:
             decoded = json.loads(text)
         except ValueError:
-            raise ConfigError([f"bad double-quoted scalar: {text!r}"]) from None
+            # JSON is not YAML: a double-quoted YAML scalar also spells
+            # escapes JSON never had (\x41, \e, \_ ...), and refusing
+            # them refuses a config YAML reads fine.
+            return _yaml_double(text)
         return decoded if isinstance(decoded, str) else text[1:-1]
     if text.startswith(("'", '"')):
         raise ConfigError([f"unterminated quoted scalar: {text!r}"])
