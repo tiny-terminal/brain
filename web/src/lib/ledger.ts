@@ -197,7 +197,17 @@ export async function loadLedger(options: { limit?: number; lane?: Lane } = {}):
   const query = new URLSearchParams({ limit: String(options.limit ?? 60) })
   if (options.lane) query.set('lane', options.lane)
   const feed = await readApi<LedgerFeed>(`/ledger?${query}`, {
-    check: (body) => isRecord(body) && isTimestamp(body.generatedAt) && Array.isArray(body.entries) && body.entries.every(isValidInference) && isValidTotals(body.totals),
+    check: (body) =>
+      isRecord(body) &&
+      isTimestamp(body.generatedAt) &&
+      Array.isArray(body.entries) &&
+      body.entries.every(isValidInference) &&
+      // One row per call id, and no call dated after the feed that
+      // carries it: a repeated id is the same call shown twice, and a
+      // future call is one that has not happened yet.
+      new Set(body.entries.map((e) => (e as Inference).id)).size === body.entries.length &&
+      body.entries.every((e) => Date.parse((e as Inference).at) <= Date.parse(body.generatedAt as string)) &&
+      isValidTotals(body.totals),
   })
   if (!feed) return { source: 'unavailable', generatedAt: new Date().toISOString(), entries: [] }
   return { ...feed, source: 'live' }
