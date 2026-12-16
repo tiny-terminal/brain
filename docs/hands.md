@@ -1391,12 +1391,29 @@ the adult boards cannot be put in.
 
 **What leaves the hand.** A comment is HTML: it reaches a reader as plain
 text, `<br>` a new line, greentext kept, `>>123` reply links and every
-address and key-like string taken out (`teeny_hands/scrub.py`). Every
+address and key-like string taken out (`teeny_hands/scrub.py`), a vehicle
+identifier among them: a labelled VIN (also "VIN number" or "VIN no."),
+licence plate (also "licence plate number"), chassis or frame
+number, engine number and vehicle title number, a bare VIN whose check
+digit agrees, and a UK plate in its printed uppercase all leave as
+`[address]`, from one table in `chan/reads.py` -- a numeric-only
+plate under its label ("licence plate 123456", grouped or not)
+among them, while a short bare number after the label ("plate
+number 42") and a date after it ("vehicle registration
+2026-12-16", spaced groups and all) are not one and stay; a
+stamped number an earlier pass took a MAC-shaped stretch out
+of goes whole with it, head and tail fragments included, the
+complete attached suffix however it is grouped; a
+bare VIN whose check digit disagrees is not one and stays. Every
 post is screened by the guard's lexicon at its strictest
 reading (outbound, as if Teeny said it) and a post with any match, even one
 the guard would pass to its judge, is dropped and only counted
 (`dropped.screened`). A premise is dropped only for a slur
-(`teeny_hands/slurs.py`). Pinned and closed threads (`dropped.pinned`), a
+(`teeny_hands/slurs.py`). Both screens read the text before
+the vehicle table masks it, so masking an identifier can
+never hide a lexicon group inside it from the screen that
+would have dropped the whole item; only the masked text
+leaves. Pinned and closed threads (`dropped.pinned`), a
 board's standing "General" threads (`dropped.general`) and premises under 24
 characters (`dropped.empty`) are dropped too. No name, tripcode, poster id,
 country or picture is ever read out. Every answer is `untrusted`.

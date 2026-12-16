@@ -102,6 +102,142 @@ class PlainTextTest(Scratch):
         self.assertEqual(reads.plain("aa:bb-cc:dd-ee:ff"),
                          "aa:bb-cc:dd-ee:ff")
 
+    def test_vehicle_identifiers_are_taken_out_from_one_table(self):
+        # A vehicle identifier is an address: a VIN is seventeen
+        # characters, a plate shorter still, and a chassis or
+        # engine number in between, so none of the family reaches
+        # scrub's key-like screen and a poster's car left my hand
+        # whole. I take every spelling out from one table; a
+        # label, a check digit or the uppercase a UK plate is
+        # printed in is what tells a real one from a lookalike,
+        # which stays standing. The examples are built, not
+        # anyone's real identifiers.
+        for text, expected in (
+            ("my VIN is 1HGCM82633A004352 ok", "my VIN is [address] ok"),
+            # A labelled VIN is held to the VIN alphabet, not the
+            # check digit only North American VINs carry there.
+            ("VIN: WP0ZZZ99ZTS392124 ok", "VIN: [address] ok"),
+            ('"vin": "1HGCM82633A004352" ok', '"vin": "[address]" ok'),
+            ("vehicle identification number 1M8GDM9AXKP042788 ok",
+             "vehicle identification number [address] ok"),
+            # A bare VIN needs no label when its check digit
+            # agrees, X included.
+            ("the car 1HGCM82633A004352 ok", "the car [address] ok"),
+            ("the car 1M8GDM9AXKP042788 ok", "the car [address] ok"),
+            ("license plate ABC-1234 ok", "license plate [address] ok"),
+            ("licence plate AB12 CDE ok", "licence plate [address] ok"),
+            ("number plate: 1ABC234 ok", "number plate: [address] ok"),
+            ("registration plate M-AB-1234 ok",
+             "registration plate [address] ok"),
+            ("plate number DL8CAF1234 ok", "plate number [address] ok"),
+            ("vehicle registration mark AB12CDE ok",
+             "vehicle registration mark [address] ok"),
+            ("VRM: XY99 ZZZ ok", "VRM: [address] ok"),
+            ('"license_plate": "ABC1234" ok',
+             '"license_plate": "[address]" ok'),
+            # A UK plate in its printed uppercase needs no label.
+            ("spotted AB12 CDE downtown ok",
+             "spotted [address] downtown ok"),
+            ("chassis number JTDBR32E852001234 ok",
+             "chassis number [address] ok"),
+            ("frame no. JH2SC5907MK100001 ok", "frame no. [address] ok"),
+            ("engine number 4G63AB123456 ok",
+             "engine number [address] ok"),
+            ("vehicle title number 12345678AB ok",
+             "vehicle title number [address] ok"),
+            # The label spellings people actually write: "VIN
+            # number", "VIN no." and "licence plate number" reach
+            # the value too.
+            ("VIN number: WP0ZZZ99ZTS392124 ok",
+             "VIN number: [address] ok"),
+            ("VIN no. WP0ZZZ99ZTS392124 ok",
+             "VIN no. [address] ok"),
+            ("licence plate number ab12 cde ok",
+             "licence plate number [address] ok"),
+            # A numeric-only plate under its label goes too,
+            # hyphenated or not; a short bare number stays.
+            ("licence plate 123456 ok", "licence plate [address] ok"),
+            ("license plate: 1234567 ok",
+             "license plate: [address] ok"),
+            ("plate number 123-456 ok", "plate number [address] ok"),
+            # The grouping agrees with the validator: a
+            # five-and-one grouping is the same six digits.
+            ("licence plate 12345-6 ok", "licence plate [address] ok"),
+            ("plate number 123 456 ok", "plate number [address] ok"),
+            # Every space-separated group is read before the
+            # value is judged, so no trailing group is left
+            # standing and a short first pair does not hide
+            # the rest of the plate.
+            ("plate number 123 456 789 ok",
+             "plate number [address] ok"),
+            ("plate number 12 34 567 ok",
+             "plate number [address] ok"),
+            ("plate number 12 34 ok", "plate number 12 34 ok"),
+            ("licence plate 1234 ok", "licence plate 1234 ok"),
+            # A date after the label is a date, not a
+            # registration, as with a stamped number.
+            ("vehicle registration 2026-12-16 ok",
+             "vehicle registration 2026-12-16 ok"),
+            ("vehicle registration 2026 12 16 ok",
+             "vehicle registration 2026 12 16 ok"),
+            # A stamped value an earlier pass took a MAC-shaped
+            # stretch out of goes whole too, wherever that
+            # stretch sat: the fragments left glued to
+            # "[address]" -- a short prefix, a hyphenated tail,
+            # or both -- are part of the number, not words of
+            # their own.
+            ("chassis number AB-aa:bb:cc:dd:ee:ff ok",
+             "chassis number [address] ok"),
+            ("chassis number Z11-22-33-44-55-66-7 ok",
+             "chassis number [address] ok"),
+            ("chassis number AB-aa:bb:cc:dd:ee:ff-7 ok",
+             "chassis number [address] ok"),
+            ("chassis number aa:bb:cc:dd:ee:ff-7 ok",
+             "chassis number [address] ok"),
+            ("engine number XYZaa:bb:cc:dd:ee:ff ok",
+             "engine number [address] ok"),
+            ("vehicle title number AB-aa:bb:cc:dd:ee:ff ok",
+             "vehicle title number [address] ok"),
+            # The tail after that stretch is the complete
+            # attached suffix, however it is grouped: glued
+            # straight on, or hyphen group after hyphen group
+            # past the third. No fragment is left standing.
+            ("chassis number Z11-22-33-44-55-66G123456 ok",
+             "chassis number [address] ok"),
+            ("chassis number Z11-22-33-44-55-66-A-B-C-D ok",
+             "chassis number [address] ok"),
+            ("engine number Z11-22-33-44-55-66G123456 ok",
+             "engine number [address] ok"),
+            ("vehicle title number Z11-22-33-44-55-66-A-B-C-D ok",
+             "vehicle title number [address] ok"),
+            ("chassis number aa:bb:cc:dd:ee:ffG123456 ok",
+             "chassis number [address] ok"),
+            # A vehicle shape inside a larger sensitive span
+            # never splits it: the email and the key-like token
+            # go whole, as they did before this table.
+            ("john.1HGCM82633A004352@example.com", "[address]"),
+            ("abcdefghij_1HGCM82633A004352_klmnopqrst", "[redacted]"),
+            # Lookalikes: a bare VIN whose check digit disagrees,
+            # an I where no VIN holds one, a label with a word or
+            # a bare number after it, a model code. All stay.
+            ("the car WP0ZZZ99ZTS392124 ok",
+             "the car WP0ZZZ99ZTS392124 ok"),
+            ("the car 1HGCM82643A004352 ok",
+             "the car 1HGCM82643A004352 ok"),
+            ("VIN: 1HGCM82633A00435I ok", "VIN: 1HGCM82633A00435I ok"),
+            ("the dinner plate is cracked", "the dinner plate is cracked"),
+            ("number plate is cracked ok", "number plate is cracked ok"),
+            ("license plate is ready ok", "license plate is ready ok"),
+            ("plate number 42 ok", "plate number 42 ok"),
+            ("chassis number is stamped ok",
+             "chassis number is stamped ok"),
+            ("engine number 7 ok", "engine number 7 ok"),
+            ("the AB12 model is fast ok", "the AB12 model is fast ok"),
+            ("meet at 12:34:56 on 2026-12-16",
+             "meet at 12:34:56 on 2026-12-16"),
+        ):
+            self.assertEqual(reads.plain(text), expected, text)
+
 
 class BoardFenceTest(Scratch):
     def test_only_safe_boards_are_read_whatever_is_asked(self):
@@ -188,6 +324,24 @@ class CatalogTest(Scratch):
         self.assertEqual(got["dropped"]["screened"], 1)
         self.assertNotIn("nazi", json.dumps(got))
 
+    def test_masking_a_plate_never_hides_a_slur_group_from_the_screen(self):
+        # I screen the pre-vehicle text and return the masked
+        # one: a plate can hold a hyphen-delimited group that
+        # is itself a lexicon entry, and masking it first
+        # would let the rest of a premise through that the
+        # screen dropped before my table existed. An ordinary
+        # plate still leaves masked and its premise stands.
+        self.catalog("x",
+                     op(1, com="the moon licence plate 12-1488 is made of cheese and lies"),
+                     op(2, com="the moon licence plate 123-456 is made of cheese and lies"))
+        got = reads.catalog("x", 10)
+        self.assertEqual([t["no"] for t in got["threads"]], [2])
+        self.assertEqual(got["threads"][0]["premise"],
+                         "the moon licence plate [address] is made of cheese and lies")
+        self.assertEqual(got["dropped"]["screened"], 1)
+        self.assertNotIn("1488", json.dumps(got))
+        self.assertNotIn("123-456", json.dumps(got))
+
     def test_a_profane_or_sexual_premise_is_now_a_premise(self):
         # 2026-11-22: premises were screened by the whole lexicon at its
         # strictest, and the studio's sparks came through thin. Only a slur
@@ -249,6 +403,26 @@ class ThreadTest(Scratch):
         got = reads.thread("x", 7, 20)
         self.assertEqual([p["no"] for p in got["posts"]], [7, 8, 11])
         self.assertEqual(got["dropped"], {"screened": 1, "empty": 1, "pinned": 0, "general": 0})
+
+    def test_masking_a_plate_never_hides_a_lexicon_group_from_the_guard(self):
+        # The guard reads the pre-vehicle text, as it did
+        # before my table: a lexicon group inside a masked
+        # plate still drops the whole post, while an ordinary
+        # plate leaves masked and its post stands.
+        self.thread("x", 7,
+                    op(7, sub="the fridge",
+                       com="my licence plate 123-456 hums in morse code"),
+                    {"no": 8, "resto": 7, "time": int(T0),
+                     "com": "the moon licence plate 12-1488 is made of cheese"},
+                    {"no": 9, "resto": 7, "time": int(T0),
+                     "com": "it says buy eggs"})
+        got = reads.thread("x", 7, 20)
+        self.assertEqual([p["no"] for p in got["posts"]], [7, 9])
+        self.assertEqual(got["posts"][0]["text"],
+                         "my licence plate [address] hums in morse code")
+        self.assertEqual(got["dropped"]["screened"], 1)
+        self.assertNotIn("1488", json.dumps(got))
+        self.assertNotIn("123-456", json.dumps(got))
 
     def test_only_this_threads_numbered_posts_leave_the_hand(self):
         # The catalog already refuses a bool or out-of-range thread number;
