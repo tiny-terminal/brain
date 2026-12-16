@@ -102,6 +102,133 @@ class PlainTextTest(Scratch):
         self.assertEqual(reads.plain("aa:bb-cc:dd-ee:ff"),
                          "aa:bb-cc:dd-ee:ff")
 
+    def test_tracking_identifiers_are_taken_out_from_one_table(self):
+        # A tracking number is an address: the carrier will tell
+        # whoever holds it where my parcel is going, and none of
+        # the family reaches scrub's key-like screen, so it left
+        # my hand whole. I take every carrier spelling out from
+        # one table; the bare shapes are the ones no prose wears,
+        # the rest need their label, and a lookalike -- a delayed
+        # parcel, a short number, an S10 shape with a bad check
+        # digit -- stays standing. The examples are built, not
+        # anyone's real parcels.
+        self.assertEqual(
+            reads.plain('my parcel is 1Z999AA10123456784 ok'), 'my parcel is [address] ok')
+        self.assertEqual(
+            reads.plain('ups 1Z 999 AA1 01 2345 6784 ok'), 'ups [address] ok')
+        # A bare shape is the same address in whatever case it
+        # is printed: only the uppercase UPS and Amazon
+        # spellings were read, so a lowercase number left my
+        # hand whole while a lowercase S10 number was taken.
+        self.assertEqual(
+            reads.plain('my parcel is 1z999aa10123456784 ok'), 'my parcel is [address] ok')
+        self.assertEqual(
+            reads.plain('ups 1z 999 aa1 01 2345 6784 ok'), 'ups [address] ok')
+        self.assertEqual(
+            reads.plain('posted RR123456785GB yesterday ok'), 'posted [address] yesterday ok')
+        self.assertEqual(
+            reads.plain('posted rr123456785gb yesterday ok'), 'posted [address] yesterday ok')
+        self.assertEqual(
+            reads.plain('amazon parcel TBA123456789012 ok'), 'amazon parcel [address] ok')
+        self.assertEqual(
+            reads.plain('amazon parcel tba123456789012 ok'), 'amazon parcel [address] ok')
+        self.assertEqual(
+            reads.plain('FedEx tracking number 123456789012 ok'), 'FedEx tracking number [address] ok')
+        self.assertEqual(
+            reads.plain('fedex 1234 5678 9012 ok'), 'fedex [address] ok')
+        self.assertEqual(
+            reads.plain('DHL tracking number: 1234567890 ok'), 'DHL tracking number: [address] ok')
+        self.assertEqual(
+            reads.plain('USPS tracking number 9400 1118 9956 2123 4567 81 ok'), 'USPS tracking number [address] ok')
+        self.assertEqual(
+            reads.plain('DPD tracking number 12345678901234 ok'), 'DPD tracking number [address] ok')
+        self.assertEqual(
+            reads.plain('Evri tracking number 1234567890123456 ok'), 'Evri tracking number [address] ok')
+        self.assertEqual(
+            reads.plain('Canada Post tracking number 1234567890123456 ok'), 'Canada Post tracking number [address] ok')
+        self.assertEqual(
+            reads.plain('Royal Mail tracking number AB123456785GB ok'), 'Royal Mail tracking number [address] ok')
+        self.assertEqual(
+            reads.plain('air waybill number 123-12345678 ok'), 'air waybill number [address] ok')
+        self.assertEqual(
+            reads.plain('AWB number: 12312345678 ok'), 'AWB number: [address] ok')
+        # A label suffix is the same label in whatever case it is
+        # printed: only the lowercase spelling was read, so an
+        # uppercase NUMBER left the number standing whole.
+        self.assertEqual(
+            reads.plain('FedEx NUMBER 123456789012 ok'), 'FedEx NUMBER [address] ok')
+        self.assertEqual(
+            reads.plain('FedEx Tracking Number 123456789012 ok'), 'FedEx Tracking Number [address] ok')
+        self.assertEqual(
+            reads.plain('Canada Post Number 1234567890123456 ok'), 'Canada Post Number [address] ok')
+        self.assertEqual(
+            reads.plain('AWB NUMBER: 12312345678 ok'), 'AWB NUMBER: [address] ok')
+        self.assertEqual(
+            reads.plain('AWB Number: 12312345678 ok'), 'AWB Number: [address] ok')
+        self.assertEqual(
+            reads.plain('tracking number: ZX-12345678 ok'), 'tracking number: [address] ok')
+        self.assertEqual(
+            reads.plain('tracking no. 123456789012 ok'), 'tracking no. [address] ok')
+        self.assertEqual(
+            reads.plain('"tracking_number": "123456789012" ok'), '"tracking_number": "[address]" ok')
+        self.assertEqual(
+            reads.plain('shipment id ABC123456789 ok'), 'shipment id [address] ok')
+        # A labelled value goes whole, prefix and all: the
+        # generic row runs before the bare shapes, so a bare
+        # shape embedded in the value cannot be taken first
+        # and leave its prefix standing.
+        self.assertEqual(
+            reads.plain('shipment id ABtba123456789012 ok'), 'shipment id [address] ok')
+        self.assertEqual(
+            reads.plain('tracking number 1231z999aa10123456784 ok'), 'tracking number [address] ok')
+        self.assertEqual(
+            reads.plain('parcel id P123456789 ok'), 'parcel id [address] ok')
+        self.assertEqual(
+            reads.plain('consignment number 1234567890 ok'), 'consignment number [address] ok')
+        self.assertEqual(
+            reads.plain('waybill number WB12345678 ok'), 'waybill number [address] ok')
+        self.assertEqual(
+            reads.plain('the tracking number is 1234 5678 9012 ok'), 'the tracking number is [address] ok')
+        # A grouped number goes whole however many groups it is
+        # printed in: the pattern stopped at five groups, so the
+        # sixth group of a USPS-shaped number stayed standing
+        # behind the generic label. A grouped value past the
+        # length limit still masks the longest run of whole
+        # groups inside it, never fewer digits than before.
+        self.assertEqual(
+            reads.plain('tracking number 9400 1118 9956 2123 4567 81 ok'), 'tracking number [address] ok')
+        self.assertEqual(
+            reads.plain('tracking number 9400 1118 9956 2123 4567 81 99 ok'), 'tracking number [address] ok')
+        self.assertEqual(
+            reads.plain('tracking number 123456 123456 123456 123456 123456 123456 ok'), 'tracking number [address] 123456 ok')
+        self.assertEqual(
+            reads.plain('jane.1Z999AA10123456784@example.com'), '[address]')
+        self.assertEqual(
+            reads.plain('see https://example.com/track/1Z999AA10123456784 ok'), 'see [url] ok')
+        self.assertEqual(
+            reads.plain('tracking number is delayed ok'), 'tracking number is delayed ok')
+        self.assertEqual(
+            reads.plain('tracking number 123 ok'), 'tracking number 123 ok')
+        self.assertEqual(
+            reads.plain('my tracking is live ok'), 'my tracking is live ok')
+        self.assertEqual(
+            reads.plain('tracking information updates hourly ok'), 'tracking information updates hourly ok')
+        self.assertEqual(
+            reads.plain('the parcel 1Z999 arrived ok'), 'the parcel 1Z999 arrived ok')
+        self.assertEqual(
+            reads.plain('posted RR123456789GB yesterday ok'), 'posted RR123456789GB yesterday ok')
+        self.assertEqual(
+            reads.plain('amazon parcel TBA123 ok'), 'amazon parcel TBA123 ok')
+        self.assertEqual(
+            reads.plain('FedEx is late again ok'), 'FedEx is late again ok')
+        self.assertEqual(
+            reads.plain('DHL number 123 ok'), 'DHL number 123 ok')
+        self.assertEqual(
+            reads.plain('waybill number is missing ok'), 'waybill number is missing ok')
+        self.assertEqual(
+            reads.plain('meet at 12:34:56 on 2026-12-17'), 'meet at 12:34:56 on 2026-12-17')
+        self.assertEqual(
+            reads.plain('ordinary text about parcels and delivery'), 'ordinary text about parcels and delivery')
 
 class BoardFenceTest(Scratch):
     def test_only_safe_boards_are_read_whatever_is_asked(self):
