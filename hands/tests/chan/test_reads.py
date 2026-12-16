@@ -102,6 +102,115 @@ class PlainTextTest(Scratch):
         self.assertEqual(reads.plain("aa:bb-cc:dd-ee:ff"),
                          "aa:bb-cc:dd-ee:ff")
 
+    def test_a_webhook_url_is_taken_out_whole_scheme_or_not(self):
+        # One table of webhook host/path rows, not one pattern per
+        # service: the secret sits in the path, and written bare --
+        # no scheme for scrub's URL pass, too short for its key-like
+        # pass -- the host and the secret left whole. I take each
+        # one out first, as [url], scheme or not.
+        examples = (
+            # Slack: services, triggers and workflows.
+            "post to hooks.slack.com/services/T0123ABC/B0456DEF/secretsecret please",
+            "post to https://hooks.slack.com/services/T0123ABC/B0456DEF/secretsecret please",
+            "trigger hooks.slack.com/triggers/T0123ABC/123456/secretsecret now",
+            "run hooks.slack.com/workflows/T0123ABC/A0456DEF/789/secretsecret now",
+            # Zapier catch hooks, trailing slash and all.
+            "post to hooks.zapier.com/hooks/catch/1234567/secretsecret/ please",
+            "post to https://hooks.zapier.com/hooks/catch/1234567/secretsecret/ please",
+            # IFTTT: the trigger form and the /use/ form.
+            "hook maker.ifttt.com/trigger/doorbell/with/key/AbC123xYz9 please",
+            "hook https://maker.ifttt.com/trigger/doorbell/with/key/AbC123xYz9 please",
+            "hook maker.ifttt.com/use/AbC123xYz9 please",
+            # Discord: bare, canary with an api version, discordapp.
+            "hook discord.com/api/webhooks/123456789012345678/shorttoken123 end",
+            "hook canary.discord.com/api/v10/webhooks/123456789012345678/abc-DEF_123 end",
+            "hook discordapp.com/api/webhooks/123456789012345678/shorttoken123 end",
+            # Mattermost: any host, at the root or under a subpath.
+            "hook chat.example.com/hooks/kw6h3f9d2s8a1b4c7e0g5j2m9p please",
+            "hook https://chat.example.com/hooks/kw6h3f9d2s8a1b4c7e0g5j2m9p please",
+            "post to https://chat.example.com/mattermost/hooks/k7x9q2w8e5r1t6y3u0i9o8p7a6 please",
+            "post to chat.example.com/chat/team/hooks/k7x9q2w8e5r1t6y3u0i9o8p7a6 please",
+            # A schemeless www. address, path and query and all,
+            # root dot on the host included.
+            "see www.example.com/reset?token=abc123 please",
+            "see www.example.com/a/b please",
+            "see https://www.example.com./reset?token=shortsecret please",
+            "see www.example.com./reset?token=shortsecret please",
+            # A root dot with a port after it goes whole too, and
+            # a Unicode hostname is not matched by its ASCII
+            # prefix only.
+            "see https://www.example.com.:8443/reset?token=shortsecret please",
+            "see www.example.com.:8443/reset?token=shortsecret please",
+            "see https://www.example.cöm/reset?token=shortsecret please",
+            # A percent escape in the host, and a punycode label's
+            # consecutive hyphens, are part of the host too: the
+            # row must not stop at the prefix before them.
+            "see https://www.example.c%6fm/reset?token=shortsecret please",
+            "see www.example.c%6fm/reset?token=shortsecret please",
+            "see https://www.example.xn--p1ai/reset?token=shortsecret please",
+            "see www.example.xn--p1ai/reset?token=shortsecret please",
+            # A fragment after the token goes with the webhook,
+            # scheme or not, Discord and Mattermost alike.
+            "hook https://discord.com/api/webhooks/123/abc#frag-secret end",
+            "hook discord.com/api/webhooks/123/abc#frag-secret end",
+            "hook https://chat.example.com/hooks/kw6h3f9d2s8a1b4c7e0g5j2m9p#frag-secret please",
+            "hook chat.example.com/hooks/kw6h3f9d2s8a1b4c7e0g5j2m9p#frag-secret please",
+            # An apostrophe inside the fragment is part of the
+            # URL: what follows it must not be left standing.
+            "hook https://discord.com/api/webhooks/123/abc#frag'secret-tail end",
+            "hook discord.com/api/webhooks/123/abc#frag'secret-tail end",
+            "hook https://chat.example.com/hooks/kw6h3f9d2s8a1b4c7e0g5j2m9p#frag'secret-tail please",
+            "hook chat.example.com/hooks/kw6h3f9d2s8a1b4c7e0g5j2m9p#frag'secret-tail please",
+        )
+        for example in examples:
+            words = example.split(" ")
+            self.assertEqual(reads.plain(example),
+                             " ".join(words[:-2]) + " [url] " + words[-1],
+                             example)
+        # The sentence punctuation after a webhook is not part of it.
+        self.assertEqual(
+            reads.plain("post to hooks.slack.com/services/T0123ABC/B0456DEF/secretsecret."),
+            "post to [url].")
+        self.assertEqual(reads.plain("see www.example.com/a, then rest"),
+                         "see [url], then rest")
+        # An apostrophe quoting a URL is not part of it.
+        self.assertEqual(reads.plain("see 'www.example.com/a' then rest"),
+                         "see '[url]' then rest")
+        # A root dot with no path after it is the sentence's full
+        # stop, and stays.
+        self.assertEqual(reads.plain("see www.example.com. Next sentence"),
+                         "see [url]. Next sentence")
+        # A www domain inside an email address is not a www
+        # address: the whole address goes, local part and all.
+        self.assertEqual(reads.plain("mail alice@www.example.com now"),
+                         "mail [address] now")
+        # An address that overlaps a URL goes whole with it: the
+        # www in the local part, and a webhook path after the @,
+        # leave neither the local part nor the secret standing.
+        self.assertEqual(
+            reads.plain("mail www.example.com@example.org now"),
+            "mail [address] now")
+        self.assertEqual(
+            reads.plain("mail alice@discord.com/api/webhooks/123/abc now"),
+            "mail [address] now")
+        # Ordinary bare addresses and prose match no row and stay:
+        # a short /hooks/ path, a Discord channel link, a webhook
+        # host with no secret path, and plain words.
+        for text in ("see example.com/hooks/short today",
+                     "see example.com/about today",
+                     "see discord.com/channels/123/456 end",
+                     "hooks.slack.com is down today",
+                     "maker.ifttt.com is down today",
+                     "look at the dot matrix",
+                     "meet at 12:34:56 today"):
+            self.assertEqual(reads.plain(text), text, text)
+        # And what already went still goes the same way.
+        self.assertEqual(reads.plain("see https://example.com/a?b=1 ok"),
+                         "see [url] ok")
+        self.assertEqual(
+            reads.plain("mail me at jane.doe@example.com please"),
+            "mail me at [address] please")
+
 
 class BoardFenceTest(Scratch):
     def test_only_safe_boards_are_read_whatever_is_asked(self):
