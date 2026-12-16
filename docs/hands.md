@@ -1391,7 +1391,18 @@ the adult boards cannot be put in.
 
 **What leaves the hand.** A comment is HTML: it reaches a reader as plain
 text, `<br>` a new line, greentext kept, `>>123` reply links and every
-address and key-like string taken out (`teeny_hands/scrub.py`). Every
+address and key-like string taken out (`teeny_hands/scrub.py`), a phone
+number among them: an international number behind its plus or access
+code, a North American number, a `tel:`, `sms:` or `wa.me/` spelling
+bare, a parenthesised trunk zero after the country code
+("+44 (0)20 ...") included, and a national or compact spelling behind
+its label ("phone number", "mobile", "WhatsApp", "call me at", in any
+case), extension included, all leave as `[address]`, from one table in
+`chan/reads.py`; 911, a date with or without its time, and the same
+words with no number after them are prose and stay. A standing
+thread is classified on its subject before that table runs, so an
+issue number that reads as a phone number cannot mask itself out of
+the "General" exclusion. Every
 post is screened by the guard's lexicon at its strictest
 reading (outbound, as if Teeny said it) and a post with any match, even one
 the guard would pass to its judge, is dropped and only counted
