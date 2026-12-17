@@ -34,6 +34,46 @@ class PlainTextTest(Scratch):
             reads.plain("mail josé@example.com or jane@exämple.com please"),
             "mail [address] or [address] please")
 
+    def test_a_kyrgyz_gauss_kruger_coordinate_is_taken_out(self):
+        self.assertEqual(
+            reads.plain("meet at 13483210.12, 4748321.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 13483210.12\n4748321.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 13483210.1267，4748321.8767 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("mail 13483210.12,4748321.87@example.com ok"),
+            "mail [address] ok")
+        self.assertEqual(
+            reads.plain(
+                "13483210.12;4748321.87@foo.https://example.com/path"),
+            "[address]@[url]")
+        self.assertEqual(
+            reads.plain("A" * 24 + "13483210.12;4748321.87"),
+            "[address]")
+        self.assertEqual(
+            reads.plain(
+                "13483210.12,4748321.87https://example.com/path"),
+            "[address][url]")
+        self.assertEqual(
+            reads.plain("13483210.12,4748321.87" + "A" * 32 + ".1"),
+            "[address][redacted].1")
+        self.assertEqual(
+            reads.plain("meet at 14445000.12, 4650000.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 13483210.12, 4375321.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("room 14 on floor 4"),
+            "room 14 on floor 4")
+        self.assertEqual(
+            reads.plain("see 1.13483210.12, 4748321.87 ok"),
+            "see 1.13483210.12, 4748321.87 ok")
+
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.

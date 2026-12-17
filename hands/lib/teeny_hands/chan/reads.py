@@ -51,6 +51,21 @@ _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
 #: An email address: scrub takes URLs, IP addresses and key-like strings,
 #: but an email is an address too and must not leave the hand.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: A URL, taken out before the coordinate below: scrub's own URL
+#: rule runs per line afterwards, and a coordinate first could eat
+#: the scheme and leave the host and path standing. No letter may
+#: stand before the scheme, but a digit may: a coordinate glued
+#: straight to a URL ("...4748321.87https://...") must not hide it.
+_URL = re.compile(r"(?<![A-Za-z])[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
+#: A Kyrgyz Gauss-Kruger decimal coordinate: a zone-12-to-14
+#: easting, then a northing of roughly 4300-4999 km. A run glued
+#: to either end goes with it whole: taking the digits alone would
+#: leave a tail too short for scrub's key-like rule to catch. A
+#: suffix is taken only as a complete run, never shrunk by
+#: backtracking; an invalid run stays whole for scrub.
+#: No URL, email, IP or key-like run matches it, so a location
+#: was left whole.
+_KYRGYZ_GK = re.compile(r"(?<![\w.-])(?:[A-Za-z0-9_-]*[A-Za-z_-]|\d+)?(?:(?:1[2-4])[3-7]\d{5})\.\d+(?:[,，;]\s*|\s+)(?:(?:4[3-9])\d{5})\.\d+(?:@[\w.-]+\.[^\W\d_]{2,}(?![A-Za-z0-9_-])|[A-Za-z_-][A-Za-z0-9_-]*(?![A-Za-z0-9_-]))?(?!\d|\.\d)")
 #: A MAC address: six hex pairs on one separator. scrub and _IPV6 both miss
 #: it (no "::", not eight groups), so a poster's hardware address left the
 #: hand verbatim. A clock (three groups) never matches.
@@ -112,7 +127,7 @@ def plain(value: Any) -> str:
     parser = _Text()
     parser.feed(value)
     parser.close()
-    text = _REPLY_LINK.sub("", "".join(parser.parts))
+    text = _KYRGYZ_GK.sub("[address]", _URL.sub("[url]", _REPLY_LINK.sub("", "".join(parser.parts))))
     lines = [_MAC.sub("[address]", _IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000)))) for line in text.split("\n")]
     out: list[str] = []
     for line in lines:
