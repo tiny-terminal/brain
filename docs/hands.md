@@ -1391,7 +1391,20 @@ the adult boards cannot be put in.
 
 **What leaves the hand.** A comment is HTML: it reaches a reader as plain
 text, `<br>` a new line, greentext kept, `>>123` reply links and every
-address and key-like string taken out (`teeny_hands/scrub.py`). Every
+address and key-like string taken out (`teeny_hands/scrub.py`), a
+professional registration or licence identifier among them: a
+labelled doctor, nurse, solicitor, teacher, architect,
+electrician or other profession licence, registration, PIN or
+practising certificate number, a named register number (GMC,
+NMC, HCPC, SRA and their kin), an occupational card or scheme
+number, and a professional or medical licence number leaves as
+`[key]`, from one table in `chan/reads.py`, a spaced number
+whole whatever the casing of its groups and however many
+groups it runs to, on a tab or a run of spaces as readily
+as on one space; a fee, an expiry, a salary, a cost, a
+date and a number with no label are not identifiers and
+stay, and a URL after a label still leaves whole, query
+and all. Every
 post is screened by the guard's lexicon at its strictest
 reading (outbound, as if Teeny said it) and a post with any match, even one
 the guard would pass to its judge, is dropped and only counted
