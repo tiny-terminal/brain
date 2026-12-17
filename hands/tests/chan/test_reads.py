@@ -34,6 +34,74 @@ class PlainTextTest(Scratch):
             reads.plain("mail josé@example.com or jane@exämple.com please"),
             "mail [address] or [address] please")
 
+    def test_a_russian_gauss_kruger_coordinate_is_taken_out(self):
+        self.assertEqual(
+            reads.plain("meet at 7418000.35, 6182000.29 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 7418000.35\n6182000.29 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 7418000.3567，6182000.2967 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("mail 7418000.35,6182000.29@example.com ok"),
+            "mail [address] ok")
+        # A key-like run glued to the easting goes with it: I judge
+        # the run with the easting's seven digits counted in, so
+        # taking the coordinate out cannot leave the run standing
+        # under scrub's threshold. A shorter run or a short glued
+        # word stays, as scrub would leave it.
+        self.assertEqual(
+            reads.plain("x7418000.35,6182000.29"),
+            "x[address]")
+        self.assertEqual(
+            reads.plain("A" * 24 + "7418000.35,6182000.29"),
+            "A" * 24 + "[address]")
+        self.assertEqual(
+            reads.plain("A" * 25 + "7418000.35,6182000.29"),
+            "[address]")
+        self.assertEqual(
+            reads.plain("A" * 31 + "7418000.35\n6182000.29"),
+            "[address]")
+        self.assertEqual(
+            reads.plain("sk_ab7418000.35,6182000.29"),
+            "[address]")
+        self.assertEqual(
+            reads.plain("meet at 7418000, 6182000 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 7418000.35, 6182000 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 7418000, 6182000.29 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 7418000.35 , 6182000.29 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 7418000.35 ; 6182000.29 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("ids 1234567, 7654321 ok"),
+            "ids 1234567, 7654321 ok")
+        self.assertEqual(
+            reads.plain("room 8 on floor 8"),
+            "room 8 on floor 8")
+        self.assertEqual(
+            reads.plain("see 1.7418000.35, 6182000.29 ok"),
+            "see 1.7418000.35, 6182000.29 ok")
+        # Behind a >> prefix my reply-link pass would eat the
+        # easting first and leave the fraction and northing, so I
+        # take the coordinate out before reply links go, and again
+        # after for a pair a reply link splits.
+        self.assertEqual(
+            reads.plain("&gt;&gt;7418000.35,6182000.29"),
+            ">>[address]")
+        self.assertEqual(
+            reads.plain("7418000.35<br>&gt;&gt;12345678<br>6182000.29"),
+            "[address]")
+
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.
