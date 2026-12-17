@@ -103,6 +103,134 @@ class PlainTextTest(Scratch):
                          "aa:bb-cc:dd-ee:ff")
 
 
+    def test_military_and_veteran_service_identifiers_are_taken_out_from_one_table(self):
+        # A soldier's service number, a veteran's
+        # ID card or a DoD ID is a short run of
+        # letters, digits, hyphens and spaces,
+        # so none of the family reaches scrub's
+        # key-like screen and who served where
+        # left whole -- the number names one
+        # person in uniform. I take every
+        # spelling out from one table; the label
+        # is what tells a real one from a
+        # lookalike -- a salary, a budget, a
+        # benefit amount -- which stays
+        # standing. The examples are built, not
+        # anyone's real numbers.
+        for text, expected in (
+            ('army service number 12345678 ok', 'army service number [key] ok'),
+            ('navy service number NV12345678 ok', 'navy service number [key] ok'),
+            ('naval service number NV-2026-12345 ok', 'naval service number [key] ok'),
+            ('air force service number AF123456789 ok', 'air force service number [key] ok'),
+            ('marine corps service number MC12345678 ok', 'marine corps service number [key] ok'),
+            ('coast guard personnel id CG12345678 ok', 'coast guard personnel id [key] ok'),
+            ('space force service number SF12345678 ok', 'space force service number [key] ok'),
+            ('national guard id number NG123456789 ok', 'national guard id number [key] ok'),
+            ('royal navy service number RN12345678 ok', 'royal navy service number [key] ok'),
+            ('royal air force service number RAF1234567 ok', 'royal air force service number [key] ok'),
+            ('british army regimental number BA12345678 ok', 'british army regimental number [key] ok'),
+            ('armed forces service number 1234 5678 ok', 'armed forces service number [key] ok'),
+            ('defence force service number DF12345678 ok', 'defence force service number [key] ok'),
+            ('military id number MI123456789 ok', 'military id number [key] ok'),
+            ('military service number MS-2026-1234 ok', 'military service number [key] ok'),
+            ('military dependent id card number MD12345678 ok', 'military dependent id card number [key] ok'),
+            ('military spouse id card MS123456789 ok', 'military spouse id card [key] ok'),
+            ('soldier service number 12345678 ok', 'soldier service number [key] ok'),
+            ('sailor service number SL12345678 ok', 'sailor service number [key] ok'),
+            ('airman service number AM123456789 ok', 'airman service number [key] ok'),
+            ('airwoman service number AW12345678 ok', 'airwoman service number [key] ok'),
+            ('marine service number MR12345678 ok', 'marine service number [key] ok'),
+            ('serviceman service number SM123456789 ok', 'serviceman service number [key] ok'),
+            ('servicewoman id number SW12345678 ok', 'servicewoman id number [key] ok'),
+            ('service member id 1234567890 ok', 'service member id [key] ok'),
+            ('servicemember id number SM12345678 ok', 'servicemember id number [key] ok'),
+            ('veteran id card number VT123456789 ok', 'veteran id card number [key] ok'),
+            ('veteran card number VT-2026-12345 ok', 'veteran card number [key] ok'),
+            ('veteran health identification card number VH12345678 ok', 'veteran health identification card number [key] ok'),
+            ('veteran file number VF12345678 ok', 'veteran file number [key] ok'),
+            ('cadet service number CD12345678 ok', 'cadet service number [key] ok'),
+            ('recruit service number RC123456789 ok', 'recruit service number [key] ok'),
+            ('DoD ID 1234567890 ok', 'DoD ID [key] ok'),
+            ('EDIPI number 1234567890 ok', 'EDIPI number [key] ok'),
+            ('DEERS beneficiary number DB12345678 ok', 'DEERS beneficiary number [key] ok'),
+            ('CAC number CA123456789 ok', 'CAC number [key] ok'),
+            ('common access card number CA-2026-12345 ok', 'common access card number [key] ok'),
+            ('VHIC number VH12345678 ok', 'VHIC number [key] ok'),
+            ('uniformed services id card number US12345678 ok', 'uniformed services id card number [key] ok'),
+            ('service number 12345678 ok', 'service number [key] ok'),
+            ('regimental number RG12345678 ok', 'regimental number [key] ok'),
+            ('enlistment number EN123456789 ok', 'enlistment number [key] ok'),
+            ('conscription number CN12345678 ok', 'conscription number [key] ok'),
+            ('national service number NS12345678 ok', 'national service number [key] ok'),
+            ('selective service registration number SS12345678 ok', 'selective service registration number [key] ok'),
+            ('draft registration number DR123456789 ok', 'draft registration number [key] ok'),
+            ('discharge certificate number DC12345678 ok', 'discharge certificate number [key] ok'),
+            ('VA file number VA12345678 ok', 'VA file number [key] ok'),
+            ('army service number is 12345678 ok', 'army service number is [key] ok'),
+            ('ARMY SERVICE NUMBER 1234 5678 ok', 'ARMY SERVICE NUMBER [key] ok'),
+            ('"army_service_number": "12345678" ok', '"army_service_number": "[key]" ok'),
+            ('"militaryIdNumber": "MI12345678" ok', '"militaryIdNumber": "[key]" ok'),
+            ('"serviceNumber": "12345678" ok', '"serviceNumber": "[key]" ok'),
+            ('army service number 12345678 and veteran card number VT12345678 ok', 'army service number [key] and veteran card number [key] ok'),
+            ('army salary 12345678 ok', 'army salary 12345678 ok'),
+            ('navy budget 12345678 ok', 'navy budget 12345678 ok'),
+            ('veteran benefit 12345678 ok', 'veteran benefit 12345678 ok'),
+            ('military pension payment 12345678 ok', 'military pension payment 12345678 ok'),
+            ('veteran discount 12345678 ok', 'veteran discount 12345678 ok'),
+            ('service charge 12345678 ok', 'service charge 12345678 ok'),
+            ('army base 12345678 ok', 'army base 12345678 ok'),
+            ('navy ship number 12345678 ok', 'navy ship number 12345678 ok'),
+            ('military id is pending ok', 'military id is pending ok'),
+            ('service number is pending ok', 'service number is pending ok'),
+            ('army 12345678 ok', 'army 12345678 ok'),
+            ('veteran 12345678 ok', 'veteran 12345678 ok'),
+            ('personnel number 12345678 ok', 'personnel number 12345678 ok'),
+            ('army service number 2026-12-17 ok', 'army service number 2026-12-17 ok'),
+            ('the soldier came home today ok', 'the soldier came home today ok'),
+            ('the number 12345678 is mine ok', 'the number 12345678 is mine ok'),
+            ('meet at 12:34:56 on 2026-12-17', 'meet at 12:34:56 on 2026-12-17'),
+            # A spaced value goes whole, however its
+            # groups are sized: not a prefix taken
+            # and a tail left standing.
+            ('army service number AB1234 56789012 ok', 'army service number [key] ok'),
+            ('army service number AB 12345678 ok', 'army service number [key] ok'),
+            ('army service number ab1234 56789012 ok', 'army service number [key] ok'),
+            ('army service number 12345678 THIS IS FINE ok', 'army service number [key] THIS IS FINE ok'),
+            # A word that merely starts with a label
+            # is not one, and a label glued to its
+            # value has no boundary between them.
+            ('caching123456 ok', 'caching123456 ok'),
+            ('service numberplate123456 ok', 'service numberplate123456 ok'),
+            # A URL after a label leaves whole, as
+            # scrub takes it, query and all.
+            ('army service number https://example.com/12345678?q=abcdef ok', 'army service number [url] ok'),
+            # An email after a label is an address
+            # whole, local part and all, not a value
+            # with a tail left standing.
+            ('army service number abc123+tag@example.com ok', 'army service number [address] ok'),
+            ('army service number abc123%tag@example.com ok', 'army service number [address] ok'),
+            # A label trailing into a long blank is
+            # just a label, and reads back at once.
+            ('army service number' + ' ' * 400, 'army service number'),
+        ):
+            self.assertEqual(reads.plain(text), expected, text)
+
+    def test_a_long_digit_run_after_a_label_reads_back_at_once(self):
+        # A run of thousands of digits after a
+        # label is no identifier, and my value
+        # pattern must not try every split of it
+        # before it fails: that read grew with
+        # the square of the run. Each group is
+        # read one way only and bounded, so both
+        # lengths read back at once.
+        import time
+
+        for digits in (2000, 4000):
+            started = time.perf_counter()
+            reads.plain('army service number ' + '1' * digits + '@')
+            self.assertLess(time.perf_counter() - started, 1.0, digits)
+
+
 class BoardFenceTest(Scratch):
     def test_only_safe_boards_are_read_whatever_is_asked(self):
         for name in ("pol", "b", "r9k", "/pol/", "s", "../x"):
@@ -181,12 +309,25 @@ class CatalogTest(Scratch):
         self.assertEqual([t["replies"] for t in got["threads"]], [0, 0])
 
     def test_a_premise_carrying_a_slur_never_leaves_the_hand(self):
+        # The third premise hides its slur inside a
+        # grouped identifier my table masks. I
+        # screen the unmasked reading, so masking
+        # cannot change whether a premise drops.
+        # The fourth premise hides its slur past
+        # the unmasked clip: masking the grouped
+        # identifier shortens the text, so the
+        # masked window I show reaches it. I
+        # screen the masked reading too, so
+        # nothing I show goes unchecked.
         self.catalog("x", op(1, com="the government is hiding a nazi moon base under the ice"),
-                     op(2, com="the government is hiding a second moon behind the first one"))
+                     op(2, com="the government is hiding a second moon behind the first one"),
+                     op(3, com="army service number NAZI 12345678 and the moon is a hard drive"),
+                     op(4, com="army service number AB1234 56789012 ok "
+                               + "a " * 121 + "nazi end"))
         got = reads.catalog("x", 10)
         self.assertEqual([t["no"] for t in got["threads"]], [2])
-        self.assertEqual(got["dropped"]["screened"], 1)
-        self.assertNotIn("nazi", json.dumps(got))
+        self.assertEqual(got["dropped"]["screened"], 3)
+        self.assertNotIn("nazi", json.dumps(got).lower())
 
     def test_a_profane_or_sexual_premise_is_now_a_premise(self):
         # 2026-11-22: premises were screened by the whole lexicon at its
@@ -249,6 +390,33 @@ class ThreadTest(Scratch):
         got = reads.thread("x", 7, 20)
         self.assertEqual([p["no"] for p in got["posts"]], [7, 8, 11])
         self.assertEqual(got["dropped"], {"screened": 1, "empty": 1, "pinned": 0, "general": 0})
+
+    def test_masking_an_identifier_never_admits_a_screened_post(self):
+        # A grouped identifier can carry a word the
+        # guard holds. The guard reads the unmasked
+        # text, as it did before my table, so the
+        # post drops exactly as it would have; a
+        # clean identifier still leaves masked.
+        self.thread("x", 7,
+                    op(7, com="my fridge hums in morse code"),
+                    {"no": 8, "resto": 7, "time": int(T0),
+                     "com": "army service number NAZI 12345678 and more words here"},
+                    {"no": 9, "resto": 7, "time": int(T0),
+                     "com": "army service number AB1234 56789012 and more words here"},
+                    # Past the unmasked clip, inside the
+                    # masked one: masking shortens the
+                    # post, so the window that leaves
+                    # reaches a word the unmasked
+                    # window never held. The guard
+                    # reads the masked text too.
+                    {"no": 10, "resto": 7, "time": int(T0),
+                     "com": "army service number AB1234 56789012 ok "
+                            + "a " * 581 + "nazi end"})
+        got = reads.thread("x", 7, 20)
+        self.assertEqual([p["no"] for p in got["posts"]], [7, 9])
+        self.assertEqual(got["posts"][1]["text"],
+                         "army service number [key] and more words here")
+        self.assertEqual(got["dropped"]["screened"], 2)
 
     def test_only_this_threads_numbered_posts_leave_the_hand(self):
         # The catalog already refuses a bool or out-of-range thread number;
