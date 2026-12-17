@@ -89,6 +89,20 @@ class PlainTextTest(Scratch):
         self.assertEqual(reads.plain("error::here fails"),
                          "error::here fails")
 
+    def test_a_phone_number_is_taken_out(self):
+        # A phone number is an address too: scrub and the email pattern
+        # both miss it, so a poster's number left the hand verbatim in
+        # a premise and in a thread read alike.
+        for text in ("call me at +1 415-555-0132 tonight",
+                     "call me at +44 20 7946 0958 tonight",
+                     "call me at (415) 555-0132 tonight",
+                     "call me at 415.555.0132 tonight", "call me at +44 7700 900123 tonight", "call me at +33 6 12 34 56 78 tonight", "call me at 415<br>555<br>0132 tonight"):
+            self.assertEqual(reads.plain(text),
+                             "call me at [address] tonight", text)
+        # A date, a clock and a version are not phone numbers.
+        self.assertEqual(reads.plain("meet on 2026-12-15 at 12:34:56, version 1.2.3, build 1.234.567.8901"),
+                         "meet on 2026-12-15 at 12:34:56, version 1.2.3, build 1.234.567.8901")
+
     def test_a_mac_address_is_taken_out(self):
         # Six hex pairs are a hardware address, on either separator; scrub
         # and the IPv6 pattern both miss it, so it left the hand verbatim.
