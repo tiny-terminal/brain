@@ -34,6 +34,76 @@ class PlainTextTest(Scratch):
             reads.plain("mail josé@example.com or jane@exämple.com please"),
             "mail [address] or [address] please")
 
+    def test_a_lithuanian_lks94_coordinate_is_taken_out(self):
+        self.assertEqual(
+            reads.plain("meet at 582345.67, 6087654.32 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 582345.67\n6087654.32 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 582345.6767，6087654.3267 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("mail 582345.67,6087654.32@example.com ok"),
+            "mail [address] ok")
+        self.assertEqual(
+            reads.plain("room 8 on floor 8"),
+            "room 8 on floor 8")
+        self.assertEqual(
+            reads.plain("see 1.582345.67, 6087654.32 ok"),
+            "see 1.582345.67, 6087654.32 ok")
+        # LKS94's own axis order is northing first, labelled or not:
+        # I take that spelling out too.
+        self.assertEqual(
+            reads.plain("meet at 6087654.32, 582345.67 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("x=6087654.32 y=582345.67"),
+            "[address]")
+        self.assertEqual(
+            reads.plain("meet at x=6087654.32, y=582345.67 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at y=582345.67 x=6087654.32 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("mail 6087654.32,582345.67@example.com ok"),
+            "mail [address] ok")
+        self.assertEqual(
+            reads.plain("see 1.6087654.32, 582345.67 ok"),
+            "see 1.6087654.32, 582345.67 ok")
+        # The integer spelling is the same point with no decimals:
+        # I take that out too, in either axis order, labelled or not.
+        self.assertEqual(
+            reads.plain("meet at 582345, 6087654 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 6087654, 582345 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("x=6087654 y=582345"),
+            "[address]")
+        self.assertEqual(
+            reads.plain("mail 582345,6087654@example.com ok"),
+            "mail [address] ok")
+        self.assertEqual(
+            reads.plain("see 1.582345, 6087654 ok"),
+            "see 1.582345, 6087654 ok")
+        # A key-like run glued to either end goes whole with the
+        # pair: taking only the digits would leave a fragment too
+        # short for scrub's key pattern to catch.
+        self.assertEqual(
+            reads.plain("abcdefghijklmnopqrstuvwxyz400000 6000000"),
+            "[address]")
+        self.assertEqual(
+            reads.plain("582345 6087654abcdefghijklmnopqrstuvwxyz"),
+            "[address]")
+        # An attached domain goes whole, punycode TLD included:
+        self.assertEqual(
+            reads.plain("mail 582345,6087654@example.xn--p1ai ok"),
+            "mail [address] ok")
+
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.
