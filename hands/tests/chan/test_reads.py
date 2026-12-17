@@ -102,6 +102,119 @@ class PlainTextTest(Scratch):
         self.assertEqual(reads.plain("aa:bb-cc:dd-ee:ff"),
                          "aa:bb-cc:dd-ee:ff")
 
+    def test_a_host_goes_whole_before_the_key_like_pass(self):
+        # A complete IPv4 or IPv6 host leaves before the key-like
+        # pass can take its last group with a long hyphenated
+        # suffix and leave the rest of the address standing, as
+        # scrub removed the whole host first. The compressed
+        # dotted-quad forms and a MAC address go whole too, in
+        # both readings; an email still leaves entire.
+        suffix = "-" + "A" * 30
+        for text, expected in (
+            ("host 2001:0db8:85a3:0000:0000:8a2e:0370:7334"
+             + suffix + " ok", "host [host]" + suffix + " ok"),
+            ("host 192.0.2.1" + suffix + " ok",
+             "host [host]" + suffix + " ok"),
+            ("host ::ffff:192.0.2.1" + suffix + " ok",
+             "host [host]" + suffix + " ok"),
+            ("host 2001:db8::192.0.2.1" + suffix + " ok",
+             "host [host]" + suffix + " ok"),
+            ("mac aa:bb:cc:dd:ee:ff" + suffix + " ok",
+             "mac [address]" + suffix + " ok"),
+            ("mail 192.0.2.1@example.com ok", "mail [address] ok"),
+        ):
+            self.assertEqual(reads.plain(text), expected, text)
+            self.assertEqual(
+                reads.plain(text, _for_screening=True), expected, text)
+
+    def test_student_and_employee_identifiers_are_taken_out_from_one_table(self):
+        # A student or employee identifier is an address: a
+        # student number is a short run of letters, digits
+        # and hyphens, so none of the family reaches scrub's
+        # key-like screen and a poster's institutional
+        # identity left my hand whole. I take every spelling
+        # out from one table; the label is what tells a real
+        # one from a lookalike -- a head count, fees, a
+        # salary, a bare count -- which stays standing. The
+        # examples are built, not anyone's real identifiers.
+        for text, expected in (
+            ('my student id is 123456789 ok', 'my student id is [address] ok'),
+            ('student number 1234 5678 9012 ok', 'student number [address] ok'),
+            ('student card number 123-456-789 ok', 'student card number [address] ok'),
+            ('student card 987654321 ok', 'student card [address] ok'),
+            ('pupil id: PUP-88412093 ok', 'pupil id: [address] ok'),
+            ('matriculation number 2023123456 ok', 'matriculation number [address] ok'),
+            ('enrolment number ENR1234567 ok', 'enrolment number [address] ok'),
+            ('enrollment number 123456789 ok', 'enrollment number [address] ok'),
+            ('university student id UNI-123456 ok', 'university student id [address] ok'),
+            ('college student number 987654321 ok', 'college student number [address] ok'),
+            ('school student id SCH123456 ok', 'school student id [address] ok'),
+            ('student registration number REG-1234567 ok', 'student registration number [address] ok'),
+            ('"student_id": "123456789" ok', '"student_id": "[address]" ok'),
+            ('"student_number": "ABC123456" ok', '"student_number": "[address]" ok'),
+            ('employee id EMP-88412093 ok', 'employee id [address] ok'),
+            ('employee number 12345678 ok', 'employee number [address] ok'),
+            ('staff id: STF123456 ok', 'staff id: [address] ok'),
+            ('staff number 1234 5678 ok', 'staff number [address] ok'),
+            ('personnel number PER-123456 ok', 'personnel number [address] ok'),
+            ('personnel id 987654321 ok', 'personnel id [address] ok'),
+            ('payroll number PAY1234567 ok', 'payroll number [address] ok'),
+            ('payroll id 123456789 ok', 'payroll id [address] ok'),
+            ('employee badge number BDG-123456 ok', 'employee badge number [address] ok'),
+            ('staff badge id 12345678 ok', 'staff badge id [address] ok'),
+            ('faculty id FAC123456 ok', 'faculty id [address] ok'),
+            ('worker id WRK123456 ok', 'worker id [address] ok'),
+            ('"employee_id": "123456789" ok', '"employee_id": "[address]" ok'),
+            ('my student id is expired ok', 'my student id is expired ok'),
+            ('student id 42 ok', 'student id 42 ok'),
+            ('student count 123456 ok', 'student count 123456 ok'),
+            ('employee count 123456 ok', 'employee count 123456 ok'),
+            ('student fees are 123456 ok', 'student fees are 123456 ok'),
+            ('employee salary is 123456 ok', 'employee salary is 123456 ok'),
+            ('student number 2026-12-17 ok', 'student number 2026-12-17 ok'),
+            ('a student is happy ok', 'a student is happy ok'),
+            ('the employee handbook is missing ok', 'the employee handbook is missing ok'),
+            ('my employee id is pending ok', 'my employee id is pending ok'),
+            ('staff meeting notes are ready ok', 'staff meeting notes are ready ok'),
+            ('the number 123456789 is mine ok', 'the number 123456789 is mine ok'),
+            ('meet at 12:34:56 on 2026-12-17', 'meet at 12:34:56 on 2026-12-17'),
+            # The complete grouped run goes whole however it is
+            # spaced -- a non-breaking space, a tab, a repeated
+            # space, groups wider than the old pattern allowed --
+            # with no tail left standing.
+            ('student number 1234&nbsp;5678 ok',
+             'student number [address] ok'),
+            ('student number 1234\t5678 ok',
+             'student number [address] ok'),
+            ('student number 1234  5678 ok',
+             'student number [address] ok'),
+            ('student number 12345678 90123456 ok',
+             'student number [address] ok'),
+            ('employee id 123456 789012 345678 ok',
+             'employee id [address] ok'),
+            # A whole value the hand already removed entire stays
+            # entire: the table must not replace only the part it
+            # recognises inside an email or a key-like string and
+            # leave the rest standing.
+            ('student id person123@private.example.com ok',
+             'student id [address] ok'),
+            ('student id sk-123456_ABCDEF ok',
+             'student id [redacted] ok'),
+        ):
+            self.assertEqual(reads.plain(text), expected, text)
+
+    def test_masking_an_identifier_cannot_hide_a_screened_term(self):
+        # A qualifying hyphenated value can carry a lexicon term as
+        # one word. The screens decide on a reading with the table
+        # left out, so masking the value for a reader cannot remove
+        # the evidence the drop rule needs; the displayed text
+        # still masks it whole.
+        text = 'student id ABC-TERM-123 and more words here ok'
+        self.assertEqual(reads.plain(text),
+                         'student id [address] and more words here ok')
+        self.assertEqual(
+            reads.plain(text, _for_screening=True), text)
+
 
 class BoardFenceTest(Scratch):
     def test_only_safe_boards_are_read_whatever_is_asked(self):
@@ -188,6 +301,30 @@ class CatalogTest(Scratch):
         self.assertEqual(got["dropped"]["screened"], 1)
         self.assertNotIn("nazi", json.dumps(got))
 
+    def test_an_idiom_completed_past_the_premise_cutoff_exempts_nothing(self):
+        # The screen decides on the clipped excerpt in both
+        # readings. A term inside the cutoff whose exempt idiom
+        # is completed only past it drops the premise, whether
+        # the term stands visible, rides inside a masked
+        # identifier, or is pulled into the excerpt when a long
+        # grouped identifier is masked shorter.
+        visible = (" ".join(["moon"] * 54)
+                   + " spic and span and the moon is a hard drive")
+        inside = (" ".join(["moon"] * 51)
+                  + " student id 123-spic and span"
+                  + " and the moon is a hard drive")
+        pulled = ("student number " + " ".join(["1234"] * 12)
+                  + " " + " ".join(["moon"] * 49)
+                  + " spic and span and the moon is a hard drive")
+        self.catalog("x", op(1, com=visible), op(2, com=inside),
+                     op(3, com=pulled),
+                     op(4, com="the government is hiding a second"
+                               " moon behind the first one"))
+        got = reads.catalog("x", 10)
+        self.assertEqual([t["no"] for t in got["threads"]], [4])
+        self.assertEqual(got["dropped"]["screened"], 3)
+        self.assertNotIn("spic", json.dumps(got))
+
     def test_a_profane_or_sexual_premise_is_now_a_premise(self):
         # 2026-11-22: premises were screened by the whole lexicon at its
         # strictest, and the studio's sparks came through thin. Only a slur
@@ -249,6 +386,27 @@ class ThreadTest(Scratch):
         got = reads.thread("x", 7, 20)
         self.assertEqual([p["no"] for p in got["posts"]], [7, 8, 11])
         self.assertEqual(got["dropped"], {"screened": 1, "empty": 1, "pinned": 0, "general": 0})
+
+    def test_an_idiom_completed_past_the_post_cutoff_exempts_nothing(self):
+        # As for a premise, a post's screen decides on the
+        # clipped excerpt in both readings: a term inside the
+        # cutoff, visible or inside a masked identifier, drops
+        # the post when its exempt idiom completes only past it.
+        visible = (" ".join(["moon"] * 238)
+                   + " spic and span and more moon words here")
+        inside = (" ".join(["moon"] * 235)
+                  + " student id 123-spic and span"
+                  + " and more moon words here")
+        self.thread("x", 7,
+                    op(7, com=visible),
+                    {"no": 8, "resto": 7, "time": int(T0),
+                     "com": inside},
+                    {"no": 9, "resto": 7, "time": int(T0),
+                     "com": "it says buy eggs"})
+        got = reads.thread("x", 7, 20)
+        self.assertEqual([p["no"] for p in got["posts"]], [9])
+        self.assertEqual(got["dropped"]["screened"], 2)
+        self.assertNotIn("spic", json.dumps(got))
 
     def test_only_this_threads_numbered_posts_leave_the_hand(self):
         # The catalog already refuses a bool or out-of-range thread number;

@@ -48,9 +48,119 @@ PREMISE_MIN = 24
 #: Of a board's catalog, the liveliest threads a spark is drawn from.
 POOL = 40
 _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
+
+#: Student and employee identifiers, one table for the whole
+#: family instead of one pattern per spelling. scrub.py is
+#: frozen, and none of these shapes reaches its key-like
+#: screen: a student or employee number is a short run of
+#: letters, digits and hyphens, so a poster's institutional
+#: identity left my hand whole -- the number a school, a
+#: university or an employer would ask for first. Each row
+#: is a name, its pattern and the check its value must pass;
+#: a labelled row keeps its label ("student id [address]")
+#: and takes only the value, because the label is the
+#: context a bare shape lacks: on its own a student number
+#: is just digits, so there is no bare row. A head count,
+#: fees and a salary are not identifiers and stay. This is
+#: not the tax family's employer identification number
+#: (#3336): that identifies the employer to a revenue
+#: office, this identifies the person to their institution.
+
+def _is_institutional_number(value: str) -> bool:
+    # A student or employee number carries a digit and is at
+    # least six characters of it; a word after the label
+    # ("student id is expired"), a bare count ("student id
+    # 42") and a date are not one.
+    compact = [ch for ch in value if ch.isalnum()]
+    return (len(compact) >= 6
+            and any(ch.isdigit() for ch in compact)
+            and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value))
+
+
+# The grouped spelling takes the complete whitespace-separated
+# digit run, however the groups fall, so no tail is left standing
+# ("12345678 90123456" goes whole, not just its first run); the
+# check above validates the combined length. The token spelling
+# likewise takes the whole uninterrupted token. Whitespace is
+# folded to single spaces before the table runs, so a non-breaking
+# space, a tab or a repeated space groups the same way.
+_INSTITUTIONAL_VALUE = (r"(\d+(?: \d+)+"
+                        r"|[A-Za-z0-9][A-Za-z0-9-]{4,}[A-Za-z0-9])"
+                        r"(?![A-Za-z0-9-])")
+# One whitespace run belongs to one element of the separator:
+# overlapping \s* groups retry every split of a long run of
+# spaces after a label before failing, which is quadratic.
+_INSTITUTIONAL_SEP = r"\s*(?:[\"']\s*)?(?:(?i:is)\s+)?(?:[:=]\s*)?[\"']?"
+_INSTITUTIONAL_IDENTIFIERS = tuple(
+    (name, re.compile(pattern), check)
+    for name, pattern, check in (
+        # The separator may be a colon, an equals, the word
+        # "is", or the quotes of a pasted JSON pair. The
+        # specific rows come before the generic ones, so a
+        # university student or an employee badge keeps its
+        # whole label.
+        ("matriculation or enrolment number",
+         r"\b((?i:(?:matriculation|enrolment|enrollment)"
+         r"[\s_-](?:number|no\.?|#|id))"
+         + _INSTITUTIONAL_SEP + r")" + _INSTITUTIONAL_VALUE,
+         _is_institutional_number),
+        ("student number",
+         r"\b((?i:(?:(?:university|college|school|graduate"
+         r"|undergraduate)[\s_-])?(?:student|pupil|learner)"
+         r"(?:[\s_-](?:card|registration))?"
+         r"[\s_-](?:number|no\.?|#|id)"
+         r"|(?:student|pupil)[\s_-]card)"
+         + _INSTITUTIONAL_SEP + r")" + _INSTITUTIONAL_VALUE,
+         _is_institutional_number),
+        ("personnel or payroll number",
+         r"\b((?i:(?:personnel|payroll)"
+         r"[\s_-](?:number|no\.?|#|id))"
+         + _INSTITUTIONAL_SEP + r")" + _INSTITUTIONAL_VALUE,
+         _is_institutional_number),
+        ("employee or staff number",
+         r"\b((?i:(?:employee|staff|faculty|worker)"
+         r"(?:[\s_-]badge)?[\s_-](?:number|no\.?|#|id)"
+         r"|(?:employee|staff)[\s_-]badge)"
+         + _INSTITUTIONAL_SEP + r")" + _INSTITUTIONAL_VALUE,
+         _is_institutional_number),
+    )
+)
+
+
+def _take_institutional_identifiers(line: str) -> str:
+    """LINE with every student or employee identifier in
+    _INSTITUTIONAL_IDENTIFIERS taken out, before scrub runs."""
+    for _name, pattern, check in _INSTITUTIONAL_IDENTIFIERS:
+        def out(match: re.Match, check=check) -> str:
+            return (match.group(1) + "[address]"
+                    if check(match.group(2)) else match.group(0))
+        line = pattern.sub(out, line)
+    return line
+
 #: An email address: scrub takes URLs, IP addresses and key-like strings,
 #: but an email is an address too and must not leave the hand.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: A URL and a key-like string, in scrub's own shapes: they go
+#: whole before the institutional table runs, or a labelled match
+#: inside one ("student id person123@private.example.com", a
+#: "sk-..." token after a label) would replace only the part it
+#: recognises and leave the rest of a value scrub used to remove
+#: entire standing in the open. A host goes whole before the
+#: key-like pass for the same reason, in scrub's own order: that
+#: pass would otherwise take a host's last group with a long
+#: hyphenated suffix ("192.0.2.1-" and thirty letters) and leave
+#: the rest of the address standing, where scrub removed the
+#: complete host first.
+_URL = re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
+_KEYISH = re.compile(r"\b(?:sk|pk|ghp|gho|github_pat|xox[a-z]?|AKIA)[-_A-Za-z0-9]{6,}|[A-Za-z0-9_-]{32,}")
+#: A dotted-quad host, in scrub's own shape.
+_HOST = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
+#: An IPv6 literal ending in a dotted quad, compressed forms
+#: included ("::ffff:192.0.2.1"), in scrub's own shape: the
+#: key-like pass must not clip the quad before this sees it.
+_IPV6_QUAD = re.compile(r"(?<![0-9A-Za-z_:])(?:(?:[0-9A-Fa-f]{1,4}:){6}"
+                        r"|(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*)?::(?:[0-9A-Fa-f]{1,4}:)*)"
+                        r"(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
 #: A MAC address: six hex pairs on one separator. scrub and _IPV6 both miss
 #: it (no "::", not eight groups), so a poster's hardware address left the
 #: hand verbatim. A clock (three groups) never matches.
@@ -104,16 +214,50 @@ class _Text(html.parser.HTMLParser):
             self.parts.append(data)
 
 
-def plain(value: Any) -> str:
+def plain(value: Any, _for_screening: bool = False) -> str:
     """A comment as plain text: no reply links, no addresses, nothing
-    key-like; lines kept, blank runs folded. "" for a non-string."""
+    key-like; lines kept, blank runs folded. "" for a non-string.
+
+    The screening reading (_for_screening) is the same text with the
+    institutional table left out: a qualifying value can carry a
+    lexicon term as one hyphenated word, and masking it before the
+    post and premise screens run would remove the very evidence
+    their drop rule decides on. The screens decide on the clipped
+    excerpt in both readings (see _shape and thread): words past
+    the cutoff cannot complete an exempt idiom for a term the
+    excerpt itself carries, and masking cannot pull a term into
+    the excerpt unscreened. Only the text a reader receives is
+    masked."""
     if not isinstance(value, str):
         return ""
     parser = _Text()
     parser.feed(value)
     parser.close()
     text = _REPLY_LINK.sub("", "".join(parser.parts))
-    lines = [_MAC.sub("[address]", _IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000)))) for line in text.split("\n")]
+
+    def line_out(line: str) -> str:
+        # Whitespace folds first, as scrub folds it, so grouped
+        # identifiers group the same however they were spaced.
+        line = " ".join(line.split())
+        # Whole values before the table, in scrub's own order: a
+        # URL and an email leave entire, then a complete IPv4 or
+        # IPv6 host (and a MAC address) before the key-like pass
+        # can clip its last group with a long suffix, then a
+        # key-like string entire, never in pieces. No step here
+        # clips an institutional identifier: a value with a dot
+        # or a colon in it is not one the table would take.
+        line = _EMAIL.sub("[address]", _URL.sub("[url]", line))
+        line = _MAC.sub("[address]", _HOST.sub(
+            "[host]", _IPV6.sub(
+                "[host]", _IPV6_QUAD.sub(
+                    "[host]", _EMBEDDED.sub("[host]", line)))))
+        line = _KEYISH.sub("[redacted]", line)
+        if not _for_screening:
+            line = _take_institutional_identifiers(line)
+        return _MAC.sub("[address]", _IPV6.sub(
+            "[host]", _EMAIL.sub("[address]", scrub(line, 10_000))))
+
+    lines = [line_out(line) for line in text.split("\n")]
     out: list[str] = []
     for line in lines:
         if line or (out and out[-1]):
@@ -191,6 +335,21 @@ def premise(thread: Mapping[str, Any]) -> str:
     return _clip(text, PREMISE_CHARS)
 
 
+def _premise_screening(thread: Mapping[str, Any]) -> str:
+    """The premise as the slur screen must also see it: clipped
+    exactly as the emitted premise is clipped, but with
+    institutional identifiers unmasked, so masking one cannot
+    hide a term the drop rule would have caught -- and words
+    past the cutoff cannot complete an exempt idiom for a term
+    inside it, as they could when this reading was unclipped."""
+    subject = plain(thread.get("sub"), _for_screening=True)
+    body = " / ".join(
+        line for line in plain(
+            thread.get("com"), _for_screening=True).split("\n") if line)
+    text = f"{subject}: {body}" if subject and body else subject or body
+    return _clip(text, PREMISE_CHARS)
+
+
 class Dropped:
     """What a read left out, counted, never shown."""
 
@@ -215,7 +374,12 @@ def _shape(board: str, thread: Mapping[str, Any], dropped: Dropped) -> Json | No
     if len(text) < PREMISE_MIN:
         dropped.empty += 1
         return None
-    if hateful(text):
+    # Both clipped readings must pass: the unmasked one, so an
+    # identifier cannot hide a term (and an idiom completed past
+    # the cutoff cannot exempt one inside it), and the emitted
+    # one, so masking a long identifier cannot pull a term past
+    # the cutoff into the excerpt unscreened.
+    if hateful(text) or hateful(_premise_screening(thread)):
         dropped.screened += 1
         return None
     replies = thread.get("replies")
@@ -270,7 +434,15 @@ def thread(board: Any, no: Any, max_posts: int, api: RestApi | None = None) -> J
         if not text and not subject:
             dropped.empty += 1
             continue
-        if not clean(f"{subject}\n{text}"):
+        # Both clipped readings must pass, as for a premise: the
+        # unmasked excerpt, so an identifier cannot hide a term
+        # and an idiom completed past the cutoff cannot exempt
+        # one inside it, and the emitted excerpt itself.
+        screening = "{}\n{}".format(
+            plain(post.get("sub"), _for_screening=True),
+            _clip(plain(post.get("com"), _for_screening=True),
+                  _TEXT_CHARS))
+        if not clean(screening) or not clean(f"{subject}\n{text}"):
             dropped.screened += 1
             continue
         entry: Json = {"no": post_no, "op": resto == 0}
