@@ -51,6 +51,32 @@ _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
 #: An email address: scrub takes URLs, IP addresses and key-like strings,
 #: but an email is an address too and must not leave the hand.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: A Tajik Gauss-Kruger coordinate, easting-first or
+#: northing-first, decimal fractions optional. Tajikistan spans
+#: roughly 67.5-75.2E, so it sits in Gauss-Kruger zones 12 and
+#: 13, and roughly 36.7-41.1N, a northing of about 4070-4570 km,
+#: so I take the enclosing 4000-4599 km band. At these latitudes
+#: a zone's half-width is under 270 km around the 500 km false
+#: easting, so a real easting lies roughly 230-770 km and starts
+#: 2xxxxx-7xxxxx; 1xxxxx and 8xxxxx/9xxxxx cannot be one, and a
+#: point past a zone edge is written in the neighbouring zone,
+#: still inside that band. Letters glued to either end and an
+#: attached @tail, dotted or not, go with it whole: refusing the
+#: match at a letter instead would leave the coordinate digits
+#: standing, and taking the digits alone would leave a tail too
+#: short for scrub's key-like rule to catch. A digit glued in
+#: front is not consumed, so a nine-digit number stays whole.
+#: No URL, email, IP or key-like run matches it, so a location
+#: was left whole.
+_TAJIK_EASTING = r"1[2-3][2-7]\d{5}"
+_TAJIK_NORTHING = r"4[0-5]\d{5}"
+_TAJIK_GK = re.compile(
+    r"(?<![\d.])[^\W\d]*(?:"
+    + _TAJIK_EASTING + r"(?:\.\d+)?(?:\s*[,，;]\s*|\s+)"
+    + _TAJIK_NORTHING + r"(?:\.\d+)?"
+    + r"|" + _TAJIK_NORTHING + r"(?:\.\d+)?(?:\s*[,，;]\s*|\s+)"
+    + _TAJIK_EASTING + r"(?:\.\d+)?"
+    + r")[^\W\d]*(?:@[\w-]+(?:\.[\w-]+)*)?(?!\d|\.\d)")
 #: A MAC address: six hex pairs on one separator. scrub and _IPV6 both miss
 #: it (no "::", not eight groups), so a poster's hardware address left the
 #: hand verbatim. A clock (three groups) never matches.
@@ -112,7 +138,7 @@ def plain(value: Any) -> str:
     parser = _Text()
     parser.feed(value)
     parser.close()
-    text = _REPLY_LINK.sub("", "".join(parser.parts))
+    text = _TAJIK_GK.sub("[address]", _REPLY_LINK.sub("", "".join(parser.parts)))
     lines = [_MAC.sub("[address]", _IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000)))) for line in text.split("\n")]
     out: list[str] = []
     for line in lines:

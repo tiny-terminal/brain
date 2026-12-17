@@ -34,6 +34,109 @@ class PlainTextTest(Scratch):
             reads.plain("mail josé@example.com or jane@exämple.com please"),
             "mail [address] or [address] please")
 
+    def test_a_tajik_gauss_kruger_coordinate_is_taken_out(self):
+        self.assertEqual(
+            reads.plain("meet at 12483210.12, 4283210.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 12483210, 4283210 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 12483210.12,4283210 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 12483210, 4283210.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 12483210.12\n4283210.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 12483210.1267，4283210.8767 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("mail 12483210.12,4283210.87@example.com ok"),
+            "mail [address] ok")
+        self.assertEqual(
+            reads.plain("room 14 on floor 4"),
+            "room 14 on floor 4")
+        self.assertEqual(
+            reads.plain("see 1.12483210.12, 4283210.87 ok"),
+            "see 1.12483210.12, 4283210.87 ok")
+        # Both zone boundaries count: a western-edge easting in
+        # zone 12 and in zone 13 goes too.
+        self.assertEqual(
+            reads.plain("meet at 12234567.12, 4283210.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 13234567.12, 4283210.87 ok"),
+            "meet at [address] ok")
+        # Letters glued after the northing go whole with it: no
+        # 24-letter tail stays behind, and the coordinate digits
+        # do not stay either.
+        self.assertEqual(
+            reads.plain(
+                "see 13512345.5 4123456.70123456789"
+                "abcdefghijklmnopqrstuvwx ok"),
+            "see [address] ok")
+        # I take the northing-first order out too, decimal and
+        # integer; it is no less a location for its order.
+        self.assertEqual(
+            reads.plain("meet at 4283210.87, 12483210.12 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 4283210, 12483210 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 4283210.87,12483210 ok"),
+            "meet at [address] ok")
+        # An @tail with no dotted domain goes with it, and so do
+        # letters glued to the front; I leave none of it standing.
+        self.assertEqual(
+            reads.plain("mail 12483210.12,4283210.87@example ok"),
+            "mail [address] ok")
+        self.assertEqual(
+            reads.plain("meet at x12483210.12, 4283210.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 12483210.12, 4283210.87abc ok"),
+            "meet at [address] ok")
+        # A sentence-final period is not part of the coordinate.
+        self.assertEqual(
+            reads.plain("meet at 12483210.12, 4283210.87."),
+            "meet at [address].")
+        # The southern extent counts: a northing near 4070 km is
+        # still Tajikistan, and an eastern-edge easting goes too.
+        self.assertEqual(
+            reads.plain("meet at 12483210, 4074321 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 12748321.12, 4283210.87 ok"),
+            "meet at [address] ok")
+        # A nine-digit number is not a coordinate with a digit
+        # glued on; I refuse it whole rather than eat it.
+        self.assertEqual(
+            reads.plain("meet at 112483210, 4283210 ok"),
+            "meet at 112483210, 4283210 ok")
+        self.assertEqual(
+            reads.plain("meet at 4283210, 112483210 ok"),
+            "meet at 4283210, 112483210 ok")
+        # At these latitudes a real easting cannot start 1xxxxx
+        # or 8xxxxx, and a northing past the northern extent is
+        # not Tajikistan, so those pairs stay.
+        self.assertEqual(
+            reads.plain("meet at 12148321.12, 4283210.87 ok"),
+            "meet at 12148321.12, 4283210.87 ok")
+        self.assertEqual(
+            reads.plain("meet at 12848321.12, 4283210.87 ok"),
+            "meet at 12848321.12, 4283210.87 ok")
+        self.assertEqual(
+            reads.plain("meet at 12483210.12, 4674321.87 ok"),
+            "meet at 12483210.12, 4674321.87 ok")
+        # A version-shaped lookalike stays whole too.
+        self.assertEqual(
+            reads.plain("see 12483210.12, 4283210.87.1 ok"),
+            "see 12483210.12, 4283210.87.1 ok")
+
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.
