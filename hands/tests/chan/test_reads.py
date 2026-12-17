@@ -34,6 +34,46 @@ class PlainTextTest(Scratch):
             reads.plain("mail josé@example.com or jane@exämple.com please"),
             "mail [address] or [address] please")
 
+    def test_a_korean_tm_coordinate_is_taken_out(self):
+        self.assertEqual(
+            reads.plain("meet at 198523.45, 552847.45 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 198523.4567, 552847.4567 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 198523, 552847 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain(
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZ198523.45, 552847.45"),
+            "[redacted][address]")
+        self.assertEqual(
+            reads.plain("sk_ab198523, 552847"),
+            "[redacted][address]")
+        self.assertEqual(
+            reads.plain(
+                "198523, 552847ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+            "[address][redacted]")
+        self.assertEqual(
+            reads.plain(
+                "198523, 552847.123456ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+            "[address][redacted]")
+        self.assertEqual(
+            reads.plain("room 8 on floor 8"),
+            "room 8 on floor 8")
+        # A malformed northing must not be split into a coordinate
+        # plus an artificial digit suffix: that would expose the
+        # key prefix glued to the easting.
+        self.assertNotIn(
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+            reads.plain(
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZ198523, 552847."
+                + "7" * 32 + ".7"))
+        self.assertEqual(
+            reads.plain("198523, 552847." + "7" * 4000),
+            "[address]")
+
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.

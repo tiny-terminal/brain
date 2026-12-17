@@ -51,6 +51,45 @@ _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
 #: An email address: scrub takes URLs, IP addresses and key-like strings,
 #: but an email is an address too and must not leave the hand.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: A Korean TM (EPSG:5186) coordinate: six-digit easting, six-digit
+#: northing, decimals or none. No URL, email, IP or key-like run, so a
+#: poster's location left my hand readable by anyone.
+_KR_TM = re.compile(r"(?<![\d.])[12]\d{5}(?:\.\d+)?,\s*[3-6]\d{5}(?:\.\d+)?(?!\d|\.\d)")
+#: A key-like run glued to that easting: 26 or more key characters plus
+#: the six easting digits reach scrub's 32-character key threshold, so
+#: taking the coordinate out first would leave the prefix standing
+#: under the threshold. A named key prefix (scrub's sk/pk/... branch)
+#: qualifies far shorter: its suffix needs only six characters, and
+#: the easting digits can be most of them, so "sk_ab" glued to the
+#: easting is key material too. I take the prefix out first, then
+#: the pair.
+_KR_TM_KEY = re.compile(
+    r"(?:(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{26,}"
+    r"|\b(?:sk|pk|ghp|gho|github_pat|xox[a-z]?|AKIA)[-_A-Za-z0-9]{0,5})"
+    r"(?=[12]\d{5}(?:\.\d+)?,\s*[3-6]\d{5}(?:\.\d+)?(?!\d|\.\d))")
+#: The same overlap at the other end: a key-like run glued to the
+#: northing reaches scrub's threshold with the northing digits (or
+#: its fraction digits) counted in, so taking the pair out first
+#: would leave the suffix standing under the threshold. I take a
+#: qualifying suffix out first, then the pair.
+#: A suffix after a fraction must start with a non-digit: a digit
+#: there is more fraction, and letting the fraction backtrack into
+#: an artificial digit suffix would split a malformed northing
+#: (``552847.777...7``) into a coordinate plus a "suffix", exposing
+#: key material glued to the easting that the prefix pass refused.
+_KR_TM_KEY_AFTER = re.compile(
+    r"((?<![\d.])[12]\d{5}(?:\.\d+)?,\s*[3-6]\d{5}(?:\.(\d+))?)"
+    r"([A-Za-z_-][A-Za-z0-9_-]*)"
+    r"|((?<![\d.])[12]\d{5}(?:\.\d+)?,\s*[3-6]\d{5})"
+    r"([A-Za-z0-9_-]+)")
+
+
+def _kr_tm_key_after(match: re.Match[str]) -> str:
+    coordinate, fraction, suffix, bare, bare_suffix = match.groups()
+    if coordinate is None:
+        coordinate, suffix = bare, bare_suffix
+    run = len(suffix) + (len(fraction) if fraction else 6)
+    return coordinate + "[redacted]" if run >= 32 else match.group(0)
 #: A MAC address: six hex pairs on one separator. scrub and _IPV6 both miss
 #: it (no "::", not eight groups), so a poster's hardware address left the
 #: hand verbatim. A clock (three groups) never matches.
@@ -113,6 +152,8 @@ def plain(value: Any) -> str:
     parser.feed(value)
     parser.close()
     text = _REPLY_LINK.sub("", "".join(parser.parts))
+    text = _KR_TM.sub("[address]", _KR_TM_KEY_AFTER.sub(
+        _kr_tm_key_after, _KR_TM_KEY.sub("[redacted]", text)))
     lines = [_MAC.sub("[address]", _IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000)))) for line in text.split("\n")]
     out: list[str] = []
     for line in lines:
