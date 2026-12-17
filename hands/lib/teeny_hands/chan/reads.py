@@ -25,7 +25,7 @@ from typing import Any, Mapping
 from .. import hand
 from ..readcache import ReadCache
 from ..rest import RestApi
-from ..scrub import scrub
+from ..scrub import _IPV6_QUAD, _KEYISH, scrub
 from . import client
 
 MINUTE = 60.0
@@ -77,6 +77,181 @@ _EMBEDDED = re.compile(r"(?:[0-9A-Fa-f]{1,4}:){6}(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.
 #: "general" ("general relativity") is a premise, not a hangout.
 _GENERAL = re.compile(r"(^/\w+/\s*-|\bgeneral(?:\s+thread)?\s*(?:#\d+)?\s*$|\bthread\s+#\d+\s*$)", re.IGNORECASE)
 
+#: A URL for the overlap pass below: scrub's own rule needs a word
+#: boundary before the scheme, so a coordinate glued straight to a URL
+#: ("...3321098https://...") would hide it. No letter may stand before
+#: the scheme, but a digit may.
+_URL_SPAN = re.compile(r"(?<![A-Za-z])[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
+#: Projected coordinates, one table instead of one pattern per system.
+#: Each row is (name, easting, northing), the two axes as the integer
+#: part's shape in metres; a row's axis may carry its own zone prefix
+#: (Thai UTM, the zone-prefixed Gauss-Kruger eastings), sign (S-JTSK) or
+#: digit grouping (Swiss LV03). Everything else is one shared spelling
+#: policy generated for every row below: whole metres or a decimal
+#: fraction on either axis (a decimal comma too, when the separator
+#: between the axes is not itself a comma), a comma (fullwidth
+#: included), semicolon,
+#: slash or whitespace between them with whitespace allowed before the
+#: punctuation too, an optional E/N/Y/X axis label standing as its own
+#: token (with an optional ":" or "="), and either axis order, since
+#: several of these systems are conventionally written northing first
+#: and a poster may mirror any of them. A zone digit a system lets a
+#: poster drop (North Macedonian) is optional in its row. No URL,
+#: email, IP or key-like run matches a bare pair, so a poster's
+#: location left my hand whole; I take the pair out as an address.
+_COORDINATE_SYSTEMS = (
+    ("Nepalese UTM", r"[2-7]\d{5}", r"29\d{5}|3[0-3]\d{5}"),
+    ("Philippine PRS92 PTM", r"[2-7]\d{5}", r"1\d{6}|2[01]\d{5}"),
+    ("Bangladesh TM", r"[3-7]\d{5}", r"2[2-8]\d{5}"),
+    ("Swedish RT90", r"1[2-9]\d{5}", r"[67]\d{6}"),
+    ("Swiss LV03", r"[4-8]\d{5}|[4-8]\d{2}['’ ]\d{3}",
+     r"[0-2]\d{5}|3[01]\d{4}|(?:[0-2]\d{2}|3[01]\d)['’ ]\d{3}"),
+    ("South African Lo", r"[1-9]\d{4}", r"2\d{6}|3[0-3]\d{5}"),
+    ("Egyptian TM", r"[1-9]\d{5}", r"2[4-9]\d{5}|3[0-5]\d{5}"),
+    ("Vietnamese VN-2000", r"[3-7]\d{5}", r"[89]\d{5}|[12]\d{6}"),
+    ("Montenegrin Gauss-Kruger", r"6[5-6]\d{5}", r"4[6-8]\d{5}"),
+    ("Albanian Gauss-Kruger", r"4[3-7]\d{5}", r"4[3-7]\d{5}"),
+    ("Bosnian Gauss-Kruger", r"[5-7][3-7]\d{5}", r"4[6-9]\d{5}|50\d{5}"),
+    ("North Macedonian Gauss-Kruger", r"7?[3-7]\d{5}", r"4[5-6]\d{5}"),
+    ("Belarusian Gauss-Kruger", r"[4-6][3-7]\d{5}", r"(?:5[6-9]|6[0-2])\d{5}"),
+    ("Turkmen Gauss-Kruger", r"(?:9|1[0-2])[3-7]\d{5}", r"(?:3[8-9]|4[0-7])\d{5}"),
+    ("Kyrgyz Gauss-Kruger", r"1[2-4][3-7]\d{5}", r"4[3-9]\d{5}"),
+    ("Mongolian Gauss-Kruger", r"(?:1[8-9]|20)\d{6}", r"(?:4[6-9]|5[0-7])\d{5}"),
+    ("Tajik Gauss-Kruger", r"1[2-3]\d{6}", r"4[1-6]\d{5}"),
+    ("Uzbek Gauss-Kruger", r"1[0-3][2-7]\d{5}", r"(?:4[1-9]|50)\d{5}"),
+    ("Kazakh Gauss-Kruger", r"1[2-5][1-8]\d{5}", r"(?:4[4-9]|5\d|6[01])\d{5}"),
+    ("Armenian Gauss-Kruger", r"8[3-7]\d{5}", r"4[34]\d{5}"),
+    ("Azerbaijani Gauss-Kruger", r"9[2-8]\d{5}", r"4[2-6]\d{5}"),
+    ("Georgian Gauss-Kruger", r"(?:7[2-7]|8[2-8])\d{5}", r"4[5-8]\d{5}"),
+    ("Ukrainian UCS-2000", r"[4-7]\d{6}", r"(?:4[8-9]|5[0-8])\d{5}"),
+    ("Lithuanian LKS94", r"[3-6]\d{5}", r"(?:59|6[0-2])\d{5}"),
+    ("Turkish TUREF TM30", r"[1-8]\d{5}", r"4\d{6}"),
+    ("Polish PL-2000", r"[5-8]\d{6}", r"[5-6]\d{6}"),
+    ("Russian Gauss-Kruger", r"[6-9]\d{6}", r"[4-6]\d{6}"),
+    ("German Gauss-Kruger", r"[2-5]\d{6}", r"5[2-9]\d{5}|6[01]\d{5}"),
+    ("Irish ITM", r"4[2-9]\d{4}|[5-7]\d{5}", r"5[2-9]\d{4}|[6-9]\d{5}"),
+    ("Indonesian TM-3", r"[3-9]\d{4}|[12]\d{5}|3[0-6]\d{4}",
+     r"[3-9]\d{5}|1\d{6}|2[01]\d{5}"),
+    ("British National Grid", r"[0-6]\d{5}", r"\d{6}|1[0-2]\d{5}"),
+    ("Thai UTM", r"(?:4[78][A-Z]\s*)?[2-8]\d{5}", r"[6-9]\d{5}|1\d{6}|2[0-2]\d{5}"),
+    ("Chinese CGCS2000", r"(?:1[3-9]|2\d|3\d|4[0-5])[1-8]\d{5}", r"[2-6]\d{6}"),
+    ("Argentine POSGAR", r"[1-7][3-7]\d{5}", r"[4-7]\d{6}|3[89]\d{5}"),
+    ("Norwegian UTM33", r"[1-9]\d{5}", r"[67]\d{6}"),
+    ("Spanish UTM30", r"[1-9]\d{5}", r"[34]\d{6}"),
+    ("Korean TM", r"[12]\d{5}", r"[3-6]\d{5}"),
+    ("Danish UTM32", r"[4-9]\d{5}", r"6[0-4]\d{5}"),
+    ("Canadian MTM", r"[1-8]\d{5}", r"(?:4[6-9]|5\d|6\d)\d{5}"),
+    ("New Zealand NZTM2000", r"1\d{6}|20\d{5}", r"[45]\d{6}|6[0-2]\d{5}"),
+    ("Czech S-JTSK", r"-?[4-9]\d{5}", r"-?(?:1[0-2]\d{5}|9\d{5})"),
+    ("Croatian HTRS96/TM", r"[2-7]\d{5}", r"[45]\d{6}"),
+    ("Hong Kong 1980", r"79\d{4}|8[0-6]\d{4}", r"79\d{4}|8[0-4]\d{4}"),
+)
+#: The shared spelling policy: an axis label as its own token (never
+#: the tail of a word, so "ZONE ..." and "in ..." keep their letters),
+#: then the axis, whole or decimal; the separator below between them.
+#: One whitespace run after the label, never two around an optional
+#: ":" or "=": two runs split a long gap every way there is before
+#: the axis fails, and a poster can write that gap.
+_AXIS_LABEL = r"(?:(?<![A-Za-z0-9_])[EeNnYyXx](?:\s*[:=]\s*|\s+)?)?"
+#: A decimal comma is the native fraction spelling for several rows
+#: in the table, and the semicolon separator exists to disambiguate
+#: it, so I accept one on either axis whenever the separator between
+#: the axes is not itself a comma.
+_COORDINATE_SPELLINGS = (
+    (r"(?:\.\d+)?", r"\s*,\s*"),
+    (r"(?:[.,]\d+)?", r"(?:\s*[，;/]\s*|\s+)"),
+)
+
+
+def _coordinate_patterns() -> tuple[re.Pattern[str], tuple[re.Pattern[str], ...]]:
+    pairs = []
+    for _name, easting, northing in _COORDINATE_SYSTEMS:
+        for decimal, separator in _COORDINATE_SPELLINGS:
+            east = rf"{_AXIS_LABEL}(?:{easting}){decimal}"
+            north = rf"{_AXIS_LABEL}(?:{northing}){decimal}"
+            pairs.append(rf"{east}{separator}{north}")
+            pairs.append(rf"{north}{separator}{east}")
+    # No digit or dot before the pair, so a dotted lookalike
+    # ("1.654321.12, 3321098.12") stays; no digit or dotted tail after
+    # it either. An email domain glued straight on goes with the pair.
+    suffix = r"(?:@[\w.-]+\.[^\W\d_]{2,})?(?!\d|\.\d)"
+    combined = re.compile(r"(?<![\d.])(?:" + "|".join(pairs) + r")" + suffix)
+    # The combined pattern finds the earliest start, but at that start
+    # it takes the first alternative that matches, not the longest:
+    # "654321,3321098; 012345,12" matched the short Nepalese pair and
+    # left the Swiss decimal-comma pair's northing standing. So I keep
+    # each pair on its own too, and at a start I take the longest
+    # match any of them makes there.
+    each = tuple(re.compile(r"(?<![\d.])(?:" + pair + r")" + suffix)
+                 for pair in dict.fromkeys(pairs))
+    return combined, each
+
+
+_COORDINATE, _COORDINATE_PAIRS = _coordinate_patterns()
+
+
+def _take_out_coordinates(text: str) -> str:
+    """I take out each projected coordinate, and any URL, email, MAC,
+    embedded-IPv6 or key-like span overlapping it or each other, whole:
+    I collect every
+    span on the original text first, then merge the ones that overlap
+    (or touch, when one side is a coordinate glued to the other span)
+    through their furthest end, so an early replacement can never
+    break a later match and leave a host, path, query, domain or the
+    rest of a key behind under scrub's threshold. The merged span
+    keeps the label of the span that starts first."""
+    # A pair can start inside the one before it, sharing an axis
+    # ("654321,3321098,654322" is two Egyptian pairs), so I scan
+    # from just past each match's start, not its end, and let the
+    # merge below take the whole run.
+    spans = []
+    at = 0
+    while True:
+        match = _COORDINATE.search(text, at)
+        if match is None:
+            break
+        # The longest pair starting here, not the first alternative
+        # the combined pattern settled for (see _coordinate_patterns).
+        end = match.end()
+        for pair in _COORDINATE_PAIRS:
+            longer = pair.match(text, match.start())
+            if longer is not None and longer.end() > end:
+                end = longer.end()
+        spans.append((match.start(), end, "[address]", True))
+        at = match.start() + 1
+    # A MAC address is collected here too, on the original text: its
+    # first octet can be the two-digit fraction of a coordinate axis
+    # ("3321098.12:34:56:78:9a:bc"), and taking the coordinate out
+    # first left the other five octets where the later MAC pass in
+    # plain() could no longer see a whole address. Merging the spans
+    # takes the coordinate and the hardware address out together.
+    for pattern, label in ((_URL_SPAN, "[url]"), (_EMAIL, "[address]"),
+                           (_MAC, "[address]"),
+                           (_EMBEDDED, "[host]"), (_IPV6_QUAD, "[host]"),
+                           (_IPV6, "[host]"),
+                           (_KEYISH, "[redacted]")):
+        spans += [(match.start(), match.end(), label, False)
+                  for match in pattern.finditer(text)]
+    spans.sort(key=lambda span: (span[0], -span[1]))
+    merged: list[list[Any]] = []
+    for start, end, label, coordinate in spans:
+        if merged and (start < merged[-1][1]
+                       or (start == merged[-1][1]
+                           and (coordinate or merged[-1][3]))):
+            merged[-1][1] = max(merged[-1][1], end)
+            merged[-1][3] = merged[-1][3] or coordinate
+        else:
+            merged.append([start, end, label, coordinate])
+    out: list[str] = []
+    at = 0
+    for start, end, label, _coordinate in merged:
+        out.append(text[at:start])
+        out.append(label)
+        at = end
+    out.append(text[at:])
+    return "".join(out)
+
+
 Json = dict[str, Any]
 
 
@@ -112,7 +287,7 @@ def plain(value: Any) -> str:
     parser = _Text()
     parser.feed(value)
     parser.close()
-    text = _REPLY_LINK.sub("", "".join(parser.parts))
+    text = _take_out_coordinates(_REPLY_LINK.sub("", "".join(parser.parts)))
     lines = [_MAC.sub("[address]", _IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000)))) for line in text.split("\n")]
     out: list[str] = []
     for line in lines:
