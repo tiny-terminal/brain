@@ -273,9 +273,16 @@ def thread(board: Any, no: Any, max_posts: int, api: RestApi | None = None) -> J
         if not clean(f"{subject}\n{text}"):
             dropped.screened += 1
             continue
+        clipped = _clip(subject, PREMISE_CHARS) if subject else ""
+        # The clip itself is screened too: cutting a longer word at the
+        # bound can leave a slur standing alone that the whole subject
+        # never contained as a word.
+        if clipped and not clean(clipped):
+            dropped.screened += 1
+            continue
         entry: Json = {"no": post_no, "op": resto == 0}
-        if subject:
-            entry["subject"] = subject
+        if clipped:
+            entry["subject"] = clipped
         entry["text"] = text
         age = _age_hours(post.get("time"))
         if age is not None:
