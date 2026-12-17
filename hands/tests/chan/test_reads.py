@@ -103,6 +103,137 @@ class PlainTextTest(Scratch):
                          "aa:bb-cc:dd-ee:ff")
 
 
+    def test_gift_card_and_voucher_codes_are_taken_out_from_one_table(self):
+        # A gift card or voucher code is stored value:
+        # a card number, a claim code or a voucher code
+        # is a short run of letters, digits, hyphens and
+        # spaces, so none of the family reaches scrub's
+        # key-like screen and whoever read a post could
+        # spend it. I take every spelling out from one
+        # table; the label is what tells a real one from
+        # a lookalike -- a public promo code, a balance,
+        # a value -- which stays standing. A grouped code
+        # goes whole across its group lengths, never as a
+        # shorter prefix with the last group left beside
+        # the mask, and the prose after it ("ready") is
+        # not part of it: it neither leaves with the code
+        # nor keeps the code standing by making the
+        # capture too long to pass. A value or amount
+        # field stays only while the word stands apart
+        # from its number: a connected token beginning
+        # with the word ("VALUE-1234") is a code, not a
+        # field. A line break does not save a code
+        # either: a label on one line still names the
+        # value on the next, and a grouped code split
+        # across lines goes whole. A second labelled
+        # code after a first goes too: the grouped
+        # matcher can swallow its label as prose after
+        # the first code, so I resume after the span I
+        # masked and read that label again, never
+        # returning it unrescanned with its code
+        # standing beside it. The examples are
+        # built, not anyone's real codes.
+        for text, expected in (
+            ('gift card number 6032 1234 5678 9012 ok', 'gift card number [key] ok'),
+            ('gift card code ABCD-1234-EFGH-5678 ok', 'gift card code [key] ok'),
+            ('e-gift card code EG12345678 ok', 'e-gift card code [key] ok'),
+            ('digital gift card number DGC123456789 ok', 'digital gift card number [key] ok'),
+            ('gift certificate number GC-2026-12345 ok', 'gift certificate number [key] ok'),
+            ('gift certificate code CERT12345678 ok', 'gift certificate code [key] ok'),
+            ('gift claim code A1B2-C3D4E5-F6G7 ok', 'gift claim code [key] ok'),
+            ('gift card pin 1234 ok', 'gift card pin [key] ok'),
+            ('gift card: 6032123456789012 ok', 'gift card: [key] ok'),
+            ('gift card is ABCD1234EFGH ok', 'gift card is [key] ok'),
+            ('GIFT CARD NUMBER 6032-1234-5678-9012 ok', 'GIFT CARD NUMBER [key] ok'),
+            ('"gift_card_number": "6032123456789012" ok', '"gift_card_number": "[key]" ok'),
+            ('"giftCardCode": "ABCD1234EFGH" ok', '"giftCardCode": "[key]" ok'),
+            ('voucher code VCH12345678 ok', 'voucher code [key] ok'),
+            ('voucher number 123456789012 ok', 'voucher number [key] ok'),
+            ('travel voucher code TV-2026-123456 ok', 'travel voucher code [key] ok'),
+            ('meal voucher number MV12345678 ok', 'meal voucher number [key] ok'),
+            ('hotel voucher reference HV123456789 ok', 'hotel voucher reference [key] ok'),
+            ('gift voucher code GV1234ABCD ok', 'gift voucher code [key] ok'),
+            ('e-voucher code EV12345678 ok', 'e-voucher code [key] ok'),
+            ('voucher pin 5678 ok', 'voucher pin [key] ok'),
+            ('voucher: ABCD EFGH 1234 ok', 'voucher: [key] ok'),
+            ('gift card code ab12 cd34 ef56 gh78 ok', 'gift card code [key] ok'),
+            ('voucher code Ab12 Cd34 Ef56 ok', 'voucher code [key] ok'),
+            ('voucher code abcd efgh 1234 ok', 'voucher code [key] ok'),
+            ('voucher code abcd1234 efgh5678 ok', 'voucher code [key] ok'),
+            ('voucher code ab12 cd34 ef567890 ok', 'voucher code [key] ok'),
+            ('voucher code AB12-EFGH-ijkl ok', 'voucher code [key] ok'),
+            ('voucher code AB12-EFGH-AbCd ok', 'voucher code [key] ok'),
+            ('voucher code ABC123 DEF456 GHI789 JKL012 MNO345 ready ok', 'voucher code [key] ready ok'),
+            ('gift card code ABC123 DEF456 GHI789 JKL012 MNO345 ready ok', 'gift card code [key] ready ok'),
+            ('prepaid voucher code ABC123 DEF456 GHI789 JKL012 MNO345 ready ok', 'prepaid voucher code [key] ready ok'),
+            ('store credit code ABC123 DEF456 GHI789 JKL012 MNO345 ready ok', 'store credit code [key] ready ok'),
+            ('gift card number 6032  1234  5678  9012 ok', 'gift card number [key] ok'),
+            ('gift card number 6032\t1234\t5678\t9012 ok', 'gift card number [key] ok'),
+            ('"voucher_code": "VCH12345678" ok', '"voucher_code": "[key]" ok'),
+            ('prepaid card number 5333 1234 5678 9012 ok', 'prepaid card number [key] ok'),
+            ('prepaid voucher code PVC12345678 ok', 'prepaid voucher code [key] ok'),
+            ('top-up voucher code TU1234567890 ok', 'top-up voucher code [key] ok'),
+            ('recharge voucher number RV12345678 ok', 'recharge voucher number [key] ok'),
+            ('airtime voucher code AV123456789 ok', 'airtime voucher code [key] ok'),
+            ('store credit number SC12345678 ok', 'store credit number [key] ok'),
+            ('store credit code SCR-2026-1234 ok', 'store credit code [key] ok'),
+            ('credit note number CN123456789 ok', 'credit note number [key] ok'),
+            ('credit note reference CN-2026-12345 ok', 'credit note reference [key] ok'),
+            ('merchandise credit number MC12345678 ok', 'merchandise credit number [key] ok'),
+            ('refund voucher code RF12345678 ok', 'refund voucher code [key] ok'),
+            ('rebate voucher code RB123456789 ok', 'rebate voucher code [key] ok'),
+            ('voucher code VALUE-1234 ok', 'voucher code [key] ok'),
+            ('voucher code AMOUNT-12345 ok', 'voucher code [key] ok'),
+            ('gift card code value-1234 ok', 'gift card code [key] ok'),
+            ('prepaid voucher code AMOUNT-12345 ok', 'prepaid voucher code [key] ok'),
+            ('store credit code VALUE-1234 ok', 'store credit code [key] ok'),
+            ('voucher code ALPHA-1234 ok', 'voucher code [key] ok'),
+            ('gift card value is 1234 ok', 'gift card value is 1234 ok'),
+            ('voucher amount is 12345 ok', 'voucher amount is 12345 ok'),
+            ('voucher code<br>ABCD1234 ok', 'voucher code\n[key] ok'),
+            ('voucher<br>code ABCD1234 ok', 'voucher\ncode [key] ok'),
+            ('voucher code:<br>ABCD1234 ok', 'voucher code:\n[key] ok'),
+            ('gift card pin<br>1234 ok', 'gift card pin\n[key] ok'),
+            ('voucher code ABCD1234<br>EFGH5678 ok', 'voucher code [key] ok'),
+            ('voucher code abcd efgh<br>1234 ok', 'voucher code [key] ok'),
+            ('voucher code ABC123 DEF456<br>ready ok', 'voucher code [key]\nready ok'),
+            ('gift card value<br>1234 ok', 'gift card value\n1234 ok'),
+            ('voucher amount<br>12345 ok', 'voucher amount\n12345 ok'),
+            ('voucher code<br>is pending ok', 'voucher code\nis pending ok'),
+            ('gift card code AB12 CDEF<br>gift card code EF34GH56 ok', 'gift card code [key]\ngift card code [key] ok'),
+            ('gift card code AB12 CDEF gift card code EF34GH56 ok', 'gift card code [key] gift card code [key] ok'),
+            ('store credit code AB12 CDEF<br>store credit code EF34GH56 ok', 'store credit code [key]\nstore credit code [key] ok'),
+            ('gift card code AB12 CDEF<br>voucher code EF34GH56 ok', 'gift card code [key]\nvoucher code [key] ok'),
+            ('gift card code AB12 CDEF<br>gift card value is 12345678 ok', 'gift card code [key]\ngift card value is 12345678 ok'),
+            ('gift card code AB12 CDEF<br>promo code WELCOME10 ok', 'gift card code [key]\npromo code WELCOME10 ok'),
+            ('gift card code AB12 CDEF<br>voucher code is pending ok', 'gift card code [key]\nvoucher code is pending ok'),
+            ('gift card code AB12 CDEF<br>gift card value 1234 ok', 'gift card code [key]\ngift card value 1234 ok'),
+            ('voucher code GIFT-CARD-1234 ok', 'voucher code [key] ok'),
+            ('gift card<br>balance 12345678 ok', 'gift card\nbalance 12345678 ok'),
+            ('promo code WELCOME10 ok', 'promo code WELCOME10 ok'),
+            ('discount code SAVE20 ok', 'discount code SAVE20 ok'),
+            ('coupon code SAVE20 ok', 'coupon code SAVE20 ok'),
+            ('gift card balance 12345678 ok', 'gift card balance 12345678 ok'),
+            ('gift card value is 12345678 ok', 'gift card value is 12345678 ok'),
+            ('voucher amount 12345678 ok', 'voucher amount 12345678 ok'),
+            ('gift card value 1234 ok', 'gift card value 1234 ok'),
+            ('voucher amount 12345 ok', 'voucher amount 12345 ok'),
+            ('store credit balance 12345678 ok', 'store credit balance 12345678 ok'),
+            ('my gift card is pending ok', 'my gift card is pending ok'),
+            ('gift card 42 ok', 'gift card 42 ok'),
+            ('voucher code is pending ok', 'voucher code is pending ok'),
+            ('voucher expires 2026-12-17 ok', 'voucher expires 2026-12-17 ok'),
+            ('gift card number 2026-12-17 ok', 'gift card number 2026-12-17 ok'),
+            ('the voucher is signed today ok', 'the voucher is signed today ok'),
+            ('the code ABCD1234EFGH is mine ok', 'the code ABCD1234EFGH is mine ok'),
+            ('meet at 12:34:56 on 2026-12-17', 'meet at 12:34:56 on 2026-12-17'),
+            ('voucher code https://example.com/ABCD1234?token=example123 ok', 'voucher code [url] ok'),
+            ('gift card pin 1234@example.com ok', 'gift card pin [address] ok'),
+            ('gift card pin 2001:0db8:85a3:0000:0000:8a2e:0370:7334 ok', 'gift card pin [host] ok'),
+        ):
+            self.assertEqual(reads.plain(text), expected, text)
+
+
 class BoardFenceTest(Scratch):
     def test_only_safe_boards_are_read_whatever_is_asked(self):
         for name in ("pol", "b", "r9k", "/pol/", "s", "../x"):
@@ -188,6 +319,83 @@ class CatalogTest(Scratch):
         self.assertEqual(got["dropped"]["screened"], 1)
         self.assertNotIn("nazi", json.dumps(got))
 
+    def test_a_slur_the_masker_swallowed_still_drops_the_premise(self):
+        # The grouped matcher takes "nazi 1234" for a code
+        # and the premise that would leave the hand reads
+        # clean, so I screen the premise before the mask:
+        # masking decides what leaves, never what may.
+        self.catalog("x", op(1, com="voucher code nazi 1234 and the moon is a hard drive full of secrets"),
+                     op(2, com="the moon is a hard drive and it is almost full tonight"))
+        got = reads.catalog("x", 10)
+        self.assertEqual([t["no"] for t in got["threads"]], [2])
+        self.assertEqual(got["dropped"]["screened"], 1)
+        self.assertNotIn("nazi", json.dumps(got))
+
+    def test_a_slur_the_clip_cuts_out_of_a_longer_word_drops_the_premise(self):
+        # The full text carries no slur: "retardation" is
+        # not one. Clipped at PREMISE_CHARS it ends
+        # "... retard", which is, so I screen the excerpt
+        # that actually leaves as well as the full text
+        # before the mask: the clip must not make a match
+        # the screen never saw.
+        filler = "the moon is a hard drive and it is almost full tonight. "
+        com = ((filler * 6)[:reads.PREMISE_CHARS - len("retard") - 1]
+               + " retardation of the flame front is slow")
+        self.catalog("x", op(1, com=com),
+                     op(2, com="the moon is a hard drive and it is almost full tonight"))
+        got = reads.catalog("x", 10)
+        self.assertEqual([t["no"] for t in got["threads"]], [2])
+        self.assertEqual(got["dropped"]["screened"], 1)
+        self.assertNotIn("retard", json.dumps(got))
+
+    def test_masking_one_code_cannot_pull_a_second_into_the_premise(self):
+        # The first, long code masks down to [key] and the
+        # excerpt is measured after that mask, so the
+        # second code -- its label and value separated by
+        # a <br>, beyond PREMISE_CHARS in the source -- is
+        # pulled inside the clip. I match across the lines
+        # a comment arrives in, so the second code arrives
+        # in the premise already taken out, never standing
+        # there whole. A label ending the subject likewise
+        # names a code opening the body.
+        filler = "the moon is a hard drive and it is almost full tonight. "
+        com = ("voucher code ABC123 DEF456 GHI789 JKL012 MNO345 PQR678 "
+               + (filler * 6)[:reads.PREMISE_CHARS - 60]
+               + "<br>voucher code<br>ABCD1234 and the moon is full tonight")
+        self.catalog("x", op(1, com=com),
+                     op(2, sub="voucher code",
+                        com="ABCD1234 and the moon is a hard drive full of secrets"))
+        got = reads.catalog("x", 10)
+        premises = {t["no"]: t["premise"] for t in got["threads"]}
+        self.assertEqual(sorted(premises), [1, 2])
+        self.assertEqual(premises[1].count("[key]"), 2)
+        self.assertTrue(premises[2].startswith("voucher code: [key] "))
+        self.assertNotIn("ABCD1234", json.dumps(got))
+
+    def test_a_second_labelled_code_after_a_first_is_taken_out_of_the_premise(self):
+        # The grouped matcher swallows the second label
+        # as prose after the first code ("AB12 CDEF"
+        # then "gift card code" on the next line), so a
+        # mask that consumed the whole match returned
+        # that label unrescanned and the second code
+        # stood in the premise beside it. I resume
+        # after the span I masked, so both codes leave
+        # as [key]. A code masked earlier in the
+        # subject likewise cannot move the rest of the
+        # subject into the body when a later grouped
+        # code spans the join between them.
+        self.catalog("x", op(1, com="gift card code AB12 CDEF<br>gift card code EF34GH56 and the moon is a hard drive full"),
+                     op(2, sub="voucher code ABCD1234; voucher code ABC123",
+                        com="DEF456 and the moon is a hard drive full of secrets"))
+        got = reads.catalog("x", 10)
+        premises = {t["no"]: t["premise"] for t in got["threads"]}
+        self.assertEqual(sorted(premises), [1, 2])
+        self.assertEqual(premises[1], "gift card code [key] / gift card code [key] and the moon is a hard drive full")
+        self.assertTrue(premises[2].startswith("voucher code [key]; voucher code [key]: and the moon"))
+        self.assertNotIn("EF34GH56", json.dumps(got))
+        self.assertNotIn("ABCD1234", json.dumps(got))
+        self.assertNotIn("DEF456", json.dumps(got))
+
     def test_a_profane_or_sexual_premise_is_now_a_premise(self):
         # 2026-11-22: premises were screened by the whole lexicon at its
         # strictest, and the studio's sparks came through thin. Only a slur
@@ -249,6 +457,87 @@ class ThreadTest(Scratch):
         got = reads.thread("x", 7, 20)
         self.assertEqual([p["no"] for p in got["posts"]], [7, 8, 11])
         self.assertEqual(got["dropped"], {"screened": 1, "empty": 1, "pinned": 0, "general": 0})
+
+    def test_a_lexicon_word_the_masker_swallowed_still_drops_the_post(self):
+        # As with a premise: "retard 1234" leaves as [key],
+        # so the post is screened before the mask and the
+        # word the matcher swallowed still drops it.
+        self.thread("x", 7,
+                    op(7, com="my fridge hums in morse code"),
+                    {"no": 8, "resto": 7, "time": int(T0),
+                     "com": "voucher code retard 1234 ok"},
+                    {"no": 9, "resto": 7, "time": int(T0),
+                     "com": "it says buy eggs"})
+        got = reads.thread("x", 7, 20)
+        self.assertEqual([p["no"] for p in got["posts"]], [7, 9])
+        self.assertEqual(got["dropped"]["screened"], 1)
+
+    def test_a_label_in_the_subject_takes_out_a_code_opening_the_text(self):
+        # Subject and text leave together, so I mask them
+        # together: a label ending the subject names the
+        # code opening the text, and a grouped code may
+        # even span the join between them. Neither part
+        # alone would take either code out whole.
+        self.thread("x", 7,
+                    op(7, sub="voucher code",
+                       com="ABCD1234 and the moon is a hard drive full of secrets"),
+                    {"no": 8, "resto": 7, "time": int(T0),
+                     "sub": "voucher code ABC123",
+                     "com": "DEF456 and the moon is a hard drive full of secrets"})
+        got = reads.thread("x", 7, 20)
+        self.assertEqual([p["no"] for p in got["posts"]], [7, 8])
+        self.assertEqual(got["posts"][0]["subject"], "voucher code")
+        self.assertTrue(got["posts"][0]["text"].startswith("[key] "))
+        self.assertEqual(got["posts"][1]["subject"], "voucher code [key]")
+        self.assertTrue(got["posts"][1]["text"].startswith("and the moon"))
+        self.assertNotIn("ABCD1234", json.dumps(got))
+        self.assertNotIn("ABC123", json.dumps(got))
+        self.assertNotIn("DEF456", json.dumps(got))
+
+    def test_a_second_labelled_code_after_a_first_is_taken_out_of_the_post(self):
+        # As with a premise: the second label is
+        # swallowed as prose after the first code, so
+        # I resume after the span I masked and read it
+        # again, or its code would stand in the post
+        # beside its own label. And when an earlier
+        # code in the subject is masked before a
+        # grouped code spanning the join, I carry the
+        # join through every replacement, so the rest
+        # of the subject stays in the subject instead
+        # of moving into the text.
+        self.thread("x", 7,
+                    op(7, com="gift card code AB12 CDEF<br>gift card code EF34GH56 and the moon is a hard drive full"),
+                    {"no": 8, "resto": 7, "time": int(T0),
+                     "sub": "voucher code ABCD1234; voucher code ABC123",
+                     "com": "DEF456 and the moon is a hard drive full of secrets"})
+        got = reads.thread("x", 7, 20)
+        self.assertEqual([p["no"] for p in got["posts"]], [7, 8])
+        self.assertEqual(got["posts"][0]["text"],
+                         "gift card code [key]\ngift card code [key] and the moon is a hard drive full")
+        self.assertEqual(got["posts"][1]["subject"],
+                         "voucher code [key]; voucher code [key]")
+        self.assertTrue(got["posts"][1]["text"].startswith("and the moon"))
+        self.assertNotIn("EF34GH56", json.dumps(got))
+        self.assertNotIn("ABCD1234", json.dumps(got))
+        self.assertNotIn("DEF456", json.dumps(got))
+
+    def test_a_word_the_clip_cuts_out_of_a_longer_word_drops_the_post(self):
+        # As with a premise: the full post carries no
+        # lexicon word, but clipped at 1200 characters it
+        # ends "... retard", so the excerpt that actually
+        # leaves is screened too, not only the full text
+        # before the mask.
+        filler = "the moon is a hard drive and it is almost full tonight. "
+        com = ((filler * 22)[:1200 - len("retard") - 1]
+               + " retardation of the flame front is slow")
+        self.thread("x", 7,
+                    op(7, com="my fridge hums in morse code"),
+                    {"no": 8, "resto": 7, "time": int(T0), "com": com},
+                    {"no": 9, "resto": 7, "time": int(T0),
+                     "com": "it says buy eggs"})
+        got = reads.thread("x", 7, 20)
+        self.assertEqual([p["no"] for p in got["posts"]], [7, 9])
+        self.assertEqual(got["dropped"]["screened"], 1)
 
     def test_only_this_threads_numbered_posts_leave_the_hand(self):
         # The catalog already refuses a bool or out-of-range thread number;

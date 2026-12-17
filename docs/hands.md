@@ -1391,7 +1391,27 @@ the adult boards cannot be put in.
 
 **What leaves the hand.** A comment is HTML: it reaches a reader as plain
 text, `<br>` a new line, greentext kept, `>>123` reply links and every
-address and key-like string taken out (`teeny_hands/scrub.py`). Every
+address and key-like string taken out (`teeny_hands/scrub.py`), a
+gift card or voucher code among them: a labelled
+gift card, certificate, claim, voucher, prepaid,
+top-up, store credit or credit note number or code,
+and a card PIN, leaves as `[key]`, from one table in
+`chan/reads.py`, even when a line break separates
+the label from the code, so masking one code cannot
+pull a second, line-separated code into an excerpt
+and leave it standing, and a second labelled code
+after a first is taken out too, never swallowed as
+prose after it with its label left unrescanned; a
+public promo or coupon code, a balance, a value or
+amount field (the word standing apart from its
+number, never a connected code beginning with it)
+and a code with no label are not stored value and
+stay. The
+screens below read a post and a premise before that
+mask, so taking a code out can never hide a word
+from them, and the excerpt that actually leaves,
+masked and clipped, so the clip cannot cut a longer
+word or an exempt idiom down to a match. Every
 post is screened by the guard's lexicon at its strictest
 reading (outbound, as if Teeny said it) and a post with any match, even one
 the guard would pass to its judge, is dropped and only counted
