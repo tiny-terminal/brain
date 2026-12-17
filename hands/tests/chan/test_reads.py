@@ -34,6 +34,56 @@ class PlainTextTest(Scratch):
             reads.plain("mail josé@example.com or jane@exämple.com please"),
             "mail [address] or [address] please")
 
+    def test_an_egyptian_transverse_mercator_coordinate_is_taken_out(self):
+        self.assertEqual(
+            reads.plain("meet at 654321.12, 3321098.12 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 654321.12\n3321098.12 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 654321.1267，3321098.1267 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("mail 654321.12,3321098.12@example.com ok"),
+            "mail [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 100000.12, 3321098.12 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 900000.12, 3321098.12 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("secret=" + "a" * 26 + "654321.12,3321098.12"),
+            "secret=[redacted]")
+        self.assertEqual(
+            reads.plain("meet at 654321, 3321098 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 654321.12 / 3321098.12 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("secret=" + "a" * 26 + "654321,3321098" + "b" * 25),
+            "secret=[redacted]")
+        self.assertEqual(
+            reads.plain("mail alice@" + "b" * 32 + ".com please"),
+            "mail [address] please")
+        self.assertEqual(
+            reads.plain("meet at 654321." + "0" * 32 + ", 3321098.12 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("x" * 32 + "https://example.com/private please"),
+            "[url] please")
+        self.assertEqual(
+            reads.plain("server pkabcdef2001:db8:0:0:0:0:192.0.2.1 down"),
+            "server [redacted] down")
+        self.assertEqual(
+            reads.plain("room 14 on floor 4"),
+            "room 14 on floor 4")
+        self.assertEqual(
+            reads.plain("see 1.654321.12, 3321098.12 ok"),
+            "see 1.654321.12, 3321098.12 ok")
+
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.
