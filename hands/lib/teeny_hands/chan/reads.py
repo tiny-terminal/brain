@@ -48,9 +48,160 @@ PREMISE_MIN = 24
 #: Of a board's catalog, the liveliest threads a spark is drawn from.
 POOL = 40
 _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
+
+#: Property and parcel identifiers, one table for the
+#: whole family instead of one pattern per spelling.
+#: scrub.py is frozen, and none of these shapes reaches
+#: its key-like screen: a parcel, title or cadastral
+#: number is a short run of letters, digits, hyphens,
+#: dots and slashes, so a poster's home left my hand
+#: whole -- the number a land registry, an assessor or
+#: a conveyancer would ask for first. Each row is a
+#: name, its pattern and the check its value must pass;
+#: a labelled row keeps its label ("property id
+#: [address]") and takes only the value, because the
+#: label is the context a bare shape lacks: on its own
+#: a title number is just letters and digits, so there
+#: is no bare row. A property value, a head count, an
+#: auction lot and a number with no label are not
+#: identifiers and stay. This is not the shipment
+#: family's delivery parcel (#3173): a land parcel
+#: here is named as one, in full, and no bare parcel
+#: row exists.
+
+def _is_property_number(value: str) -> bool:
+    # A parcel, title or cadastral number carries a
+    # digit and is at least six characters of it; a
+    # word after the label ("property id is pending"),
+    # a bare count ("property id 42"), a date and a
+    # clock are not one. I set no upper bound: the
+    # label is already the context, so a labelled
+    # value longer than any I have seen is one I fail
+    # closed on, not one I hand back whole.
+    compact = [ch for ch in value if ch.isalnum()]
+    return (6 <= len(compact)
+            and any(ch.isdigit() for ch in compact)
+            and not re.fullmatch(
+                r"\d{4}[./-]\d{2}[./-]\d{2}", value)
+            and not re.fullmatch(
+                r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}", value)
+            and not re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", value))
+
+
+# I match a value whole before I check it: a spaced
+# grouping ("DP 123456", "123 456 789-01", a cadastral
+# reference in two groups) and a long dotted number go
+# entire or not at all, never as a prefix with a tail
+# left standing. A group I take carries a digit, with
+# a short letter group allowed before the first digit
+# group (two, when both are capitals: "AB CD 123456")
+# or between digit groups, in the same shape in both
+# places, so my end check never rejects a complete
+# value for a continuation I cannot take and hand
+# the whole identifier back. The words after an
+# identifier ("... 123456 ok") stay standing. A date
+# or a clock is not a group, after a label or after
+# an identifier, whichever separator a year-first
+# date uses. An underscore joins a value the way
+# a hyphen does ("PROP_123456"), leading and doubled
+# ones included, so no underscore tail is left
+# standing either.
+_PROPERTY_GROUP = (
+    r"(?![0-9]{4}[./-][0-9]{2}[./-][0-9]{2}"
+    r"(?![A-Za-z0-9]|[:/._-]+[A-Za-z0-9]))"
+    r"(?![0-9]{1,2}[./-][0-9]{1,2}[./-][0-9]{2,4}"
+    r"(?![A-Za-z0-9]|[:/._-]+[A-Za-z0-9]))"
+    r"(?![0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?"
+    r"(?![A-Za-z0-9]|[:/._-]+[A-Za-z0-9]))"
+    r"(?=[A-Za-z0-9:/._-]*[0-9])"
+    r"_*[A-Za-z0-9]+(?:[:/._-]+[A-Za-z0-9]+)*")
+_PROPERTY_LETTERS = (r"(?:[A-Z]{1,6} [A-Z]{1,6} "
+                     r"|[A-Za-z]{1,6} )")
+_PROPERTY_VALUE = (
+    r"(" + _PROPERTY_LETTERS + r"?" + _PROPERTY_GROUP
+    + r"(?: " + _PROPERTY_LETTERS + r"?" + _PROPERTY_GROUP
+    + r")*)"
+    r"(?![A-Za-z0-9]|[:/._-]+[A-Za-z0-9]"
+    r"| " + _PROPERTY_LETTERS + r"?" + _PROPERTY_GROUP
+    + r")")
+# The label must end where it ends: a label glued to a
+# longer word ("APNewsletter123456", "property
+# identity123456") is not a label. A label ending in
+# "#" or "." may sit against its value ("property
+# #123456", "property no.123456"), and a separated or
+# quoted label keeps working.
+_PROPERTY_SEP = (r"(?:(?<=[#.])|(?![A-Za-z0-9_]))"
+                 r"\s*[\"']?\s*(?:(?i:is)\s+)?[:=]?\s*[\"']?")
+_PROPERTY_IDENTIFIERS = tuple(
+    (name, re.compile(pattern), check)
+    for name, pattern, check in (
+        # The separator may be a colon, an equals, the
+        # word "is", or the quotes of a pasted JSON
+        # pair. The specific rows come before the
+        # generic ones, so a land registry title or a
+        # cadastral parcel keeps its whole label.
+        ("parcel or property number",
+         r"\b((?i:(?:assessor(?:'?s)?[\s_-]parcel"
+         r"|land[\s_-]parcel"
+         r"|parcel[\s_-]identification"
+         r"|unique[\s_-]property[\s_-]reference"
+         r"|property[\s_-]index|property)"
+         r"[\s_-](?:number|no\.?|#|id|reference|ref\.?)"
+         r"|apn|uprn)"
+         + _PROPERTY_SEP + r")" + _PROPERTY_VALUE,
+         _is_property_number),
+        ("title or deed number",
+         r"\b((?i:(?:land[\s_-]registry[\s_-]title"
+         r"|certificate[\s_-]of[\s_-]title"
+         r"|title[\s_-]deed|registered[\s_-]title"
+         r"|freehold[\s_-]title|leasehold[\s_-]title"
+         r"|strata[\s_-]title|sectional[\s_-]title"
+         r"|unit[\s_-]title|community[\s_-]title"
+         r"|torrens[\s_-]title|title|deed)"
+         r"[\s_-](?:number|no\.?|#|id|reference|ref\.?))"
+         + _PROPERTY_SEP + r")" + _PROPERTY_VALUE,
+         _is_property_number),
+        ("cadastral number",
+         r"\b((?i:cadastral(?:[\s_-]parcel)?"
+         r"[\s_-](?:reference|number|no\.?|#|identifier|id"
+         r"|ref\.?))"
+         + _PROPERTY_SEP + r")" + _PROPERTY_VALUE,
+         _is_property_number),
+        ("plan or folio number",
+         r"\b((?i:(?:deposited[\s_-]plan"
+         r"|survey[\s_-]plan|strata[\s_-]plan"
+         r"|title[\s_-]folio|land[\s_-]folio)"
+         r"[\s_-](?:number|no\.?|#|id|reference|ref\.?)"
+         r"|lot[\s_-]and[\s_-]plan)"
+         + _PROPERTY_SEP + r")" + _PROPERTY_VALUE,
+         _is_property_number),
+    )
+)
+
+
+def _take_property_identifiers(line: str) -> str:
+    """LINE with every property or parcel identifier in
+    _PROPERTY_IDENTIFIERS taken out, before scrub runs.
+    I fold whitespace first, so a long run of spaces
+    after a label cannot make the separator pattern
+    work through every split of the run; scrub folds
+    whitespace anyway, so nothing a reader sees
+    changes."""
+    line = " ".join(line.split())
+    for _name, pattern, check in _PROPERTY_IDENTIFIERS:
+        def out(match: re.Match, check=check) -> str:
+            return (match.group(1) + "[address]"
+                    if check(match.group(2)) else match.group(0))
+        line = pattern.sub(out, line)
+    return line
 #: An email address: scrub takes URLs, IP addresses and key-like strings,
 #: but an email is an address too and must not leave the hand.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: A URL, as scrub reads one. I take URLs and emails out whole before
+#: the property table runs: after a label, a URL leaves as "[url]", not
+#: "[address]", and an email loses its domain with its local part,
+#: instead of leaving the domain standing.
+_URL = re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
 #: A MAC address: six hex pairs on one separator. scrub and _IPV6 both miss
 #: it (no "::", not eight groups), so a poster's hardware address left the
 #: hand verbatim. A clock (three groups) never matches.
@@ -113,7 +264,24 @@ def plain(value: Any) -> str:
     parser.feed(value)
     parser.close()
     text = _REPLY_LINK.sub("", "".join(parser.parts))
-    lines = [_MAC.sub("[address]", _IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000)))) for line in text.split("\n")]
+    lines = []
+    for line in text.split("\n"):
+        # I fold whitespace before any matcher runs, so a
+        # long run of spaces cannot make a separator
+        # pattern work through every split of it; scrub
+        # folds whitespace anyway. Whole addresses (a
+        # URL, an email) leave before the property table
+        # can take a piece of one.
+        line = " ".join(line.split())
+        line = _EMBEDDED.sub("[host]", line)
+        line = _URL.sub("[url]", line)
+        line = _EMAIL.sub("[address]", line)
+        line = _take_property_identifiers(line)
+        line = scrub(line, 10_000)
+        line = _EMAIL.sub("[address]", line)
+        line = _IPV6.sub("[host]", line)
+        line = _MAC.sub("[address]", line)
+        lines.append(line)
     out: list[str] = []
     for line in lines:
         if line or (out and out[-1]):

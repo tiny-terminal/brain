@@ -103,6 +103,149 @@ class PlainTextTest(Scratch):
                          "aa:bb-cc:dd-ee:ff")
 
 
+    def test_property_and_parcel_identifiers_are_taken_out_from_one_table(self):
+        # A property or parcel identifier is an address:
+        # a parcel, title or cadastral number is a short
+        # run of letters, digits, hyphens, dots and
+        # slashes, so none of the family reaches scrub's
+        # key-like screen and a poster's home left my
+        # hand whole. I take every spelling out from one
+        # table; the label is what tells a real one from
+        # a lookalike -- a property value, a head count,
+        # a delivery parcel, an auction lot -- which
+        # stays standing. I match a value whole before I
+        # check it, spaced groupings included, and a
+        # label glued to a longer word is not a label.
+        # I fail closed on a labelled value however
+        # long it runs and on one joined by
+        # underscores, while a labelled word with no
+        # digit and the same shapes with no label stay.
+        # Two capital letter groups between digit
+        # groups go whole too, in the shape I allow
+        # before the first group, and a year-first
+        # date stays after an identifier or a label,
+        # whichever separator it uses.
+        # An email or a URL after a label leaves whole
+        # first, as "[address]" or "[url]". The examples
+        # are built, not anyone's real identifiers.
+        for text, expected in (
+            ('assessor parcel number 123-45-678.901 ok', 'assessor parcel number [address] ok'),
+            ("assessor's parcel number: 123456789012 ok", "assessor's parcel number: [address] ok"),
+            ('APN 123-456-78-901 ok', 'APN [address] ok'),
+            ('land parcel id LP-1234567 ok', 'land parcel id [address] ok'),
+            ('parcel identification number 12-34-56-7890 ok', 'parcel identification number [address] ok'),
+            ('property id PROP123456 ok', 'property id [address] ok'),
+            ('property number 123456789 ok', 'property number [address] ok'),
+            ('property reference PR-2026-12345 ok', 'property reference [address] ok'),
+            ('unique property reference number 100012345678 ok', 'unique property reference number [address] ok'),
+            ('UPRN 100012345678 ok', 'UPRN [address] ok'),
+            ('property index number 12-34-567-890 ok', 'property index number [address] ok'),
+            ('"uprn": "100012345678" ok', '"uprn": "[address]" ok'),
+            ('land registry title number DN123456 ok', 'land registry title number [address] ok'),
+            ('title number TGL1234567 ok', 'title number [address] ok'),
+            ('title deed number TD-2026-1234 ok', 'title deed number [address] ok'),
+            ('deed number D123456789 ok', 'deed number [address] ok'),
+            ('certificate of title number CT-1234567 ok', 'certificate of title number [address] ok'),
+            ('registered title number RT12345678 ok', 'registered title number [address] ok'),
+            ('freehold title number FH-123456 ok', 'freehold title number [address] ok'),
+            ('leasehold title reference LH1234567 ok', 'leasehold title reference [address] ok'),
+            ('strata title number ST-1234567 ok', 'strata title number [address] ok'),
+            ('sectional title number SCT123456 ok', 'sectional title number [address] ok'),
+            ('unit title reference UT-2026-12345 ok', 'unit title reference [address] ok'),
+            ('Torrens title number TT1234567 ok', 'Torrens title number [address] ok'),
+            ('"title_number": "DN123456" ok', '"title_number": "[address]" ok'),
+            ('cadastral reference 1234567AB1234C0001AB ok', 'cadastral reference [address] ok'),
+            ('cadastral number CAD-123456 ok', 'cadastral number [address] ok'),
+            ('cadastral parcel identifier CPI1234567 ok', 'cadastral parcel identifier [address] ok'),
+            ('deposited plan number DP1234567 ok', 'deposited plan number [address] ok'),
+            ('survey plan number SP-2026-1234 ok', 'survey plan number [address] ok'),
+            ('strata plan number SP12345678 ok', 'strata plan number [address] ok'),
+            ('lot and plan 12/SP123456 ok', 'lot and plan [address] ok'),
+            ('title folio number TF-123456 ok', 'title folio number [address] ok'),
+            ('land folio number LF1234567 ok', 'land folio number [address] ok'),
+            ('my property id is pending ok', 'my property id is pending ok'),
+            ('property id 42 ok', 'property id 42 ok'),
+            ('property value is 123456 ok', 'property value is 123456 ok'),
+            ('property count 123456 ok', 'property count 123456 ok'),
+            ('parcel id P123456789 ok', 'parcel id P123456789 ok'),
+            ('lot number 123456 ok', 'lot number 123456 ok'),
+            ('cadastral reference is pending ok', 'cadastral reference is pending ok'),
+            ('cadastral map shows 123456 plots ok', 'cadastral map shows 123456 plots ok'),
+            ('the deed is signed today ok', 'the deed is signed today ok'),
+            ('the title is 123456 pages ok', 'the title is 123456 pages ok'),
+            ('property id 2026-12-17 ok', 'property id 2026-12-17 ok'),
+            ('UPRN is pending ok', 'UPRN is pending ok'),
+            ('the number DN123456 is mine ok', 'the number DN123456 is mine ok'),
+            ('meet at 12:34:56 on 2026-12-17', 'meet at 12:34:56 on 2026-12-17'),
+            # A spaced grouping goes whole, letter groups
+            # included, with no tail left standing; the
+            # words after it stay.
+            ('deposited plan number DP 123456 ok', 'deposited plan number [address] ok'),
+            ('title number DN 123456 ok', 'title number [address] ok'),
+            ('title number AB CD 123456 ok', 'title number [address] ok'),
+            ('cadastral reference 1234567AB 1234C0001 ok', 'cadastral reference [address] ok'),
+            ('property id 123 456 789-01 ok', 'property id [address] ok'),
+            ('property id 12.34.56.78.90.12.34.56.78.90 ok', 'property id [address] ok'),
+            ('property id 123456 ok fine today', 'property id [address] ok fine today'),
+            ('property id 123456 2026-12-17 ok', 'property id [address] 2026-12-17 ok'),
+            # A label glued to a longer word is not a
+            # label; a separated, quoted or "#"-ended one
+            # still is.
+            ('APNewsletter123456 ok', 'APNewsletter123456 ok'),
+            ('property identity123456 ok', 'property identity123456 ok'),
+            ('property id now ready 123456 ok', 'property id now ready 123456 ok'),
+            ('property #123456 ok', 'property #[address] ok'),
+            ('property no.123456 ok', 'property no.[address] ok'),
+            # Whole addresses leave before the property
+            # table can take a piece of one.
+            ('property id DN123456@example.com ok', 'property id [address] ok'),
+            ('property id https://example.com/123456 ok', 'property id [url] ok'),
+            # I fail closed on an over-long labelled
+            # value, continuous, separated or spaced,
+            # and on an underscore-joined one, with no
+            # tail left standing.
+            ('cadastral reference 1234567AB1234C0001AB12345 ok', 'cadastral reference [address] ok'),
+            ('property id 1234567890123456789012345678901234567890 ok', 'property id [address] ok'),
+            ('property id 1234-5678-9012-3456-7890-1234-5678 ok', 'property id [address] ok'),
+            ('property id ' + '123456 ' * 12 + '123456 ok', 'property id [address] ok'),
+            ('property id PROP_123456 ok', 'property id [address] ok'),
+            ('property id 123456_789012 ok', 'property id [address] ok'),
+            ('property id PROP__123456 ok', 'property id [address] ok'),
+            ('property id _123456 ok', 'property id [address] ok'),
+            # The lookalikes stay standing: a labelled
+            # word with no digit in it, however long, a
+            # short underscore shape, and the same
+            # underscore shape with no label at all.
+            ('property id PROP_PENDING ok', 'property id PROP_PENDING ok'),
+            ('property id abcdefghijklmnopqrstuvwxyzabcd ok', 'property id abcdefghijklmnopqrstuvwxyzabcd ok'),
+            ('property id AB_12 ok', 'property id AB_12 ok'),
+            ('the code PROP_123456 is mine ok', 'the code PROP_123456 is mine ok'),
+            # Two capital letter groups between digit
+            # groups: I take the whole grouping, never
+            # reject it and hand the identifier back.
+            ('property id 123456 AB CD 123456 ok', 'property id [address] ok'),
+            ('title number DN123456 AB CD 123456 ok', 'title number [address] ok'),
+            # A year-first date is not a group, with a
+            # slash or a dot as well as a hyphen, after
+            # an identifier or after the label itself;
+            # a date with more joined to it is not
+            # just a date and fails closed.
+            ('property id 123456 2026/12/17 ok', 'property id [address] 2026/12/17 ok'),
+            ('property id 123456 2026.12.17 ok', 'property id [address] 2026.12.17 ok'),
+            ('property id 2026/12/17 ok', 'property id 2026/12/17 ok'),
+            ('property id 2026.12.17 ok', 'property id 2026.12.17 ok'),
+            ('property id 2026/12/17-123456 ok', 'property id [address] ok'),
+        ):
+            self.assertEqual(reads.plain(text), expected, text)
+        # A long run of spaces after a label folds
+        # before I match, so it cannot make the
+        # separator pattern work through every split
+        # of the run.
+        self.assertEqual(
+            reads.plain('property id' + ' ' * 5000 + 'x ok'),
+            'property id x ok')
+
+
 class BoardFenceTest(Scratch):
     def test_only_safe_boards_are_read_whatever_is_asked(self):
         for name in ("pol", "b", "r9k", "/pol/", "s", "../x"):
