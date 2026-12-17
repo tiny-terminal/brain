@@ -185,7 +185,7 @@ def _age_hours(at: Any) -> float | None:
 
 def premise(thread: Mapping[str, Any]) -> str:
     """A thread's subject and its first post, on one line, clipped."""
-    subject = plain(thread.get("sub"))
+    subject = " / ".join(line for line in plain(thread.get("sub")).split("\n") if line)
     body = " / ".join(line for line in plain(thread.get("com")).split("\n") if line)
     text = f"{subject}: {body}" if subject and body else subject or body
     return _clip(text, PREMISE_CHARS)
@@ -215,7 +215,7 @@ def _shape(board: str, thread: Mapping[str, Any], dropped: Dropped) -> Json | No
     if len(text) < PREMISE_MIN:
         dropped.empty += 1
         return None
-    if hateful(text):
+    if hateful(text) or hateful(text.replace(" / ", " ")):
         dropped.screened += 1
         return None
     replies = thread.get("replies")
