@@ -22,6 +22,31 @@ class PlainTextTest(Scratch):
                          "see [url] and ok")
         self.assertEqual(reads.plain(None), "")
 
+    def test_a_bare_url_is_taken_out(self):
+        for bare in ("www.example.com/secret?x=1", "www.example.com",
+                     "example.com/secret", "discord.gg/abcdef",
+                     "t.me/somechannel", "//example.com/path"):
+            self.assertEqual(reads.plain(f"see {bare} ok"), "see [url] ok")
+        self.assertEqual(reads.plain("see www.example.com/secret."), "see [url].")
+        for bare in ("example.com?x=1", "example.com#frag",
+                     "www.example.com?x=1", "//example.com?x=1",
+                     "example.com:8080?x=1"):
+            self.assertEqual(reads.plain(f"see {bare} ok"), "see [url] ok")
+        self.assertEqual(reads.plain("see [example.com/secret] ok"),
+                         "see [[url]] ok")
+        self.assertEqual(reads.plain("see {example.com/secret} ok"),
+                         "see {[url]} ok")
+        self.assertEqual(reads.plain("see 'example.com/secret' ok"),
+                         "see '[url]' ok")
+        for bare in ("www.example.com./secret", "example.com./secret",
+                     "//example.com./x", "example.com.?x=1"):
+            self.assertEqual(reads.plain(f"see {bare} ok"), "see [url] ok")
+        self.assertEqual(reads.plain("see example.com./secret."),
+                         "see [url].")
+        for kept in ("file.txt", "version 1.2.3", "node.js is fine",
+                     "read main.py/src first"):
+            self.assertEqual(reads.plain(kept), kept)
+
     def test_an_email_address_is_taken_out(self):
         # Every address leaves the hand taken out, an email included:
         # scrub alone leaves one standing in the premise or post.
