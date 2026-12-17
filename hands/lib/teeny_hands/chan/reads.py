@@ -51,6 +51,16 @@ _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
 #: An email address: scrub takes URLs, IP addresses and key-like strings,
 #: but an email is an address too and must not leave the hand.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: A Chinese CGCS2000 Gauss-Krueger coordinate, 3-degree zones 24-45
+#: and 6-degree zones 13-23 alike: a seven-digit northing, then an
+#: eight-digit easting carrying the zone number, split by a comma (the
+#: fullwidth one Chinese text uses included), a semicolon or whitespace.
+#: No URL, email, IP or key-like run matches it, so a location left
+#: whole. ASCII identifier characters (the ones scrub's key-like run
+#: uses) glued to either end refuse the match, so a key-like token
+#: reaches scrub whole; CJK text glued to either end does not, since
+#: Chinese text carries no spaces around a coordinate.
+_CN_CGCS2000 = re.compile(r"(?<![A-Za-z0-9_.\-])[2-6]\d{6}(?:\.\d+)?(?:[,，;]\s*|\s+)(?:1[3-9]|2\d|3\d|4[0-5])[1-8]\d{5}(?:\.\d+)?(?![A-Za-z0-9_-])(?:@[\w.-]+\.[^\W\d_]{2,})?(?!\d|\.\d)")
 #: A MAC address: six hex pairs on one separator. scrub and _IPV6 both miss
 #: it (no "::", not eight groups), so a poster's hardware address left the
 #: hand verbatim. A clock (three groups) never matches.
@@ -112,7 +122,7 @@ def plain(value: Any) -> str:
     parser = _Text()
     parser.feed(value)
     parser.close()
-    text = _REPLY_LINK.sub("", "".join(parser.parts))
+    text = _CN_CGCS2000.sub("[address]", _REPLY_LINK.sub("", "".join(parser.parts)))
     lines = [_MAC.sub("[address]", _IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000)))) for line in text.split("\n")]
     out: list[str] = []
     for line in lines:

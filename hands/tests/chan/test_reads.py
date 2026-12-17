@@ -34,6 +34,56 @@ class PlainTextTest(Scratch):
             reads.plain("mail josé@example.com or jane@exämple.com please"),
             "mail [address] or [address] please")
 
+    def test_a_chinese_cgcs2000_coordinate_is_taken_out(self):
+        self.assertEqual(
+            reads.plain("meet at 4420123.45, 38501234.56 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 4420123, 38501234 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 4420123.45,\n38501234.56 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("mail 4420123.45,38501234.56@example.com ok"),
+            "mail [address] ok")
+        # The punctuation Chinese text actually uses, a plain space, and
+        # the 6-degree zones take the same coordinate out.
+        self.assertEqual(
+            reads.plain("meet at 4420123.45，38501234.56 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 4420123.45 38501234.56 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 4420123.45; 38501234.56 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 4420123.45, 19501234.56 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 4420123.45, 13501234.56 ok"),
+            "meet at [address] ok")
+        # CJK text glued to either end still goes: Chinese text carries
+        # no spaces around a coordinate.
+        self.assertEqual(
+            reads.plain("坐标4420123.45, 38501234.56在这里"),
+            "坐标[address]在这里")
+        # An ASCII identifier glued to the northing refuses my match,
+        # so the key-like prefix reaches scrub and is redacted there.
+        self.assertNotIn(
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+            reads.plain("meet ABCDEFGHIJKLMNOPQRSTUVWXYZ4420123,38501234 ok"))
+        self.assertIn(
+            "[redacted]",
+            reads.plain("meet ABCDEFGHIJKLMNOPQRSTUVWXYZ4420123,38501234 ok"))
+        self.assertEqual(
+            reads.plain("room 8 on floor 8"),
+            "room 8 on floor 8")
+        self.assertEqual(
+            reads.plain("see 1.4420123.45, 38501234.56 ok"),
+            "see 1.4420123.45, 38501234.56 ok")
+
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.
