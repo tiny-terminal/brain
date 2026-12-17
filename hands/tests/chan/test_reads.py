@@ -34,6 +34,15 @@ class PlainTextTest(Scratch):
             reads.plain("mail josé@example.com or jane@exämple.com please"),
             "mail [address] or [address] please")
 
+    def test_a_quoted_local_part_email_is_taken_out(self):
+        # A quoted-string local part is a real address form: the spaces
+        # (and an @ or an escaped quote) inside the quotes must not let
+        # it sail through as ordinary words.
+        for text in ('"jane doe"@example.com', '"jane@doe"@example.com',
+                     r'"jane\"doe"@example.com'):
+            self.assertEqual(reads.plain("write " + text + " now"),
+                             "write [address] now", text)
+
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.
@@ -88,6 +97,12 @@ class PlainTextTest(Scratch):
                          "use std::vector v")
         self.assertEqual(reads.plain("error::here fails"),
                          "error::here fails")
+        # Hex letters after "::" do not make a scope separator an
+        # address either: a word character in front of "::" means the
+        # colons belong to the word, not to a host.
+        self.assertEqual(reads.plain("use std::cafe v"),
+                         "use std::cafe v")
+        self.assertEqual(reads.plain("foo::1 here"), "foo::1 here")
 
     def test_a_mac_address_is_taken_out(self):
         # Six hex pairs are a hardware address, on either separator; scrub
@@ -318,3 +333,79 @@ class SparksTest(Scratch):
 
     def test_there_are_never_more_sparks_than_threads(self):
         self.assertEqual(len(reads.sparks("lit", 20, seed="s")["sparks"]), 10)
+
+class QuotedEmailOrderTest(Scratch):
+    def test_a_quoted_email_holding_a_url_is_taken_out_whole(self):
+        # The address goes before URL scrubbing, or the URL inside the
+        # quotes is eaten first and the rest of the address leaks.
+        self.assertEqual(
+            reads.plain('write "https://jane doe"@example.com now'),
+            "write [address] now")
+        # A run of escaped quotes with no address is left standing.
+        self.assertEqual(reads.plain(r'\"' * 20), r'\"' * 20)
+
+    def test_a_quoted_email_after_escaped_backslashes_is_taken_out(self):
+        # Two literal backslashes escape each other, so the quote after
+        # them opens the local part and the address must go (the
+        # backslashes themselves stay). An odd run escapes the quote,
+        # so the text is not a quoted address and stands.
+        self.assertEqual(
+            reads.plain(r'write \\"jane doe"@example.com now'),
+            r'write \\[address] now')
+        self.assertEqual(
+            reads.plain(r'write \\\\"jane doe"@example.com now'),
+            r'write \\\\[address] now')
+        self.assertEqual(
+            reads.plain(r'write \"jane doe"@example.com now'),
+            r'write \"jane doe"@example.com now')
+        self.assertEqual(
+            reads.plain(r'write \\\"jane doe"@example.com now'),
+            r'write \\\"jane doe"@example.com now')
+
+    def test_a_long_dotted_url_does_not_slow_the_email_scan(self):
+        # The email scan used to backtrack over every dotted label of a
+        # long URL looking for an @ (seconds on this input). A line
+        # with no @ skips the scan, and the bounded local-part runs
+        # keep it near-linear when an @ is present but far away.
+        import time
+
+        start = time.monotonic()
+        self.assertEqual(reads.plain("https://" + "a." * 16000), "[url]")
+        self.assertEqual(
+            reads.plain("see https://" + "a." * 4000 +
+                        " mail jane@example.com ok"),
+            "see [url] mail [address] ok")
+        self.assertLess(time.monotonic() - start, 2.0)
+
+    def test_a_local_part_past_the_bound_is_taken_out_whole(self):
+        # The bounded scan matches only the tail of a local part
+        # longer than 254 characters. The match is widened over the
+        # rest of the run, or the prefix leaks with its @ already
+        # gone and scrub can no longer see an address there.
+        self.assertEqual(reads.plain("ab." * 100 + "@example.com"),
+                         "[address]")
+        self.assertEqual(
+            reads.plain("mail " + "a" * 300 + "@example.com ok"),
+            "mail [address] ok")
+        # A dot that is not part of the address stays, as it did
+        # under the unbounded pattern.
+        self.assertEqual(reads.plain("mail .jane@example.com ok"),
+                         "mail .[address] ok")
+
+    def test_a_long_backslash_run_does_not_slow_the_email_scan(self):
+        # A long run of backslashes before an @ used to make the quoted
+        # branch quadratic: every start position inside the run scanned
+        # to the end of the run and backtracked. The branch is now
+        # anchored to the first backslash of a run, so the run is
+        # scanned once; parity is unchanged because the run still
+        # counts all its backslashes.
+        import time
+
+        start = time.monotonic()
+        self.assertEqual(
+            reads._redact_emails("x " + "\\" * 40000 + "@example.com"),
+            "x " + "\\" * 40000 + "@example.com")
+        self.assertEqual(
+            reads._redact_emails("write " + "\\" * 40000 + '"jane doe"@example.com now'),
+            "write " + "\\" * 40000 + "[address] now")
+        self.assertLess(time.monotonic() - start, 2.0)
