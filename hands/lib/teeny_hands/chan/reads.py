@@ -25,7 +25,7 @@ from typing import Any, Mapping
 from .. import hand
 from ..readcache import ReadCache
 from ..rest import RestApi
-from ..scrub import scrub
+from ..scrub import _KEYISH, _URL, scrub
 from . import client
 
 MINUTE = 60.0
@@ -51,6 +51,13 @@ _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
 #: An email address: scrub takes URLs, IP addresses and key-like strings,
 #: but an email is an address too and must not leave the hand.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: A Bangladesh Transverse Mercator decimal coordinate: a
+#: six-digit easting of roughly 300-799 thousand metres
+#: and a seven-digit northing of roughly 2.2-2.89 million,
+#: in either order.
+#: No URL, email, IP or key-like run matches it, so a location
+#: was left whole.
+_BANGLADESH_TM = re.compile(r"(?<![\d.])(?:(?:[3-7]\d{5})\.\d+(?:\s*[,，;]\s*|\s+)(?:2[2-8]\d{5})\.\d+|(?:2[2-8]\d{5})\.\d+(?:\s*[,，;]\s*|\s+)(?:[3-7]\d{5})\.\d+)(?:@[\w.-]+\.[^\W\d_]{2,})?(?!\d|\.\d)")
 #: A MAC address: six hex pairs on one separator. scrub and _IPV6 both miss
 #: it (no "::", not eight groups), so a poster's hardware address left the
 #: hand verbatim. A clock (three groups) never matches.
@@ -104,6 +111,42 @@ class _Text(html.parser.HTMLParser):
             self.parts.append(data)
 
 
+def _take_out_bangladesh_tm(text: str) -> str:
+    """I take out each Bangladesh TM coordinate with any URL, email or
+    key-like span it overlaps, whole: masking the coordinate alone could
+    leave a URL host, path and query, an email domain, or the prefix of a
+    key-like run behind. Spans that overlap no coordinate are left for the
+    passes below, exactly as before."""
+    spans = [(match.start(), match.end(), "[address]", True)
+             for match in _BANGLADESH_TM.finditer(text)]
+    if not spans:
+        return text
+    spans += [(match.start(), match.end(), "[url]", False)
+              for match in _URL.finditer(text)]
+    spans += [(match.start(), match.end(), "[address]", False)
+              for match in _EMAIL.finditer(text)]
+    spans += [(match.start(), match.end(), "[redacted]", False)
+              for match in _KEYISH.finditer(text)]
+    spans.sort(key=lambda span: (span[0], -span[1]))
+    merged: list[list[Any]] = []
+    for start, end, label, coordinate in spans:
+        if merged and start < merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+            merged[-1][3] = merged[-1][3] or coordinate
+        else:
+            merged.append([start, end, label, coordinate])
+    out: list[str] = []
+    at = 0
+    for start, end, label, coordinate in merged:
+        if not coordinate:
+            continue
+        out.append(text[at:start])
+        out.append(label)
+        at = end
+    out.append(text[at:])
+    return "".join(out)
+
+
 def plain(value: Any) -> str:
     """A comment as plain text: no reply links, no addresses, nothing
     key-like; lines kept, blank runs folded. "" for a non-string."""
@@ -112,7 +155,7 @@ def plain(value: Any) -> str:
     parser = _Text()
     parser.feed(value)
     parser.close()
-    text = _REPLY_LINK.sub("", "".join(parser.parts))
+    text = _take_out_bangladesh_tm(_REPLY_LINK.sub("", "".join(parser.parts)))
     lines = [_MAC.sub("[address]", _IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000)))) for line in text.split("\n")]
     out: list[str] = []
     for line in lines:
