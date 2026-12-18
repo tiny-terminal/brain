@@ -103,6 +103,188 @@ class PlainTextTest(Scratch):
                          "aa:bb-cc:dd-ee:ff")
 
 
+    def test_premises_and_council_licensing_identifiers_are_taken_out_from_one_table(self):
+        # A premises licence, an HMO licence
+        # or a taxi licence number is a
+        # short run of letters, digits,
+        # hyphens and spaces, so none of the
+        # family reaches scrub's key-like
+        # screen and the number a council
+        # licensing team asks for first, and
+        # the handle one premises, pitch,
+        # vehicle or site is licensed under,
+        # left whole. I take every spelling
+        # out from one table; the label is
+        # what tells a real one from a
+        # lookalike -- a licence fee, a
+        # premises count, a taxi fare --
+        # which stays standing. The examples
+        # are built, not anyone's real
+        # numbers.
+        for text, expected in (
+            ('licensing act reference LA12345678', 'licensing act reference [key]'),
+            ('temporary event notice reference 12345678', 'temporary event notice reference [key]'),
+            ('late night levy reference LN12345678', 'late night levy reference [key]'),
+            ('house in multiple occupation reference 12345678', 'house in multiple occupation reference [key]'),
+            ('hmo reference HM12345678', 'hmo reference [key]'),
+            ('hmo number 12345678', 'hmo number [key]'),
+            ('sex establishment reference SE12345678', 'sex establishment reference [key]'),
+            ('scrap metal dealer reference 12345678', 'scrap metal dealer reference [key]'),
+            ('private hire operator reference PH12345678', 'private hire operator reference [key]'),
+            ('designated premises supervisor reference 12345678', 'designated premises supervisor reference [key]'),
+            ('personal licence holder reference PL12345678', 'personal licence holder reference [key]'),
+            ('premises licence reference PL12345678', 'premises licence reference [key]'),
+            ('premises licence number 12345678', 'premises licence number [key]'),
+            ('premises license reference PL12345678', 'premises license reference [key]'),
+            ('alcohol licence reference 12345678', 'alcohol licence reference [key]'),
+            ('personal licence reference PL12345678', 'personal licence reference [key]'),
+            ('pavement licence reference 12345678', 'pavement licence reference [key]'),
+            ('entertainment licence reference EN12345678', 'entertainment licence reference [key]'),
+            ('late night refreshment licence reference 12345678', 'late night refreshment licence reference [key]'),
+            ('club premises certificate reference CP12345678', 'club premises certificate reference [key]'),
+            ('premises certificate reference 12345678', 'premises certificate reference [key]'),
+            ('street trading licence reference ST12345678', 'street trading licence reference [key]'),
+            ('street trading permit reference 12345678', 'street trading permit reference [key]'),
+            ('market trader licence reference MT12345678', 'market trader licence reference [key]'),
+            ('market trader reference 12345678', 'market trader reference [key]'),
+            ('scrap metal licence reference SM12345678', 'scrap metal licence reference [key]'),
+            ('motor salvage licence reference 12345678', 'motor salvage licence reference [key]'),
+            ('vehicle dismantler licence reference VD12345678', 'vehicle dismantler licence reference [key]'),
+            ('auction premises licence reference 12345678', 'auction premises licence reference [key]'),
+            ('second hand dealer licence reference SH12345678', 'second hand dealer licence reference [key]'),
+            ('taxi licence reference 12345678', 'taxi licence reference [key]'),
+            ('taxi licence number TX12345678', 'taxi licence number [key]'),
+            ('private hire licence reference 12345678', 'private hire licence reference [key]'),
+            ('private hire driver licence reference PH12345678', 'private hire driver licence reference [key]'),
+            ('private hire vehicle licence reference 12345678', 'private hire vehicle licence reference [key]'),
+            ('private hire operator licence reference PH12345678', 'private hire operator licence reference [key]'),
+            ('hmo licence reference 12345678', 'hmo licence reference [key]'),
+            ('hmo licence number HM12345678', 'hmo licence number [key]'),
+            ('sex establishment licence reference 12345678', 'sex establishment licence reference [key]'),
+            ('sex shop licence reference SS12345678', 'sex shop licence reference [key]'),
+            ('animal boarding licence reference 12345678', 'animal boarding licence reference [key]'),
+            ('dog breeding licence reference DB12345678', 'dog breeding licence reference [key]'),
+            ('pet shop licence reference 12345678', 'pet shop licence reference [key]'),
+            ('riding establishment licence reference RE12345678', 'riding establishment licence reference [key]'),
+            ('zoo licence reference 12345678', 'zoo licence reference [key]'),
+            ('dangerous wild animals licence reference DW12345678', 'dangerous wild animals licence reference [key]'),
+            ('skin piercing licence reference 12345678', 'skin piercing licence reference [key]'),
+            ('skin piercing registration reference SP12345678', 'skin piercing registration reference [key]'),
+            ('tattoo licence reference 12345678', 'tattoo licence reference [key]'),
+            ('tattoo registration reference TA12345678', 'tattoo registration reference [key]'),
+            ('massage licence reference 12345678', 'massage licence reference [key]'),
+            ('massage registration reference MA12345678', 'massage registration reference [key]'),
+            ('caravan site licence reference 12345678', 'caravan site licence reference [key]'),
+            ('mobile home site licence reference MH12345678', 'mobile home site licence reference [key]'),
+            ('mobile home licence reference 12345678', 'mobile home licence reference [key]'),
+            ('park home site licence reference PH12345678', 'park home site licence reference [key]'),
+            ('park home licence reference 12345678', 'park home licence reference [key]'),
+            ('residential park licence reference RP12345678', 'residential park licence reference [key]'),
+            ('fireworks licence reference 12345678', 'fireworks licence reference [key]'),
+            ('explosives licence reference EX12345678', 'explosives licence reference [key]'),
+            ('street collection licence reference 12345678', 'street collection licence reference [key]'),
+            ('street collection permit reference SC12345678', 'street collection permit reference [key]'),
+            ('house to house collection licence reference 12345678', 'house to house collection licence reference [key]'),
+            ('charity collection licence reference CC12345678', 'charity collection licence reference [key]'),
+            ('charity collection permit reference 12345678', 'charity collection permit reference [key]'),
+            ('tables and chairs licence reference TC12345678', 'tables and chairs licence reference [key]'),
+            ('licensing reference LI12345678', 'licensing reference [key]'),
+            ('licensing number 12345678', 'licensing number [key]'),
+            ('taxi reference TX12345678', 'taxi reference [key]'),
+            ('taxi number 12345678', 'taxi number [key]'),
+            ('pavement reference PA12345678', 'pavement reference [key]'),
+            ('scrap metal reference 12345678', 'scrap metal reference [key]'),
+            ('street trading reference ST12345678', 'street trading reference [key]'),
+            ('market trader number 12345678', 'market trader number [key]'),
+            ('premises licence: PL12345678', 'premises licence: [key]'),
+            ('premises licence=PL12345678', 'premises licence=[key]'),
+            ('the premises licence is PL12345678', 'the premises licence is [key]'),
+            ('"premisesLicence": "PL12345678"', '"premisesLicence": "[key]"'),
+            ('premises_licence PL12345678', 'premises_licence [key]'),
+            ('premises-licence PL12345678', 'premises-licence [key]'),
+            ('Premises Licence PL12345678', 'Premises Licence [key]'),
+            ('premises licence 1234 5678 9012', 'premises licence [key]'),
+            ('premises licence ab12 cd34 ef56', 'premises licence [key]'),
+            ('premises licence number: LN 123456', 'premises licence number: [key]'),
+            ('premises licence number: L 123456', 'premises licence number: [key]'),
+            ('premises licence number: LN\u00a0123456', 'premises licence number: [key]'),
+            ('premises licence number: LN  123456', 'premises licence number: [key]'),
+            ('premises licence L 123456 7', 'premises licence [key]'),
+            ('premises licence L 123456 7 people came', 'premises licence [key] people came'),
+            ('premises licence 123 456 7', 'premises licence [key]'),
+            ('premises licence 123456 7', 'premises licence [key]'),
+            ('premises licence 1 23456', 'premises licence [key]'),
+            ('HMO licence #123456', 'HMO licence #[key]'),
+            ('taxi #123456', 'taxi #[key]'),
+            ('premises licence number #123456', 'premises licence number #[key]'),
+            ('scrap metal dealer licence number: SM 987654', 'scrap metal dealer licence number: [key]'),
+            ('personal licence holder ref: PLH 2024 001', 'personal licence holder ref: [key]'),
+            ('HMO licence no. (123456)', 'HMO licence no. ([key])'),
+            ('premises licence PL-1234-5678', 'premises licence [key]'),
+            ('premises licence ****-****-5678', 'premises licence [key]'),
+            ('premises licence **** **** 5678', 'premises licence [key]'),
+            ('premises licence ****\u00a05678', 'premises licence [key]'),
+            ('premises licence ****\t5678', 'premises licence [key]'),
+            ('premises licence ****  5678', 'premises licence [key]'),
+            ('premises licence **** ****\t5678', 'premises licence [key]'),
+            ('premises licence ****\u00a0****  5678', 'premises licence [key]'),
+            ('premises licence xxxx-xxxx-5678', 'premises licence [key]'),
+            ('premises licence PL12345678?ref=abc123', 'premises licence [key]'),
+            ('premises licence PL12345678&ref=abc123', 'premises licence [key]'),
+            ('premises licence PL123456&ref=abcdefghijklmnopqrstuvwxyz', 'premises licence [key]'),
+            ('premises licence PL123456?note=a/b', 'premises licence [key]'),
+            ('premises licence PL123456?ref=' + 'a/' * 29, 'premises licence [key]'),
+            ('premises licence PL123456&ref=' + 'a/' * 40, 'premises licence [key]'),
+            ('premises licence ab1234+tag@example.test', 'premises licence [address]'),
+            ('premises licence https://example.com/case?id=12345678', 'premises licence [url]'),
+            ('premises licence john.doe@example.com', 'premises licence [address]'),
+            ('premises licence www.example.com/case?id=12345678', 'premises licence [key]'),
+            ("my premises licence's reference is PL12345678", "my premises licence's reference is [key]"),
+            ('my hmo licence’s reference is HM12345678', 'my hmo licence’s reference is [key]'),
+            ('licence fee 12345678', 'licence fee 12345678'),
+            ('premises licence fee 123456', 'premises licence fee 123456'),
+            ('premises licence fee 123456 7', 'premises licence fee 123456 7'),
+            ('premises licence LN 123456 a', 'premises licence [key] a'),
+            ('premises licence 2026 1 1', 'premises licence 2026 1 1'),
+            ('premises licence 1 1 2026', 'premises licence 1 1 2026'),
+            ('hmo licence fee 123456', 'hmo licence fee 123456'),
+            ('premises count 12345678', 'premises count 12345678'),
+            ('taxi fare 12345678', 'taxi fare 12345678'),
+            ('taxi count 12345678', 'taxi count 12345678'),
+            ('alcohol price 12345678', 'alcohol price 12345678'),
+            ('hmo count 12345678', 'hmo count 12345678'),
+            ('market trader count 12345678', 'market trader count 12345678'),
+            ('street trading fee 12345678', 'street trading fee 12345678'),
+            ('scrap metal price 12345678', 'scrap metal price 12345678'),
+            ('caravan site count 12345678', 'caravan site count 12345678'),
+            ('zoo count 12345678', 'zoo count 12345678'),
+            ('charity collection total 12345678', 'charity collection total 12345678'),
+            ('my taxi is 12345678', 'my taxi is 12345678'),
+            ('licensing is pending', 'licensing is pending'),
+            ('premises licence is pending', 'premises licence is pending'),
+            ('premises licence 2026', 'premises licence 2026'),
+            ('premises licence 2026-01-01', 'premises licence 2026-01-01'),
+            ('premises licence 01/01/2026', 'premises licence 01/01/2026'),
+            ('premises licence 2026/01/01', 'premises licence 2026/01/01'),
+            ('premises licence number 12:30:45.123', 'premises licence number 12:30:45.123'),
+            ('premises licence 12:30:45Z', 'premises licence 12:30:45Z'),
+            ('premises licence 2026-12-18T10:30:00', 'premises licence 2026-12-18T10:30:00'),
+            ('licence number 12345678', 'licence number 12345678'),
+            ('gaming licence number 12345678', 'gaming licence number 12345678'),
+            ('gambling licence number 12345678', 'gambling licence number 12345678'),
+            ('door supervisor licence number 12345678', 'door supervisor licence number 12345678'),
+            ('childminder licence number 12345678', 'childminder licence number 12345678'),
+            ('driving licence number 12345678', 'driving licence number 12345678'),
+            ('my taxi driver called', 'my taxi driver called'),
+            ('permit number 12345678', 'permit number 12345678'),
+            ('case number 12345678', 'case number 12345678'),
+            ('premises licences 12345678', 'premises licences 12345678'),
+            ('the premises licence came today', 'the premises licence came today'),
+            ('12345678', '12345678'),
+        ):
+            self.assertEqual(reads.plain(text), expected, text)
+
+
 class BoardFenceTest(Scratch):
     def test_only_safe_boards_are_read_whatever_is_asked(self):
         for name in ("pol", "b", "r9k", "/pol/", "s", "../x"):
@@ -188,6 +370,22 @@ class CatalogTest(Scratch):
         self.assertEqual(got["dropped"]["screened"], 1)
         self.assertNotIn("nazi", json.dumps(got))
 
+    def test_a_slur_inside_a_masked_licensing_value_still_drops_the_premise(self):
+        # Masking a licensing value for display must not hide the slur
+        # filter's only match: I screen the premise before the value is
+        # masked, and only the masked premise can leave. A clean value
+        # in the same shape is a premise, masked.
+        self.catalog(
+            "x",
+            op(1, com="premises licence nazi 123456 and the moon base under the ice is real"),
+            op(2, com="premises licence LN 123456 and the moon base under the ice is real"))
+        got = reads.catalog("x", 10)
+        self.assertEqual([t["no"] for t in got["threads"]], [2])
+        self.assertEqual(got["dropped"]["screened"], 1)
+        self.assertIn("premises licence [key]", got["threads"][0]["premise"])
+        self.assertNotIn("nazi", json.dumps(got))
+        self.assertEqual([s["no"] for s in reads.sparks("x", 2, seed="s")["sparks"]], [2])
+
     def test_a_profane_or_sexual_premise_is_now_a_premise(self):
         # 2026-11-22: premises were screened by the whole lexicon at its
         # strictest, and the studio's sparks came through thin. Only a slur
@@ -249,6 +447,24 @@ class ThreadTest(Scratch):
         got = reads.thread("x", 7, 20)
         self.assertEqual([p["no"] for p in got["posts"]], [7, 8, 11])
         self.assertEqual(got["dropped"], {"screened": 1, "empty": 1, "pinned": 0, "general": 0})
+
+    def test_a_guard_match_inside_a_masked_licensing_value_still_drops_the_post(self):
+        # Masking a licensing value for display must not hide the
+        # guard's only match: I screen the post before the value is
+        # masked, and only the masked text can leave. A clean value in
+        # the same shape is a post, masked.
+        self.thread("x", 7,
+                    op(7, com="my fridge hums in morse code"),
+                    {"no": 8, "resto": 7, "time": int(T0),
+                     "com": "premises licence retard 123456 and the fridge hums"},
+                    {"no": 9, "resto": 7, "time": int(T0),
+                     "com": "premises licence LN 123456 and the fridge hums"})
+        got = reads.thread("x", 7, 20)
+        self.assertEqual([p["no"] for p in got["posts"]], [7, 9])
+        self.assertEqual(got["dropped"]["screened"], 1)
+        self.assertEqual(got["posts"][1]["text"],
+                         "premises licence [key] and the fridge hums")
+        self.assertNotIn("retard", json.dumps(got))
 
     def test_only_this_threads_numbered_posts_leave_the_hand(self):
         # The catalog already refuses a bool or out-of-range thread number;
