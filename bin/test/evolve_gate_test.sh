@@ -655,6 +655,11 @@ commit
 passes "a new hand with no shebang that shellcheck accepts passes"
 
 branch
+printf '#!/usr/bin/msh\necho $msg\n' >"$fx/brain/narrative/tool"
+commit
+passes "a msh script is not shellchecked as sh"
+
+branch
 hand_bom
 commit
 refuses "a new hand whose shebang is behind a BOM is refused" checks
