@@ -34,6 +34,83 @@ class PlainTextTest(Scratch):
             reads.plain("mail josé@example.com or jane@exämple.com please"),
             "mail [address] or [address] please")
 
+    def test_a_georgian_gauss_kruger_coordinate_is_taken_out(self):
+        self.assertEqual(
+            reads.plain("meet at 8483210.12, 4632109.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 8483210.12\n4632109.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 8483210.1267，4632109.8767 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("mail 8483210.12,4632109.87@example.com ok"),
+            "mail [address] ok")
+        # Ordinary spacing before the separator is the same split:
+        # a space before the comma, semicolon or fullwidth comma
+        # must not leave the coordinate standing.
+        self.assertEqual(
+            reads.plain("meet at 8483210.12 , 4632109.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 8483210.12 ; 4632109.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 8483210.12 ， 4632109.87 ok"),
+            "meet at [address] ok")
+        # The spaced separator inside a key-like overlap, at either
+        # end, still takes the whole run out.
+        self.assertEqual(
+            reads.plain(
+                "abcdefghijklmnopqrstuvwxy8483210.12 , 4632109.87"),
+            "[redacted]")
+        self.assertEqual(
+            reads.plain(
+                "8483210.12 ; 4632109.87abcdefghijklmnopqrstuvwxyzabcd"),
+            "[redacted]")
+        # Controls: a spaced comma between ordinary numbers, and a
+        # pair whose second half is no northing, both stay.
+        self.assertEqual(
+            reads.plain("meet at 8483210.12 , 1234567.89 ok"),
+            "meet at 8483210.12 , 1234567.89 ok")
+        self.assertEqual(
+            reads.plain("room 8 , floor 8"),
+            "room 8 , floor 8")
+        self.assertEqual(
+            reads.plain("room 8 on floor 8"),
+            "room 8 on floor 8")
+        self.assertEqual(
+            reads.plain("see 1.8483210.12, 4632109.87 ok"),
+            "see 1.8483210.12, 4632109.87 ok")
+        # A key-like run ending in the easting: I redact the whole
+        # run, not just the coordinate, or its prefix would fall
+        # under scrub's threshold and leave my hand.
+        self.assertEqual(
+            reads.plain(
+                "abcdefghijklmnopqrstuvwxy8483210.12 4632109.87"),
+            "[redacted]")
+        self.assertEqual(
+            reads.plain("sk_ab8483210.12, 4632109.87"),
+            "[redacted]")
+        self.assertEqual(
+            reads.plain(
+                "abcdefghijklmnopqrstuvwxyz0123456789 "
+                "8483210.12, 4632109.87 ok"),
+            "[redacted] [address] ok")
+        # The same overlap at the other end: a key-like run starting
+        # in the northing's fraction. Taking the coordinate out first
+        # would leave its last 30 letters under scrub's threshold.
+        self.assertEqual(
+            reads.plain(
+                "8483210.12 4632109.87abcdefghijklmnopqrstuvwxyzabcd"),
+            "[redacted]")
+        # A short word glued to the northing is no key-like run: it
+        # stays, and only the coordinate goes.
+        self.assertEqual(
+            reads.plain("meet at 8483210.12, 4632109.87ok"),
+            "meet at [address]ok")
+
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.
