@@ -1398,8 +1398,15 @@ the guard would pass to its judge, is dropped and only counted
 (`dropped.screened`). A premise is dropped only for a slur
 (`teeny_hands/slurs.py`). Pinned and closed threads (`dropped.pinned`), a
 board's standing "General" threads (`dropped.general`) and premises under 24
-characters (`dropped.empty`) are dropped too. No name, tripcode, poster id,
-country or picture is ever read out. Every answer is `untrusted`.
+characters (`dropped.empty`) are dropped too. A Bosnian Gauss-Kruger
+coordinate pair is taken out too: a zone 5-7 easting (or the six-digit
+form with the zone digit dropped) and a 4600-5099 km northing, with dot
+or comma decimals or none, joined by a comma, semicolon, fullwidth
+comma or slash, or by bare whitespace when at least one side carries a
+decimal; a single letter glued to either end goes with it. Two in-range
+integer numbers joined only by whitespace, out-of-zone or
+out-of-range pairs, a reversed pair and dotted lookalikes stay. No name,
+tripcode, poster id, country or picture is ever read out. Every answer is `untrusted`.
 
 | Verb | | Does |
 |---|---|---|

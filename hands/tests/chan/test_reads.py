@@ -34,6 +34,86 @@ class PlainTextTest(Scratch):
             reads.plain("mail josé@example.com or jane@exämple.com please"),
             "mail [address] or [address] please")
 
+    def test_a_bosnian_gauss_kruger_coordinate_is_taken_out(self):
+        self.assertEqual(
+            reads.plain("meet at 6543210.12, 4854321.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 6543210.12\n4854321.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 6543210.1267，4854321.8767 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("mail 6543210.12,4854321.87@example.com ok"),
+            "mail [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 6543210, 4854321 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 6543210.12 , 4854321.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 543210, 4854321 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 543210.12 4854321.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 6543210,12, 4854321,87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 6543210,12; 4854321,87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 543210,12, 4854321,87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 6543210 / 4854321 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at E6543210, N4854321 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at E: 6543210, N: 4854321 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at x6543210, 4854321 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 6543210, 4854321x ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 6543210 4854321.87 ok"),
+            "meet at [address] ok")
+        # Controls: an in-range integer pair joined only by whitespace
+        # is ordinary prose, and out-of-zone, out-of-range and reversed
+        # pairs are not this coordinate.
+        self.assertEqual(
+            reads.plain("order 6543210 4854321 paid"),
+            "order 6543210 4854321 paid")
+        self.assertEqual(
+            reads.plain("order 543210 4854321 paid"),
+            "order 543210 4854321 paid")
+        self.assertEqual(
+            reads.plain("see 4543210, 4854321 ok"),
+            "see 4543210, 4854321 ok")
+        self.assertEqual(
+            reads.plain("see 6543210, 5154321 ok"),
+            "see 6543210, 5154321 ok")
+        self.assertEqual(
+            reads.plain("see 6543210, 4554321 ok"),
+            "see 6543210, 4554321 ok")
+        self.assertEqual(
+            reads.plain("see 4854321, 6543210 ok"),
+            "see 4854321, 6543210 ok")
+        self.assertEqual(
+            reads.plain("room 14 on floor 4"),
+            "room 14 on floor 4")
+        self.assertEqual(
+            reads.plain("see 1.6543210.12, 4854321.87 ok"),
+            "see 1.6543210.12, 4854321.87 ok")
+
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.
