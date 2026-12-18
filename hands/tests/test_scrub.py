@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_cospar_id_is_taken_out(self):
+        self.assertEqual(scrub('object 1998-067A ok'), 'object [redacted] ok')
+        self.assertEqual(scrub('object 2011-037ABC ok'), 'object [redacted] ok')
+        self.assertEqual(scrub('object 98-067A ok'), 'object 98-067A ok')
+        self.assertEqual(scrub('object 19980-67A ok'), 'object 19980-67A ok')
+        self.assertEqual(scrub('object 1998-67A ok'), 'object 1998-67A ok')
+        self.assertEqual(scrub('object 1998-0671 ok'), 'object 1998-0671 ok')
+        self.assertEqual(scrub('object 1998-067ABCD ok'), 'object 1998-067ABCD ok')
+        self.assertEqual(scrub('object 1998-067a ok'), 'object 1998-067a ok')
+        self.assertEqual(scrub('object A1998-067A ok'), 'object A1998-067A ok')
+        self.assertEqual(scrub('object 1998-067A1 ok'), 'object 1998-067A1 ok')
+        self.assertEqual(scrub('object 1998/067A ok'), 'object 1998/067A ok')
+        self.assertEqual(scrub('object 1998-067 A ok'), 'object 1998-067 A ok')
+
 
 if __name__ == "__main__":
     unittest.main()
