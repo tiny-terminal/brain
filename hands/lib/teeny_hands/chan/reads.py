@@ -51,6 +51,18 @@ _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
 #: An email address: scrub takes URLs, IP addresses and key-like strings,
 #: but an email is an address too and must not leave the hand.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: A Polish PL-2000 coordinate: a northing of roughly
+#: 5000-6999 km and a zone-prefixed easting (zones 5-8), in
+#: either axis order, integer or decimal. No URL, email, IP
+#: or key-like run matches it, so a location left whole. A
+#: key-like run glued to either end goes with it, so taking
+#: the coordinate out cannot shorten it under scrub's eye.
+_PL2000 = re.compile(r"(?:(?<![A-Za-z0-9_-])(?:sk|pk|ghp|gho|github_pat|xox[a-z]?|AKIA)[-_]?|(?<![A-Za-z_-])[A-Za-z_-][A-Za-z0-9_-]{24,}|(?<![\d.]))(?:(?:[5-6]\d{6})(?:\.\d+)?(?:\s*[,，;/\-]\s*|\s+)(?:[5-8]\d{6})(?:\.\d+)?|(?:[5-8]\d{6})(?:\.\d+)?(?:\s*[,，;/\-]\s*|\s+)(?:[5-6]\d{6})(?:\.\d+)?)(?:@[\w.-]+\.[^\W\d_]{2,})?(?:[A-Za-z_-][A-Za-z0-9_-]{24,})?(?!\d|\.\d)")
+
+
+def _pl2000_replacement(match: re.Match[str]) -> str:
+    """A coordinate taken out; a blank line inside the pair stays one."""
+    return "[address]\n\n" if re.search(r"\n[ \t]*\n", match.group()) else "[address]"
 #: A MAC address: six hex pairs on one separator. scrub and _IPV6 both miss
 #: it (no "::", not eight groups), so a poster's hardware address left the
 #: hand verbatim. A clock (three groups) never matches.
@@ -112,7 +124,11 @@ def plain(value: Any) -> str:
     parser = _Text()
     parser.feed(value)
     parser.close()
-    text = _REPLY_LINK.sub("", "".join(parser.parts))
+    # The coordinate pass runs before the reply links go too: a
+    # ">>5792500, 7501234" pair would otherwise lose its northing
+    # to the reply-link pass and leave the rest standing.
+    text = _PL2000.sub(_pl2000_replacement, "".join(parser.parts))
+    text = _PL2000.sub(_pl2000_replacement, _REPLY_LINK.sub("", text))
     lines = [_MAC.sub("[address]", _IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000)))) for line in text.split("\n")]
     out: list[str] = []
     for line in lines:

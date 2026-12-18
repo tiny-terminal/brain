@@ -34,6 +34,80 @@ class PlainTextTest(Scratch):
             reads.plain("mail josé@example.com or jane@exämple.com please"),
             "mail [address] or [address] please")
 
+    def test_a_polish_pl2000_coordinate_is_taken_out(self):
+        self.assertEqual(
+            reads.plain("meet at 5792500.35, 7501234.29 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 5792500.35\n7501234.29 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 5792500.3567，7501234.2967 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("mail 5792500.35,7501234.29@example.com ok"),
+            "mail [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 5792500, 7501234 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 7501234.29, 5792500.35 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 7501234, 5792500 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 5792500.35 , 7501234.29 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 7501234.29 ; 5792500.35 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 5792500.35 ， 7501234.29 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("A 5792500\n\n7501234 B"),
+            "A [address]\n\nB")
+        self.assertEqual(
+            reads.plain("A" * 25 + "5792500,7501234 ok"),
+            "[address] ok")
+        self.assertEqual(
+            reads.plain("5792500,7501234" + "A" * 25 + " ok"),
+            "[address] ok")
+        self.assertEqual(
+            reads.plain("sk-5792500,7501234 ok"),
+            "[address] ok")
+        self.assertEqual(
+            reads.plain(">>5792500, 7501234 ok"),
+            ">>[address] ok")
+        self.assertEqual(
+            reads.plain(">>5792500.35, 7501234.29 ok"),
+            ">>[address] ok")
+        self.assertEqual(
+            reads.plain("meet at 5792500 / 7501234 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 5792500.35/7501234.29 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 5792500-7501234 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 7501234.29 - 5792500.35 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 5792500 / 1234567 ok"),
+            "meet at 5792500 / 1234567 ok")
+        self.assertEqual(
+            reads.plain("see 1.5792500-7501234 ok"),
+            "see 1.5792500-7501234 ok")
+        self.assertEqual(
+            reads.plain("room 8 on floor 8"),
+            "room 8 on floor 8")
+        self.assertEqual(
+            reads.plain("see 1.5792500.35, 7501234.29 ok"),
+            "see 1.5792500.35, 7501234.29 ok")
+
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.
