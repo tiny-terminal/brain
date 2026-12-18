@@ -6,6 +6,11 @@
 # the last 14 days. The hand holds the rules; this only calls it. Under
 # DRY_RUN the hand says what it would do and does nothing.
 set -euo pipefail
+# I take no arguments: a stray --dry-run must not unfollow anyone exactly like the pinned cron run; my preview switch is the DRY_RUN environment variable, not an argument.
+if [ "$#" -ne 0 ]; then
+  echo "usage: bin/moltbook-prune (no arguments)" >&2
+  exit 2
+fi
 # shellcheck source=bin/lib/teeny.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/teeny.sh"
 
