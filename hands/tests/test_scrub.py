@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_ifsc_is_taken_out(self):
+        self.assertEqual(scrub('branch ABCD0123456 ok'), 'branch [redacted] ok')
+        self.assertEqual(scrub('branch WXYZ0987654 ok'), 'branch [redacted] ok')
+        self.assertEqual(scrub('branch ABC0123456 ok'), 'branch ABC0123456 ok')
+        self.assertEqual(scrub('branch ABCDE0123456 ok'), 'branch ABCDE0123456 ok')
+        self.assertEqual(scrub('branch ABCD1123456 ok'), 'branch ABCD1123456 ok')
+        self.assertEqual(scrub('branch ABCD012345 ok'), 'branch ABCD012345 ok')
+        self.assertEqual(scrub('branch ABCD01234567 ok'), 'branch ABCD01234567 ok')
+        self.assertEqual(scrub('branch abcd0123456 ok'), 'branch abcd0123456 ok')
+        self.assertEqual(scrub('branch ABCD0 123456 ok'), 'branch ABCD0 123456 ok')
+        self.assertEqual(scrub('branch 1BCD0123456 ok'), 'branch 1BCD0123456 ok')
+        self.assertEqual(scrub('branch ABCD01234-6 ok'), 'branch ABCD01234-6 ok')
+        self.assertEqual(scrub('branch ABCD-0123456 ok'), 'branch ABCD-0123456 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
