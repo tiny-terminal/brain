@@ -7,6 +7,10 @@
 # bill gets a receipt like any payment. An in-doubt payment is never retried.
 # Off unless secrets/teeny.env sets VPS_PAY_BILLS=1 (skipped, exit 0, when off).
 set -euo pipefail
+if [ "$#" -ne 0 ]; then
+  echo "usage: bin/pay-bills (no arguments)" >&2
+  exit 2
+fi
 # shellcheck source=bin/lib/teeny.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/teeny.sh"
 
