@@ -1391,8 +1391,18 @@ the adult boards cannot be put in.
 
 **What leaves the hand.** A comment is HTML: it reaches a reader as plain
 text, `<br>` a new line, greentext kept, `>>123` reply links and every
-address and key-like string taken out (`teeny_hands/scrub.py`). Every
-post is screened by the guard's lexicon at its strictest
+address and key-like string taken out (`teeny_hands/scrub.py`), a
+voter, benefit or pension identifier among them: a labelled
+voter, electoral, claimant, benefit or pension number leaves
+whole as `[address]`, however long, however its digit
+groups are sized, and whether its groups are spaced apart
+or joined by a hyphen, a slash, a colon or a dot, from one
+table in `chan/reads.py`; an email
+or a host address after the label leaves whole too, never
+split by the table, and turnout, a benefit amount, a pension
+payment, a status word, a date and a number with no label are
+not one and stay. Every post is
+screened by the guard's lexicon at its strictest
 reading (outbound, as if Teeny said it) and a post with any match, even one
 the guard would pass to its judge, is dropped and only counted
 (`dropped.screened`). A premise is dropped only for a slur

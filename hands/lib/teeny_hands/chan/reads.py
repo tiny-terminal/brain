@@ -48,9 +48,175 @@ PREMISE_MIN = 24
 #: Of a board's catalog, the liveliest threads a spark is drawn from.
 POOL = 40
 _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
+
+#: Voter, benefit and pension identifiers, one table for the
+#: whole family instead of one pattern per spelling. scrub.py
+#: is frozen, and none of these shapes reaches its key-like
+#: screen: a voter, claimant or pension number is a short run
+#: of letters, digits and hyphens, so a poster's civic
+#: identity left my hand whole -- the number an electoral
+#: office, a benefit office or a pension scheme would ask for
+#: first. Each row is a name, its pattern and the check its
+#: value must pass; a labelled row keeps its label ("voter id
+#: [address]") and takes only the value, because the label is
+#: the context a bare shape lacks: on its own a voter number
+#: is just digits, so there is no bare row. Turnout, a benefit
+#: amount and a pension payment are not identifiers and stay.
+#: This is not the personal family's Social Security number
+#: (#2954), the insurance family's claim number (#3304) or the
+#: tax family's identifiers (#3336): a benefit claim here is
+#: named as one, in full, and no bare claim row exists.
+
+#: Status words after my label are not identifiers, however
+#: long they run: "my pension number is unregistered" says
+#: how the number stands, it does not give the number.
+_CIVIC_STATUS_WORDS = frozenset({
+    "approved", "cancelled", "canceled", "denied", "expired",
+    "ineligible", "missing", "notregistered", "pending",
+    "rejected", "suspended", "unallocated", "unassigned",
+    "unavailable", "unconfirmed", "undetermined",
+    "unprocessed", "unrecognised", "unrecognized",
+    "unregistered", "unsubmitted", "unverified", "withdrawn",
+})
+
+
+def _is_civic_number(value: str, following: str = "") -> bool:
+    # A voter, claimant or pension number is at least six
+    # characters of it, and I put no ceiling on it: once my
+    # label has matched, a long token is the whole
+    # identifier, not a reason to leave it standing. It
+    # carries a digit, unless it is a letter-only run too
+    # long to be a word; a status word after the label
+    # ("voter id is expired", "my pension number is
+    # unregistered"), a bare count ("voter id 42") and a
+    # date are not one. A date with its time after it
+    # ("2026-12-17 10:30") is not one either: my grouped
+    # value would take the date and the hour and leave
+    # ":30" standing, so I look at what follows the value
+    # before I take it.
+    compact = [ch for ch in value if ch.isalnum()]
+    if "".join(compact).lower() in _CIVIC_STATUS_WORDS:
+        return False
+    # A date is not one, however it is written -- the slash
+    # and dot spellings my wider value now reaches included
+    # -- and neither is a date with its time, nor a time on
+    # its own: "17/12/2026", "2026-12-17 10:30" and
+    # "10:30:45" after my label say when, not who. A value
+    # that is only the date and the hour, with ":30" still
+    # following it, is that same date-and-time cut short.
+    date = (r"(?:\d{4}[-/.](?:0[1-9]|1[0-2])[-/.]"
+            r"(?:0[1-9]|[12]\d|3[01])"
+            r"|(?:0?[1-9]|[12]\d|3[01])[-/.](?:0?[1-9]|1[0-2])[-/.]\d{4}"
+            r"|(?:0?[1-9]|1[0-2])[-/.](?:0?[1-9]|[12]\d|3[01])[-/.]\d{4})")
+    time = r"(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?"
+    if re.fullmatch(date + r"(?:[ T]" + time + r")?", value):
+        return False
+    if re.fullmatch(time, value):
+        return False
+    if (re.fullmatch(date + r"(?:[ T]\d{1,2})?", value)
+            and re.match(r":\d{2}\b", following)):
+        return False
+    return (len(compact) >= 6
+            and (any(ch.isdigit() for ch in compact)
+                 or len(compact) >= 12))
+
+
+# The whole value, however it is grouped. A group is
+# letter-and-digit runs joined by a hyphen, a slash, a
+# colon or a dot ("AB/123456", "AB:123456", "AB12.CD34"),
+# the separators a civic number is written with. Groups spaced
+# apart go whole too ("AB12 CD34", "1234 5678"), so no
+# tail of a spaced number is left standing -- but a
+# spaced group after the first must carry a digit or be
+# a short uppercase letter code ("AB12 CD34 EF"), and a
+# letter-only first group must be a short code ("AB
+# 123456"), so the word after my value ("AB12 CD34 ok")
+# and a status word before a number ("pending 123456")
+# are never swallowed into it. One group of any length
+# stands on its own, so a long labelled identifier is
+# taken as one value instead of failing a bound. The
+# address passes in plain() still run first, so an email
+# or a host after my label leaves whole and my wider
+# value never splits one.
+_CIVIC_GROUP = r"[A-Za-z0-9]+(?:[-/:.][A-Za-z0-9]+)*"
+# The lookahead stops at the space, so a plain word is
+# not made digit-bearing by a number further along.
+_CIVIC_DIGIT_GROUP = r"(?=[A-Za-z0-9\-/:.]*\d)" + _CIVIC_GROUP
+_CIVIC_VALUE = (r"((?:"
+                + _CIVIC_DIGIT_GROUP
+                + r"|[A-Za-z]{1,4})(?:(?: | - )(?:"
+                + _CIVIC_DIGIT_GROUP
+                + r"|[A-Z]{2,4}(?![A-Za-z0-9])))+"
+                r"|" + _CIVIC_GROUP + r")"
+                r"(?![A-Za-z0-9]|[-/:.][A-Za-z0-9])")
+# One way to spend the whitespace, never two \s* dividing
+# the same run between them: with a label and then only
+# spaces, the old separator backtracked over every split
+# of the run before it gave up.
+_CIVIC_SEP = r"(?:\s*[\"']\s*|\s+)?(?:(?i:is)\s+|[:=]\s*|-\s*)?[\"']?"
+_CIVIC_IDENTIFIERS = tuple(
+    (name, re.compile(pattern), check)
+    for name, pattern, check in (
+        # The separator may be a colon, an equals, a dash,
+        # the word "is", or the quotes of a pasted JSON pair. The
+        # specific rows come before the generic ones, so a
+        # named benefit or a pension scheme keeps its whole
+        # label.
+        ("named benefit number",
+         r"\b((?i:(?:unemployment|housing|disability|child)"
+         r"[\s_-]benefit(?:[\s_-](?:claim|claimant))?"
+         r"|universal[\s_-]credit[\s_-]claimant)"
+         r"[\s_-](?:number|no\.?|#|id|reference|ref\.?)"
+         + _CIVIC_SEP + r")" + _CIVIC_VALUE,
+         _is_civic_number),
+        ("pension scheme or superannuation number",
+         r"\b((?i:(?:pension[\s_-]scheme|superannuation)"
+         r"(?:[\s_-]member)?[\s_-](?:number|no\.?|#|id)"
+         r"|superannuation[\s_-]member)"
+         + _CIVIC_SEP + r")" + _CIVIC_VALUE,
+         _is_civic_number),
+        ("voter or electoral number",
+         r"\b((?i:(?:voter[\s_-]registration|electoral[\s_-]roll"
+         r"|voter|elector)(?:[\s_-]card)?"
+         r"[\s_-](?:number|no\.?|#|id)"
+         r"|voter[\s_-]card)"
+         + _CIVIC_SEP + r")" + _CIVIC_VALUE,
+         _is_civic_number),
+        ("benefit or claimant number",
+         r"\b((?i:(?:benefit[\s_-](?:claimant|claim)|benefit"
+         r"|claimant)[\s_-](?:number|no\.?|#|id|reference|ref\.?)"
+         r"|benefit[\s_-]claim)"
+         + _CIVIC_SEP + r")" + _CIVIC_VALUE,
+         _is_civic_number),
+        ("pension number",
+         r"\b((?i:(?:(?:state|retirement|occupational)[\s_-])?"
+         r"(?:pension|pensioner)[\s_-](?:number|no\.?|#|id))"
+         + _CIVIC_SEP + r")" + _CIVIC_VALUE,
+         _is_civic_number),
+    )
+)
+
+
+def _take_civic_identifiers(line: str) -> str:
+    """LINE with every voter, benefit or pension identifier in
+    _CIVIC_IDENTIFIERS taken out, before scrub runs."""
+    for _name, pattern, check in _CIVIC_IDENTIFIERS:
+        def out(match: re.Match, check=check) -> str:
+            following = match.string[match.end():]
+            return (match.group(1) + "[address]"
+                    if check(match.group(2), following)
+                    else match.group(0))
+        line = pattern.sub(out, line)
+    return line
 #: An email address: scrub takes URLs, IP addresses and key-like strings,
 #: but an email is an address too and must not leave the hand.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: A dotted-quad host, scrub's own shape: scrub takes it out, but
+#: only if my civic pass has not already taken its first octet
+#: as the last group of a grouped civic value ("voter id 123456
+#: 192.0.2.1" left ".0.2.1" standing), so I take it out first,
+#: with the email, IPv6 and MAC passes, before the civic table.
+_HOST = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 #: A MAC address: six hex pairs on one separator. scrub and _IPV6 both miss
 #: it (no "::", not eight groups), so a poster's hardware address left the
 #: hand verbatim. A clock (three groups) never matches.
@@ -71,6 +237,15 @@ _IPV6 = re.compile(r"\b(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}\b"
 #: the boundary refuses only a longer digit or a dot followed by a digit,
 #: so "...192.0.2.1." and "[...]:80" still go.
 _EMBEDDED = re.compile(r"(?:[0-9A-Fa-f]{1,4}:){6}(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
+#: The compressed embedded form ("::ffff:192.0.2.1",
+#: "2001:db8::192.0.2.1"), scrub's own shape: scrub took
+#: it whole before its IPv6 pass, and now that my IPv6
+#: pass runs before scrub, mine must do the same or the
+#: hex-looking first octet is taken as the last group
+#: and the rest of the quad leaks.
+_IPV6_QUAD = re.compile(r"(?<![0-9A-Za-z_:])(?:(?:[0-9A-Fa-f]{1,4}:){6}"
+                        r"|(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*)?::(?:[0-9A-Fa-f]{1,4}:)*)"
+                        r"(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
 #: A board's standing threads ("/hor/ - Horror General", "/ng/ - Nobody
 #: General"): a hangout reposted every few days, never a premise.
 #: Only those standing shapes count: a subject that merely says
@@ -113,7 +288,32 @@ def plain(value: Any) -> str:
     parser.feed(value)
     parser.close()
     text = _REPLY_LINK.sub("", "".join(parser.parts))
-    lines = [_MAC.sub("[address]", _IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000)))) for line in text.split("\n")]
+    lines = []
+    for line in text.split("\n"):
+        # scrub folds my whitespace anyway, so I fold it
+        # first: a label followed by a long run of spaces
+        # is then one space for my civic table to spend,
+        # not a run it divides over and over.
+        line = " ".join(line.split())
+        # A whole address goes before my civic table, never
+        # after it: the table would take an email's local
+        # part ("voter id abc123@example.com" left
+        # "[address]@example.com") or the first group of a
+        # host after a grouped value ("voter id 123456
+        # 2001:0db8:..." left the rest of the IPv6
+        # standing), and no later pass can put the split
+        # address back together. Taken whole first, the
+        # civic value beside it still leaves on its own.
+        line = _EMBEDDED.sub("[host]", line)
+        line = _EMAIL.sub("[address]", line)
+        line = _IPV6_QUAD.sub("[host]", line)
+        line = _IPV6.sub("[host]", line)
+        line = _HOST.sub("[host]", line)
+        line = _MAC.sub("[address]", line)
+        line = scrub(_take_civic_identifiers(line), 10_000)
+        line = _MAC.sub("[address]", _IPV6.sub(
+            "[host]", _EMAIL.sub("[address]", line)))
+        lines.append(line)
     out: list[str] = []
     for line in lines:
         if line or (out and out[-1]):
