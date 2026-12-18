@@ -48,6 +48,280 @@ PREMISE_MIN = 24
 #: Of a board's catalog, the liveliest threads a spark is drawn from.
 POOL = 40
 _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
+
+#: Funeral, burial and cremation
+#: identifiers, one table for the whole
+#: family instead of one pattern per
+#: spelling. scrub.py is frozen, and
+#: none of these shapes reaches its
+#: key-like screen: a funeral
+#: arrangement, a grave plot or a
+#: coroner case number is a short run
+#: of letters, digits, hyphens and
+#: spaces, so the number a funeral,
+#: cemetery or coroner team asks for
+#: first, and the handle one
+#: arrangement, plot or case is filed
+#: under, left my hand whole. Each row
+#: is a name, its pattern and the check
+#: its value must pass; a labelled row
+#: keeps its label ("funeral
+#: arrangement [key]") and takes only
+#: the value, because the label is the
+#: context a bare shape lacks: on its
+#: own a plot number is just a run of
+#: digits, so there is no bare row (a
+#: death certificate and a stillbirth
+#: certificate are the civil family's).
+#: A funeral count, a cremation rate
+#: and a cemetery count are not
+#: identifiers and stay. A masked value
+#: ("****-****-5678") and a bracketed
+#: one ("(FU12345678)") are taken too,
+#: so the visible tail does not leave
+#: standing, and a query tail glued to
+#: a value, however long, goes with it,
+#: so no tail is left. I screen the
+#: text as it read before this table
+#: took anything out, so taking an
+#: identifier (and any held term in
+#: its query tail) out can never
+#: change whether a post is dropped.
+
+def _is_funeral_identifier(value: str) -> bool:
+    # A funeral, burial or cremation
+    # identifier carries a digit and is at
+    # least five characters of it (a
+    # masked tail counts its mask); a word
+    # after the label ("funeral is
+    # pending"), a bare year, a date in
+    # either order and a clock are not
+    # one, and a URL or an address after a
+    # label is left for scrub to take
+    # whole.
+    head = value.split("?", 1)[0]
+    if "://" in head or "@" in head:
+        return False
+    if head.lower().startswith("www."):
+        # scrub takes a scheme URL
+        # whole but leaves a bare
+        # www. host, so I take that
+        # one here, query tail and
+        # all.
+        return True
+    core = head.strip("()[]")
+    compact = [ch for ch in head if ch.isalnum()]
+    masked = any(ch in "*\u2022" for ch in head)
+    return ((5 <= len(compact) <= 32
+             or (masked and 3 <= len(compact) <= 32))
+            and any(ch.isdigit() for ch in compact)
+            and not re.fullmatch(r"\d{4}[-./]\d{1,2}[-./]\d{1,2}", core)
+            and not re.fullmatch(
+                r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}", core)
+            and not re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", core))
+
+
+# A masked value names each of its
+# separator shapes outright -- one run
+# of mask, one separator, one run of
+# mask -- so a long run of stars or
+# blanks cannot backtrack through an
+# optional-separator group.
+_FUNERAL_VALUE = (r"((?i:www)\.[A-Za-z0-9][A-Za-z0-9./~-]{2,80}"
+              r"|[*•]{2,}(?:[- ][*•]{2,}){0,2}"
+              r"[- ][A-Za-z0-9]{3,}"
+              r"|[xX]{2,}(?:[- ][xX]{2,}){0,2}"
+              r"[- ][A-Za-z0-9]{3,}"
+              r"|[*•]{2,}[A-Za-z0-9]{3,}"
+              r"|\d{2,6}(?:[/-]\d{2,6}){1,4}(?:[/-][A-Za-z0-9]{2,6})?"
+              r"|\d{3,6}(?: \d{3,6}){1,4}"
+              r"|(?:(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{2,6})"
+              r"(?: (?=[A-Za-z0-9]*\d)[A-Za-z0-9]{2,6}){1,5}"
+              r"|[\(\[][A-Za-z0-9][A-Za-z0-9:/.-]{3,30}[A-Za-z0-9][\)\]]"
+              r"|[A-Za-z]{2,6}(?: (?=[A-Za-z0-9]*\d)"
+              r"(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{2,6}"
+              r"(?: (?=[A-Za-z0-9]*\d)[A-Za-z0-9]{2,6}){0,4}"
+              r"|(?: \d{2,6}){2,5})"
+              r"|[A-Za-z0-9]{2,}(?:[-_/][A-Za-z0-9]{2,}){1,5}"
+              r"|[A-Za-z0-9][A-Za-z0-9:/.-]{2,30}[A-Za-z0-9])"
+              r"(?:[?&][A-Za-z0-9=&%._~+-]{1,500})?"
+              r"(?![A-Za-z0-9:/@_?&=%-])(?!\.[A-Za-z0-9])")
+# One separator shape at a time, each
+# with a single run of spaces, so a
+# long blank after a label cannot
+# backtrack through nested repeats:
+# the word "is", a colon or equals
+# (with the quotes of a pasted JSON
+# pair), or plain spaces.
+_FUNERAL_SEP = (r'(?:\s+(?i:is)\s+["\']?'
+              r'|["\']?\s*[:=]\s*["\']?'
+              r'|\s+["\']?)')
+# A possessive on the label is part of
+# the label, not of the value.
+_FUNERAL_POSS = r"(?:['\u2019]s)?"
+# The number, id or reference word
+# after the name is what tells a
+# funeral from a funeral count, so
+# every row asks for one, or for the
+# compound that names the identifier
+# itself.
+_FUNERAL_SUFFIX = (
+    r"(?:(?:[ \t\u00a0_-]+)?(?i:number|no\.?|#|id|reference"
+    r"|ref\.?|code|registration)(?![a-z])){0,2}")
+_FUNERAL_SUFFIX1 = _FUNERAL_SUFFIX.replace("{0,2}", "{1,3}")
+_FUNERAL_IDENTIFIERS = tuple(
+    (name, re.compile(pattern), check)
+    for name, pattern, check in (
+        # The separator may be a colon, an
+        # equals, the word "is", or the quotes
+        # of a pasted JSON pair, and the label
+        # may be spaced with any run of
+        # horizontal whitespace, hyphenated,
+        # underscored or camelCase. The
+        # lookahead refuses an "@", so an
+        # email after a label still leaves
+        # whole as "[address]" with its local
+        # part intact, and a spaced value's
+        # groups carry a digit, so the words
+        # after it stay. A named scheme or
+        # route first: a funeral director or
+        # home, a crematorium, a cemetery, a
+        # burial ground, a churchyard, a
+        # columbarium, a mausoleum, a green,
+        # natural or woodland burial, a
+        # coroner, an inquest, a mortuary, a
+        # bereavement service or support, and
+        # a funeral plan or prepaid funeral.
+        ("named scheme or route",
+         r"\b((?:(?i:funeral)"
+         r"(?:[ \t\u00a0_-]+)?(?i:director)"
+         r"|(?i:funeral)(?:[ \t\u00a0_-]+)?(?i:home)"
+         r"|(?i:crematorium)"
+         r"|(?i:cemetery)"
+         r"|(?i:burial)(?:[ \t\u00a0_-]+)?(?i:ground)"
+         r"|(?i:churchyard)"
+         r"|(?i:columbarium)"
+         r"|(?i:mausoleum)"
+         r"|(?i:green)(?:[ \t\u00a0_-]+)?(?i:burial)"
+         r"|(?i:natural)(?:[ \t\u00a0_-]+)?(?i:burial)"
+         r"|(?i:woodland)(?:[ \t\u00a0_-]+)?(?i:burial)"
+         r"|(?i:coroner)"
+         r"|(?i:inquest)"
+         r"|(?i:mortuary)"
+         r"|(?i:bereavement)"
+         r"(?:[ \t\u00a0_-]+)?(?i:service)"
+         r"|(?i:bereavement)"
+         r"(?:[ \t\u00a0_-]+)?(?i:support)"
+         r"|(?i:funeral)(?:[ \t\u00a0_-]+)?(?i:plan)"
+         r"|(?i:prepaid)(?:[ \t\u00a0_-]+)?(?i:funeral)"
+         r")"
+         + _FUNERAL_POSS + _FUNERAL_SUFFIX
+         + _FUNERAL_SEP + r")"
+         + _FUNERAL_VALUE,
+         _is_funeral_identifier),
+        # The compounds that name the
+        # identifier itself: a funeral
+        # arrangement or booking; a cremation
+        # or burial booking; a grave or burial
+        # plot; an exhumation or disinterment
+        # licence; a headstone or memorial
+        # permit; a grave or burial deed; an
+        # exclusive right of burial or right
+        # of burial; an ashes interment or
+        # scattering; a coroner or inquest
+        # case; a post mortem; and a funeral
+        # director licence. A death
+        # certificate and a stillbirth
+        # certificate are the civil family's,
+        # so neither is here.
+        ("funeral entry",
+         r"\b((?:(?i:funeral)"
+         r"(?:[ \t\u00a0_-]+)?(?i:arrangement)"
+         r"|(?i:funeral)(?:[ \t\u00a0_-]+)?(?i:booking)"
+         r"|(?i:cremation)"
+         r"(?:[ \t\u00a0_-]+)?(?i:booking)"
+         r"|(?i:burial)(?:[ \t\u00a0_-]+)?(?i:booking)"
+         r"|(?i:grave)(?:[ \t\u00a0_-]+)?(?i:plot)"
+         r"|(?i:burial)(?:[ \t\u00a0_-]+)?(?i:plot)"
+         r"|(?i:exhumation)"
+         r"(?:[ \t\u00a0_-]+)?(?i:licence)"
+         r"|(?i:exhumation)"
+         r"(?:[ \t\u00a0_-]+)?(?i:license)"
+         r"|(?i:disinterment)"
+         r"(?:[ \t\u00a0_-]+)?(?i:licence)"
+         r"|(?i:disinterment)"
+         r"(?:[ \t\u00a0_-]+)?(?i:license)"
+         r"|(?i:headstone)"
+         r"(?:[ \t\u00a0_-]+)?(?i:permit)"
+         r"|(?i:memorial)(?:[ \t\u00a0_-]+)?(?i:permit)"
+         r"|(?i:grave)(?:[ \t\u00a0_-]+)?(?i:deed)"
+         r"|(?i:burial)(?:[ \t\u00a0_-]+)?(?i:deed)"
+         r"|(?i:exclusive)(?:[ \t\u00a0_-]+)?(?i:right)"
+         r"(?:[ \t\u00a0_-]+)?(?i:of)"
+         r"(?:[ \t\u00a0_-]+)?(?i:burial)"
+         r"|(?i:right)(?:[ \t\u00a0_-]+)?(?i:of)"
+         r"(?:[ \t\u00a0_-]+)?(?i:burial)"
+         r"|(?i:ashes)(?:[ \t\u00a0_-]+)?(?i:interment)"
+         r"|(?i:ashes)"
+         r"(?:[ \t\u00a0_-]+)?(?i:scattering)"
+         r"|(?i:coroner)(?:[ \t\u00a0_-]+)?(?i:case)"
+         r"|(?i:inquest)(?:[ \t\u00a0_-]+)?(?i:case)"
+         r"|(?i:post)(?:[ \t\u00a0_-]+)?(?i:mortem)"
+         r"|(?i:funeral)"
+         r"(?:[ \t\u00a0_-]+)?(?i:director)"
+         r"(?:[ \t\u00a0_-]+)?(?i:licence)"
+         r"|(?i:funeral)"
+         r"(?:[ \t\u00a0_-]+)?(?i:director)"
+         r"(?:[ \t\u00a0_-]+)?(?i:license)"
+         r")"
+         + _FUNERAL_POSS + _FUNERAL_SUFFIX
+         + _FUNERAL_SEP + r")"
+         + _FUNERAL_VALUE,
+         _is_funeral_identifier),
+        # The bare nouns need their id or
+        # reference word: "my funeral is
+        # 12345678" is a value, not a funeral,
+        # and a funeral count is not a funeral
+        # reference, so this row asks for one:
+        # a funeral, burial, cremation,
+        # cemetery, grave, memorial,
+        # headstone, coroner, inquest,
+        # mortuary, bereavement, ashes,
+        # interment or exhumation id, number
+        # or reference.
+        ("funeral identifier",
+         r"\b((?:(?i:funeral)"
+         r"|(?i:burial)"
+         r"|(?i:cremation)"
+         r"|(?i:cemetery)"
+         r"|(?i:grave)"
+         r"|(?i:memorial)"
+         r"|(?i:headstone)"
+         r"|(?i:coroner)"
+         r"|(?i:inquest)"
+         r"|(?i:mortuary)"
+         r"|(?i:bereavement)"
+         r"|(?i:ashes)"
+         r"|(?i:interment)"
+         r"|(?i:exhumation)"
+         r")"
+         + _FUNERAL_POSS + _FUNERAL_SUFFIX1
+         + _FUNERAL_SEP + r")"
+         + _FUNERAL_VALUE,
+         _is_funeral_identifier),
+    )
+)
+
+
+def _take_funeral_identifiers(line: str) -> str:
+    """LINE with every funeral, burial and cremation identifier in
+    _FUNERAL_IDENTIFIERS taken out, before scrub runs."""
+    for _name, pattern, check in _FUNERAL_IDENTIFIERS:
+        def out(match: re.Match, check=check) -> str:
+            return (match.group(1) + "[key]"
+                    if check(match.group(2)) else match.group(0))
+        line = pattern.sub(out, line)
+    return line
 #: An email address: scrub takes URLs, IP addresses and key-like strings,
 #: but an email is an address too and must not leave the hand.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
@@ -107,13 +381,29 @@ class _Text(html.parser.HTMLParser):
 def plain(value: Any) -> str:
     """A comment as plain text: no reply links, no addresses, nothing
     key-like; lines kept, blank runs folded. "" for a non-string."""
+    return _plain(value)
+
+
+def _plain(value: Any, *, take_funeral: bool = True) -> str:
+    # take_funeral=False is the screening reading only: the guard and
+    # the slur filter must see a post as they did before a funeral
+    # value (and the query tail glued to it) was taken out for
+    # display, or taking it out would hide their only match and a
+    # post they dropped would leave instead. That reading is never
+    # returned; what leaves is always plain()'s.
     if not isinstance(value, str):
         return ""
     parser = _Text()
     parser.feed(value)
     parser.close()
     text = _REPLY_LINK.sub("", "".join(parser.parts))
-    lines = [_MAC.sub("[address]", _IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000)))) for line in text.split("\n")]
+    lines = []
+    for line in text.split("\n"):
+        line = _EMBEDDED.sub("[host]", line)
+        if take_funeral:
+            line = _take_funeral_identifiers(line)
+        lines.append(_MAC.sub("[address]", _IPV6.sub(
+            "[host]", _EMAIL.sub("[address]", scrub(line, 10_000)))))
     out: list[str] = []
     for line in lines:
         if line or (out and out[-1]):
@@ -185,8 +475,16 @@ def _age_hours(at: Any) -> float | None:
 
 def premise(thread: Mapping[str, Any]) -> str:
     """A thread's subject and its first post, on one line, clipped."""
-    subject = plain(thread.get("sub"))
-    body = " / ".join(line for line in plain(thread.get("com")).split("\n") if line)
+    return _premise(thread)
+
+
+def _premise(thread: Mapping[str, Any], *,
+             take_funeral: bool = True) -> str:
+    subject = _plain(thread.get("sub"), take_funeral=take_funeral)
+    body = " / ".join(
+        line for line in _plain(thread.get("com"),
+                                take_funeral=take_funeral).split("\n")
+        if line)
     text = f"{subject}: {body}" if subject and body else subject or body
     return _clip(text, PREMISE_CHARS)
 
@@ -212,11 +510,20 @@ def _shape(board: str, thread: Mapping[str, Any], dropped: Dropped) -> Json | No
         dropped.general += 1
         return None
     text = premise(thread)
+    # I screen the premise as it read before the identifier table
+    # took anything out, so a held term in a query tail the table
+    # removes still drops the premise, exactly as it did before,
+    # even when taking the tail out leaves it under the minimum.
+    # The premise that would leave is screened too, so a held term
+    # the shorter redacted text pulls inside the clip still drops
+    # it; only the redacted premise above can leave.
+    screened = _premise(thread, take_funeral=False)
+    if ((len(screened) >= PREMISE_MIN and hateful(screened))
+            or (len(text) >= PREMISE_MIN and hateful(text))):
+        dropped.screened += 1
+        return None
     if len(text) < PREMISE_MIN:
         dropped.empty += 1
-        return None
-    if hateful(text):
-        dropped.screened += 1
         return None
     replies = thread.get("replies")
     out: Json = {"id": f"chan:{board}:{thread['no']}", "board": board, "no": thread["no"], "premise": text,
@@ -270,7 +577,16 @@ def thread(board: Any, no: Any, max_posts: int, api: RestApi | None = None) -> J
         if not text and not subject:
             dropped.empty += 1
             continue
-        if not clean(f"{subject}\n{text}"):
+        # I screen the post as it read before the identifier table
+        # took anything out, clipped the same way, so a held term
+        # in a query tail the table removes still drops the post.
+        # The text that would leave is screened too, so a held
+        # term the shorter redacted text pulls inside the clip
+        # still drops it; only the redacted text above can leave.
+        screened = (
+            f"{_plain(post.get('sub'), take_funeral=False)}\n"
+            f"{_clip(_plain(post.get('com'), take_funeral=False), _TEXT_CHARS)}")
+        if not clean(screened) or not clean(f"{subject}\n{text}"):
             dropped.screened += 1
             continue
         entry: Json = {"no": post_no, "op": resto == 0}

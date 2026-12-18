@@ -103,6 +103,129 @@ class PlainTextTest(Scratch):
                          "aa:bb-cc:dd-ee:ff")
 
 
+    def test_funeral_burial_and_cremation_identifiers_are_taken_out_from_one_table(self):
+        # A funeral arrangement, a grave
+        # plot or a coroner case number is a
+        # short run of letters, digits,
+        # hyphens and spaces, so none of the
+        # family reaches scrub's key-like
+        # screen and the number a funeral,
+        # cemetery or coroner team asks for
+        # first, and the handle one
+        # arrangement, plot or case is filed
+        # under, left whole. I take every
+        # spelling out from one table; the
+        # label is what tells a real one
+        # from a lookalike -- a funeral
+        # count, a cremation rate, a
+        # cemetery count -- which stays
+        # standing. The examples are built,
+        # not anyone's real numbers.
+        for text, expected in (
+            ('funeral director reference FU12345678', 'funeral director reference [key]'),
+            ('funeral home reference 12345678', 'funeral home reference [key]'),
+            ('crematorium reference FU12345678', 'crematorium reference [key]'),
+            ('cemetery reference 12345678', 'cemetery reference [key]'),
+            ('burial ground reference FU12345678', 'burial ground reference [key]'),
+            ('churchyard reference 12345678', 'churchyard reference [key]'),
+            ('columbarium reference FU12345678', 'columbarium reference [key]'),
+            ('mausoleum reference 12345678', 'mausoleum reference [key]'),
+            ('green burial reference FU12345678', 'green burial reference [key]'),
+            ('natural burial reference 12345678', 'natural burial reference [key]'),
+            ('woodland burial reference FU12345678', 'woodland burial reference [key]'),
+            ('coroner reference 12345678', 'coroner reference [key]'),
+            ('inquest reference FU12345678', 'inquest reference [key]'),
+            ('mortuary reference 12345678', 'mortuary reference [key]'),
+            ('bereavement service reference FU12345678', 'bereavement service reference [key]'),
+            ('bereavement support reference 12345678', 'bereavement support reference [key]'),
+            ('funeral plan reference FU12345678', 'funeral plan reference [key]'),
+            ('prepaid funeral reference 12345678', 'prepaid funeral reference [key]'),
+            ('funeral arrangement reference FU12345678', 'funeral arrangement reference [key]'),
+            ('funeral booking reference 12345678', 'funeral booking reference [key]'),
+            ('cremation booking reference FU12345678', 'cremation booking reference [key]'),
+            ('burial booking reference 12345678', 'burial booking reference [key]'),
+            ('grave plot reference FU12345678', 'grave plot reference [key]'),
+            ('burial plot reference 12345678', 'burial plot reference [key]'),
+            ('exhumation licence reference FU12345678', 'exhumation licence reference [key]'),
+            ('exhumation license reference 12345678', 'exhumation license reference [key]'),
+            ('disinterment licence reference FU12345678', 'disinterment licence reference [key]'),
+            ('disinterment license reference 12345678', 'disinterment license reference [key]'),
+            ('headstone permit reference FU12345678', 'headstone permit reference [key]'),
+            ('memorial permit reference 12345678', 'memorial permit reference [key]'),
+            ('grave deed reference FU12345678', 'grave deed reference [key]'),
+            ('burial deed reference 12345678', 'burial deed reference [key]'),
+            ('exclusive right of burial reference FU12345678', 'exclusive right of burial reference [key]'),
+            ('right of burial reference 12345678', 'right of burial reference [key]'),
+            ('ashes interment reference FU12345678', 'ashes interment reference [key]'),
+            ('ashes scattering reference 12345678', 'ashes scattering reference [key]'),
+            ('coroner case reference FU12345678', 'coroner case reference [key]'),
+            ('inquest case reference 12345678', 'inquest case reference [key]'),
+            ('post mortem reference FU12345678', 'post mortem reference [key]'),
+            ('funeral director licence reference 12345678', 'funeral director licence reference [key]'),
+            ('funeral director license reference FU12345678', 'funeral director license reference [key]'),
+            ('funeral reference 12345678', 'funeral reference [key]'),
+            ('burial reference FU12345678', 'burial reference [key]'),
+            ('cremation reference 12345678', 'cremation reference [key]'),
+            ('grave reference FU12345678', 'grave reference [key]'),
+            ('memorial reference 12345678', 'memorial reference [key]'),
+            ('headstone reference FU12345678', 'headstone reference [key]'),
+            ('bereavement reference 12345678', 'bereavement reference [key]'),
+            ('ashes reference FU12345678', 'ashes reference [key]'),
+            ('interment reference 12345678', 'interment reference [key]'),
+            ('exhumation reference FU12345678', 'exhumation reference [key]'),
+            ('funeral arrangement reference: FU12345678', 'funeral arrangement reference: [key]'),
+            ('funeral arrangement reference=FU12345678', 'funeral arrangement reference=[key]'),
+            ('the funeral arrangement reference is FU12345678', 'the funeral arrangement reference is [key]'),
+            ('"funeralArrangementReference": "FU12345678"', '"funeralArrangementReference": "[key]"'),
+            ('funeral_arrangement_reference FU12345678', 'funeral_arrangement_reference [key]'),
+            ('funeral-arrangement-reference FU12345678', 'funeral-arrangement-reference [key]'),
+            ('Funeral Arrangement Reference FU12345678', 'Funeral Arrangement Reference [key]'),
+            ('funeral\tarrangement\treference FU12345678', 'funeral arrangement reference [key]'),
+            ('funeral  arrangement  reference   FU12345678', 'funeral arrangement reference [key]'),
+            ('funeral\xa0arrangement\xa0reference FU12345678', 'funeral arrangement reference [key]'),
+            ('funeral arrangement reference 1234 5678 9012', 'funeral arrangement reference [key]'),
+            ('funeral arrangement reference ab12 cd34 ef56', 'funeral arrangement reference [key]'),
+            ('funeral arrangement reference AB CD1234 EF56', 'funeral arrangement reference [key]'),
+            ('funeral arrangement reference AB 1234 5678', 'funeral arrangement reference [key]'),
+            ('funeral arrangement reference FU-1234-5678', 'funeral arrangement reference [key]'),
+            ('funeral arrangement reference (FU12345678)', 'funeral arrangement reference [key]'),
+            ('funeral arrangement reference [FU12345678]', 'funeral arrangement reference [key]'),
+            ('funeral arrangement reference ****-****-5678', 'funeral arrangement reference [key]'),
+            ('funeral arrangement reference **** **** 5678', 'funeral arrangement reference [key]'),
+            ('funeral arrangement reference xxxx-xxxx-5678', 'funeral arrangement reference [key]'),
+            ('funeral arrangement reference FU12345678?ref=abc123', 'funeral arrangement reference [key]'),
+            ('funeral arrangement reference FU12345678&ref=abc123', 'funeral arrangement reference [key]'),
+            ('funeral arrangement reference FU12345678?ref=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', 'funeral arrangement reference [key]'),
+            ('funeral arrangement reference https://example.com/case?id=12345678', 'funeral arrangement reference [url]'),
+            ('funeral arrangement reference john.doe@example.com', 'funeral arrangement reference [address]'),
+            ('funeral arrangement reference www.example.com/case?id=12345678', 'funeral arrangement reference [key]'),
+            ('funeral arrangement reference www.example.com/case?ref=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', 'funeral arrangement reference [key]'),
+            ("my funeral arrangement's reference is FU12345678", "my funeral arrangement's reference is [key]"),
+            ('funeral count 12345678', 'funeral count 12345678'),
+            ('cremation rate 12345678', 'cremation rate 12345678'),
+            ('cemetery count 12345678', 'cemetery count 12345678'),
+            ('funeral director count 12345678', 'funeral director count 12345678'),
+            ('crematorium fee 12345678', 'crematorium fee 12345678'),
+            ('burial total 123456', 'burial total 123456'),
+            ('grave count 123456', 'grave count 123456'),
+            ('my funeral is 12345678', 'my funeral is 12345678'),
+            ('funeral is pending', 'funeral is pending'),
+            ('funeral arrangement is pending', 'funeral arrangement is pending'),
+            ('funeral arrangement 2026', 'funeral arrangement 2026'),
+            ('funeral arrangement 2026-01-01', 'funeral arrangement 2026-01-01'),
+            ('funeral arrangement 2026/01/01', 'funeral arrangement 2026/01/01'),
+            ('funeral arrangement 01/01/2026', 'funeral arrangement 01/01/2026'),
+            ('funeral arrangement (2026/01/01)', 'funeral arrangement (2026/01/01)'),
+            ('case number 12345678', 'case number 12345678'),
+            ('death certificate reference 12345678', 'death certificate reference 12345678'),
+            ('stillbirth certificate reference 12345678', 'stillbirth certificate reference 12345678'),
+            ('licence number 12345678', 'licence number 12345678'),
+            ('the funeral director came today', 'the funeral director came today'),
+            ('12345678', '12345678'),
+        ):
+            self.assertEqual(reads.plain(text), expected, text)
+
+
 class BoardFenceTest(Scratch):
     def test_only_safe_boards_are_read_whatever_is_asked(self):
         for name in ("pol", "b", "r9k", "/pol/", "s", "../x"):
@@ -188,6 +311,32 @@ class CatalogTest(Scratch):
         self.assertEqual(got["dropped"]["screened"], 1)
         self.assertNotIn("nazi", json.dumps(got))
 
+    def test_taking_a_funeral_identifier_out_never_unscreens_a_premise(self):
+        # I screen the premise as it read before the identifier
+        # table took anything out, so a held term in the query
+        # tail the table removes (after ? or &) still drops the
+        # premise; a funeral identifier with no held term still
+        # leaves, redacted, with its prose standing.
+        self.catalog(
+            "x",
+            op(1, com="funeral arrangement reference FU12345?note=retard "
+                      "and the moon is a hard drive tonight"),
+            op(2, com="grave plot reference FU12345&ref=retard "
+                      "and the moon is a hard drive tonight"),
+            op(3, com="funeral arrangement reference FU12345678 "
+                      "and the moon is a hard drive tonight"),
+            op(4, com="the government is hiding a second moon "
+                      "behind the first one"))
+        got = reads.catalog("x", 10)
+        self.assertEqual([t["no"] for t in got["threads"]], [3, 4])
+        self.assertEqual(got["dropped"]["screened"], 2)
+        self.assertEqual(
+            got["threads"][0]["premise"],
+            "funeral arrangement reference [key] "
+            "and the moon is a hard drive tonight")
+        self.assertNotIn("retard", json.dumps(got))
+        self.assertNotIn("FU12345", json.dumps(got))
+
     def test_a_profane_or_sexual_premise_is_now_a_premise(self):
         # 2026-11-22: premises were screened by the whole lexicon at its
         # strictest, and the studio's sparks came through thin. Only a slur
@@ -249,6 +398,34 @@ class ThreadTest(Scratch):
         got = reads.thread("x", 7, 20)
         self.assertEqual([p["no"] for p in got["posts"]], [7, 8, 11])
         self.assertEqual(got["dropped"], {"screened": 1, "empty": 1, "pinned": 0, "general": 0})
+
+    def test_taking_a_funeral_identifier_out_never_unscreens_a_post(self):
+        # The same screen as the premise: the post as it read
+        # before the table, so its query tail (after ? or &)
+        # cannot hide a held term from the guard; a funeral
+        # identifier with no held term still leaves, redacted,
+        # with its prose standing.
+        self.thread(
+            "x", 7,
+            op(7, com="funeral arrangement reference FU12345?note=retard "
+                      "and the moon is a hard drive tonight"),
+            {"no": 8, "resto": 7, "time": int(T0),
+             "com": "coroner case reference FU12345&ref=retard "
+                    "and the moon is a hard drive tonight"},
+            {"no": 9, "resto": 7, "time": int(T0),
+             "com": "funeral arrangement reference FU12345678 "
+                    "and the moon is a hard drive tonight"},
+            {"no": 10, "resto": 7, "time": int(T0),
+             "com": "it says buy eggs"})
+        got = reads.thread("x", 7, 20)
+        self.assertEqual([p["no"] for p in got["posts"]], [9, 10])
+        self.assertEqual(got["dropped"]["screened"], 2)
+        self.assertEqual(
+            got["posts"][0]["text"],
+            "funeral arrangement reference [key] "
+            "and the moon is a hard drive tonight")
+        self.assertNotIn("retard", json.dumps(got))
+        self.assertNotIn("FU12345", json.dumps(got))
 
     def test_only_this_threads_numbered_posts_leave_the_hand(self):
         # The catalog already refuses a bool or out-of-range thread number;
