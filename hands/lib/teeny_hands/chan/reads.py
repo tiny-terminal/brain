@@ -51,6 +51,30 @@ _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
 #: An email address: scrub takes URLs, IP addresses and key-like strings,
 #: but an email is an address too and must not leave the hand.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: A Uzbek Gauss-Kruger coordinate, easting-first or northing-first,
+#: decimal or integer: a zone-10-to-13 easting (Uzbekistan reaches
+#: zone 13 in the Fergana Valley, and a western zone-edge easting
+#: starts 2xxxxx) with a northing of roughly 4100-5099 km. At these
+#: latitudes a zone's half-width is under 270 km around the 500 km
+#: false easting, so a real easting stays 2xxxxx-7xxxxx; 1xxxxx and
+#: 8xxxxx/9xxxxx cannot be one. Letters glued to either end and an
+#: attached @tail, dotted or not, go with it, so nothing of the
+#: token is left standing. No URL, email, IP or key-like run matches
+#: it, so a location was left whole.
+_UZBEK_EASTING = r"1[0-3][2-7]\d{5}"
+_UZBEK_NORTHING = r"(?:4[1-9]|50)\d{5}"
+#: The pair's separator: whitespace alone, or a comma, fullwidth
+#: comma, semicolon or fullwidth semicolon with whitespace on
+#: either side -- "11454321.12 , 4543210.87" is no less a location
+#: for the space before its comma.
+_UZBEK_SEP = r"(?:\s*[,，;；]\s*|\s+)"
+_UZBEK_GK = re.compile(
+    r"(?<![\d.])[^\W\d]*(?:"
+    + _UZBEK_EASTING + r"(?:\.\d+)?" + _UZBEK_SEP
+    + _UZBEK_NORTHING + r"(?:\.\d+)?"
+    + r"|" + _UZBEK_NORTHING + r"(?:\.\d+)?" + _UZBEK_SEP
+    + _UZBEK_EASTING + r"(?:\.\d+)?"
+    + r")[^\W\d]*(?:@[\w-]+(?:\.[\w-]+)*)?(?!\d|\.\d)")
 #: A MAC address: six hex pairs on one separator. scrub and _IPV6 both miss
 #: it (no "::", not eight groups), so a poster's hardware address left the
 #: hand verbatim. A clock (three groups) never matches.
@@ -112,7 +136,7 @@ def plain(value: Any) -> str:
     parser = _Text()
     parser.feed(value)
     parser.close()
-    text = _REPLY_LINK.sub("", "".join(parser.parts))
+    text = _UZBEK_GK.sub("[address]", _REPLY_LINK.sub("", "".join(parser.parts)))
     lines = [_MAC.sub("[address]", _IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000)))) for line in text.split("\n")]
     out: list[str] = []
     for line in lines:

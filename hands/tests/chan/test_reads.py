@@ -34,6 +34,81 @@ class PlainTextTest(Scratch):
             reads.plain("mail josé@example.com or jane@exämple.com please"),
             "mail [address] or [address] please")
 
+    def test_a_uzbek_gauss_kruger_coordinate_is_taken_out(self):
+        self.assertEqual(
+            reads.plain("meet at 11454321.12, 4543210.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 11454321.12\n4543210.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 11454321.1267，4543210.8767 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("mail 11454321.12,4543210.87@example.com ok"),
+            "mail [address] ok")
+        self.assertEqual(
+            reads.plain("room 14 on floor 4"),
+            "room 14 on floor 4")
+        self.assertEqual(
+            reads.plain("see 1.11454321.12, 4543210.87 ok"),
+            "see 1.11454321.12, 4543210.87 ok")
+        # Uzbekistan reaches zone 13 in the Fergana Valley, and a
+        # western zone-edge easting starts 2xxxxx; I take both out.
+        self.assertEqual(
+            reads.plain("meet at 13273456.78, 4543210.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 11257456.78, 4543210.87 ok"),
+            "meet at [address] ok")
+        # I take the integer spelling and the northing-first order
+        # out too; neither is any less a location for its shape.
+        self.assertEqual(
+            reads.plain("meet at 11454321, 4543210 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 4543210.87, 11454321.12 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 4543210, 11454321 ok"),
+            "meet at [address] ok")
+        # Letters glued to either end and an @tail with no dotted
+        # domain go with the coordinate; I leave none of it standing.
+        self.assertEqual(
+            reads.plain("meet at x11454321.12, 4543210.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 11454321.12, 4543210.87abc ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("mail 11454321.12,4543210.87@example ok"),
+            "mail [address] ok")
+        # Whitespace before the separator punctuation, and the
+        # fullwidth semicolon, hide neither order from me.
+        for text in ("meet at 11454321.12 , 4543210.87 ok",
+                     "meet at 11454321.12 ; 4543210.87 ok",
+                     "meet at 11454321.12 ， 4543210.87 ok",
+                     "meet at 11454321.12 ； 4543210.87 ok",
+                     "meet at 4543210.87 , 11454321.12 ok",
+                     "meet at 4543210.87 ; 11454321.12 ok",
+                     "meet at 4543210.87 ， 11454321.12 ok",
+                     "meet at 4543210.87；11454321.12 ok",
+                     "meet at 11454321 , 4543210 ok",
+                     "meet at 4543210 , 11454321 ok"):
+            self.assertEqual(reads.plain(text), "meet at [address] ok", text)
+        # At these latitudes a real easting cannot start 1xxxxx or
+        # 8xxxxx, so those pairs are ordinary numbers and stay,
+        # spaced punctuation or not.
+        self.assertEqual(
+            reads.plain("meet at 11154321.12, 4543210.87 ok"),
+            "meet at 11154321.12, 4543210.87 ok")
+        self.assertEqual(
+            reads.plain("meet at 11854321.12, 4543210.87 ok"),
+            "meet at 11854321.12, 4543210.87 ok")
+        self.assertEqual(
+            reads.plain("meet at 11154321.12 , 4543210.87 ok"),
+            "meet at 11154321.12 , 4543210.87 ok")
+
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.
