@@ -103,6 +103,137 @@ class PlainTextTest(Scratch):
                          "aa:bb-cc:dd-ee:ff")
 
 
+    def test_a_location_identifier_is_taken_out_from_one_table(self):
+        # One family, every spelling: a GPS pair, a what3words triple, a
+        # plus code and a UK, Canadian and Japanese postal code are each
+        # an address, and none of them may leave the hand verbatim.
+        cases = (
+            ("i am at -6.2088, 106.8456 now", "i am at [coordinates] now"),
+            ("pin 51.5074,-0.1278 dropped", "pin [coordinates] dropped"),
+            # A sentence-ending full stop is punctuation, not part
+            # of the pair: the pair goes, the full stop stays.
+            ("pin 51.5074,-0.1278.", "pin [coordinates]."),
+            ("pin 51.5074,-0.1278. Next post please",
+             "pin [coordinates]. Next post please"),
+            # The extrema at full precision, and precision past
+            # four places, are still a precise pair.
+            ("pin 90.0000,180.0000 today", "pin [coordinates] today"),
+            ("pin -90.00000,-180.00000 today",
+             "pin [coordinates] today"),
+            ("pin 51.50740000,-0.12780000 today",
+             "pin [coordinates] today"),
+            ("meet at ///filled.count.soap at noon",
+             "meet at [address] at noon"),
+            ("meet at ///filled.count.soap.", "meet at [address]."),
+            ("see what3words.com/filled.count.soap", "see [address]"),
+            ("meet at 849VCWC8+R9 today", "meet at [address] today"),
+            ("meet at 849vcwc8+r9 today", "meet at [address] today"),
+            ("meet at 849vCwc8+R9 today", "meet at [address] today"),
+            # Every valid plus-code length: a longer suffix up to
+            # fifteen digits, no suffix at all, and the padded
+            # forms with two, four or six digits.
+            ("meet at 849VCWC8+R9QQ today", "meet at [address] today"),
+            ("meet at 849VCWC8+R9QQQQQ today",
+             "meet at [address] today"),
+            ("meet at 849VCWC8+ today", "meet at [address] today"),
+            ("meet at 84000000+ today", "meet at [address] today"),
+            ("meet at 849V0000+ today", "meet at [address] today"),
+            ("meet at 849VCW00+ today", "meet at [address] today"),
+            # Every shortened form: two, four or six characters
+            # before the separator, suffix or none.
+            ("meet at C8+R9, Mountain View",
+             "meet at [address], Mountain View"),
+            ("meet at C8+R9QQ, Mountain View",
+             "meet at [address], Mountain View"),
+            ("meet at CWC8+R9, Mountain View",
+             "meet at [address], Mountain View"),
+            ("meet at CWC8+, Mountain View",
+             "meet at [address], Mountain View"),
+            ("meet at 9VCWC8+R9, Mountain View",
+             "meet at [address], Mountain View"),
+            ("meet at SW1A 1AA today", "meet at [address] today"),
+            ("postcode sw1a1aa please", "postcode [address] please"),
+            ("10 Downing Street, London SW1A 2AA",
+             "10 Downing Street, London [address]"),
+            ("send it to GIR 0AA", "send it to [address]"),
+            ("write to K1A 0B1 please", "write to [address] please"),
+            ("write to h0h0h0 please", "write to [address] please"),
+            ("write to M5V-3L9 please", "write to [address] please"),
+            ("send it to \u3012100-0001 Tokyo", "send it to [address] Tokyo"),
+            ("send it to 100-0001 Tokyo", "send it to [address] Tokyo"),
+            # The bare form is intended, postal mark or none: a
+            # bare ddd-dddd run goes even when it could as easily
+            # be a phone or order number (docs/hands.md says so).
+            ("call 555-1234 today", "call [address] today"),
+            ("send it to \u30121000001 Tokyo", "send it to [address] Tokyo"),
+            ("send it to \u3012\uff11\uff10\uff10\uff0d\uff10\uff10\uff10\uff11 Tokyo",
+             "send it to [address] Tokyo"),
+            # An email or a URL holding one goes whole, domain and all.
+            ("write to a+b@sub.example.co.uk.", "write to [address]."),
+            ("see https://example.com/?q=51.5074,-0.1278 ok",
+             "see [url] ok"),
+        )
+        for text, expected in cases:
+            self.assertEqual(reads.plain(text), expected, text)
+
+    def test_location_lookalikes_survive(self):
+        # Ordinary numbers, dates, prices and dotted text are not an
+        # address: a short or out-of-range decimal pair, a version, a
+        # sum, a room, a part number and each format's own lookalikes
+        # all stay standing.
+        for text in (
+                "room 6.20, floor 106.84",
+                # Under four decimal places is not a precise pair,
+                # the integer extrema included.
+                "scores 90,180 today",
+                "pin 90.000,180.000 today",
+                "pin 51.507,-0.127 today",
+                # A full stop followed by a digit continues the
+                # number; it is no sentence ending.
+                "pin 51.5074,-0.1278.5 today",
+                "91.1234, 181.1234",
+                "paid 12.3456, then 7.8901 more",
+                "on 2026-12-16 at 12:34:56 it cost 1,299.99",
+                "version 1.2.3 of scrub.py",
+                "hands.lib.teeny_hands",
+                # A bare three-label hostname or dotted phrase is not a
+                # what3words address without its "///" or
+                # "what3words.com/" prefix, so it stands.
+                "docs.python.org",
+                "hello.world.again",
+                "meet at filled.count.soap.",
+                "one.two.three.four",
+                "the ratio is 2+2 today",
+                "code ABCDEFGH+IJ here",
+                # Invalid plus-code shapes stand: a one-character
+                # or over-long suffix, a padded code carrying a
+                # suffix, an odd shortened prefix, a lowercase
+                # shortened code, and a full code whose first two
+                # characters hold no latitude or longitude.
+                "code 849VCWC8+R here",
+                "code 849VCWC8+R9QQQQQQ here",
+                "code 849V0000+R9 here",
+                "code CWC+R9 here",
+                "code c8+r9 here",
+                "code cwc8+r9 here",
+                "code X49VCWC8+R9 here",
+                "code 8X9VCWC8+R9 here",
+                "room A1 2IO is free",
+                "order SW1A 1A pending",
+                "gate SW1A 111 open",
+                "section B2B sales",
+                "code D1A 1A1 here",
+                "code W1A 1A1 here",
+                "code K1D 0B1 here",
+                "b2b sales",
+                "the \u3012 mark alone stays",
+                "part 123-45678 stays",
+                "range 1234-5678 stays",
+                "short 100-001 stays",
+        ):
+            self.assertEqual(reads.plain(text), text, text)
+
+
 class BoardFenceTest(Scratch):
     def test_only_safe_boards_are_read_whatever_is_asked(self):
         for name in ("pol", "b", "r9k", "/pol/", "s", "../x"):
@@ -188,6 +319,25 @@ class CatalogTest(Scratch):
         self.assertEqual(got["dropped"]["screened"], 1)
         self.assertNotIn("nazi", json.dumps(got))
 
+    def test_taking_a_location_identifier_out_never_unscreens_a_premise(self):
+        # The slur is the premise's only match and sits inside a
+        # what3words-shaped span the location table removes: I
+        # screen the premise as it read before the table took
+        # anything out, so it still drops and is counted, and only
+        # the masked premise can leave. The same span clean is a
+        # premise, masked.
+        self.catalog(
+            "x",
+            op(1, com="meet at ///nazi.count.soap and the moon base "
+                      "under the ice is real"),
+            op(2, com="meet at ///filled.count.soap and the moon base "
+                      "under the ice is real"))
+        got = reads.catalog("x", 10)
+        self.assertEqual([t["no"] for t in got["threads"]], [2])
+        self.assertEqual(got["dropped"]["screened"], 1)
+        self.assertIn("meet at [address] and", got["threads"][0]["premise"])
+        self.assertNotIn("nazi", json.dumps(got))
+
     def test_a_profane_or_sexual_premise_is_now_a_premise(self):
         # 2026-11-22: premises were screened by the whole lexicon at its
         # strictest, and the studio's sparks came through thin. Only a slur
@@ -249,6 +399,23 @@ class ThreadTest(Scratch):
         got = reads.thread("x", 7, 20)
         self.assertEqual([p["no"] for p in got["posts"]], [7, 8, 11])
         self.assertEqual(got["dropped"], {"screened": 1, "empty": 1, "pinned": 0, "general": 0})
+
+    def test_taking_a_location_identifier_out_never_unscreens_a_post(self):
+        # The same screen as the premise: the lexicon's only match
+        # sits inside a what3words-shaped span the location table
+        # removes, and the post still drops and is counted. The
+        # same span clean leaves, masked.
+        self.thread(
+            "x", 7,
+            op(7, com="meet at ///retard.count.soap and the fridge hums"),
+            {"no": 8, "resto": 7, "time": int(T0),
+             "com": "meet at ///filled.count.soap and the fridge hums"})
+        got = reads.thread("x", 7, 20)
+        self.assertEqual([p["no"] for p in got["posts"]], [8])
+        self.assertEqual(got["dropped"]["screened"], 1)
+        self.assertEqual(got["posts"][0]["text"],
+                         "meet at [address] and the fridge hums")
+        self.assertNotIn("retard", json.dumps(got))
 
     def test_only_this_threads_numbered_posts_leave_the_hand(self):
         # The catalog already refuses a bool or out-of-range thread number;
