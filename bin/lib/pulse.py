@@ -52,7 +52,7 @@ AUDIENCE = (*board.AUDIENCE, ("github", "followers"), ("github", "stars"))
 NO_AUDIENCE = "no audience number recorded yet: the pinned stats-snapshot job (hands/stats snapshot) has not written one"
 
 def _iso(ms: Any) -> str | None:
-    if not isinstance(ms, (int, float)):
+    if isinstance(ms, bool) or not isinstance(ms, (int, float)):
         return None
     try:
         return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

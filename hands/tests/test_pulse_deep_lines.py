@@ -52,6 +52,13 @@ class PulseDeepLines(unittest.TestCase):
         self.assertEqual(got, {"mybook": {"failed": 1, "last_error": "bad",
                                           "last_failures": [{"at": "2026-11-29T00:00:00Z"}]}})
 
+    def test_a_boolean_finish_time_is_no_time_not_the_epoch(self):
+        # A torn core row can carry `true`/`false` where finished_ms belongs;
+        # a bool is an int in Python, so I must not read it as 1 ms / 0 ms.
+        self.assertIsNone(pulse._iso(True))
+        self.assertIsNone(pulse._iso(False))
+        self.assertEqual(pulse._iso(0), "1970-01-01T00:00:00Z")
+
     def test_an_inbox_pass_line_nested_too_deeply_is_skipped_not_a_traceback(self):
         self.write("mind", "inbox-pass.jsonl", text=DEEP + "\n" + json.dumps(
             {"at": "2026-11-29T10:00:00.000Z", "agent": "mind", "block": True, "owed": True}) + "\n")
