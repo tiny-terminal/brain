@@ -103,6 +103,180 @@ class PlainTextTest(Scratch):
                          "aa:bb-cc:dd-ee:ff")
 
 
+    def test_council_tax_and_business_rates_identifiers_are_taken_out_from_one_table(self):
+        # A council tax account, a business
+        # rates bill or a Valuation Office
+        # appeal number is a short run of
+        # letters, digits, hyphens and
+        # spaces, so none of the family
+        # reaches scrub's key-like screen
+        # and the number a billing authority
+        # asks for first, and the handle one
+        # household, hereditament or
+        # ratepayer account is filed under,
+        # left whole. I take every spelling
+        # out from one table; the label is
+        # what tells a real one from a
+        # lookalike -- a council tax count,
+        # a business rates count, a council
+        # tax band, a rateable value amount
+        # -- which stays standing. The
+        # examples are built, not anyone's
+        # real numbers.
+        for text, expected in (
+            ('council tax reduction reference CT12345678', 'council tax reduction reference [key]'),
+            ('council tax support reference 12345678', 'council tax support reference [key]'),
+            ('local council tax support reference CT12345678', 'local council tax support reference [key]'),
+            ('single person discount reference 12345678', 'single person discount reference [key]'),
+            ('small business rate relief reference CT12345678', 'small business rate relief reference [key]'),
+            ('business rates relief reference 12345678', 'business rates relief reference [key]'),
+            ('business rate relief reference CT12345678', 'business rate relief reference [key]'),
+            ('transitional relief reference 12345678', 'transitional relief reference [key]'),
+            ('empty property relief reference CT12345678', 'empty property relief reference [key]'),
+            ('check challenge appeal reference 12345678', 'check challenge appeal reference [key]'),
+            ('valuation office agency reference CT12345678', 'valuation office agency reference [key]'),
+            ('valuation office reference 12345678', 'valuation office reference [key]'),
+            ('non domestic rates reference CT12345678', 'non domestic rates reference [key]'),
+            ('rating list reference 12345678', 'rating list reference [key]'),
+            ('valuation list reference CT12345678', 'valuation list reference [key]'),
+            ('council tax reference 12345678', 'council tax reference [key]'),
+            ('business rates reference CT12345678', 'business rates reference [key]'),
+            ('council tax account reference 12345678', 'council tax account reference [key]'),
+            ('council tax bill reference CT12345678', 'council tax bill reference [key]'),
+            ('council tax arrears reference 12345678', 'council tax arrears reference [key]'),
+            ('council tax liability order reference CT12345678', 'council tax liability order reference [key]'),
+            ('council tax summons reference 12345678', 'council tax summons reference [key]'),
+            ('council tax exemption reference CT12345678', 'council tax exemption reference [key]'),
+            ('council tax discount reference 12345678', 'council tax discount reference [key]'),
+            ('council tax premium reference CT12345678', 'council tax premium reference [key]'),
+            ('council tax payment reference 12345678', 'council tax payment reference [key]'),
+            ('council tax instalment reference CT12345678', 'council tax instalment reference [key]'),
+            ('council tax installment reference 12345678', 'council tax installment reference [key]'),
+            ('council tax direct debit reference CT12345678', 'council tax direct debit reference [key]'),
+            ('second home premium reference 12345678', 'second home premium reference [key]'),
+            ('empty property premium reference CT12345678', 'empty property premium reference [key]'),
+            ('business rates account reference 12345678', 'business rates account reference [key]'),
+            ('business rates bill reference CT12345678', 'business rates bill reference [key]'),
+            ('business rates arrears reference 12345678', 'business rates arrears reference [key]'),
+            ('non domestic rate reference CT12345678', 'non domestic rate reference [key]'),
+            ('rateable value appeal reference 12345678', 'rateable value appeal reference [key]'),
+            ('valuation appeal reference CT12345678', 'valuation appeal reference [key]'),
+            ('rating appeal reference 12345678', 'rating appeal reference [key]'),
+            ('council tax appeal reference CT12345678', 'council tax appeal reference [key]'),
+            ('hereditament assessment reference 12345678', 'hereditament assessment reference [key]'),
+            ('local taxation account reference CT12345678', 'local taxation account reference [key]'),
+            ('billing authority account reference 12345678', 'billing authority account reference [key]'),
+            ('hereditament reference CT12345678', 'hereditament reference [key]'),
+            ('voa reference 12345678', 'voa reference [key]'),
+            ('billing authority reference CT12345678', 'billing authority reference [key]'),
+            ('local taxation reference 12345678', 'local taxation reference [key]'),
+            ('ratepayer reference CT12345678', 'ratepayer reference [key]'),
+            ('council taxpayer reference 12345678', 'council taxpayer reference [key]'),
+            ('non domestic ratepayer reference CT12345678', 'non domestic ratepayer reference [key]'),
+            ('business ratepayer reference 12345678', 'business ratepayer reference [key]'),
+            ('council tax account reference: CT12345678', 'council tax account reference: [key]'),
+            ('council tax account reference=CT12345678', 'council tax account reference=[key]'),
+            ('the council tax account reference is CT12345678', 'the council tax account reference is [key]'),
+            ('"councilTaxAccountReference": "CT12345678"', '"councilTaxAccountReference": "[key]"'),
+            ('council_tax_account_reference CT12345678', 'council_tax_account_reference [key]'),
+            ('council-tax-account-reference CT12345678', 'council-tax-account-reference [key]'),
+            ('Council Tax Account Reference CT12345678', 'Council Tax Account Reference [key]'),
+            ('council\ttax\taccount\treference CT12345678', 'council tax account reference [key]'),
+            ('council  tax  account  reference   CT12345678', 'council tax account reference [key]'),
+            ('council\xa0tax\xa0account\xa0reference CT12345678', 'council tax account reference [key]'),
+            ('council tax account reference 1234 5678 9012', 'council tax account reference [key]'),
+            ('council tax account reference ab12 cd34 ef56', 'council tax account reference [key]'),
+            ('council tax account reference AB CD1234 EF56', 'council tax account reference [key]'),
+            ('council tax account reference AB 1234 5678', 'council tax account reference [key]'),
+            ('council tax account reference CT-1234-5678', 'council tax account reference [key]'),
+            ('council tax account reference (CT12345678)', 'council tax account reference [key]'),
+            ('council tax account reference [CT12345678]', 'council tax account reference [key]'),
+            ('council tax account reference ****-****-5678', 'council tax account reference [key]'),
+            ('council tax account reference **** **** 5678', 'council tax account reference [key]'),
+            ('council tax account reference xxxx-xxxx-5678', 'council tax account reference [key]'),
+            ('council tax account reference CT12345678?ref=abc123', 'council tax account reference [key]'),
+            ('council tax account reference CT12345678&ref=abc123', 'council tax account reference [key]'),
+            ('council tax account reference CT12345678?ref=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', 'council tax account reference [key]'),
+            ('council tax account reference https://example.com/case?id=12345678', 'council tax account reference [url]'),
+            ('council tax account reference john.doe@example.com', 'council tax account reference [address]'),
+            ('council tax account reference www.example.com/case?id=12345678', 'council tax account reference [key]'),
+            ('council tax account reference www.example.com/case?ref=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', 'council tax account reference [key]'),
+            ("my council tax account's reference is CT12345678", "my council tax account's reference is [key]"),
+            # I take a query or ampersand tail however long it is, so
+            # a long tail cannot leave the identifier standing; the
+            # short tails above are the positive controls.
+            ('council tax account CT12345678?ref=' + 'a' * 497, 'council tax account [key]'),
+            ('council tax account CT12345678&ref=' + 'a' * 24, 'council tax account [key]'),
+            ('council tax account CT12345678&ref=' + 'a' * 497, 'council tax account [key]'),
+            # I allow any horizontal whitespace between the groups
+            # of a grouped value, as I do inside the label.
+            ('council tax account 1234\t5678\t9012', 'council tax account [key]'),
+            ('council tax account ab12\tcd34\tef56', 'council tax account [key]'),
+            ('council tax account AB\tCD1234\tEF56', 'council tax account [key]'),
+            ('council tax account ****\t****\t5678', 'council tax account [key]'),
+            ('council tax account 1234\xa05678\xa09012', 'council tax account [key]'),
+            # I leave a clearly marked payment amount standing and
+            # still take the value after a payment reference above.
+            ('council tax payment: 125.00 GBP', 'council tax payment: 125.00 GBP'),
+            ('council tax payment: 12500 GBP', 'council tax payment: 12500 GBP'),
+            ('council tax payment: GBP12500', 'council tax payment: GBP12500'),
+            # An address or a whole key-like token after my label
+            # keeps the mask scrub and the address passes give it;
+            # an ordinary identifier above still leaves as [key].
+            ('council tax account sk-abc123', 'council tax account [redacted]'),
+            ('council tax account abc12+tag@example.com', 'council tax account [address]'),
+            ('council tax account 192.0.2.1', 'council tax account [host]'),
+            # I match a label and its value across a line break, and
+            # a label split across lines, because I run my table on
+            # the joined text.
+            ('council tax account reference<br>CT12345678', 'council tax account reference\n[key]'),
+            ('council<br>tax account reference CT12345678', 'council\ntax account reference [key]'),
+            ('council tax count 12345678', 'council tax count 12345678'),
+            ('business rates count 12345678', 'business rates count 12345678'),
+            ('council tax band d', 'council tax band d'),
+            ('rateable value 12345678', 'rateable value 12345678'),
+            ('council tax rise 123456', 'council tax rise 123456'),
+            ('my ratepayer is 12345678', 'my ratepayer is 12345678'),
+            ('council tax is pending', 'council tax is pending'),
+            ('council tax account is pending', 'council tax account is pending'),
+            ('council tax account 2026', 'council tax account 2026'),
+            ('council tax account 2026-01-01', 'council tax account 2026-01-01'),
+            ('council tax account 2026/01/01', 'council tax account 2026/01/01'),
+            ('council tax account 01/01/2026', 'council tax account 01/01/2026'),
+            ('council tax account (2026/01/01)', 'council tax account (2026/01/01)'),
+            ('case number 12345678', 'case number 12345678'),
+            ('income tax reference 12345678', 'income tax reference 12345678'),
+            ('vat reference 12345678', 'vat reference 12345678'),
+            ('premises licence reference 12345678', 'premises licence reference 12345678'),
+            ('tenancy reference 12345678', 'tenancy reference 12345678'),
+            ('the council tax team came today', 'the council tax team came today'),
+            ('12345678', '12345678'),
+        ):
+            self.assertEqual(reads.plain(text), expected, text)
+        # My council rule leaves a number with no label alone, but
+        # scrub still takes a long unlabelled run out.
+        self.assertEqual(reads.plain('1' * 32), '[redacted]')
+        self.assertEqual(reads.plain('12345678'), '12345678')
+
+    def test_my_council_masking_cannot_pull_later_text_into_a_window(self):
+        # I choose how much text leaves before I mask a council
+        # identifier, so masking an early value cannot pull a
+        # later value into a premise or past plain's length cap
+        # that the unmasked text had already clipped out.
+        early = 'council tax account 123456 789012 345678 901234 '
+        body = early + 'word ' * 42 + 'council tax account reference<br>CT87654321'
+        self.assertNotIn('CT87654321', reads.premise({'sub': '', 'com': body}))
+        # The same later identifier inside the window I chose is
+        # masked, across the line break a premise joins with " / ".
+        short = 'council tax account reference<br>CT87654321 and the moon is a hard drive'
+        self.assertEqual(
+            reads.premise({'sub': '', 'com': short}),
+            'council tax account reference / [key] and the moon is a hard drive')
+        prefix = (early + 'word ' * 3000)[:10010]
+        self.assertNotIn('TAILMARKER', reads.plain(prefix + 'TAILMARKER'))
+        self.assertIn('TAILMARKER', reads.plain(early + 'TAILMARKER'))
+
+
 class BoardFenceTest(Scratch):
     def test_only_safe_boards_are_read_whatever_is_asked(self):
         for name in ("pol", "b", "r9k", "/pol/", "s", "../x"):
@@ -188,6 +362,21 @@ class CatalogTest(Scratch):
         self.assertEqual(got["dropped"]["screened"], 1)
         self.assertNotIn("nazi", json.dumps(got))
 
+    def test_my_council_masking_does_not_hide_a_slur_from_a_premise(self):
+        # I screen the premise I clipped before my council masking,
+        # so a screened term after a council label is still counted
+        # as screened instead of leaving as [key]; an ordinary
+        # council identifier in the same place still leaves masked.
+        self.catalog("x",
+                     op(1, com="council tax account n1ger and the moon is a hard drive tonight"),
+                     op(2, com="council tax account CT12345678 and the moon is a hard drive tonight"))
+        got = reads.catalog("x", 10)
+        self.assertEqual([t["no"] for t in got["threads"]], [2])
+        self.assertEqual(got["threads"][0]["premise"],
+                         "council tax account [key] and the moon is a hard drive tonight")
+        self.assertEqual(got["dropped"]["screened"], 1)
+        self.assertEqual([spark["no"] for spark in reads.sparks("x", 10, seed="s")["sparks"]], [2])
+
     def test_a_profane_or_sexual_premise_is_now_a_premise(self):
         # 2026-11-22: premises were screened by the whole lexicon at its
         # strictest, and the studio's sparks came through thin. Only a slur
@@ -249,6 +438,29 @@ class ThreadTest(Scratch):
         got = reads.thread("x", 7, 20)
         self.assertEqual([p["no"] for p in got["posts"]], [7, 8, 11])
         self.assertEqual(got["dropped"], {"screened": 1, "empty": 1, "pinned": 0, "general": 0})
+
+    def test_my_council_masking_does_not_hide_a_slur_from_a_thread(self):
+        # I screen each post before my council masking and return
+        # only the masked text for a post that passes, so a screened
+        # term after a council label is dropped and counted; an
+        # ordinary council identifier still leaves as [key].
+        self.thread("x", 7,
+                    op(7, com="council tax account n1ger hello there friend"),
+                    {"no": 8, "resto": 7, "time": int(T0),
+                     "com": "council tax account CT12345678 hello there friend"},
+                    {"no": 9, "resto": 7, "time": int(T0),
+                     "sub": "council tax account reference",
+                     "com": "CT87654321 hello there friend"})
+        got = reads.thread("x", 7, 20)
+        self.assertEqual([p["no"] for p in got["posts"]], [8, 9])
+        self.assertEqual(got["posts"][0]["text"],
+                         "council tax account [key] hello there friend")
+        # I mask a subject label and the value at the start of its
+        # post together, so the split fields cannot leak it.
+        self.assertEqual(got["posts"][1]["subject"],
+                         "council tax account reference")
+        self.assertEqual(got["posts"][1]["text"], "[key] hello there friend")
+        self.assertEqual(got["dropped"]["screened"], 1)
 
     def test_only_this_threads_numbered_posts_leave_the_hand(self):
         # The catalog already refuses a bool or out-of-range thread number;
