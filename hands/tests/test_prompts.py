@@ -882,7 +882,8 @@ class LastWeekTest(SaidLatelyTest):
         conn.commit()
         conn.close()
         week = prompts.last_week(self.brain)
-        self.assertIn("- X: 12 post(s), 1 repl(ies). Moltbook: 1 post(s) and comment(s) people can see.", week)
+        # The fixture reply is stamped t0 + 99h, ahead of the pinned now (t0 + 48h): not yet happened.
+        self.assertIn("- X: 12 post(s), 0 repl(ies). Moltbook: 1 post(s) and comment(s) people can see.", week)
         self.assertIn("- builds shipped: dice-cli (a dice roller)", week)
         self.assertNotIn("too old", week)
         self.assertIn("- pull requests opened: tiny-terminal/brain#3", week)
@@ -890,6 +891,29 @@ class LastWeekTest(SaidLatelyTest):
         prompts.build(self.brain)
         text = (self.brain / "agent" / "prompts" / "act.md").read_text()
         self.assertGreater(text.index("## what you did last week"), text.index("## what you said lately"))
+
+    def test_rows_stamped_ahead_of_now_are_not_last_weeks(self):
+        import os
+        import sqlite3
+
+        now = 1_794_398_400.0 + 2 * 86400
+        os.environ["TEENY_NOW"] = str(now)
+        conn = sqlite3.connect(self.root / "state" / "hands.db")
+        conn.execute("CREATE TABLE build_jobs (repo TEXT, summary TEXT, status TEXT, shipped_at REAL)")
+        conn.execute("INSERT INTO build_jobs VALUES ('tomorrow', 'not yet', 'shipped', ?)", (now + 3600,))
+        conn.execute("CREATE TABLE gh_actions (at REAL, verb TEXT, repo TEXT, ref TEXT)")
+        conn.execute("INSERT INTO gh_actions VALUES (?, 'open-pr', 'tiny-terminal/brain', '99')", (now + 3600,))
+        conn.execute("CREATE TABLE wallet_payments (purpose TEXT, status TEXT, usd_micro INTEGER, created_at REAL)")
+        conn.execute("INSERT INTO wallet_payments VALUES ('bounty', 'paid', 5000000, ?)", (now + 3600,))
+        conn.execute("INSERT INTO x_posts VALUES ('f', 'post', 'from tomorrow', ?)", (now + 3600,))
+        conn.commit()
+        conn.close()
+        week = prompts.last_week(self.brain)
+        self.assertIn("- X: 12 post(s), 0 repl(ies).", week)
+        self.assertIn("- builds shipped: none", week)
+        self.assertIn("- pull requests opened: none", week)
+        self.assertIn("- payments: none", week)
+        self.assertNotIn("tomorrow", week)
 
     def test_an_empty_week_says_none(self):
         import os

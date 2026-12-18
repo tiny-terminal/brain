@@ -255,11 +255,14 @@ def _now() -> float:
     return float(pinned) if pinned else dt.datetime.now(dt.timezone.utc).timestamp()
 
 
-def ledger(brain: Path, since: float) -> list[str] | None:
-    """What the hands' ledgers hold since `since`, one line per kind: posts
+def ledger(brain: Path, since: float, until: float | None = None) -> list[str] | None:
+    """What the hands' ledgers hold since `since` and no later than `until`
+    (a row stamped ahead of now has not happened yet), one line per kind: posts
     and replies on X, visible Moltbook writes, builds shipped, pull requests
     opened and payments made. Only rows the hands wrote, never a model's
     account. None when there is no ledger."""
+    if until is None:
+        until = _now()
     path = _ledgers(brain)
     if not path.is_file():
         return None
@@ -273,25 +276,27 @@ def ledger(brain: Path, since: float) -> list[str] | None:
                 except sqlite3.OperationalError:  # that hand has never written
                     return []
 
-            counts = dict(rows("SELECT kind, count(*) FROM x_posts WHERE created_at >= ? GROUP BY kind", (since,)))
+            counts = dict(rows("SELECT kind, count(*) FROM x_posts WHERE created_at >= ? AND created_at <= ?"
+                               " GROUP BY kind", (since, until)))
             posts, replies = counts.get("post", 0) + counts.get("quote", 0), counts.get("reply", 0)
             marks = ",".join("?" * len(MOLTBOOK_VISIBLE))
-            molt = sum(r[0] for r in rows(f"SELECT count(*) FROM moltbook_posts WHERE at >= ? AND status IN ({marks})",
-                                          (since, *MOLTBOOK_VISIBLE)))
-            molt += sum(r[0] for r in rows(f"SELECT count(*) FROM moltbook_comments WHERE at >= ? AND status IN ({marks})",
-                                           (since, *MOLTBOOK_VISIBLE)))
+            molt = sum(r[0] for r in rows(f"SELECT count(*) FROM moltbook_posts WHERE at >= ? AND at <= ?"
+                                          f" AND status IN ({marks})", (since, until, *MOLTBOOK_VISIBLE)))
+            molt += sum(r[0] for r in rows(f"SELECT count(*) FROM moltbook_comments WHERE at >= ? AND at <= ?"
+                                           f" AND status IN ({marks})", (since, until, *MOLTBOOK_VISIBLE)))
             lines.append(f"- X: {posts} post(s), {replies} repl(ies). Moltbook: {molt} post(s) and comment(s) people can see.")
             built = rows("SELECT repo, summary FROM build_jobs WHERE status = 'shipped' AND shipped_at >= ?"
-                         " ORDER BY shipped_at DESC LIMIT ?", (since, WEEK_ITEMS))
-            urls = dict(rows("SELECT repo, repo_url FROM build_jobs WHERE status = 'shipped' AND shipped_at >= ?", (since,)))
+                         " AND shipped_at <= ? ORDER BY shipped_at DESC LIMIT ?", (since, until, WEEK_ITEMS))
+            urls = dict(rows("SELECT repo, repo_url FROM build_jobs WHERE status = 'shipped' AND shipped_at >= ?"
+                             " AND shipped_at <= ?", (since, until)))
             lines.append("- builds shipped: " + ("; ".join(
                 f"{urls.get(repo) or repo} ({(summary or '').splitlines()[0][:100] if summary else 'no summary'})"
                 for repo, summary in built) or "none"))
-            prs = rows("SELECT repo, ref FROM gh_actions WHERE verb = 'open-pr' AND at >= ? ORDER BY at DESC LIMIT ?",
-                       (since, WEEK_ITEMS))
+            prs = rows("SELECT repo, ref FROM gh_actions WHERE verb = 'open-pr' AND at >= ? AND at <= ?"
+                       " ORDER BY at DESC LIMIT ?", (since, until, WEEK_ITEMS))
             lines.append("- pull requests opened: " + (", ".join(f"{repo}#{ref}" for repo, ref in prs) or "none"))
             paid = rows("SELECT purpose, count(*), coalesce(sum(usd_micro), 0) FROM wallet_payments WHERE status = 'paid'"
-                        " AND created_at >= ? GROUP BY purpose ORDER BY purpose", (since,))
+                        " AND created_at >= ? AND created_at <= ? GROUP BY purpose ORDER BY purpose", (since, until))
             lines.append("- payments: " + (", ".join(f"{n} {purpose} (${micro / 1e6:.2f})" for purpose, n, micro in paid)
                                            or "none"))
         finally:
@@ -305,7 +310,8 @@ def last_week(brain: Path) -> str:
     """What Teeny did over the last 7 days, counted from its own ledgers
     (docs/roadmap.md, A10), so "what did you do last week" has a true answer
     in the prompt. "" when there is no ledger."""
-    lines = ledger(brain, _now() - WEEK_SECS)
+    now = _now()
+    lines = ledger(brain, now - WEEK_SECS, now)
     if lines is None:
         return ""
     return ("## what you did last week\n\n"
