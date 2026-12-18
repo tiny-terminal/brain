@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_doi_is_taken_out(self):
+        self.assertEqual(scrub('paper 10.1234/abcd.5678 ok'), 'paper [redacted] ok')
+        self.assertEqual(scrub('paper 10.1000/xyz-123_abc.def/ghi ok'), 'paper [redacted] ok')
+        self.assertEqual(scrub('paper 9.1234/abcd.5678 ok'), 'paper 9.1234/abcd.5678 ok')
+        self.assertEqual(scrub('paper 10.123/abcd.5678 ok'), 'paper 10.123/abcd.5678 ok')
+        self.assertEqual(scrub('paper 10.1234567890/abcd ok'), 'paper 10.1234567890/abcd ok')
+        self.assertEqual(scrub('paper 10.1234/ ok'), 'paper 10.1234/ ok')
+        self.assertEqual(scrub('paper 10,1234/abcd.5678 ok'), 'paper 10,1234/abcd.5678 ok')
+        self.assertEqual(scrub('paper 10.1234 abcd.5678 ok'), 'paper 10.1234 abcd.5678 ok')
+        self.assertEqual(scrub('paper A10.1234/abcd.5678 ok'), 'paper A10.1234/abcd.5678 ok')
+        self.assertEqual(scrub('paper 10.1234/abcd. ok'), 'paper 10.1234/abcd. ok')
+        self.assertEqual(scrub('paper 10.1234/abcd//efgh ok'), 'paper 10.1234/abcd//efgh ok')
+        self.assertEqual(scrub('paper 10.1234/abcd..efgh ok'), 'paper 10.1234/abcd..efgh ok')
+
 
 if __name__ == "__main__":
     unittest.main()
