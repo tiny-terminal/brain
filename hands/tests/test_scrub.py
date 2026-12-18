@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_nct_number_is_taken_out(self):
+        self.assertEqual(scrub('trial NCT01234567 ok'), 'trial [redacted] ok')
+        self.assertEqual(scrub('trial NCT87654321 ok'), 'trial [redacted] ok')
+        self.assertEqual(scrub('trial NCT1234567 ok'), 'trial NCT1234567 ok')
+        self.assertEqual(scrub('trial NCT123456789 ok'), 'trial NCT123456789 ok')
+        self.assertEqual(scrub('trial nct01234567 ok'), 'trial nct01234567 ok')
+        self.assertEqual(scrub('trial NCT0123456A ok'), 'trial NCT0123456A ok')
+        self.assertEqual(scrub('trial ANCT01234567 ok'), 'trial ANCT01234567 ok')
+        self.assertEqual(scrub('trial NCT01234567A ok'), 'trial NCT01234567A ok')
+        self.assertEqual(scrub('trial NCT-01234567 ok'), 'trial NCT-01234567 ok')
+        self.assertEqual(scrub('trial NCT 01234567 ok'), 'trial NCT 01234567 ok')
+        self.assertEqual(scrub('trial NC01234567 ok'), 'trial NC01234567 ok')
+        self.assertEqual(scrub('trial NCT0123-4567 ok'), 'trial NCT0123-4567 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
