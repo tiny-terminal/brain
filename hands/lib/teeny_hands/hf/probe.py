@@ -17,12 +17,29 @@ import os
 import sys
 
 
+def _count(ask: dict, name: str, default: int, low: int, high: int) -> int:
+    value = ask.get(name, default)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"the probe ask's {name} is not a whole number: {value!r}")
+    return max(low, min(value, high))
+
+
 def main(argv: list[str]) -> int:
+    if len(argv) != 2:
+        raise ValueError("usage: probe.py STAGED_DIR < prompts.json")
     staged = argv[1]
     ask = json.load(sys.stdin)
-    prompts = [str(p) for p in ask["prompts"]][:100]
-    samples = max(0, min(int(ask.get("samples", 3)), 10))
-    new_tokens = max(1, min(int(ask.get("max_new_tokens", 64)), 256))
+    if not isinstance(ask, dict):
+        raise ValueError("the probe ask is not an object")
+    given = ask.get("prompts")
+    if not isinstance(given, list) or not all(isinstance(p, str) for p in given):
+        # A prompts string would otherwise be asked letter by letter, and a
+        # non-string prompt would be read as its repr: neither is the ask
+        # the hand sent, so the probe refuses before any model loads.
+        raise ValueError("the probe ask's prompts are not a list of strings")
+    prompts = given[:100]
+    samples = _count(ask, "samples", 3, 0, 10)
+    new_tokens = _count(ask, "max_new_tokens", 64, 1, 256)
 
     import torch  # noqa: PLC0415
     from transformers import AutoModelForCausalLM, AutoTokenizer  # noqa: PLC0415
