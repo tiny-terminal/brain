@@ -21,8 +21,13 @@ export function clip(texts: string[], budgetTokens: number, reserved = 0): strin
     if (used + line.length + 1 > limit) {
       // Keep what fits of the first line that does not, so a long learning still shows its start.
       const room = limit - used - 1;
-      if (lines.length === 0 && room > 20) lines.push(`${line.slice(0, room - 1)}…`);
-      break;
+      if (lines.length === 0 && room > 20) {
+        lines.push(`${line.slice(0, room - 1)}…`);
+        break;
+      }
+      // A line that does not fit in what is left does not end the pack: a shorter
+      // learning after it may still fit the budget whole.
+      continue;
     }
     lines.push(line);
     used += line.length + 1;

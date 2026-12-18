@@ -168,6 +168,10 @@ describe("auto-recall", () => {
     expect(clip(long, 2000).length).toBeLessThanOrEqual(2000 * 4);
     expect(clip([`${"x".repeat(100)}`], 10)).toMatch(/…$/);
     expect(clip([], 3000)).toBe("");
+    // A long learning that cannot fit (and leaves too little room for a useful
+    // start of it) does not crowd out a shorter one after it that fits whole.
+    expect(clip(["x".repeat(100), "short"], 5)).toBe("- short");
+    expect(clip(["a".repeat(20), "b".repeat(100), "c".repeat(10)], 10)).toBe(`- ${"a".repeat(20)}\n- ${"c".repeat(10)}`);
   });
 
   it("holds header and notes together to the budget: one long note plus the header stays within 2000 tokens", async () => {
