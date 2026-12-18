@@ -34,6 +34,117 @@ class PlainTextTest(Scratch):
             reads.plain("mail josé@example.com or jane@exämple.com please"),
             "mail [address] or [address] please")
 
+    def test_a_kazakh_gauss_kruger_coordinate_is_taken_out(self):
+        self.assertEqual(
+            reads.plain("meet at 14543210.12, 4785432.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 14543210.12\n4785432.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 14543210.1267，4785432.8767 ok"),
+            "meet at [address] ok")
+        # A fullwidth semicolon separates the pair the same way I
+        # already take a fullwidth comma, in either order.
+        self.assertEqual(
+            reads.plain("meet at 14543210.12；4785432.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 4785432.87；14543210.12 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 14543210.12 ； 4785432.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("mail 14543210.12,4785432.87@example.com ok"),
+            "mail [address] ok")
+        self.assertEqual(
+            reads.plain("room 14 on floor 4"),
+            "room 14 on floor 4")
+        self.assertEqual(
+            reads.plain("see 1.14543210.12, 4785432.87 ok"),
+            "see 1.14543210.12, 4785432.87 ok")
+        # The whole zone width counts: a zone-12 easting near the
+        # zone's west edge starts 1226, and I take that out too.
+        self.assertEqual(
+            reads.plain("meet at 12260000.12, 4785432.87 ok"),
+            "meet at [address] ok")
+        # Whitespace before the comma does not hide it either.
+        self.assertEqual(
+            reads.plain("meet at 14543210.12 , 4785432.87 ok"),
+            "meet at [address] ok")
+        # A key-like run glued to the easting goes whole: taken out
+        # from its digits alone, its first 24 characters would stay.
+        self.assertEqual(
+            reads.plain(
+                "see ABCDEFGHIJKLMNOPQRSTUVWX14543210.12,4785432.87 ok"),
+            "see [address] ok")
+        # Northing-first is the X,Y order these are conventionally
+        # written in; I take that out too.
+        self.assertEqual(
+            reads.plain("meet at 4785432.87, 14543210.12 ok"),
+            "meet at [address] ok")
+        # Integers still resolve to a 1 m grid cell, and a fraction
+        # on only one side identifies the same place.
+        self.assertEqual(
+            reads.plain("meet at 14543210, 4785432 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 14543210.12,4785432 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 4785432, 14543210.12 ok"),
+            "meet at [address] ok")
+        # A digits-only run glued to the easting does not hide it.
+        self.assertEqual(
+            reads.plain(
+                "see 12345678901234567890123414543210.12,4785432.87 ok"),
+            "see [address] ok")
+        # A mixed run glued to either end goes whole too, whether
+        # it ends in a digit (abc1234) or starts with one (1234abc).
+        self.assertEqual(
+            reads.plain("see abc123414543210.12,4785432.87 ok"),
+            "see [address] ok")
+        self.assertEqual(
+            reads.plain("see 14543210,47854321234abc ok"),
+            "see [address] ok")
+        self.assertEqual(
+            reads.plain("see 4785432,145432101234abc ok"),
+            "see [address] ok")
+        # A non-ASCII run glued to either end goes whole too: a
+        # Cyrillic or accented prefix is a word character, so the
+        # lookbehind blocks a match starting at the digits and an
+        # ASCII-only prefix run cannot start one at the letters.
+        self.assertEqual(
+            reads.plain(
+                "see координаты14543210.12,4785432.87 ok"),
+            "see [address] ok")
+        self.assertEqual(
+            reads.plain(
+                "see координаты4785432.87,14543210.12 ok"),
+            "see [address] ok")
+        self.assertEqual(
+            reads.plain("see josé14543210.12,4785432.87 ok"),
+            "see [address] ok")
+        self.assertEqual(
+            reads.plain(
+                "see 14543210.12,4785432.87координаты ok"),
+            "see [address] ok")
+        # The dotted-lookalike guard and ordinary pairs still stay,
+        # Cyrillic glued on or not.
+        self.assertEqual(
+            reads.plain(
+                "see координаты.14543210.12,4785432.87 ok"),
+            "see координаты.14543210.12,4785432.87 ok")
+        self.assertEqual(
+            reads.plain(
+                "see координаты1234567,7654321 ok"),
+            "see координаты1234567,7654321 ok")
+        # Ordinary number pairs outside the ranges stay.
+        self.assertEqual(
+            reads.plain("ids 1234567, 7654321 ok"),
+            "ids 1234567, 7654321 ok")
+
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.
