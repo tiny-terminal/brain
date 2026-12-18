@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_oclc_number_is_taken_out(self):
+        self.assertEqual(scrub('record (OCoLC)123456789 ok'), 'record [redacted] ok')
+        self.assertEqual(scrub('record (OCoLC)87654321 ok'), 'record [redacted] ok')
+        self.assertEqual(scrub('record (OCoLC)1234567 ok'), 'record (OCoLC)1234567 ok')
+        self.assertEqual(scrub('record (OCoLC)12345678901 ok'), 'record (OCoLC)12345678901 ok')
+        self.assertEqual(scrub('record (ocolc)123456789 ok'), 'record (ocolc)123456789 ok')
+        self.assertEqual(scrub('record OCoLC123456789 ok'), 'record OCoLC123456789 ok')
+        self.assertEqual(scrub('record (OCoLC) 123456789 ok'), 'record (OCoLC) 123456789 ok')
+        self.assertEqual(scrub('record [OCoLC]123456789 ok'), 'record [OCoLC]123456789 ok')
+        self.assertEqual(scrub('record A(OCoLC)123456789 ok'), 'record A(OCoLC)123456789 ok')
+        self.assertEqual(scrub('record (OCoLC)123456789A ok'), 'record (OCoLC)123456789A ok')
+        self.assertEqual(scrub('record (OCoLC)12345-6789 ok'), 'record (OCoLC)12345-6789 ok')
+        self.assertEqual(scrub('record (OCoLC)12345678.9 ok'), 'record (OCoLC)12345678.9 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
