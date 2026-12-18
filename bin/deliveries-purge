@@ -5,6 +5,12 @@
 # (30) after it came, and an ask nobody answered in 72 hours is let go.
 # Skipped (exit 0) while the vault was never made: not a failed job.
 set -euo pipefail
+# I take no arguments: a stray --dry-run must not wipe delivery addresses
+# exactly like the pinned cron run.
+if [ "$#" -ne 0 ]; then
+  echo "usage: bin/deliveries-purge (no arguments)" >&2
+  exit 2
+fi
 # shellcheck source=bin/lib/teeny.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/teeny.sh"
 
