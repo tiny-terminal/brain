@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_ensembl_gene_id_is_taken_out(self):
+        self.assertEqual(scrub('gene ENSG00000123456 ok'), 'gene [redacted] ok')
+        self.assertEqual(scrub('gene ENSG12345678901 ok'), 'gene [redacted] ok')
+        self.assertEqual(scrub('gene ENSG0000012345 ok'), 'gene ENSG0000012345 ok')
+        self.assertEqual(scrub('gene ENSG000001234567 ok'), 'gene ENSG000001234567 ok')
+        self.assertEqual(scrub('gene ensg00000123456 ok'), 'gene ensg00000123456 ok')
+        self.assertEqual(scrub('gene ENSG0000012345A ok'), 'gene ENSG0000012345A ok')
+        self.assertEqual(scrub('gene AENSG00000123456 ok'), 'gene AENSG00000123456 ok')
+        self.assertEqual(scrub('gene ENSG00000123456A ok'), 'gene ENSG00000123456A ok')
+        self.assertEqual(scrub('gene ENS-00000123456 ok'), 'gene ENS-00000123456 ok')
+        self.assertEqual(scrub('gene ENSG 00000123456 ok'), 'gene ENSG 00000123456 ok')
+        self.assertEqual(scrub('gene ENST00000123456 ok'), 'gene ENST00000123456 ok')
+        self.assertEqual(scrub('gene ENSG00000-123456 ok'), 'gene ENSG00000-123456 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
