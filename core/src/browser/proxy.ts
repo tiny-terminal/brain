@@ -97,12 +97,20 @@ export function parseUpstream(raw: string): Upstream {
   };
 }
 
-/** host and port of a CONNECT target (`host:port`, `[v6]:port`), or undefined. */
+/** host and port of a CONNECT target (`host:port`, `[v6]:port`), or undefined. The host must be a host:
+ * a target carrying a user, a path or any other authority dressing (`user@old.reddit.com:443`,
+ * `evil/old.reddit.com:443`) is refused here, not written into the CONNECT I send the upstream. */
 export function connectTarget(raw: string | undefined): { host: string; port: number } | undefined {
   const m = /^(\[[^\]]+\]|[^:]+):(\d{1,5})$/.exec(raw ?? "");
   if (!m) return undefined;
+  const host = (m[1] as string).toLowerCase();
+  const named = host.endsWith(".") ? host.slice(0, -1) : host;
+  const isHost = host.startsWith("[")
+    ? /^\[[0-9a-f:.]+\]$/.test(host) && host.includes(":")
+    : named.length > 0 && named.length <= 253 && named.split(".").every((label) => /^[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?$/.test(label) && label.length <= 63);
+  if (!isHost) return undefined;
   const port = Number(m[2]);
-  return port > 0 && port < 65536 ? { host: (m[1] as string).toLowerCase(), port } : undefined;
+  return port > 0 && port < 65536 ? { host, port } : undefined;
 }
 
 export interface BrowserProxy {

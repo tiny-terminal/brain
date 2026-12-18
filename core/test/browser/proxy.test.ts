@@ -45,6 +45,12 @@ describe("which pages go through the proxy", () => {
     expect(connectTarget("old.reddit.com:443")).toEqual({ host: "old.reddit.com", port: 443 });
     expect(connectTarget("[::1]:443")).toEqual({ host: "[::1]", port: 443 });
     expect(connectTarget("/path")).toBeUndefined();
+    // A CONNECT target is a host and a port, nothing else: a user, a path, an empty label or a
+    // label starting with a hyphen is not a host, however the name ends.
+    for (const bad of ["user@old.reddit.com:443", "evil/old.reddit.com:443", "old..reddit.com:443", "-old.reddit.com:443", "old-.reddit.com:443", "old%20reddit.com:443"]) {
+      expect(connectTarget(bad), bad).toBeUndefined();
+    }
+    expect(connectTarget("old.reddit.com.:443")).toEqual({ host: "old.reddit.com.", port: 443 });
   });
 
   it("is passed to Chrome as browser.extraArgs only when given", () => {
