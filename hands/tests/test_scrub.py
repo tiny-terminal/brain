@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_istc_is_taken_out(self):
+        self.assertEqual(scrub('work 0A9-2002-0000000A-9 ok'), 'work [redacted] ok')
+        self.assertEqual(scrub('work 123-2024-ABCDEF12-F ok'), 'work [redacted] ok')
+        self.assertEqual(scrub('work 0A-2002-0000000A-9 ok'), 'work 0A-2002-0000000A-9 ok')
+        self.assertEqual(scrub('work 0A99-2002-0000000A-9 ok'), 'work 0A99-2002-0000000A-9 ok')
+        self.assertEqual(scrub('work 0A9-202-0000000A-9 ok'), 'work 0A9-202-0000000A-9 ok')
+        self.assertEqual(scrub('work 0A9-20022-0000000A-9 ok'), 'work 0A9-20022-0000000A-9 ok')
+        self.assertEqual(scrub('work 0A9-2002-000000A-9 ok'), 'work 0A9-2002-000000A-9 ok')
+        self.assertEqual(scrub('work 0A9-2002-00000000A-9 ok'), 'work 0A9-2002-00000000A-9 ok')
+        self.assertEqual(scrub('work 0A9-2002-0000000A-99 ok'), 'work 0A9-2002-0000000A-99 ok')
+        self.assertEqual(scrub('work 0a9-2002-0000000a-9 ok'), 'work 0a9-2002-0000000a-9 ok')
+        self.assertEqual(scrub('work A0A9-2002-0000000A-9 ok'), 'work A0A9-2002-0000000A-9 ok')
+        self.assertEqual(scrub('work 0A9-2002-0000000A-9A ok'), 'work 0A9-2002-0000000A-9A ok')
+
 
 if __name__ == "__main__":
     unittest.main()
