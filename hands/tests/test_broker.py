@@ -2278,6 +2278,8 @@ class ChecksTest(NotesAppendTest):
         before = self.checks()
         self.assertIn("already has", self.run_check({"add": {"name": "Pulse", "every": "1h"}}, code=2)["reason"])
         self.assertIn("`every` must", self.run_check({"add": {"name": "x", "every": "sometimes"}}, code=2)["reason"])
+        self.assertIn("`every` must", self.run_check({"add": {"name": "x", "every": "0h"}}, code=2)["reason"])
+        self.assertIn("`every` must", self.run_check({"add": {"name": "x", "every": "every 0.0 days"}}, code=2)["reason"])
         self.assertIn("no `|`", self.run_check({"add": {"name": "a | b", "every": "1h"}}, code=2)["reason"])
         self.assertIn("add it first", self.run_check({"name": "nope", "done": True}, code=2)["reason"])
         self.assertIn("no check named", self.run_check({"drop": "nope"}, code=2)["reason"])

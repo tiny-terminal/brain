@@ -326,7 +326,7 @@ CHECKS = "CHECKS.md"
 MAX_CHECKS = 30
 MAX_CHECK_NAME = 80
 #: Intervals wake_digest.parse_every reads (its EVERY and WORDS), so a check `add` takes is one it can count.
-_EVERY = re.compile(r"^(?:every\s+)?\d+(?:\.\d+)?\s*(?:m|min|mins|minutes?|h|hrs?|hours?|d|days?|w|weeks?)$", re.I)
+_EVERY = re.compile(r"^(?:every\s+)?(\d+(?:\.\d+)?)\s*(?:m|min|mins|minutes?|h|hrs?|hours?|d|days?|w|weeks?)$", re.I)
 _EVERY_WORDS = ("hourly", "daily", "weekly")
 _CHECK = re.compile(r"^-\s*(?P<name>[^|]+?)\s*\|")
 CHECKS_HEAD = ("# CHECKS\n\nWhat I check again and again: one line each, `- name | every N | last <UTC time>`.\n"
@@ -348,7 +348,10 @@ def _check_every(value: object) -> str:
     every = " ".join(value.split()).lower()
     if every in _EVERY_WORDS:
         return every
-    if not _EVERY.match(every):
+    match = _EVERY.match(every)
+    if not match or not 0 < float(match.group(1)) < float("inf"):
+        # A zero interval is due at every wake, even just after `done`:
+        # it is not an interval a check can run on.
         raise Refused(f"`every` must read like `6h`, `2 days`, `30m`, `daily` or `weekly`, not {value[:40]!r}")
     return every if every.startswith("every ") else f"every {every}"
 

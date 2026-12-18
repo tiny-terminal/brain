@@ -187,7 +187,10 @@ def parse_every(text: str) -> float | None:
     m = EVERY.search(low)
     if not m:
         return None
-    return float(m.group(1)) * UNIT[m.group(2)[0]]
+    secs = float(m.group(1)) * UNIT[m.group(2)[0]]
+    # A zero (or unfinite) interval is no interval: left out, never due
+    # at every wake however recently the check ran.
+    return secs if 0 < secs < float("inf") else None
 
 
 def _short(text: str, limit: int = NAME_CHARS) -> str:

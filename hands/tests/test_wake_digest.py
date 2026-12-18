@@ -35,6 +35,8 @@ class Parsing(unittest.TestCase):
         self.assertEqual(wd.parse_every("every 2 days"), 2 * 86400)
         self.assertEqual(wd.parse_every("daily"), 86400)
         self.assertIsNone(wd.parse_every("when it feels right"))
+        self.assertIsNone(wd.parse_every("every 0h"))
+        self.assertIsNone(wd.parse_every("0.0 days"))
 
     def test_a_check_is_due_only_when_its_interval_has_passed(self):
         text = "\n".join([
