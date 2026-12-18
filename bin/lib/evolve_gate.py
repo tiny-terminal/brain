@@ -734,8 +734,11 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
                 out.append(change.path)
             continue
         interp, args = match.group(1), match.group(2)
-        if interp.endswith(("sh", "bash")) or (
-                interp.endswith("env") and re.search(r"\b(sh|bash)\b", args)):
+        # bash5 is a versioned name some systems install bash under
+        # (as ksh93 is for ksh): shellcheck reads it as bash, so a
+        # script naming it is a shell script for rule 8.
+        if interp.endswith(("sh", "bash", "bash5")) or (
+                interp.endswith("env") and re.search(r"\b(sh|bash|bash5)\b", args)):
             out.append(change.path)
     return out
 
