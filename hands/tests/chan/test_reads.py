@@ -34,6 +34,65 @@ class PlainTextTest(Scratch):
             reads.plain("mail josé@example.com or jane@exämple.com please"),
             "mail [address] or [address] please")
 
+    def test_a_thai_utm_coordinate_is_taken_out(self):
+        self.assertEqual(
+            reads.plain("meet at 662123.45, 1520123.45 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 685123.4, 845123.5 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 662123.45,\n1520123.45 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("mail 662123.45,1520123.45@example.com ok"),
+            "mail [address] ok")
+        # The canonical integer-metre forms go too: a plain pair, the
+        # zone-prefixed spelling, and a space instead of the comma.
+        self.assertEqual(
+            reads.plain("meet at 662123, 1520123 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 47P 662123 1520123 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 48P 662123 1520123 ok"),
+            "meet at [address] ok")
+        # Only the P band is a Thai zone designator: another letter is
+        # ordinary text and stays, the coordinate itself still goes.
+        self.assertEqual(
+            reads.plain("meet at 47Q 662123 1520123 ok"),
+            "meet at 47Q [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 662123.45 1520123.45 ok"),
+            "meet at [address] ok")
+        # A key-like token glued to either end goes whole with the
+        # coordinate: taking only the numbers out would leave the
+        # rest of the token under scrub's key-length threshold.
+        self.assertEqual(
+            reads.plain("abcdefghijklmnopqrstuvwxyz662123 1520123"),
+            "[address]")
+        self.assertEqual(
+            reads.plain("662123 1520123abcdefghijklmnopqrstuvwxyz"),
+            "[address]")
+        self.assertEqual(
+            reads.plain(
+                "abcdefghijklmnopqrstuvwxyz47P 662123 1520123"),
+            "[address]")
+        self.assertEqual(
+            reads.plain("room 8 on floor 8"),
+            "room 8 on floor 8")
+        # A longer digit-only run is no coordinate and stays.
+        self.assertEqual(
+            reads.plain("see 1662123 1520123 ok"),
+            "see 1662123 1520123 ok")
+        self.assertEqual(
+            reads.plain("see 662123 15201234 ok"),
+            "see 662123 15201234 ok")
+        self.assertEqual(
+            reads.plain("see 1.662123.45, 1520123.45 ok"),
+            "see 1.662123.45, 1520123.45 ok")
+
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.
