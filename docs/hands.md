@@ -1391,7 +1391,18 @@ the adult boards cannot be put in.
 
 **What leaves the hand.** A comment is HTML: it reaches a reader as plain
 text, `<br>` a new line, greentext kept, `>>123` reply links and every
-address and key-like string taken out (`teeny_hands/scrub.py`). Every
+address and key-like string taken out (`teeny_hands/scrub.py`), an order
+or booking reference identifier among them: an Amazon order number bare,
+and an order, invoice, receipt, transaction, booking, reservation,
+confirmation, PNR or record-locator, ticket, itinerary, rental-agreement
+or generic reference number behind its label, all leave as `[address]`,
+from one table in `chan/reads.py`; a travel reference of letters alone
+(a confirmation code of six to eight letters) or a purely numeric PNR
+goes too, and the same words with no number after them are prose and
+stay. Masking runs before any clip, so
+text a clip admits only because a reference shortened has passed the
+same table; the screens below decide on the text before reference
+masking, so a masked value never hides what it carried from them. Every
 post is screened by the guard's lexicon at its strictest
 reading (outbound, as if Teeny said it) and a post with any match, even one
 the guard would pass to its judge, is dropped and only counted
