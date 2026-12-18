@@ -102,6 +102,118 @@ class PlainTextTest(Scratch):
         self.assertEqual(reads.plain("aa:bb-cc:dd-ee:ff"),
                          "aa:bb-cc:dd-ee:ff")
 
+    def test_tax_identifiers_are_taken_out_from_one_table(self):
+        # A tax identifier is an address: a tax number is a
+        # short run of letters, digits and hyphens, so none of
+        # the family reaches scrub's key-like screen and a
+        # poster's tax identity left my hand whole. I take
+        # every spelling out from one table; the label is what
+        # tells a real one from a lookalike -- a VAT rate, a
+        # bare count, a tin or a pan in prose -- which stays
+        # standing. The examples are built, not anyone's real
+        # identifiers.
+        for text, expected in (
+            ('my tax id is 12-3456789 ok', 'my tax id is [address] ok'),
+            ('taxpayer identification number: 123456789 ok', 'taxpayer identification number: [address] ok'),
+            ('tax identification number TAX-88412093 ok', 'tax identification number [address] ok'),
+            ('tax reference number 12345 67890 ok', 'tax reference number [address] ok'),
+            ('tax file number 123 456 782 ok', 'tax file number [address] ok'),
+            ('"tax_id": "123456789" ok', '"tax_id": "[address]" ok'),
+            ('TIN: 123456789 ok', 'TIN: [address] ok'),
+            ('EIN 12-3456789 ok', 'EIN [address] ok'),
+            ('employer identification number 47-1234567 ok', 'employer identification number [address] ok'),
+            ('"ein": "12-3456789" ok', '"ein": "[address]" ok'),
+            ('ITIN 912-34-5678 ok', 'ITIN [address] ok'),
+            ('individual taxpayer identification number 912345678 ok', 'individual taxpayer identification number [address] ok'),
+            ('VAT number GB123456789 ok', 'VAT number [address] ok'),
+            ('VAT registration number DE 123456789 ok', 'VAT registration number [address] ok'),
+            ('vat id FR40303265045 ok', 'vat id [address] ok'),
+            ('VAT number GB123 4567 89 ok', 'VAT number [address] ok'),
+            ('UTR 1234567890 ok', 'UTR [address] ok'),
+            ('unique taxpayer reference 12345 67890 ok', 'unique taxpayer reference [address] ok'),
+            ('national insurance number AB123456C ok', 'national insurance number [address] ok'),
+            ('NI number AB 12 34 56 C ok', 'NI number [address] ok'),
+            ('PAN number ABCDE1234F ok', 'PAN number [address] ok'),
+            ('permanent account number ABCDE1234F ok', 'permanent account number [address] ok'),
+            ('GSTIN 22ABCDE1234F1Z5 ok', 'GSTIN [address] ok'),
+            ('the code 22ABCDE1234F1Z5 is mine ok', 'the code [address] is mine ok'),
+            ('ABN 12 345 678 901 ok', 'ABN [address] ok'),
+            ('australian business number 12345678901 ok', 'australian business number [address] ok'),
+            ('CPF 123.456.789-09 ok', 'CPF [address] ok'),
+            ('CNPJ 12.345.678/0001-95 ok', 'CNPJ [address] ok'),
+            ('codice fiscale RSSMRA80A01H501U ok', 'codice fiscale [address] ok'),
+            # A grouped identifier spelled with a non-breaking
+            # space, a tab or a repeated space between its
+            # groups is the same identifier.
+            ('tax reference number 12345\u00a067890 ok', 'tax reference number [address] ok'),
+            ('tax file number 123\t456  782 ok', 'tax file number [address] ok'),
+            ('VAT number GB123\t4567\u00a089 ok', 'VAT number [address] ok'),
+            ('UTR 12345  67890 ok', 'UTR [address] ok'),
+            ('NI number AB\u00a012 34\t56 C ok', 'NI number [address] ok'),
+            ('ABN 12\u00a0345 678\t901 ok', 'ABN [address] ok'),
+            ('"tin":"123456789" ok', '"tin":"[address]" ok'),
+            ("tax id = '123456789' ok", "tax id = '[address]' ok"),
+            ('tax id is: 123456789 ok', 'tax id is: [address] ok'),
+            ('TIN123456789 ok', 'TIN[address] ok'),
+            # A complete email address goes whole before the
+            # tax table runs: a tax label or a bare GSTIN
+            # inside one must not be replaced first, or the
+            # bracket breaks the address and its prefix and
+            # domain survive. An ordinary email and an
+            # ordinary tax identifier still go as before.
+            ('mail abc-TIN123456789@example.com please',
+             'mail [address] please'),
+            ('mail user@22ABCDE1234F1Z5.example.com please',
+             'mail [address] please'),
+            ('mail 22ABCDE1234F1Z5@example.com please',
+             'mail [address] please'),
+            ('mail me at jane.doe@example.com please',
+             'mail me at [address] please'),
+            # A whole URL and a whole key-like token go before
+            # the tax table too: a bare GSTIN in a custom
+            # scheme's last segment, or bounded by a hyphen or
+            # an underscore inside a long token, must not be
+            # replaced first, or the bracket breaks scrub's
+            # recognition and the path and query, or the
+            # token's fragments, stand. An ordinary URL and an
+            # ordinary key-like token still go whole.
+            ('see app-22ABCDE1234F1Z5://private.example/path?q=hello please',
+             'see [url] please'),
+            ('see https://example.com/path?q=hello please',
+             'see [url] please'),
+            ('key abcdefgh_22ABCDE1234F1Z5_ijklmnop ok',
+             'key [redacted] ok'),
+            ('key abcdefgh-22ABCDE1234F1Z5-ijklmnop ok',
+             'key [redacted] ok'),
+            ('key abcdefghijklmnopqrstuvwxyz0123456789 ok',
+             'key [redacted] ok'),
+            ('my tax id is pending ok', 'my tax id is pending ok'),
+            ('tax id 42 ok', 'tax id 42 ok'),
+            ('VAT is 20 percent ok', 'VAT is 20 percent ok'),
+            ('the VAT rate is 20% ok', 'the VAT rate is 20% ok'),
+            ('tax reference number 2026-12-16 ok', 'tax reference number 2026-12-16 ok'),
+            ('a tin of 123456 beans ok', 'a tin of 123456 beans ok'),
+            # A label that is only the prefix of a longer word
+            # is no label, and the word stands whole.
+            ('tinfoil123 is useful', 'tinfoil123 is useful'),
+            ('tax identity123456 is pending', 'tax identity123456 is pending'),
+            ('TIN' + ' ' * 400 + '! ok', 'TIN ! ok'),
+            ('the pan is hot ok', 'the pan is hot ok'),
+            ('EIN is missing ok', 'EIN is missing ok'),
+            ('the number 123456789 is mine ok', 'the number 123456789 is mine ok'),
+            ('meet at 12:34:56 on 2026-12-16', 'meet at 12:34:56 on 2026-12-16'),
+            # A label and its value split by a newline are
+            # one labelled identifier: the value leaves
+            # whole and the label and the break stand,
+            # while a word on the next line is still prose.
+            ('tax id:\n123-45-6789 ok', 'tax id:\n[address] ok'),
+            ('tax id\n123456789 ok', 'tax id\n[address] ok'),
+            ('hello<br>tax id:<br>123-45-6789<br>bye ok',
+             'hello\ntax id:\n[address]\nbye ok'),
+            ('tax id\npending ok', 'tax id\npending ok'),
+        ):
+            self.assertEqual(reads.plain(text), expected, text)
+
 
 class BoardFenceTest(Scratch):
     def test_only_safe_boards_are_read_whatever_is_asked(self):
