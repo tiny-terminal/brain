@@ -48,6 +48,359 @@ PREMISE_MIN = 24
 #: Of a board's catalog, the liveliest threads a spark is drawn from.
 POOL = 40
 _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
+
+#: Research and funding identifiers,
+#: one table for the whole family
+#: instead of one pattern per
+#: spelling. scrub.py is frozen, and
+#: none of these shapes reaches its
+#: key-like screen: a research grant
+#: number, a clinical trial or ethics
+#: approval reference, a participant
+#: or manuscript id is a short run of
+#: letters, digits, hyphens and
+#: spaces, so the number a funder's
+#: portal, a trial registry, an
+#: ethics committee or a journal's
+#: submission desk asks for, and the
+#: handle one person's funding, study
+#: place or unpublished manuscript is
+#: filed under, left my hand whole.
+#: Each row is a name, its pattern
+#: and the check its value must pass;
+#: a labelled row keeps its label
+#: ("grant number [key]") and takes
+#: only the value, because the label
+#: is the context a bare shape lacks:
+#: on its own a grant number is just
+#: a run of digits, so there is no
+#: bare row (a student number is the
+#: student family's, a patient number
+#: the medical family's). A grant
+#: amount, a trial result and a
+#: manuscript word count are not
+#: identifiers and stay. A masked
+#: value ("****-****-5678") is taken
+#: too, so the visible tail does not
+#: leave standing, and a query tail
+#: glued to a value goes with it, so
+#: no tail is left.
+
+def _is_research_identifier(value: str) -> bool:
+    # A research or funding identifier
+    # carries a digit and is at least
+    # five characters of it (a masked
+    # tail counts its mask); a word
+    # after the label ("grant is
+    # pending"), a bare year, a date
+    # and a clock are not one, and a
+    # URL or an address after a label
+    # is left for scrub to take whole.
+    head = re.split(r"[?&]", value, 1)[0]
+    if "://" in head or "@" in head:
+        return False
+    if head.lower().startswith("www."):
+        # scrub takes a scheme URL whole
+        # but leaves a bare www. host, so
+        # I take that one here, query
+        # tail and all.
+        return True
+    compact = [ch for ch in head if ch.isalnum()]
+    masked = any(ch in "*\u2022" for ch in head)
+    # No upper bound: the label is
+    # the context, and a cap would
+    # leave a long spaced value
+    # standing whole.
+    return ((5 <= len(compact)
+             or (masked and 3 <= len(compact)))
+            and any(ch.isdigit() for ch in compact)
+            and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", head)
+            and not re.fullmatch(
+                r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}", head)
+            and not re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", head))
+
+
+def _is_named_research_identifier(value: str) -> bool:
+    # An award label with no number
+    # word ("research grant
+    # RG12345678") names an
+    # identifier only when the value
+    # carries a letter as well as a
+    # digit: a bare run of digits
+    # after it is an amount
+    # ("research grant is 100000
+    # dollars") and stays.
+    return (_is_research_identifier(value)
+            and any(ch.isalpha() for ch in value))
+
+
+# A masked value names each of its
+# separator shapes outright -- one
+# run of mask, one separator, one
+# run of mask -- so a long run of
+# stars or blanks cannot backtrack
+# through an optional-separator
+# group.
+# A spaced or hyphenated value's
+# groups each carry a digit, so
+# the words after it stay; the
+# separators may mix ("AB12
+# CD34-EF56", "abc123+def456")
+# and a group may run long
+# ("1234567 8901234"), or the
+# trailing groups would be the
+# part that survives. The end
+# check refuses a "+", so an
+# address ("12345678+@example.com")
+# is never cut in two and scrub
+# takes it whole. A query tail
+# glued to a value, slash, an
+# address or a URL and all, goes
+# with it; no group has a length
+# cap, or a long group after the
+# first would be left standing.
+# A one-character digit group
+# ("AB12 3 CD34") is a group too,
+# and the query tail runs through
+# a second "?", a comma and a
+# fragment, so a URL inside it
+# leaves whole, not in pieces.
+_RESEARCH_VALUE = (r"((?i:www)\.[A-Za-z0-9][A-Za-z0-9./~-]{2,80}"
+              r"|[*•]{2,}(?:[- ][*•]{2,}){0,2}"
+              r"[- ][A-Za-z0-9]{3,}"
+              r"|[xX]{2,}(?:[- ][xX]{2,}){0,2}"
+              r"[- ][A-Za-z0-9]{3,}"
+              r"|[*•]{2,}[A-Za-z0-9]{3,}"
+              r"|\d{2,6}(?:[/-]\d{2,6}){1,4}(?:[/-][A-Za-z0-9]{2,6})?"
+              r"|(?:(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{1,})"
+              r"(?:[ +\-](?=[A-Za-z0-9]*\d)"
+              r"[A-Za-z0-9]{1,}){1,63}"
+              r"|[A-Za-z0-9]{2,}(?:[-_/][A-Za-z0-9]{2,}){1,5}"
+              r"|[A-Za-z0-9][A-Za-z0-9:/.-]{2,30}[A-Za-z0-9])"
+              r"(?:[?&][A-Za-z0-9=&%._~+/@:,#?-]++)?"
+              r"(?![A-Za-z0-9:/@_+?&=%-])(?!\.[A-Za-z0-9])"
+              # A scheme URL glued straight
+              # after the label ("participant
+              # id abc123.://host/path") is
+              # not an identifier with a tail:
+              # taking the digit-bearing
+              # prefix would leave the rest
+              # schemeless for scrub, so I
+              # refuse the value and scrub
+              # takes the whole URL.
+              r"(?![A-Za-z0-9._~+/@:,#?&-]*://)")
+# One separator shape at a time, each
+# with a single run of spaces, so a
+# long blank after a label cannot
+# backtrack through nested repeats:
+# the word "is", a colon or equals
+# (with the quotes of a pasted JSON
+# pair), or plain spaces.
+# A "#" glued to the value
+# ("grant #12345678"), an
+# opening bracket ("grant number
+# (12345678)") and a value glued
+# to its suffix word are
+# separators too.
+_RESEARCH_SEP = (r'(?:\s+(?i:is)\s+'
+              r'|["\']?\s*[:=]\s*'
+              r'|\s*#\s*|\s+|)'
+              r'["\']?[\(\[]?\s*')
+# A possessive on the label ("my
+# grant's number is ...") is part
+# of the label, not of the value.
+_RESEARCH_POSS = r"(?:['\u2019]s)?"
+# The number, id or reference word
+# after the name is what tells a
+# grant number from a grant amount
+# or a trial result, so every row
+# asks for one, or for the compound
+# that names the identifier itself.
+_RESEARCH_SUFFIX = (
+    r"(?:[\s_-]?(?i:number|no\.?|#|id|reference"
+    r"|ref\.?|code|registration|registry)(?![a-z])){0,2}")
+_RESEARCH_SUFFIX1 = _RESEARCH_SUFFIX.replace("{0,2}", "{1,3}")
+_RESEARCH_AWARD_LABEL = (
+    r"\b((?:(?:(?i:research|travel|equipment"
+    r"|doctoral|postdoctoral|conference"
+    r"|infrastructure)[\s_-]?"
+    r"(?i:grant|fellowship))"
+    r"|(?:(?i:fellowship|studentship"
+    r"|scholarship|bursary)[\s_-]?"
+    r"(?i:award|grant))"
+    r"|(?:(?i:grant|funding)[\s_-]?"
+    r"(?i:award|application|agreement))"
+    r"|(?:(?i:nih|nsf|ukri|erc|epsrc|bbsrc"
+    r"|esrc|nerc|ahrc|stfc"
+    r"|innovate[\s_-]?uk"
+    r"|wellcome(?:[\s_-]?trust)?"
+    r"|horizon[\s_-]?europe"
+    r"|medical[\s_-]?research[\s_-]?council)"
+    r"(?:[\s_-]?(?i:grant|award|funding"
+    r"|project|fellowship))?)"
+    r")")
+_RESEARCH_IDENTIFIERS = tuple(
+    (name, re.compile(pattern), check)
+    for name, pattern, check in (
+        # The separator may be a colon,
+        # an equals, the word "is", or
+        # the quotes of a pasted JSON
+        # pair, and the label may be
+        # spaced, hyphenated,
+        # underscored or camelCase. The
+        # lookahead refuses an "@", so
+        # an email after a label still
+        # leaves whole as "[address]"
+        # with its local part intact,
+        # and a spaced or hyphenated
+        # value's groups each carry a
+        # digit, so the words after it
+        # stay. The awards first: a
+        # research, travel, equipment,
+        # doctoral or postdoctoral
+        # grant, a fellowship,
+        # studentship, scholarship or
+        # bursary award, a grant or
+        # funding award, application or
+        # agreement, and a named
+        # funder's grant.
+        ("research grant or funding award",
+         _RESEARCH_AWARD_LABEL
+         + _RESEARCH_POSS + _RESEARCH_SUFFIX1
+         + _RESEARCH_SEP + r")"
+         + _RESEARCH_VALUE,
+         _is_research_identifier),
+        # The same award label with no
+        # number word names an
+        # identifier only when the
+        # value carries a letter: a
+        # bare run of digits after it
+        # is an amount and stays.
+        ("research grant or funding award named",
+         _RESEARCH_AWARD_LABEL
+         + _RESEARCH_POSS
+         + _RESEARCH_SEP + r")"
+         + _RESEARCH_VALUE,
+         _is_named_research_identifier),
+        # The compounds that name the
+        # identifier itself: a clinical
+        # trial, a trial or study
+        # registration, a study, research
+        # or trial protocol, an ethics
+        # approval, an institutional
+        # review board, a research
+        # project or study, a research,
+        # study or trial participant, a
+        # principal or co-investigator
+        # and a manuscript, journal,
+        # conference or abstract
+        # submission.
+        ("research study or submission",
+         r"\b((?:(?i:clinical)[\s_-]?(?i:trial)"
+         r"|(?:(?i:trial|study)[\s_-]?"
+         r"(?i:registration|registry|protocol))"
+         r"|(?i:research)[\s_-]?"
+         r"(?i:protocol|project|study|participant)"
+         r"|(?i:study)[\s_-]?(?i:participant)"
+         r"|(?i:trial)[\s_-]?(?i:participant)"
+         r"|(?:(?i:research)[\s_-]?)?"
+         r"(?i:ethics)[\s_-]?"
+         r"(?:(?:(?i:committee)[\s_-]?)?"
+         r"(?i:approval)|(?i:committee))"
+         r"|(?i:institutional)[\s_-]?"
+         r"(?i:review)[\s_-]?(?i:board)"
+         r"|(?i:irb)[\s_-]?(?i:approval|protocol)"
+         r"|(?i:principal)[\s_-]?(?i:investigator)"
+         r"|(?i:co)[\s_-]?(?i:investigator)"
+         r"|(?:(?i:manuscript|journal|conference"
+         r"|abstract)[\s_-]?(?i:submission))"
+         r")"
+         + _RESEARCH_POSS + _RESEARCH_SUFFIX
+         + _RESEARCH_SEP + r")"
+         + _RESEARCH_VALUE,
+         _is_research_identifier),
+        # The bare nouns need their id
+        # or number word: "my grant is
+        # 12345678" is a value, not an
+        # award, and a grant amount is
+        # not a grant number, so this
+        # row asks for one: a grant,
+        # fellowship, studentship,
+        # scholarship, bursary,
+        # manuscript, researcher,
+        # investigator, participant,
+        # protocol, funder or funding
+        # id, number or reference.
+        ("research or funding identifier",
+         r"\b((?i:grant|fellowship|studentship"
+         r"|scholarship|bursary|manuscript|award|irb"
+         r"|researcher|investigator|participant"
+         r"|protocol|funder|funding)"
+         + _RESEARCH_POSS + _RESEARCH_SUFFIX1
+         + _RESEARCH_SEP + r")"
+         + _RESEARCH_VALUE,
+         _is_research_identifier),
+    )
+)
+
+
+def _take_research_identifiers(line: str) -> str:
+    """LINE with every research and
+    funding identifier in
+    _RESEARCH_IDENTIFIERS taken
+    out, before scrub runs."""
+    for _name, pattern, check in _RESEARCH_IDENTIFIERS:
+        def out(match: re.Match, check=check) -> str:
+            value = match.group(2)
+            if not check(value):
+                return match.group(0)
+            # A bare count after a
+            # letter-bearing value
+            # ("clinical trial id
+            # NCT12345678 10000
+            # enrolled") is a separate
+            # fact, not another group
+            # of the identifier: the
+            # spaced shape joins it, so
+            # I hand the trailing pure
+            # digit group back only
+            # when a count word right
+            # after the value ("enrolled",
+            # "participants") says they
+            # are a count. Without that
+            # word they are part of the
+            # identifier ("participant
+            # id AB12345 67890") and I
+            # take the whole value out.
+            head, sep, tail = value.partition("?")
+            if not sep:
+                head, sep, tail = value.partition("&")
+            groups = head.split(" ")
+            kept = []
+            after = line[match.end():]
+            if re.match(r"\s+(?:enrolled|participants?|patients?"
+                        r"|subjects?|volunteers?|respondents?"
+                        r"|attendees?|people|cases?)\b",
+                        after, re.IGNORECASE):
+                # At most the one group the
+                # count word names comes
+                # back; any earlier numeric
+                # groups are the identifier's
+                # own, and a query tail glued
+                # to the count is dropped with
+                # the value, not handed back.
+                if (len(groups) > 1
+                        and groups[-1].isdigit()
+                        and any(ch.isalpha()
+                                for ch in " ".join(groups[:-1]))
+                        and check(" ".join(groups[:-1]))):
+                    kept.append(groups.pop())
+            if kept:
+                return (match.group(1) + "[key] "
+                        + " ".join(kept))
+            return match.group(1) + "[key]"
+        line = pattern.sub(out, line)
+    return line
 #: An email address: scrub takes URLs, IP addresses and key-like strings,
 #: but an email is an address too and must not leave the hand.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
@@ -113,7 +466,14 @@ def plain(value: Any) -> str:
     parser.feed(value)
     parser.close()
     text = _REPLY_LINK.sub("", "".join(parser.parts))
-    lines = [_MAC.sub("[address]", _IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000)))) for line in text.split("\n")]
+    # Horizontal whitespace folds to
+    # one space first (scrub folds
+    # it too, but only after this
+    # pass), so a spaced identifier
+    # joined by a no-break space or
+    # a tab is taken whole, not
+    # group by group.
+    lines = [_MAC.sub("[address]", _IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_take_research_identifiers(_EMBEDDED.sub("[host]", re.sub(r"[^\S\n]+", " ", line))), 10_000)))) for line in text.split("\n")]
     out: list[str] = []
     for line in lines:
         if line or (out and out[-1]):
