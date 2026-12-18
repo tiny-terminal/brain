@@ -108,6 +108,12 @@ describe("the solver's geometry", () => {
       expect((c?.x ?? -1) >= 0 && (c?.x ?? 0) + (c?.width ?? 0) <= VIEW.width).toBe(true);
     }
     expect(fitClip({ x: 2000, y: 0, width: 10, height: 10 }, VIEW)).toBeUndefined();
+    // A viewport too short to grow a wide rect into the aspect: the clip is cropped
+    // around its centre, so both scaled sides still land in Jev's bounds.
+    const short = fitClip({ x: 100, y: 35, width: 900, height: 30 }, { width: 1280, height: 100 });
+    expect(short).toEqual({ x: 300, y: 0, width: 500, height: 100, scale: 2.81 });
+    const narrow = fitClip({ x: 35, y: 100, width: 30, height: 900 }, { width: 100, height: 1280 });
+    expect(narrow).toEqual({ x: 0, y: 300, width: 100, height: 500, scale: 2.81 });
   });
 
   it("grows the best cell by its positive neighbours, and refines only a region worth refining", () => {

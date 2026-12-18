@@ -28,6 +28,15 @@ export function fitClip(rect: Rect, viewport: { width: number; height: number })
   };
   if (x1 - x0 > (y1 - y0) * MAX_ASPECT) [y0, y1] = growAxis(y0, y1, (x1 - x0) / MAX_ASPECT, viewport.height);
   else if (y1 - y0 > (x1 - x0) * MAX_ASPECT) [x0, x1] = growAxis(x0, x1, (y1 - y0) / MAX_ASPECT, viewport.width);
+  // A viewport too short (or narrow) to grow into leaves the aspect over MAX_ASPECT, and then
+  // no scale puts both sides in Jev's bounds: the cap on the long side drags the short side
+  // under MIN_SIDE. Crop the long side around the rect's centre to the aspect instead.
+  const shrinkAxis = (lo: number, hi: number, want: number, limit: number): [number, number] => {
+    const start = Math.min(Math.max(0, (lo + hi - want) / 2), limit - want);
+    return [start, start + want];
+  };
+  if (x1 - x0 > (y1 - y0) * MAX_ASPECT) [x0, x1] = shrinkAxis(x0, x1, (y1 - y0) * MAX_ASPECT, viewport.width);
+  else if (y1 - y0 > (x1 - x0) * MAX_ASPECT) [y0, y1] = shrinkAxis(y0, y1, (x1 - x0) * MAX_ASPECT, viewport.height);
   const width = x1 - x0;
   const height = y1 - y0;
   // A little over the bound on each side, so the browser's rounding never lands under it.
