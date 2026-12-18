@@ -132,6 +132,11 @@ describe("the solver's geometry", () => {
     expect(pickTarget(tabs, "ABCDEF").url).toBe("https://a/");
     expect(() => pickTarget(tabs, undefined)).toThrow();
     expect(pickTarget([tabs[1] as (typeof tabs)[number]], undefined).url).toBe("https://b/");
+    // An exact id wins over a longer id it prefixes; a prefix two tabs share still names neither.
+    const exact = [{ id: "ABCDEF", type: "page", url: "https://a/" }, { id: "ABCDEF123456", type: "page", url: "https://b/" }];
+    expect(pickTarget(exact, "ABCDEF").url).toBe("https://a/");
+    const shared = [{ id: "ABCDEF111111", type: "page", url: "https://a/" }, { id: "ABCDEF222222", type: "page", url: "https://b/" }];
+    expect(() => pickTarget(shared, "ABCDEF")).toThrow();
   });
 });
 

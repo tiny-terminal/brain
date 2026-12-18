@@ -41,7 +41,14 @@ export async function listTargets(cdpUrl: string, fetchImpl: typeof fetch = fetc
  * at least six characters is accepted, as the browser tool itself accepts one.
  */
 export function pickTarget(targets: readonly CdpTarget[], targetId: string | undefined): CdpTarget {
-  const found = targetId ? targets.filter((t) => t.id === targetId || (targetId.length >= 6 && t.id.startsWith(targetId))) : [...targets];
+  // An exact id names its tab even when a longer id starts with it: the prefix reading is only
+  // for a name no tab carries whole.
+  if (targetId) {
+    const exact = targets.filter((t) => t.id === targetId);
+    if (exact.length === 1) return exact[0] as CdpTarget;
+    if (exact.length > 1) throw new Error("more than one tab is open: name the tab (targetId)");
+  }
+  const found = targetId ? targets.filter((t) => targetId.length >= 6 && t.id.startsWith(targetId)) : [...targets];
   if (found.length !== 1) throw new Error(found.length === 0 ? "the browser lists no such tab" : "more than one tab is open: name the tab (targetId)");
   return found[0] as CdpTarget;
 }
