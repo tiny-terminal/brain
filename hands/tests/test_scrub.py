@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_inchikey_is_taken_out(self):
+        self.assertEqual(scrub('structure ABCDEFGHIJKLMN-OPQRSTUVWX-Y ok'), 'structure [redacted] ok')
+        self.assertEqual(scrub('structure ZYXWVUTSRQPONM-LKJIHGFEDC-B ok'), 'structure [redacted] ok')
+        self.assertEqual(scrub('structure ABCDEFGHIJKLM-OPQRSTUVWX-Y ok'), 'structure ABCDEFGHIJKLM-OPQRSTUVWX-Y ok')
+        self.assertEqual(scrub('structure ABCDEFGHIJKLMNO-OPQRSTUVWX-Y ok'), 'structure ABCDEFGHIJKLMNO-OPQRSTUVWX-Y ok')
+        self.assertEqual(scrub('structure ABCDEFGHIJKLMN-OPQRSTUVW-Y ok'), 'structure ABCDEFGHIJKLMN-OPQRSTUVW-Y ok')
+        self.assertEqual(scrub('structure ABCDEFGHIJKLMN-OPQRSTUVWXY-Y ok'), 'structure ABCDEFGHIJKLMN-OPQRSTUVWXY-Y ok')
+        self.assertEqual(scrub('structure ABCDEFGHIJKLMN-OPQRSTUVWX-YZ ok'), 'structure ABCDEFGHIJKLMN-OPQRSTUVWX-YZ ok')
+        self.assertEqual(scrub('structure abcdefghijklmn-opqrstuvwx-y ok'), 'structure abcdefghijklmn-opqrstuvwx-y ok')
+        self.assertEqual(scrub('structure 1ABCDEFGHIJKLMN-OPQRSTUVWX-Y ok'), 'structure 1ABCDEFGHIJKLMN-OPQRSTUVWX-Y ok')
+        self.assertEqual(scrub('structure ABCDEFGHIJKLMN-OPQRSTUVWX-Y1 ok'), 'structure ABCDEFGHIJKLMN-OPQRSTUVWX-Y1 ok')
+        self.assertEqual(scrub('structure ABCDEFGHIJKLMN/OPQRSTUVWX/Y ok'), 'structure ABCDEFGHIJKLMN/OPQRSTUVWX/Y ok')
+        self.assertEqual(scrub('structure ABCDEFGHIJKLMN OPQRSTUVWX Y ok'), 'structure ABCDEFGHIJKLMN OPQRSTUVWX Y ok')
+
 
 if __name__ == "__main__":
     unittest.main()
