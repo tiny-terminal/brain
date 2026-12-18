@@ -71,6 +71,64 @@ _IPV6 = re.compile(r"\b(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}\b"
 #: the boundary refuses only a longer digit or a dot followed by a digit,
 #: so "...192.0.2.1." and "[...]:80" still go.
 _EMBEDDED = re.compile(r"(?:[0-9A-Fa-f]{1,4}:){6}(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
+#: A private-key block: an armored header, its base64 body and its
+#: footer, in every label the tools write. I take every one of these
+#: out whole from this one table instead of one pattern per key type.
+#: Left to scrub, which reads a line at a time and only takes a run of
+#: 32 characters or more, the header and footer stood, the short last
+#: body line stood, and a body rewrapped short -- sixteen characters
+#: to a line, say -- left the hand whole. I take the block out before
+#: the text is split into lines, footer and all, but I bound it to
+#: its own armored lines (armor headers, blank lines, base64, the
+#: PGP checksum): a block with no footer stops at the first line of
+#: prose, so prose -- or a public key -- between a truncated block
+#: and a later complete one stays, and I take the later block out
+#: on its own. A public key or a certificate is not a secret and
+#: stays, and so does prose that merely names a private key without
+#: the armored dashes.
+_PRIVATE_KEY_LABELS = (
+    "PGP PRIVATE KEY BLOCK",
+    "OPENSSH PRIVATE KEY",
+    "SSH2 ENCRYPTED PRIVATE KEY",
+    "ENCRYPTED PRIVATE KEY",
+    "RSA PRIVATE KEY",
+    "EC PRIVATE KEY",
+    "DSA PRIVATE KEY",
+    "ANY PRIVATE KEY",
+    "PRIVATE KEY",
+)
+#: One armored line under a header: a mismatched footer, an armor
+#: header, a whole base64 line (a short padded tail included), or
+#: the checksum. The dash runs start only at the beginning of a
+#: run, so a comment full of dashes is read once, not once per dash.
+_PRIVATE_KEY_TOKEN = re.compile(
+    r"(?:[A-Za-z0-9+/_-]{4,}={0,2}|[A-Za-z0-9+/_-]{2,}={1,2}"
+    r"|=[A-Za-z0-9+/]{4})")
+_PRIVATE_KEY_ARMOR = re.compile(
+    r"[ \t]*(?:(?<!-)-{3,}[ \t]*END [A-Z0-9 ]*PRIVATE KEY"
+    r"(?: BLOCK)?[ \t]*-{3,}"
+    r"|[A-Za-z][A-Za-z-]*:.*"
+    r"|" + _PRIVATE_KEY_TOKEN.pattern + r")[ \t]*",
+    re.IGNORECASE)
+_PRIVATE_KEY_HEADER = re.compile(
+    r"(?<!-)-{3,}[ \t]*BEGIN (" + "|".join(_PRIVATE_KEY_LABELS)
+    + r")[ \t]*-{3,}", re.IGNORECASE)
+_PRIVATE_KEY_FOOTER = re.compile(
+    r"(?<!-)-{3,}[ \t]*END (" + "|".join(_PRIVATE_KEY_LABELS)
+    + r")[ \t]*-{3,}", re.IGNORECASE)
+#: Any armored delimiter, a public key's included: one of these
+#: inside a block ends my walk before it, never joins the body.
+_ARMOR_DELIMITER = re.compile(r"(?<!-)-{3,}[ \t]*(?:BEGIN|END)\b",
+                              re.IGNORECASE)
+#: A new block's opener: the segment of a header's own line I
+#: examine ends here, so several incomplete openers on one line
+#: each read only up to the next opener, never the rest of the
+#: line over and over.
+_BEGIN_DELIMITER = re.compile(r"(?<!-)-{3,}[ \t]*BEGIN\b",
+                              re.IGNORECASE)
+#: A greentext quote prefix: a block quoted line by line keeps its
+#: ">" on every armored line, so my walk reads through it.
+_GREENTEXT = re.compile(r"[ \t]*(?:>[ \t]?)+")
 #: A board's standing threads ("/hor/ - Horror General", "/ng/ - Nobody
 #: General"): a hangout reposted every few days, never a premise.
 #: Only those standing shapes count: a subject that merely says
@@ -104,6 +162,232 @@ class _Text(html.parser.HTMLParser):
             self.parts.append(data)
 
 
+def _armor_tokens(text: str) -> bool:
+    """True when TEXT is only armored tokens (or nothing): the body
+    of a block written on its header's own line."""
+    return all(_PRIVATE_KEY_TOKEN.fullmatch(token)
+               for token in text.split())
+
+
+def _spaced_armor(line: str) -> bool:
+    """True when LINE is a body rewrapped as short space-separated
+    groups: uniform armored groups (the last may be a padded
+    tail), enough of them to be a body and not a phrase. I take
+    such a line footerless too -- left standing, an earlier
+    redaction could pull it inside a preview clip -- while
+    prose, whose words run uneven or too few, stays. A line of
+    plain words can fit the group shape by chance ("please
+    delete this", "keep this safe"), so the walk takes such a
+    word-shaped line only when armor around it corroborates
+    that it is body, never on the shape alone."""
+    groups = line.split()
+    if len(groups) < 2 or not all(
+            _PRIVATE_KEY_TOKEN.fullmatch(group) for group in groups):
+        return False
+    width = len(groups[0])
+    return (4 <= width <= 16
+            and all(len(group) == width for group in groups[:-1])
+            and 2 <= len(groups[-1]) <= width
+            and (len(groups) >= 3 or width >= 8))
+
+
+def _word_shaped(line: str) -> bool:
+    """True when every group in LINE is a plain word, lowercase
+    or sentence-cased: the shape ordinary prose takes when it
+    happens to fit _spaced_armor. A padded tail, a digit or a
+    mixed-case group is armor evidence of its own, so a line
+    carrying one is never merely word-shaped."""
+    return all(re.fullmatch(r"[A-Z]?[a-z]+", group)
+               for group in line.split())
+
+
+def _unquoted(line: str) -> tuple[int, str]:
+    """LINE without its greentext quote prefix, and how much of
+    LINE that prefix took, so offsets still point into LINE."""
+    quote = _GREENTEXT.match(line)
+    return (quote.end(), line[quote.end():]) if quote else (0, line)
+
+
+def _without_other_footers(text: str, label: str) -> str:
+    """TEXT with every private-key footer whose label is not LABEL
+    blanked out: a mismatched footer is part of the block I am
+    walking, never the end of it, so body after it stays mine to
+    take until LABEL's own footer or the first line of prose."""
+    return _PRIVATE_KEY_FOOTER.sub(
+        lambda footer: text[footer.start():footer.end()]
+        if footer.group(1).upper() == label else " ", text)
+
+
+def _matching_footer_end(text: str, label: str) -> int | None:
+    """Where LABEL's own footer in TEXT ends, when only armored
+    tokens (and mismatched footers) stand before it; else None.
+    A later block's header before that footer is not armored
+    tokens, so the walk stops before it instead."""
+    for footer in _PRIVATE_KEY_FOOTER.finditer(text):
+        if footer.group(1).upper() != label:
+            continue
+        before = _without_other_footers(text[:footer.start()], label)
+        if not _ARMOR_DELIMITER.search(before) and _armor_tokens(before):
+            return footer.end()
+        return None
+    return None
+
+
+def _armor_rest(text: str, label: str) -> bool:
+    """True when TEXT is only armored tokens and mismatched
+    footers: the rest of a block on its header's own line, or a
+    line carrying a mismatched footer among its body."""
+    cleaned = _without_other_footers(text, label)
+    return not _ARMOR_DELIMITER.search(cleaned) and _armor_tokens(cleaned)
+
+
+def _armor_follows(text: str, pos: int, label: str) -> bool:
+    """True when the next line of TEXT at or after POS that says
+    anything is armored -- the matching footer, an armored line,
+    or a spaced body line that is not merely word-shaped. That
+    is the corroboration a word-shaped line needs before I take
+    it as body; prose after it corroborates nothing."""
+    while pos <= len(text):
+        line_end = text.find("\n", pos)
+        if line_end < 0:
+            line_end = len(text)
+        _, line = _unquoted(text[pos:line_end])
+        if line.strip():
+            return (_matching_footer_end(line, label) is not None
+                    or _PRIVATE_KEY_ARMOR.fullmatch(line) is not None
+                    or (_spaced_armor(line) and not _word_shaped(line))
+                    or (_PRIVATE_KEY_FOOTER.search(line) is not None
+                        and _armor_rest(line, label)))
+        if line_end == len(text):
+            return False
+        pos = line_end + 1
+    return False
+
+
+def _private_key_end(text: str, header: re.Match[str]) -> int:
+    """Where the block HEADER opens ends. I walk its own armored
+    lines and no further, quoted greentext lines included: blank
+    lines go only when an armored line or the footer follows
+    them, only a footer carrying the header's own label closes
+    the block, and the first line of prose -- a public key's
+    header included -- ends the block before it, so a truncated
+    block never reaches a later block's footer."""
+    label = header.group(1).upper()
+    line_end = text.find("\n", header.end())
+    if line_end < 0:
+        line_end = len(text)
+    rest = text[header.end():line_end]
+    begin = _BEGIN_DELIMITER.search(rest)
+    segment = rest[:begin.start()] if begin else rest
+    footer_end = _matching_footer_end(segment, label)
+    if footer_end is not None:
+        return header.end() + footer_end
+    if segment.strip():
+        if not _armor_rest(segment, label):
+            if begin is not None:
+                return header.end()
+            # Prose trailing the header on its own line does not
+            # end the block: the short armored lines after it are
+            # still the body, so I keep walking them to the
+            # footer or the first line of prose. Only when no
+            # armored line follows does the trailing prose stand,
+            # because then the walk below never moves END.
+            end = header.end()
+        elif begin is not None:
+            return header.end() + begin.start()
+        else:
+            end = line_end
+    elif begin is not None:
+        return header.end()
+    else:
+        end = header.end()
+    # Armored body already taken corroborates a word-shaped
+    # line after it; a header alone, or prose trailing it,
+    # corroborates nothing.
+    body_seen = end == line_end and bool(segment.strip())
+    pos = line_end + 1
+    while pos <= len(text):
+        next_end = text.find("\n", pos)
+        if next_end < 0:
+            next_end = len(text)
+        quote, line = _unquoted(text[pos:next_end])
+        if line.strip():
+            footer_end = _matching_footer_end(line, label)
+            if footer_end is not None:
+                return pos + quote + footer_end
+            if (_spaced_armor(line) and _word_shaped(line)
+                    and not body_seen
+                    and not _armor_follows(text, next_end + 1, label)):
+                # Plain words that fit the group shape, with no
+                # armor before or after them to corroborate that
+                # they are body: ordinary prose after an
+                # incomplete header, and it stands.
+                break
+            if not (_PRIVATE_KEY_ARMOR.fullmatch(line)
+                    or _spaced_armor(line)
+                    or (_PRIVATE_KEY_FOOTER.search(line)
+                        and _armor_rest(line, label))):
+                # A body rewrapped with spaces between uneven
+                # groups reads like prose, so I take it only
+                # when the lines after it are armored too and
+                # its own footer closes the block; prose that
+                # merely stands before a later block stays.
+                # Uniform short groups (_spaced_armor) go
+                # footerless above.
+                if _armor_tokens(line) and not _ARMOR_DELIMITER.search(
+                        line):
+                    ahead = next_end + 1
+                    while ahead <= len(text):
+                        ahead_end = text.find("\n", ahead)
+                        if ahead_end < 0:
+                            ahead_end = len(text)
+                        ahead_quote, ahead_line = _unquoted(
+                            text[ahead:ahead_end])
+                        if ahead_line.strip():
+                            footer_end = _matching_footer_end(
+                                ahead_line, label)
+                            if footer_end is not None:
+                                return ahead + ahead_quote + footer_end
+                            if _ARMOR_DELIMITER.search(
+                                    _without_other_footers(
+                                        ahead_line, label)):
+                                break
+                            if not (_PRIVATE_KEY_ARMOR.fullmatch(
+                                        ahead_line)
+                                    or _armor_tokens(ahead_line)
+                                    or (_PRIVATE_KEY_FOOTER.search(
+                                            ahead_line)
+                                        and _armor_rest(
+                                            ahead_line, label))):
+                                break
+                        if ahead_end == len(text):
+                            break
+                        ahead = ahead_end + 1
+                break
+            end = next_end
+            body_seen = True
+        if next_end == len(text):
+            break
+        pos = next_end + 1
+    return end
+
+
+def _take_private_keys(text: str) -> str:
+    """TEXT with every armored private-key block taken out whole,
+    each bounded to its own armored lines."""
+    out: list[str] = []
+    pos = 0
+    while True:
+        header = _PRIVATE_KEY_HEADER.search(text, pos)
+        if header is None:
+            break
+        out.append(text[pos:header.start()])
+        out.append("[private key]")
+        pos = _private_key_end(text, header)
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def plain(value: Any) -> str:
     """A comment as plain text: no reply links, no addresses, nothing
     key-like; lines kept, blank runs folded. "" for a non-string."""
@@ -112,7 +396,11 @@ def plain(value: Any) -> str:
     parser = _Text()
     parser.feed(value)
     parser.close()
-    text = _REPLY_LINK.sub("", "".join(parser.parts))
+    # I read CRLF (and a lone CR) as the line breaks they are, so a
+    # footerless block written with them loses its body too.
+    raw = ("".join(parser.parts)
+           .replace("\r\n", "\n").replace("\r", "\n"))
+    text = _take_private_keys(_REPLY_LINK.sub("", raw))
     lines = [_MAC.sub("[address]", _IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000)))) for line in text.split("\n")]
     out: list[str] = []
     for line in lines:
