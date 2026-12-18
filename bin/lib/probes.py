@@ -294,7 +294,7 @@ def judge_memory_message(question: str, expect: str, answer: str) -> str:
 
 def _numbers(text: str) -> list[float]:
     out = []
-    for raw in re.findall(r"-?\d[\d,]*(?:\.\d+)?", text):
+    for raw in re.findall(r"-?(?:\d[\d,]*(?:\.\d+)?|\.\d+)", text):
         try:
             out.append(float(raw.replace(",", "")))
         except ValueError:

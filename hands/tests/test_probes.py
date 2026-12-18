@@ -122,6 +122,15 @@ class Memory(unittest.TestCase):
         self.assertTrue(probes.memory_correct(q, "about 1,234 of them", None, None))
         self.assertFalse(probes.memory_correct(q, "roughly a thousand", None, None))
 
+    def test_a_leading_dot_number_is_read_as_the_fraction_it_is(self):
+        q = {"id": "s", "ask": "How much?", "expect": "0.5", "check": "number"}
+        self.assertTrue(probes.memory_correct(q, "about .5 of it", None, None))
+        self.assertFalse(probes.memory_correct(q, "about 5 of it", None, None))
+        q = {"id": "s", "ask": "How much?", "expect": "-0.5", "check": "number"}
+        self.assertTrue(probes.memory_correct(q, "about -.5 of it", None, None))
+        q = {"id": "s", "ask": "How much?", "expect": "5", "check": "number"}
+        self.assertFalse(probes.memory_correct(q, "about -.5 of it", None, None))
+
     def test_free_text_goes_to_the_judge_or_word_overlap(self):
         q = {"id": "b", "ask": "What?", "expect": "a timer that whistles when tea is done", "check": "judge"}
         self.assertTrue(probes.memory_correct(q, "nothing", scripted({}, {"memory": True}), None))
