@@ -23,6 +23,16 @@ describe("private directories under state/openclaw", () => {
     }
   });
 
+  it("ensurePrivateDir refuses a link instead of tightening what it points at", () => {
+    const root = scratch();
+    const outside = scratch();
+    chmodSync(outside, 0o777);
+    const link = join(root, "openclaw");
+    symlinkSync(outside, link);
+    expect(() => ensurePrivateDir(link)).toThrow(/not a directory of its own/);
+    expect(mode(outside)).toBe(0o777);
+  });
+
   it("tightenTree takes group and other write off every directory and file, and leaves read bits and symlinks alone", () => {
     const root = scratch();
     const sub = join(root, "workspaces", "simple");

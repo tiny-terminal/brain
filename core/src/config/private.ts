@@ -11,6 +11,10 @@ const STICKY = 0o1000;
 /** mkdir -p with mode 0700, then chmod: mkdir leaves an existing directory as it was. */
 export function ensurePrivateDir(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const st = lstatSync(dir);
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new Error(`private directory is not a directory of its own: ${dir}`);
+  }
   chmodSync(dir, 0o700);
 }
 
