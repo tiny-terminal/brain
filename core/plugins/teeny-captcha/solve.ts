@@ -95,11 +95,23 @@ export interface Scan {
   viewport: { width: number; height: number };
 }
 
-/** The scan script's value, or undefined when it is not one. */
+/** The scan script's value, or undefined when it is not one. Every widget is
+ * checked, not only the list around them: the solver photographs and presses
+ * a visible widget's rect, so a widget without one (or with a box that is not
+ * numbers) is no scan at all, not a crash in the round that trusted it. */
 export function parseScan(v: unknown): Scan | undefined {
   if (!v || typeof v !== "object") return undefined;
   const s = v as Scan;
-  if (!Array.isArray(s.widgets) || typeof s.solved !== "boolean" || !s.viewport || !(s.viewport.width > 0) || !(s.viewport.height > 0)) return undefined;
+  const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+  if (!Array.isArray(s.widgets) || typeof s.solved !== "boolean" || !s.viewport || !finite(s.viewport.width) || !finite(s.viewport.height) || s.viewport.width <= 0 || s.viewport.height <= 0) return undefined;
+  for (const w of s.widgets) {
+    if (!w || typeof w !== "object") return undefined;
+    if (w.vendor !== "recaptcha" && w.vendor !== "hcaptcha" && w.vendor !== "turnstile") return undefined;
+    if (w.role !== "checkbox" && w.role !== "challenge") return undefined;
+    if (typeof w.visible !== "boolean" || typeof w.answered !== "boolean") return undefined;
+    const r = w.rect;
+    if (!r || typeof r !== "object" || !finite(r.x) || !finite(r.y) || !finite(r.width) || !finite(r.height) || r.width < 0 || r.height < 0) return undefined;
+  }
   return s;
 }
 

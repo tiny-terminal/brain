@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import plugin, { aliasTarget, CaptchaTool, MAX_TRIES_PER_TAB, parseConfig, testing, type CaptchaConfig } from "../../plugins/teeny-captcha/index.js";
 import { grid, Jev, pick, refinementRegion, type Post } from "../../plugins/teeny-captcha/jev.js";
 import { fitClip, MAX_SIDE, MIN_SIDE } from "../../plugins/teeny-captcha/page.js";
-import { solveCaptcha, type CaptchaPage, type Scan, type Widget } from "../../plugins/teeny-captcha/solve.js";
+import { parseScan, solveCaptcha, type CaptchaPage, type Scan, type Widget } from "../../plugins/teeny-captcha/solve.js";
 import { pickTarget } from "../../src/browser/cdp.js";
 import { buildCaptchaPluginConfig, captchaProvider } from "../../src/browser/captcha.js";
 import { loadAgentDefs } from "../../src/agents/definitions.js";
@@ -93,6 +93,29 @@ describe("the captcha solver loop", () => {
     const [x, y] = page.presses[0] as [number, number];
     expect(x).toBeLessThan(box.rect.x + box.rect.width / 4);
     expect(y).toBeLessThan(box.rect.y + box.rect.height / 4);
+  });
+});
+
+describe("reading a scan", () => {
+  it("takes a scan whose widgets are widgets, and no other", () => {
+    expect(parseScan(scan([box]))).toEqual(scan([box]));
+    expect(parseScan(scan([]))).toEqual(scan([]));
+    // A visible widget with no box would be photographed and pressed by its
+    // rect: that is no scan, not a crash in the round that trusted it.
+    for (const widgets of [
+      [{ vendor: "recaptcha", role: "checkbox", visible: true, answered: false }],
+      [{ ...box, rect: { x: "100", y: 100, width: 300, height: 80 } }],
+      [{ ...box, rect: { x: 100, y: 100, width: Number.NaN, height: 80 } }],
+      [{ ...box, rect: { x: 100, y: 100, width: -1, height: 80 } }],
+      [{ ...box, vendor: "other" }],
+      [{ ...box, role: "slider" }],
+      [{ ...box, visible: "yes" }],
+      [null],
+    ]) {
+      expect(parseScan({ widgets, solved: false, viewport: VIEW })).toBeUndefined();
+    }
+    expect(parseScan({ widgets: [], solved: false, viewport: { width: "1280", height: 800 } })).toBeUndefined();
+    expect(parseScan({ widgets: [], solved: false, viewport: { width: Number.POSITIVE_INFINITY, height: 800 } })).toBeUndefined();
   });
 });
 
