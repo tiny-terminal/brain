@@ -103,6 +103,209 @@ class PlainTextTest(Scratch):
                          "aa:bb-cc:dd-ee:ff")
 
 
+    def test_court_and_legal_identifiers_are_taken_out_from_one_table(self):
+        # A court or legal identifier is an address: a case
+        # or docket number is a short run of letters, digits,
+        # hyphens and slashes, so none of the family reaches
+        # scrub's key-like screen and a poster's legal
+        # identity left my hand whole. I take every spelling
+        # out from one table; the label is what tells a real
+        # one from a lookalike -- a case study, a court date,
+        # a judgment amount, a bare count -- which stays
+        # standing. The examples are built, not anyone's real
+        # identifiers.
+        for text, expected in (
+            ('my case number is 2026-CR-12345 ok', 'my case number is [address] ok'),
+            ('case number: 1:24-cv-01234 ok', 'case number: [address] ok'),
+            ('docket number 1234 5678 9012 ok', 'docket number [address] ok'),
+            ('docket no. DKT-88412093 ok', 'docket no. [address] ok'),
+            ('docket 987654321 ok', 'docket [address] ok'),
+            ('cause number 2026/12345 ok', 'cause number [address] ok'),
+            ('court case number CC-1234567 ok', 'court case number [address] ok'),
+            ('criminal case id CRM123456 ok', 'criminal case id [address] ok'),
+            ('court file number CF-2026-1234 ok', 'court file number [address] ok'),
+            ('court file 123456789 ok', 'court file [address] ok'),
+            ('legal matter reference LMR-123456 ok', 'legal matter reference [address] ok'),
+            ('"case_number": "2026-CV-12345" ok', '"case_number": "[address]" ok'),
+            ('tribunal case number TRB-1234567 ok', 'tribunal case number [address] ok'),
+            ('arbitration reference ARB20261234 ok', 'arbitration reference [address] ok'),
+            ('litigation number LIT-88412093 ok', 'litigation number [address] ok'),
+            ('summons number SUM-123456 ok', 'summons number [address] ok'),
+            ('warrant number WRN1234567 ok', 'warrant number [address] ok'),
+            ('arrest warrant id AW-2026-1234 ok', 'arrest warrant id [address] ok'),
+            ('search warrant number SW123456789 ok', 'search warrant number [address] ok'),
+            ('indictment number IND-123456 ok', 'indictment number [address] ok'),
+            ('citation number CIT-987654 ok', 'citation number [address] ok'),
+            ('charge sheet number CS-1234567 ok', 'charge sheet number [address] ok'),
+            ('judgment number JDG-123456 ok', 'judgment number [address] ok'),
+            ('court order reference COR-88412093 ok', 'court order reference [address] ok'),
+            ('decree number DCR1234567 ok', 'decree number [address] ok'),
+            ('inmate number INM-1234567 ok', 'inmate number [address] ok'),
+            ('prisoner id 123456789 ok', 'prisoner id [address] ok'),
+            ('offender number OFF123456 ok', 'offender number [address] ok'),
+            ('probation id PRB-88412093 ok', 'probation id [address] ok'),
+            ('parole number PAR1234567 ok', 'parole number [address] ok'),
+            ('court booking number CBK-123456 ok', 'court booking number [address] ok'),
+            ('"docket_id": "DKT123456" ok', '"docket_id": "[address]" ok'),
+            ('my case number is pending ok', 'my case number is pending ok'),
+            ('case number 42 ok', 'case number 42 ok'),
+            ('case study 123456 ok', 'case study 123456 ok'),
+            ('court date is 2026-12-17 ok', 'court date is 2026-12-17 ok'),
+            ('judgment amount is 123456 ok', 'judgment amount is 123456 ok'),
+            ('case count 123456 ok', 'case count 123456 ok'),
+            ('docket number 2026-12-17 ok', 'docket number 2026-12-17 ok'),
+            ('the warrant is outstanding ok', 'the warrant is outstanding ok'),
+            ('a summons arrived today ok', 'a summons arrived today ok'),
+            ('my probation officer called ok', 'my probation officer called ok'),
+            ('the tribunal ruled against us ok', 'the tribunal ruled against us ok'),
+            ('the number 2026-CR-12345 is mine ok', 'the number 2026-CR-12345 is mine ok'),
+            ('meet at 12:34:56 on 2026-12-17', 'meet at 12:34:56 on 2026-12-17'),
+            # A URL or an email after a label leaves whole,
+            # never as the piece the legal table would take:
+            # scrub runs before the table.
+            ('docket https://court123.example/private/person-name?x=1',
+             'docket [url]'),
+            ('docket abc123@example.com', 'docket [address]'),
+            # A grouped number goes whole however many
+            # groups it is written in, with no tail left
+            # standing, and a tab or a double space between
+            # groups is the same identifier.
+            ('docket number 12 34 56 78 90 12 ok',
+             'docket number [address] ok'),
+            ('docket number 1234  5678  9012 ok',
+             'docket number [address] ok'),
+            ('docket number 1234\t5678\t9012 ok',
+             'docket number [address] ok'),
+            # Spaced groups may hold a letter code, and the
+            # plain words after the number stay standing.
+            ('case number 2026 CR 12345 ok',
+             'case number [address] ok'),
+            # The matcher and the check measure length the
+            # same way: 24 alphanumeric characters however
+            # many separators sit between them.
+            ('case number AB-123456-CD-123456-EF-123456 ok',
+             'case number [address] ok'),
+            # Past that cap a labelled value still goes
+            # whole, a single token included: the label
+            # has matched, so refusing it for length
+            # alone would leave the identifier standing.
+            # The slash spelling runs past the old
+            # single-token matcher ceiling as well.
+            ('case number AB123456CD123456EF123456G ok',
+             'case number [address] ok'),
+            ('case number AB/123456/CD/123456/EF/123456/GH/123456/IJ/123456 ok',
+             'case number [address] ok'),
+            ('case number 2026-CR-12345/ ok',
+             'case number [address] ok'),
+            ('case number 12 34 ok', 'case number 12 34 ok'),
+            # An ordinary word is never a group, and the
+            # matcher stops before the next label: prose
+            # cannot make a count pass as an identifier,
+            # and two labelled numbers each keep their
+            # own label.
+            ('case number 42 with 2 replies',
+             'case number 42 with 2 replies'),
+            ('case number 123456 and docket number 654321 ok',
+             'case number [address] and docket number [address] ok'),
+            # A spaced identifier takes every group whole:
+            # a hyphenated group after a digit prefix, a
+            # complete mixed code between digit groups and
+            # a long digit group are all part of it, never
+            # a tail left standing behind the first group.
+            ('case number 123456 2026-CR-12345 ok',
+             'case number [address] ok'),
+            ('case number 2026 AB12CD 12345 ok',
+             'case number [address] ok'),
+            ('docket number 123456 1234567890123 ok',
+             'docket number [address] ok'),
+            # Uppercase prose and the next label are not
+            # groups: the count stands, and two labelled
+            # numbers each keep their own label.
+            ('case number 42 WITH 2 replies',
+             'case number 42 WITH 2 replies'),
+            ('case number 123456 CASE ID 654321 ok',
+             'case number [address] CASE ID [address] ok'),
+            # A leading case-type code needs only the one
+            # digit-bearing group after it.
+            ('case number CR 123456 ok',
+             'case number [address] ok'),
+            # The spaced code is exactly two capitals that
+            # are not an English word, and every group
+            # carries a digit: uppercase prose and a
+            # letter-only separated token are never groups,
+            # so the count and its sentence stand, a number
+            # before "OR" goes alone, and a following
+            # "case-id" label keeps its own value.
+            ('case number 42 HAS 2 replies',
+             'case number 42 HAS 2 replies'),
+            ('case number 123456 OR 654321 ok',
+             'case number [address] OR 654321 ok'),
+            ('case number 42 follow-up 2 replies',
+             'case number 42 follow-up 2 replies'),
+            ('case number 123456 case-id 654321 ok',
+             'case number [address] case-id [address] ok'),
+        ):
+            self.assertEqual(reads.plain(text), expected, text)
+
+
+    def test_a_long_whitespace_run_after_a_label_stays_fast_and_standing(self):
+        # The separator once split a long whitespace run
+        # among its quantifiers and took seconds over a
+        # board post; the line's whitespace is folded
+        # before the table reads it.
+        self.assertEqual(reads.plain("docket" + " " * 1000 + "!"),
+                         "docket !")
+        self.assertEqual(
+            reads.plain("docket number" + " " * 1000 + "123456 ok"),
+            "docket number [address] ok")
+
+    def test_a_term_inside_a_legal_span_still_drops_its_post(self):
+        # The screens read the text with legal identifiers
+        # still standing, so a term a legal span would
+        # have swallowed drops its premise and its post
+        # exactly as it did before this family; an ordinary
+        # identifier beside it leaves as [address].
+        self.catalog(
+            "x",
+            op(1, com="case number 123456-retard-123456 and the moon is a hard drive"),
+            op(2, com="case number 2026-CR-12345 and the moon is a hard drive"))
+        got = reads.catalog("x", 10)
+        self.assertEqual([t["no"] for t in got["threads"]], [2])
+        self.assertEqual(got["dropped"]["screened"], 1)
+        self.assertIn("case number [address]", got["threads"][0]["premise"])
+        self.thread(
+            "x", 7,
+            op(7, com="case number 123456-retard-123456 and the moon is a hard drive"),
+            {"no": 8, "resto": 7, "time": int(T0),
+             "com": "case number 2026-CR-12345 and the moon is a hard drive"})
+        got = reads.thread("x", 7, 20)
+        self.assertEqual([p["no"] for p in got["posts"]], [8])
+        self.assertEqual(got["dropped"]["screened"], 1)
+        self.assertIn("case number [address]", got["posts"][0]["text"])
+
+    def test_a_term_redaction_pulls_into_the_clip_still_drops_its_post(self):
+        # Redaction shortens the text before the clip, so
+        # a term outside the retained window can land
+        # inside the returned one; I screen the returned
+        # premise and post as well as the retained text,
+        # and either reading drops the post.
+        self.catalog(
+            "x",
+            op(1, com="case number 2026-CR-12345. " * 11 + "retard"),
+            op(2, com="case number 2026-CR-12345 and the moon is a hard drive"))
+        got = reads.catalog("x", 10)
+        self.assertEqual([t["no"] for t in got["threads"]], [2])
+        self.assertEqual(got["dropped"]["screened"], 1)
+        self.thread(
+            "x", 7,
+            op(7, com="case number 2026-CR-12345. " * 45 + "retard"),
+            {"no": 8, "resto": 7, "time": int(T0),
+             "com": "case number 2026-CR-12345 and the moon is a hard drive"})
+        got = reads.thread("x", 7, 20)
+        self.assertEqual([p["no"] for p in got["posts"]], [8])
+        self.assertEqual(got["dropped"]["screened"], 1)
+
+
 class BoardFenceTest(Scratch):
     def test_only_safe_boards_are_read_whatever_is_asked(self):
         for name in ("pol", "b", "r9k", "/pol/", "s", "../x"):

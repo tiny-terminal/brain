@@ -48,6 +48,184 @@ PREMISE_MIN = 24
 #: Of a board's catalog, the liveliest threads a spark is drawn from.
 POOL = 40
 _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
+
+#: Court and legal identifiers, one table for the whole
+#: family instead of one pattern per spelling. scrub.py is
+#: frozen, and none of these shapes reaches its key-like
+#: screen: a case, docket or warrant number is a short run
+#: of letters, digits, hyphens and slashes, so a poster's
+#: legal identity left my hand whole -- the number a court,
+#: a tribunal or a probation office would ask for first.
+#: Each row is a name, its pattern and the check its value
+#: must pass; a labelled row keeps its label ("case number
+#: [address]") and takes only the value, because the label
+#: is the context a bare shape lacks: on its own a case
+#: number is just digits, so there is no bare row. A case
+#: study, a court date, a judgment amount and a head count
+#: are not identifiers and stay. This is not the order
+#: family's booking reference (#3194): a court booking
+#: here is named as one, in full, and no bare booking row
+#: exists.
+
+def _is_legal_number(value: str) -> bool:
+    # A case, docket or warrant number carries a digit and
+    # is at least six characters of it; a word after the
+    # label ("case number is pending"), a bare count
+    # ("case number 42"), a date and a clock are not one.
+    compact = [ch for ch in value if ch.isalnum()]
+    return (6 <= len(compact) <= 24
+            and any(ch.isdigit() for ch in compact)
+            and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value)
+            and not re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", value))
+
+
+# The spaced form takes identifier-code groups whole --
+# digit groups, a mixed code, or a short capital letter
+# code between them ("2026 CR 12345") -- however many
+# groups the number is written in, so no tail is left
+# standing. An ordinary word is never a group: "case
+# number 42 with 2 replies" is prose carrying a count,
+# not an identifier, and the matcher stops before the
+# next label instead of swallowing it ("case number
+# 123456 and docket number 654321" is two numbers, and
+# each label takes its own). The single-token form has
+# no length ceiling of its own either: a labelled value
+# past the check's cap is taken whole in
+# _take_legal_identifiers, so the matcher must be able
+# to produce it whole, however many separators sit
+# between its characters, rather than refuse it and
+# leave the identifier standing. A separator trailing
+# the value is punctuation after it, not part of it,
+# and never a reason to refuse the whole match.
+# A group is complete or it is not a group, and every
+# group carries a digit: a digit run of any length, a
+# mixed letter-and-digit code whole ("AB12CD"), or a
+# hyphenated, slashed or coloned token whole
+# ("2026-CR-12345" after a spaced prefix). A letter-only
+# separated token is prose, never a group: "case number
+# 42 follow-up 2 replies" is a count and its sentence,
+# and "case-id" after a number is the next label, which
+# then takes its own value. The one letter-only piece a
+# spaced value may hold is its case-type code, and that
+# code has one shape: exactly two capitals that are not
+# an English word ("CR" in "2026 CR 12345", leading in
+# "CR 123456"). A longer capital word or a two-letter
+# word ("HAS", "OR", "WITH", the next label's "ID") is
+# prose, so the matcher stops in front of it and each
+# label takes its own; a longer code still goes whole
+# hyphenated or glued to its digits ("DKT-88412093",
+# "CRM123456"). A leading code needs only the one
+# digit-bearing group after it, so the repetition below
+# may run zero times and the length check in
+# _is_legal_number is what refuses a bare count.
+_LEGAL_CODE = (r"(?!(?:AH|AM|AN|AS|AT|BE|BY|DO|EH|GO|HE"
+               r"|HI|ID|IF|IN|IS|IT|ME|MY|NO|OF|OH|ON|OR"
+               r"|OX|SO|TO|UH|UP|US|WE)(?![A-Za-z]))[A-Z]{2}")
+_LEGAL_GROUP = (r"(?:(?=[A-Za-z0-9:/-]*\d)"
+                r"[A-Za-z0-9]+(?:[-/:][A-Za-z0-9]+)+"
+                r"|(?:[A-Za-z]+\d+|\d+[A-Za-z]+)[A-Za-z0-9]*"
+                r"|\d+)")
+_LEGAL_VALUE = ("((?:"
+                + _LEGAL_CODE + r" )?" + _LEGAL_GROUP
+                + r"(?: (?:"
+                + _LEGAL_CODE + r" )?" + _LEGAL_GROUP + r")*"
+                r"|[A-Za-z0-9][A-Za-z0-9:/-]{4,}[A-Za-z0-9])"
+                r"[:/-]*(?![A-Za-z0-9:/-])")
+# One optional space at a time: _take_legal_identifiers
+# folds each line's whitespace first, so no long run ever
+# reaches this separator to be split among quantifiers.
+_LEGAL_SEP = r" ?[\"']? ?(?:(?i:is) )?[:=]? ?[\"']?"
+_LEGAL_IDENTIFIERS = tuple(
+    (name, re.compile(pattern), check)
+    for name, pattern, check in (
+        # The separator may be a colon, an equals, the word
+        # "is", or the quotes of a pasted JSON pair. The
+        # specific rows come before the generic ones, so a
+        # court file or a custody number keeps its whole
+        # label.
+        ("court file or legal matter number",
+         r"\b((?i:(?:court[\s_-]file|legal[\s_-]matter"
+         r"|court[\s_-]case|civil[\s_-]case"
+         r"|criminal[\s_-]case|family[\s_-]case)"
+         r"[\s_-](?:number|no\.?|#|id|reference|ref\.?)"
+         r"|court[\s_-]file|legal[\s_-]matter)"
+         + _LEGAL_SEP + r")" + _LEGAL_VALUE,
+         _is_legal_number),
+        ("tribunal or arbitration number",
+         r"\b((?i:(?:tribunal|arbitration|litigation)"
+         r"(?:[\s_-]case)?"
+         r"[\s_-](?:number|no\.?|#|id|reference|ref\.?))"
+         + _LEGAL_SEP + r")" + _LEGAL_VALUE,
+         _is_legal_number),
+        ("summons, warrant or indictment number",
+         r"\b((?i:(?:summons|warrant|indictment|citation"
+         r"|charge[\s_-]sheet|arrest[\s_-]warrant"
+         r"|bench[\s_-]warrant|search[\s_-]warrant)"
+         r"[\s_-](?:number|no\.?|#|id|reference|ref\.?)"
+         r"|(?:summons|warrant|indictment))"
+         + _LEGAL_SEP + r")" + _LEGAL_VALUE,
+         _is_legal_number),
+        ("judgment or court order number",
+         r"\b((?i:(?:judgment|judgement|decree"
+         r"|court[\s_-]order)"
+         r"[\s_-](?:number|no\.?|#|id|reference|ref\.?))"
+         + _LEGAL_SEP + r")" + _LEGAL_VALUE,
+         _is_legal_number),
+        ("custody or supervision number",
+         r"\b((?i:(?:inmate|prisoner|offender|probation"
+         r"|parole|custody|court[\s_-]booking)"
+         r"[\s_-](?:number|no\.?|#|id|reference|ref\.?)"
+         r"|(?:inmate|prisoner)[\s_-]id)"
+         + _LEGAL_SEP + r")" + _LEGAL_VALUE,
+         _is_legal_number),
+        ("case or docket number",
+         r"\b((?i:(?:case|docket|cause)"
+         r"[\s_-](?:number|no\.?|#|id|reference|ref\.?)"
+         r"|docket)"
+         + _LEGAL_SEP + r")" + _LEGAL_VALUE,
+         _is_legal_number),
+    )
+)
+
+
+def _take_legal_identifiers(line: str) -> str:
+    """LINE with every court or legal identifier in
+    _LEGAL_IDENTIFIERS taken out. I fold the line's
+    whitespace first -- a tab or a double space between
+    groups is the same identifier, and no long whitespace
+    run reaches the separator pattern -- and I run after
+    scrub in plain(), so a URL or an email after a label
+    has already left whole and only its label stands."""
+    line = " ".join(line.split())
+    for _name, pattern, check in _LEGAL_IDENTIFIERS:
+        def out(match: re.Match, check=check) -> str:
+            value = match.group(2)
+            tail = ""
+            if " " in value:
+                # The spaced groups are greedy: plain words
+                # after the last digit-bearing group are the
+                # sentence carrying on, not the identifier,
+                # so they stay standing.
+                groups = value.split(" ")
+                while groups and not any(ch.isdigit() for ch in groups[-1]):
+                    tail = " " + groups.pop() + tail
+                value = " ".join(groups)
+            if not value:
+                return match.group(0)
+            # A labelled number past the check's length
+            # cap is taken whole, grouped or a single
+            # token: the label has already matched, so
+            # refusing it for length alone would leave
+            # the whole identifier standing, and stopping
+            # at the cap would leave its tail. A long
+            # word with no digit in it is still prose
+            # and stays, as "pending" does.
+            overlong = (any(ch.isdigit() for ch in value)
+                        and sum(ch.isalnum() for ch in value) > 24)
+            return (match.group(1) + "[address]" + tail
+                    if check(value) or overlong else match.group(0))
+        line = pattern.sub(out, line)
+    return line
 #: An email address: scrub takes URLs, IP addresses and key-like strings,
 #: but an email is an address too and must not leave the hand.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
@@ -107,13 +285,29 @@ class _Text(html.parser.HTMLParser):
 def plain(value: Any) -> str:
     """A comment as plain text: no reply links, no addresses, nothing
     key-like; lines kept, blank runs folded. "" for a non-string."""
+    return _plain(value, legal=True)
+
+
+def _plain(value: Any, legal: bool) -> str:
+    # With LEGAL off, the same text with court and legal
+    # identifiers still standing: the screens read that, so
+    # a term a legal span would have swallowed still drops
+    # its post, exactly as it did before this family. What
+    # leaves the hand is always the legal=True reading, and
+    # scrub runs before the legal table there, so a URL or
+    # an email after a label leaves whole, never in pieces.
     if not isinstance(value, str):
         return ""
     parser = _Text()
     parser.feed(value)
     parser.close()
     text = _REPLY_LINK.sub("", "".join(parser.parts))
-    lines = [_MAC.sub("[address]", _IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000)))) for line in text.split("\n")]
+    lines = []
+    for line in text.split("\n"):
+        line = scrub(_EMBEDDED.sub("[host]", line), 10_000)
+        if legal:
+            line = _take_legal_identifiers(line)
+        lines.append(_MAC.sub("[address]", _IPV6.sub("[host]", _EMAIL.sub("[address]", line))))
     out: list[str] = []
     for line in lines:
         if line or (out and out[-1]):
@@ -183,10 +377,11 @@ def _age_hours(at: Any) -> float | None:
     return age if math.isfinite(age) else None
 
 
-def premise(thread: Mapping[str, Any]) -> str:
-    """A thread's subject and its first post, on one line, clipped."""
-    subject = plain(thread.get("sub"))
-    body = " / ".join(line for line in plain(thread.get("com")).split("\n") if line)
+def premise(thread: Mapping[str, Any], legal: bool = True) -> str:
+    """A thread's subject and its first post, on one line, clipped.
+    With LEGAL off the identifiers stand, for the slur screen."""
+    subject = _plain(thread.get("sub"), legal)
+    body = " / ".join(line for line in _plain(thread.get("com"), legal).split("\n") if line)
     text = f"{subject}: {body}" if subject and body else subject or body
     return _clip(text, PREMISE_CHARS)
 
@@ -215,7 +410,12 @@ def _shape(board: str, thread: Mapping[str, Any], dropped: Dropped) -> Json | No
     if len(text) < PREMISE_MIN:
         dropped.empty += 1
         return None
-    if hateful(text):
+    # I screen both readings: the retained one, so a term
+    # inside a redacted span still drops its post, and the
+    # returned one, because redaction shortens the text
+    # before the clip and can pull a term that sat outside
+    # the retained window into the premise I hand back.
+    if hateful(premise(thread, legal=False)) or hateful(text):
         dropped.screened += 1
         return None
     replies = thread.get("replies")
@@ -270,7 +470,13 @@ def thread(board: Any, no: Any, max_posts: int, api: RestApi | None = None) -> J
         if not text and not subject:
             dropped.empty += 1
             continue
-        if not clean(f"{subject}\n{text}"):
+        # Both readings, as in _shape: the retained one
+        # catches a term inside a redacted span, the
+        # returned subject and text catch a term redaction
+        # pulled inside the clip.
+        if not (clean(f"{_plain(post.get('sub'), legal=False)}\n"
+                      f"{_clip(_plain(post.get('com'), legal=False), _TEXT_CHARS)}")
+                and clean(f"{subject}\n{text}")):
             dropped.screened += 1
             continue
         entry: Json = {"no": post_no, "op": resto == 0}
