@@ -51,6 +51,14 @@ _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
 #: An email address: scrub takes URLs, IP addresses and key-like strings,
 #: but an email is an address too and must not leave the hand.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: A North Macedonian Gauss-Kruger coordinate: a zone-7 easting (the
+#: zone digit is often dropped), then a northing of roughly 4500-4699 km,
+#: at metre precision or with decimals.
+#: No URL, email, IP or key-like run matches it, so a location
+#: was left whole. A word glued straight onto the easting goes
+#: with it, so the northing cannot be left standing behind a
+#: redacted key-like prefix.
+_MACEDONIAN_GK = re.compile(r"(?<![\d.])(?:[^\W\d_][\w-]*)?(?:7?[3-7]\d{5})(?:\.\d+)?(?:\s*[,，;]\s*|\s+)(?:4[5-6]\d{5})(?:\.\d+)?(?:@[\w.-]+\.[^\W\d_]{2,})?(?!\d|\.\d)")
 #: A MAC address: six hex pairs on one separator. scrub and _IPV6 both miss
 #: it (no "::", not eight groups), so a poster's hardware address left the
 #: hand verbatim. A clock (three groups) never matches.
@@ -112,7 +120,7 @@ def plain(value: Any) -> str:
     parser = _Text()
     parser.feed(value)
     parser.close()
-    text = _REPLY_LINK.sub("", "".join(parser.parts))
+    text = _MACEDONIAN_GK.sub("[address]", _REPLY_LINK.sub("", "".join(parser.parts)))
     lines = [_MAC.sub("[address]", _IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000)))) for line in text.split("\n")]
     out: list[str] = []
     for line in lines:

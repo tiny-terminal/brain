@@ -34,6 +34,68 @@ class PlainTextTest(Scratch):
             reads.plain("mail josé@example.com or jane@exämple.com please"),
             "mail [address] or [address] please")
 
+    def test_a_north_macedonian_gauss_kruger_coordinate_is_taken_out(self):
+        self.assertEqual(
+            reads.plain("meet at 7535100.12, 4654300.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 7535100.12\n4654300.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 7535100.1267，4654300.8767 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("mail 7535100.12,4654300.87@example.com ok"),
+            "mail [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 7535100, 4654300 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 535100.12, 4654300.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 535100, 4654300 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 7535100.12 , 4654300.87 ok"),
+            "meet at [address] ok")
+        # Glued to a key-like run, the whole run goes with the pair:
+        # leaving it for the key-like pass left the northing standing.
+        self.assertEqual(
+            reads.plain("abcdefghijklmnopqrstuvwxy7535100.12,4654300.87"),
+            "[address]")
+        self.assertEqual(
+            reads.plain("meet at 7535100.12; 4654300.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 7535100.12 4654300.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 7300000.12, 4500000.87 ok"),
+            "meet at [address] ok")
+        self.assertEqual(
+            reads.plain("meet at 7799999.12, 4699999.87 ok"),
+            "meet at [address] ok")
+        # Just outside my bands, ordinary seven-digit pairs stay.
+        self.assertEqual(
+            reads.plain("meet at 7253510.12, 4654300.87 ok"),
+            "meet at 7253510.12, 4654300.87 ok")
+        self.assertEqual(
+            reads.plain("meet at 7853510.12, 4654300.87 ok"),
+            "meet at 7853510.12, 4654300.87 ok")
+        self.assertEqual(
+            reads.plain("meet at 7535100.12, 4499999.87 ok"),
+            "meet at 7535100.12, 4499999.87 ok")
+        self.assertEqual(
+            reads.plain("meet at 7535100.12, 4700000.87 ok"),
+            "meet at 7535100.12, 4700000.87 ok")
+        self.assertEqual(
+            reads.plain("room 14 on floor 4"),
+            "room 14 on floor 4")
+        self.assertEqual(
+            reads.plain("see 1.7535100.12, 4654300.87 ok"),
+            "see 1.7535100.12, 4654300.87 ok")
+
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.
