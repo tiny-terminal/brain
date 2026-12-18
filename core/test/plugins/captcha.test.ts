@@ -61,6 +61,23 @@ describe("the captcha solver loop", () => {
     expect(post.headers[0]?.["TypeSafe-Danger-Zone-Images"] ?? post.headers[0]?.["typesafe-danger-zone-images"]).toBe("true");
   });
 
+  it("reads a box answer with no box in it as no answer, not a crash", async () => {
+    // The solver presses a box by its fractions, so an answer that names the
+    // type and a confidence but carries no usable box is a failed round.
+    for (const answer of [
+      { type: "box", confidence: 0.9 },
+      { type: "box", confidence: 0.9, box: { left: 0.6, right: 0.4, top: 0.4, bottom: 0.6 } },
+      { type: "box", confidence: 0.9, box: { left: -0.1, right: 0.6, top: 0.4, bottom: 0.6 } },
+      { type: "box", confidence: "sure", box: { left: 0.4, right: 0.6, top: 0.4, bottom: 0.6 } },
+    ]) {
+      const page = scripted([scan([box])]);
+      const post = fakeJev(() => answer);
+      const out = await solveCaptcha(page, new Jev({ provider: "type_safe", model: "m", key: KEY, post }));
+      expect(out.outcome).toBe("unsolved");
+      expect(page.presses).toHaveLength(0);
+    }
+  });
+
   it("presses the tiles Jev says match, then verify, and gives up after its attempts", async () => {
     const page = scripted([scan([challenge])]);
     const post = fakeJev((id, q) => {

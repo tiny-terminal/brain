@@ -108,8 +108,21 @@ export class Jev {
     const doc = (await res.json()) as { answers?: unknown };
     if (!doc || typeof doc !== "object" || !doc.answers || typeof doc.answers !== "object") throw new Error("Jev's answer has no answers");
     const answers = doc.answers as Record<string, Answer>;
-    for (const id of Object.keys(body.questions as object)) {
+    const questions = body.questions as Record<string, { type?: unknown }>;
+    for (const id of Object.keys(questions)) {
       if (!answers[id] || typeof answers[id] !== "object") throw new Error(`Jev did not answer ${id}`);
+      // A box answer is pressed by its fractions: one with no box, a box that
+      // is not fractions of the image, or a confidence that is not a plain
+      // number is no answer, not a crash (or a press) in the round that
+      // trusted it.
+      if (questions[id]?.type === "box") {
+        const a = answers[id] as BoxAnswer;
+        const b = a.box;
+        const fraction = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1;
+        if (a.type !== "box" || !b || typeof b !== "object" || !fraction(a.confidence) || !fraction(b.left) || !fraction(b.right) || !fraction(b.top) || !fraction(b.bottom) || b.left > b.right || b.top > b.bottom) {
+          throw new Error(`Jev did not answer ${id}`);
+        }
+      }
     }
     return answers;
   }
