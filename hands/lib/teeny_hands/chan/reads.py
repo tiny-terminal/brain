@@ -48,9 +48,414 @@ PREMISE_MIN = 24
 #: Of a board's catalog, the liveliest threads a spark is drawn from.
 POOL = 40
 _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
+
+#: Domestic abuse identifiers, one
+#: table for the whole family instead
+#: of one pattern per spelling.
+#: scrub.py is frozen, and none of
+#: these shapes reaches its key-like
+#: screen: a domestic abuse referral, a
+#: MARAC case or a refuge placement
+#: number is a short run of letters,
+#: digits, hyphens and spaces, so the
+#: number a domestic abuse, refuge or
+#: IDVA team asks for first, and the
+#: handle one referral, case or
+#: placement is filed under, left my
+#: hand whole. Each row is a name, its
+#: pattern and the check its value must
+#: pass; a labelled row keeps its label
+#: ("domestic abuse referral [key]")
+#: and takes only the value, because
+#: the label is the context a bare
+#: shape lacks: on its own a case
+#: number is just a run of digits, so
+#: there is no bare row (a safeguarding
+#: referral and a victim case are other
+#: families'). A domestic abuse count,
+#: a refuge count and the year of an
+#: Act are not identifiers and stay. A
+#: masked value ("****-****-5678") and
+#: a bracketed one ("(DA12345678)") are
+#: taken too, so the visible tail does
+#: not leave standing, and a query tail
+#: glued to a value, however long, goes
+#: with it, so no tail is left.
+
+def _is_domestic_identifier(value: str) -> bool:
+    # A domestic abuse identifier carries
+    # a digit and is at least five
+    # characters of it (a masked tail
+    # counts its mask); a word after the
+    # label ("domestic abuse is pending"),
+    # a bare year, a date in either order
+    # and a clock are not one, and a URL
+    # or an address after a label is left
+    # for scrub to take whole.
+    head = re.split(r"[?&]", value, maxsplit=1)[0]
+    if "://" in head or "@" in head:
+        return False
+    if head.lower().startswith("www."):
+        # scrub takes a scheme URL
+        # whole but leaves a bare
+        # www. host, so I take that
+        # one here, query tail and
+        # all.
+        return True
+    core = head.strip("()[]")
+    compact = [ch for ch in head if ch.isalnum()]
+    masked = any(ch in "*\u2022" for ch in head)
+    return ((5 <= len(compact) <= 32
+             or (masked and 3 <= len(compact) <= 32))
+            and any(ch.isdigit() for ch in compact)
+            and not re.fullmatch(r"\d{4}[-./]\d{1,2}[-./]\d{1,2}", core)
+            and not re.fullmatch(
+                r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}", core)
+            and not re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", core))
+
+
+# A masked value names each of its
+# separator shapes outright -- one run
+# of mask, one separator, one run of
+# mask -- so a long run of stars or
+# blanks cannot backtrack through an
+# optional-separator group.
+# A grouped value's groups are spaced
+# like label words are -- any run of
+# horizontal whitespace, a decoded
+# non-breaking space among them, never
+# a newline -- and a standalone ordinal
+# ("1st floor") is not a group: it is
+# where the value ends and the prose
+# goes on. The query tail glued to a
+# value is not part of this pattern at
+# all; _take_domestic_identifiers
+# consumes it separately, however long
+# it runs, so a long tail can never
+# cancel the value's own redaction.
+_DOMESTIC_H = r"[ \t\u00a0\u2000-\u200a\u202f\u205f\u3000]"
+_DOMESTIC_ORDINAL = r"(?i:(?!\d+(?:st|nd|rd|th)(?![A-Za-z0-9])))"
+_DOMESTIC_VALUE = (r"((?i:www)\.[A-Za-z0-9][A-Za-z0-9./~-]{2,80}"
+              r"|[*•]{2,}(?:(?:-|" + _DOMESTIC_H + r"+)[*•]{2,}){0,2}"
+              r"(?:-|" + _DOMESTIC_H + r"+)[A-Za-z0-9]{3,}"
+              r"|[xX]{2,}(?:(?:-|" + _DOMESTIC_H + r"+)[xX]{2,}){0,2}"
+              r"(?:-|" + _DOMESTIC_H + r"+)[A-Za-z0-9]{3,}"
+              r"|[*•]{2,}[A-Za-z0-9]{3,}"
+              r"|\d{2,6}(?:[/-]\d{2,6}){1,4}(?:[/-][A-Za-z0-9]{2,6})?"
+              r"|\d{3,6}(?:" + _DOMESTIC_H + r"+\d{3,6}){1,4}"
+              r"|(?:(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{2,6})"
+              r"(?:" + _DOMESTIC_H + r"+" + _DOMESTIC_ORDINAL
+              + r"(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{2,6}){1,5}"
+              r"|[\(\[][A-Za-z0-9][A-Za-z0-9:/.-]{3,30}[A-Za-z0-9][\)\]]"
+              r"|[A-Za-z]{2,6}(?:" + _DOMESTIC_H + r"+"
+              + _DOMESTIC_ORDINAL + r"(?=[A-Za-z0-9]*\d)"
+              r"(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{2,6}"
+              r"(?:" + _DOMESTIC_H + r"+" + _DOMESTIC_ORDINAL
+              + r"(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{2,6}){0,4}"
+              r"|(?:" + _DOMESTIC_H + r"+\d{2,6}){2,5})"
+              r"|[A-Za-z0-9]{2,}(?:[-_/][A-Za-z0-9]{2,}){1,5}"
+              r"|[A-Za-z0-9][A-Za-z0-9:/.-]{2,30}[A-Za-z0-9])"
+              r"(?![A-Za-z0-9:/@_=%-])(?!\.[A-Za-z0-9])")
+# The query tail a value carries: one
+# run, scanned once, no length bound.
+_DOMESTIC_QUERY = re.compile(r"[?&][A-Za-z0-9=&%._~+\-?&]+")
+# One separator shape at a time, each
+# with a single run of spaces, so a
+# long blank after a label cannot
+# backtrack through nested repeats:
+# the word "is", a colon or equals
+# (with the quotes of a pasted JSON
+# pair), or plain spaces.
+# The value may sit on the line right
+# after its label (a <br> between
+# them), so one line break is a
+# separator too -- one only, so a
+# label never pairs with a value two
+# lines down or past a blank line.
+_DOMESTIC_SEP = (r'(?:' + _DOMESTIC_H + r'+(?i:is)'
+              + _DOMESTIC_H + r'+["\']?'
+              r'|["\']?' + _DOMESTIC_H + r'*[:=]'
+              + _DOMESTIC_H + r'*["\']?'
+              r'|' + _DOMESTIC_H + r'+["\']?'
+              r'|["\']?' + _DOMESTIC_H + r'*[:=]?'
+              + _DOMESTIC_H + r'*\r?\n' + _DOMESTIC_H
+              + r'*["\']?'
+              r'|' + _DOMESTIC_H + r'+(?i:is)'
+              + _DOMESTIC_H + r'*\r?\n' + _DOMESTIC_H
+              + r'*["\']?)')
+# A possessive on the label is part of
+# the label, not of the value.
+_DOMESTIC_POSS = r"(?:['\u2019]s)?"
+# The number, id or reference word
+# after the name is what tells a
+# domestic abuse case from a domestic
+# abuse count, so every row asks for
+# one, or for the compound that names
+# the identifier itself.
+_DOMESTIC_SUFFIX = (
+    r"(?:(?:[ \t\u00a0_-]+)?(?i:number|no\.?|#|id|reference"
+    r"|ref\.?|code|registration)(?![a-z])){0,2}")
+_DOMESTIC_SUFFIX1 = _DOMESTIC_SUFFIX.replace("{0,2}", "{1,3}")
+_DOMESTIC_IDENTIFIERS = tuple(
+    (name, re.compile(pattern), check)
+    for name, pattern, check in (
+        # The separator may be a colon, an
+        # equals, the word "is", or the quotes
+        # of a pasted JSON pair, and the label
+        # may be spaced with any run of
+        # horizontal whitespace, hyphenated,
+        # underscored or camelCase. The
+        # lookahead refuses an "@", so an
+        # email after a label still leaves
+        # whole as "[address]" with its local
+        # part intact, and a spaced value's
+        # groups carry a digit, so the words
+        # after it stay. A named scheme or
+        # route first: the Domestic Abuse Act,
+        # a domestic abuse protection order or
+        # notice, a non molestation order, an
+        # occupation order, a stalking
+        # protection order, a MARAC (multi
+        # agency risk assessment conference),
+        # an IDVA (independent domestic
+        # violence advocate or advisor), Clare
+        # law, a sanctuary scheme, safe
+        # accommodation, a perpetrator
+        # programme, and a DASH risk
+        # assessment.
+        ("named scheme or route",
+         r"\b((?:(?i:domestic)"
+         r"(?:[ \t\u00a0_-]+)?(?i:abuse)"
+         r"(?:[ \t\u00a0_-]+)?(?i:act)"
+         r"|(?i:domestic)(?:[ \t\u00a0_-]+)?(?i:abuse)"
+         r"(?:[ \t\u00a0_-]+)?(?i:protection)"
+         r"(?:[ \t\u00a0_-]+)?(?i:order)"
+         r"|(?i:domestic)(?:[ \t\u00a0_-]+)?(?i:abuse)"
+         r"(?:[ \t\u00a0_-]+)?(?i:protection)"
+         r"(?:[ \t\u00a0_-]+)?(?i:notice)"
+         r"|(?i:non)(?:[ \t\u00a0_-]+)?(?i:molestation)"
+         r"(?:[ \t\u00a0_-]+)?(?i:order)"
+         r"|(?i:occupation)"
+         r"(?:[ \t\u00a0_-]+)?(?i:order)"
+         r"|(?i:stalking)"
+         r"(?:[ \t\u00a0_-]+)?(?i:protection)"
+         r"(?:[ \t\u00a0_-]+)?(?i:order)"
+         r"|(?i:multi)(?:[ \t\u00a0_-]+)?(?i:agency)"
+         r"(?:[ \t\u00a0_-]+)?(?i:risk)"
+         r"(?:[ \t\u00a0_-]+)?(?i:assessment)"
+         r"(?:[ \t\u00a0_-]+)?(?i:conference)"
+         r"|(?i:marac)"
+         r"|(?i:independent)"
+         r"(?:[ \t\u00a0_-]+)?(?i:domestic)"
+         r"(?:[ \t\u00a0_-]+)?(?i:violence)"
+         r"(?:[ \t\u00a0_-]+)?(?i:advocate)"
+         r"|(?i:independent)"
+         r"(?:[ \t\u00a0_-]+)?(?i:domestic)"
+         r"(?:[ \t\u00a0_-]+)?(?i:violence)"
+         r"(?:[ \t\u00a0_-]+)?(?i:advisor)"
+         r"|(?i:idva)"
+         r"|(?i:clare)(?:[ \t\u00a0_-]+)?(?i:law)"
+         r"|(?i:sanctuary)"
+         r"(?:[ \t\u00a0_-]+)?(?i:scheme)"
+         r"|(?i:safe)"
+         r"(?:[ \t\u00a0_-]+)?(?i:accommodation)"
+         r"|(?i:perpetrator)"
+         r"(?:[ \t\u00a0_-]+)?(?i:programme)"
+         r"|(?i:dash)(?:[ \t\u00a0_-]+)?(?i:risk)"
+         r"(?:[ \t\u00a0_-]+)?(?i:assessment)"
+         r")"
+         + _DOMESTIC_POSS + _DOMESTIC_SUFFIX
+         + _DOMESTIC_SEP + r")"
+         + _DOMESTIC_VALUE,
+         _is_domestic_identifier),
+        # The compounds that name the
+        # identifier itself: a domestic abuse
+        # or domestic violence referral, case,
+        # incident or report; a refuge
+        # referral or placement; a MARAC
+        # referral or case; an IDVA referral
+        # or case; a coercive control,
+        # stalking, harassment, economic
+        # abuse, financial abuse, forced
+        # marriage, honour based abuse, female
+        # genital mutilation or intimate
+        # partner violence case; a domestic
+        # homicide review; a safety plan; and
+        # a safe house placement. A
+        # safeguarding referral and a victim
+        # case are other families', so neither
+        # is here.
+        ("domestic abuse entry",
+         r"\b((?:(?i:domestic)"
+         r"(?:[ \t\u00a0_-]+)?(?i:abuse)"
+         r"(?:[ \t\u00a0_-]+)?(?i:referral)"
+         r"|(?i:domestic)"
+         r"(?:[ \t\u00a0_-]+)?(?i:violence)"
+         r"(?:[ \t\u00a0_-]+)?(?i:referral)"
+         r"|(?i:domestic)(?:[ \t\u00a0_-]+)?(?i:abuse)"
+         r"(?:[ \t\u00a0_-]+)?(?i:case)"
+         r"|(?i:domestic)"
+         r"(?:[ \t\u00a0_-]+)?(?i:violence)"
+         r"(?:[ \t\u00a0_-]+)?(?i:case)"
+         r"|(?i:domestic)(?:[ \t\u00a0_-]+)?(?i:abuse)"
+         r"(?:[ \t\u00a0_-]+)?(?i:incident)"
+         r"|(?i:domestic)"
+         r"(?:[ \t\u00a0_-]+)?(?i:incident)"
+         r"|(?i:domestic)(?:[ \t\u00a0_-]+)?(?i:abuse)"
+         r"(?:[ \t\u00a0_-]+)?(?i:report)"
+         r"|(?i:domestic)"
+         r"(?:[ \t\u00a0_-]+)?(?i:violence)"
+         r"(?:[ \t\u00a0_-]+)?(?i:incident)"
+         r"|(?i:domestic)"
+         r"(?:[ \t\u00a0_-]+)?(?i:violence)"
+         r"(?:[ \t\u00a0_-]+)?(?i:report)"
+         r"|(?i:refuge)(?:[ \t\u00a0_-]+)?(?i:referral)"
+         r"|(?i:refuge)"
+         r"(?:[ \t\u00a0_-]+)?(?i:placement)"
+         r"|(?i:marac)(?:[ \t\u00a0_-]+)?(?i:referral)"
+         r"|(?i:marac)(?:[ \t\u00a0_-]+)?(?i:case)"
+         r"|(?i:idva)(?:[ \t\u00a0_-]+)?(?i:referral)"
+         r"|(?i:idva)(?:[ \t\u00a0_-]+)?(?i:case)"
+         r"|(?i:coercive)"
+         r"(?:[ \t\u00a0_-]+)?(?i:control)"
+         r"(?:[ \t\u00a0_-]+)?(?i:case)"
+         r"|(?i:stalking)(?:[ \t\u00a0_-]+)?(?i:case)"
+         r"|(?i:harassment)(?:[ \t\u00a0_-]+)?(?i:case)"
+         r"|(?i:economic)(?:[ \t\u00a0_-]+)?(?i:abuse)"
+         r"(?:[ \t\u00a0_-]+)?(?i:case)"
+         r"|(?i:financial)(?:[ \t\u00a0_-]+)?(?i:abuse)"
+         r"(?:[ \t\u00a0_-]+)?(?i:case)"
+         r"|(?i:forced)(?:[ \t\u00a0_-]+)?(?i:marriage)"
+         r"(?:[ \t\u00a0_-]+)?(?i:case)"
+         r"|(?i:honour)(?:[ \t\u00a0_-]+)?(?i:based)"
+         r"(?:[ \t\u00a0_-]+)?(?i:abuse)"
+         r"(?:[ \t\u00a0_-]+)?(?i:case)"
+         r"|(?i:honor)(?:[ \t\u00a0_-]+)?(?i:based)"
+         r"(?:[ \t\u00a0_-]+)?(?i:abuse)"
+         r"(?:[ \t\u00a0_-]+)?(?i:case)"
+         r"|(?i:female)(?:[ \t\u00a0_-]+)?(?i:genital)"
+         r"(?:[ \t\u00a0_-]+)?(?i:mutilation)"
+         r"(?:[ \t\u00a0_-]+)?(?i:case)"
+         r"|(?i:intimate)"
+         r"(?:[ \t\u00a0_-]+)?(?i:partner)"
+         r"(?:[ \t\u00a0_-]+)?(?i:violence)"
+         r"(?:[ \t\u00a0_-]+)?(?i:case)"
+         r"|(?i:domestic)"
+         r"(?:[ \t\u00a0_-]+)?(?i:homicide)"
+         r"(?:[ \t\u00a0_-]+)?(?i:review)"
+         r"|(?i:safety)(?:[ \t\u00a0_-]+)?(?i:plan)"
+         r"|(?i:safe)(?:[ \t\u00a0_-]+)?(?i:house)"
+         r"(?:[ \t\u00a0_-]+)?(?i:placement)"
+         r")"
+         + _DOMESTIC_POSS + _DOMESTIC_SUFFIX
+         + _DOMESTIC_SEP + r")"
+         + _DOMESTIC_VALUE,
+         _is_domestic_identifier),
+        # The bare nouns need their id or
+        # reference word: "my refuge is
+        # 12345678" is a value, not a refuge,
+        # and a domestic abuse count is not a
+        # domestic abuse reference, so this
+        # row asks for one: a domestic abuse,
+        # domestic violence, refuge, MARAC,
+        # IDVA, coercive control, stalking,
+        # harassment, perpetrator, survivor,
+        # safe house, sanctuary scheme or
+        # domestic homicide id, number or
+        # reference.
+        ("domestic abuse identifier",
+         r"\b((?:(?i:domestic)"
+         r"(?:[ \t\u00a0_-]+)?(?i:abuse)"
+         r"|(?i:domestic)"
+         r"(?:[ \t\u00a0_-]+)?(?i:violence)"
+         r"|(?i:refuge)"
+         r"|(?i:marac)"
+         r"|(?i:idva)"
+         r"|(?i:coercive)"
+         r"(?:[ \t\u00a0_-]+)?(?i:control)"
+         r"|(?i:stalking)"
+         r"|(?i:harassment)"
+         r"|(?i:perpetrator)"
+         r"|(?i:survivor)"
+         r"|(?i:safe)(?:[ \t\u00a0_-]+)?(?i:house)"
+         r"|(?i:sanctuary)"
+         r"(?:[ \t\u00a0_-]+)?(?i:scheme)"
+         r"|(?i:domestic)"
+         r"(?:[ \t\u00a0_-]+)?(?i:homicide)"
+         r")"
+         + _DOMESTIC_POSS + _DOMESTIC_SUFFIX1
+         + _DOMESTIC_SEP + r")"
+         + _DOMESTIC_VALUE,
+         _is_domestic_identifier),
+    )
+)
+
+
 #: An email address: scrub takes URLs, IP addresses and key-like strings,
 #: but an email is an address too and must not leave the hand.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: A URL, on scrub's own shape (a plus-bearing scheme among
+#: them): _take_domestic_identifiers leaves a candidate
+#: inside one whole, and scrub takes it as "[url]".
+_URL = re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
+# A bare scheme name and a bare number
+# followed by a count word ("MARAC
+# 12345 cases reviewed") is a count,
+# not an identifier: the number stays.
+# A label carrying its id or reference
+# word, or a value with a letter in it,
+# is an identifier whatever follows it.
+_DOMESTIC_COUNT = re.compile(
+    _DOMESTIC_H + r"+(?:cases?|referrals?|incidents?|reports?"
+    r"|placements?|orders?|notices?|reviews?|assessments?"
+    r"|conferences?|people|persons?|victims?|survivors?"
+    r"|children|women|men|families|households?|applications?"
+    r"|requests?|calls?|contacts?|visits?|meetings?|sessions?"
+    r"|days?|weeks?|months?|years?)(?![A-Za-z])", re.IGNORECASE)
+_DOMESTIC_LABEL_SUFFIX = re.compile(
+    r"(?i)(?:number|reference|registration|code|ref\.?|id"
+    r"|no\.?|#)[^A-Za-z0-9]*$")
+
+
+def _take_domestic_identifiers(text: str) -> str:
+    """TEXT with every domestic abuse identifier in
+    _DOMESTIC_IDENTIFIERS taken out, before scrub runs. A
+    candidate inside an address or a URL is left whole for
+    scrub to take as "[address]" or "[url]": taking only
+    the identifier-shaped prefix of one (the local part
+    before a "+", a plus-bearing scheme) would leave a
+    remainder neither pass recognises."""
+    for name, pattern, check in _DOMESTIC_IDENTIFIERS:
+        protected = sorted(
+            [match.span() for match in _EMAIL.finditer(text)]
+            + [match.span() for match in _URL.finditer(text)])
+        out: list[str] = []
+        pos = 0
+        span = 0
+        for match in pattern.finditer(text):
+            start, end = match.span(2)
+            while span < len(protected) and protected[span][1] <= start:
+                span += 1
+            if (span < len(protected)
+                    and protected[span][0] < end):
+                continue
+            if not check(match.group(2)):
+                continue
+            tail = _DOMESTIC_QUERY.match(text, end)
+            if (name == "named scheme or route" and not tail
+                    and re.fullmatch(
+                        r"\d(?:[\d-]|" + _DOMESTIC_H + r")*",
+                        match.group(2))
+                    and not _DOMESTIC_LABEL_SUFFIX.search(
+                        match.group(1))
+                    and _DOMESTIC_COUNT.match(text, end)):
+                continue
+            out.append(text[pos:match.start()])
+            out.append(match.group(1) + "[key]")
+            pos = tail.end() if tail else end
+        out.append(text[pos:])
+        text = "".join(out)
+    return text
 #: A MAC address: six hex pairs on one separator. scrub and _IPV6 both miss
 #: it (no "::", not eight groups), so a poster's hardware address left the
 #: hand verbatim. A clock (three groups) never matches.
@@ -113,7 +518,8 @@ def plain(value: Any) -> str:
     parser.feed(value)
     parser.close()
     text = _REPLY_LINK.sub("", "".join(parser.parts))
-    lines = [_MAC.sub("[address]", _IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000)))) for line in text.split("\n")]
+    taken = _take_domestic_identifiers(_EMBEDDED.sub("[host]", text))
+    lines = [_MAC.sub("[address]", _IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(line, 10_000)))) for line in taken.split("\n")]
     out: list[str] = []
     for line in lines:
         if line or (out and out[-1]):
