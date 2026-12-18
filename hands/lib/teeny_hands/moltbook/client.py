@@ -26,7 +26,9 @@ _ID = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 def base() -> str:
     value = hand.setting("MOLTBOOK_API_BASE", API_BASE) or API_BASE
     parts = urllib.parse.urlsplit(value)
-    host = (parts.hostname or "").lower()
+    # A trailing dot names the same host (moltbook.com. is the bare domain,
+    # localhost. is this machine), so judge the host without it.
+    host = (parts.hostname or "").lower().rstrip(".")
     if host == "moltbook.com":
         raise hand.HandError("MOLTBOOK_API_BASE must be https://www.moltbook.com: the bare domain redirects and drops the key")
     if parts.scheme != "https" and host not in _LOCAL:

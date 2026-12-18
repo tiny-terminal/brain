@@ -305,3 +305,16 @@ class PeersTest(Scratch):
         out = reads.peers(1)
         self.assertEqual(len(self.mb.requests("GET", "/posts")), reads.PEERS_MAX)
         self.assertEqual(len(out["not_read"]), 3)
+
+
+class BaseTest(Scratch):
+    def test_the_bare_domain_with_a_trailing_dot_is_still_the_bare_domain(self):
+        # moltbook.com. is the same host as moltbook.com: it redirects to
+        # www and drops the key, so it is refused like the bare domain.
+        for base in ("https://moltbook.com./api/v1", "https://MOLTBOOK.COM./api/v1"):
+            with self.subTest(base=base):
+                self.configure(MOLTBOOK_API_BASE=base)
+                with self.assertRaises(hand.HandError):
+                    client.base()
+        self.configure(MOLTBOOK_API_BASE="https://www.moltbook.com/api/v1")
+        self.assertEqual(client.base(), "https://www.moltbook.com/api/v1")
