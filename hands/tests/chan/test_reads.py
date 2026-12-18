@@ -103,6 +103,165 @@ class PlainTextTest(Scratch):
                          "aa:bb-cc:dd-ee:ff")
 
 
+    def test_mental_health_and_crisis_identifiers_are_taken_out_from_one_table(self):
+        # A CAMHS referral, a crisis team
+        # case or a mental health tribunal
+        # number is a short run of letters,
+        # digits, hyphens and spaces, so
+        # none of the family reaches scrub's
+        # key-like screen and the number a
+        # mental health or crisis team asks
+        # for first, and the handle one
+        # referral, detention or tribunal
+        # case is filed under, left whole. I
+        # take every spelling out from one
+        # table; the label is what tells a
+        # real one from a lookalike -- a
+        # mental health count, a crisis team
+        # count, the year of an Act -- which
+        # stays standing. The examples are
+        # built, not anyone's real numbers.
+        for text, expected in (
+            ('mental health act reference MH12345678', 'mental health act reference [key]'),
+            ('mental health tribunal reference 12345678', 'mental health tribunal reference [key]'),
+            ('approved mental health professional reference MH12345678', 'approved mental health professional reference [key]'),
+            ('community treatment order reference 12345678', 'community treatment order reference [key]'),
+            ('hospital order reference MH12345678', 'hospital order reference [key]'),
+            ('place of safety reference 12345678', 'place of safety reference [key]'),
+            ('nearest relative reference MH12345678', 'nearest relative reference [key]'),
+            ('crisis team reference 12345678', 'crisis team reference [key]'),
+            ('crisis line reference MH12345678', 'crisis line reference [key]'),
+            ('home treatment team reference 12345678', 'home treatment team reference [key]'),
+            ('community mental health team reference MH12345678', 'community mental health team reference [key]'),
+            ('early intervention in psychosis reference 12345678', 'early intervention in psychosis reference [key]'),
+            ('assertive outreach reference MH12345678', 'assertive outreach reference [key]'),
+            ('perinatal mental health reference 12345678', 'perinatal mental health reference [key]'),
+            ('child and adolescent mental health reference MH12345678', 'child and adolescent mental health reference [key]'),
+            ('camhs reference 12345678', 'camhs reference [key]'),
+            ('talking therapies reference MH12345678', 'talking therapies reference [key]'),
+            ('crisis assessment reference 12345678', 'crisis assessment reference [key]'),
+            ('mental health assessment reference MH12345678', 'mental health assessment reference [key]'),
+            ('section 136 reference 12345678', 'section 136 reference [key]'),
+            ('section 2 reference MH12345678', 'section 2 reference [key]'),
+            ('section 3 reference 12345678', 'section 3 reference [key]'),
+            ('mental health referral reference MH12345678', 'mental health referral reference [key]'),
+            ('crisis referral reference 12345678', 'crisis referral reference [key]'),
+            ('camhs referral reference MH12345678', 'camhs referral reference [key]'),
+            ('psychiatry referral reference 12345678', 'psychiatry referral reference [key]'),
+            ('psychology referral reference MH12345678', 'psychology referral reference [key]'),
+            ('talking therapies referral reference 12345678', 'talking therapies referral reference [key]'),
+            ('eating disorder referral reference MH12345678', 'eating disorder referral reference [key]'),
+            ('perinatal mental health referral reference 12345678', 'perinatal mental health referral reference [key]'),
+            ('mental health case reference MH12345678', 'mental health case reference [key]'),
+            ('crisis case reference 12345678', 'crisis case reference [key]'),
+            ('mental health tribunal case reference MH12345678', 'mental health tribunal case reference [key]'),
+            ('mental health detention reference 12345678', 'mental health detention reference [key]'),
+            ('conditional discharge reference MH12345678', 'conditional discharge reference [key]'),
+            ('section 117 aftercare reference 12345678', 'section 117 aftercare reference [key]'),
+            ('crisis plan reference MH12345678', 'crisis plan reference [key]'),
+            ('nearest relative nomination reference 12345678', 'nearest relative nomination reference [key]'),
+            ('place of safety detention reference MH12345678', 'place of safety detention reference [key]'),
+            ('mental health reference 12345678', 'mental health reference [key]'),
+            ('crisis reference MH12345678', 'crisis reference [key]'),
+            ('psychiatry reference 12345678', 'psychiatry reference [key]'),
+            ('psychiatric reference MH12345678', 'psychiatric reference [key]'),
+            ('psychology reference 12345678', 'psychology reference [key]'),
+            ('psychosis reference MH12345678', 'psychosis reference [key]'),
+            ('eating disorder reference 12345678', 'eating disorder reference [key]'),
+            ('self harm reference MH12345678', 'self harm reference [key]'),
+            ('suicide prevention reference 12345678', 'suicide prevention reference [key]'),
+            ('camhs referral reference: MH12345678', 'camhs referral reference: [key]'),
+            ('camhs referral reference=MH12345678', 'camhs referral reference=[key]'),
+            ('the camhs referral reference is MH12345678', 'the camhs referral reference is [key]'),
+            ('"camhsReferralReference": "MH12345678"', '"camhsReferralReference": "[key]"'),
+            ('camhs_referral_reference MH12345678', 'camhs_referral_reference [key]'),
+            ('camhs-referral-reference MH12345678', 'camhs-referral-reference [key]'),
+            ('Camhs Referral Reference MH12345678', 'Camhs Referral Reference [key]'),
+            ('camhs\treferral\treference MH12345678', 'camhs referral reference [key]'),
+            ('camhs  referral  reference   MH12345678', 'camhs referral reference [key]'),
+            ('camhs\xa0referral\xa0reference MH12345678', 'camhs referral reference [key]'),
+            ('camhs referral reference 1234 5678 9012', 'camhs referral reference [key]'),
+            ('camhs referral reference ab12 cd34 ef56', 'camhs referral reference [key]'),
+            ('camhs referral reference AB CD1234 EF56', 'camhs referral reference [key]'),
+            ('camhs referral reference AB 1234 5678', 'camhs referral reference [key]'),
+            ('camhs referral reference MH-1234-5678', 'camhs referral reference [key]'),
+            ('camhs referral reference (MH12345678)', 'camhs referral reference [key]'),
+            ('camhs referral reference [MH12345678]', 'camhs referral reference [key]'),
+            ('camhs referral reference ****-****-5678', 'camhs referral reference [key]'),
+            ('camhs referral reference **** **** 5678', 'camhs referral reference [key]'),
+            ('camhs referral reference xxxx-xxxx-5678', 'camhs referral reference [key]'),
+            ('camhs referral reference MH12345678?ref=abc123', 'camhs referral reference [key]'),
+            ('camhs referral reference MH12345678&ref=abc123', 'camhs referral reference [key]'),
+            ('camhs referral reference MH12345678?ref=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', 'camhs referral reference [key]'),
+            ('camhs referral reference https://example.com/case?id=12345678', 'camhs referral reference [url]'),
+            ('camhs referral reference john.doe@example.com', 'camhs referral reference [address]'),
+            ('camhs referral reference www.example.com/case?id=12345678', 'camhs referral reference [key]'),
+            ('camhs referral reference www.example.com/case?ref=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', 'camhs referral reference [key]'),
+            ("my camhs referral's reference is MH12345678", "my camhs referral's reference is [key]"),
+            ('mental health count 12345678', 'mental health count 12345678'),
+            ('crisis team count 12345678', 'crisis team count 12345678'),
+            ('camhs waiting list total 123456', 'camhs waiting list total 123456'),
+            ('mental health act 1983', 'mental health act 1983'),
+            ('section 2 2026', 'section 2 2026'),
+            ('crisis line count 123456', 'crisis line count 123456'),
+            ('talking therapies total 123456', 'talking therapies total 123456'),
+            ('my crisis is 12345678', 'my crisis is 12345678'),
+            ('crisis is pending', 'crisis is pending'),
+            ('camhs referral is pending', 'camhs referral is pending'),
+            ('camhs referral 2026', 'camhs referral 2026'),
+            ('camhs referral 2026-01-01', 'camhs referral 2026-01-01'),
+            ('camhs referral 2026/01/01', 'camhs referral 2026/01/01'),
+            ('camhs referral 01/01/2026', 'camhs referral 01/01/2026'),
+            ('camhs referral (2026/01/01)', 'camhs referral (2026/01/01)'),
+            ('case number 12345678', 'case number 12345678'),
+            ('deprivation of liberty safeguards reference 12345678', 'deprivation of liberty safeguards reference 12345678'),
+            ('court of protection reference 12345678', 'court of protection reference 12345678'),
+            ('mental capacity assessment reference 12345678', 'mental capacity assessment reference 12345678'),
+            ('hospital appointment reference 12345678', 'hospital appointment reference 12345678'),
+            ('the crisis team came today', 'the crisis team came today'),
+            ('12345678', '12345678'),
+            # A grouped value on any horizontal whitespace, a
+            # bracketed multi-group value, a "#" touching its
+            # number, and a label and value either side of a
+            # line break are the same identifier.
+            ('camhs referral reference 1234\t5678', 'camhs referral reference [key]'),
+            ('camhs referral reference 1234\u00a05678', 'camhs referral reference [key]'),
+            ('camhs referral reference 1234  5678', 'camhs referral reference [key]'),
+            ('camhs referral [AB 12 34 56]', 'camhs referral [key]'),
+            ('camhs referral (12 34 56)', 'camhs referral [key]'),
+            ('camhs referral [MH 1234 5678]', 'camhs referral [key]'),
+            ('crisis #12345678', 'crisis #[key]'),
+            ('crisis team #12345678', 'crisis team #[key]'),
+            ('camhs referral #MH12345678', 'camhs referral #[key]'),
+            ('crisis reference#12345678', 'crisis reference#[key]'),
+            ('camhs referral reference:<br>MH12345678', 'camhs referral reference:\n[key]'),
+            ('MH12345678', 'MH12345678'),
+            # A query tail past any cap goes with its reference,
+            # never back out whole.
+            ('camhs referral reference MH12345?note=' + 'a' * 496,
+             'camhs referral reference [key]'),
+            # An email leaves whole as an address, and a whole
+            # key-like token as scrub names it; a short referral
+            # is still a key.
+            ('camhs referral reference mh12345+tag@example.com',
+             'camhs referral reference [address]'),
+            ('camhs referral reference ghp_abc123',
+             'camhs referral reference [redacted]'),
+            ('camhs referral reference MH12345',
+             'camhs referral reference [key]'),
+            # A bare number after a named scheme needs its
+            # marker; a count and the years of an Act stay, and
+            # a self-identifying value is taken as it is.
+            ('crisis team 10000 calls this year',
+             'crisis team 10000 calls this year'),
+            ('Mental Health Act 1983/2007', 'Mental Health Act 1983/2007'),
+            ('crisis team reference 10000', 'crisis team reference [key]'),
+            ('crisis team MH12345678', 'crisis team [key]'),
+            ('camhs referral 12345678', 'camhs referral [key]'),
+        ):
+            self.assertEqual(reads.plain(text), expected, text)
+
+
 class BoardFenceTest(Scratch):
     def test_only_safe_boards_are_read_whatever_is_asked(self):
         for name in ("pol", "b", "r9k", "/pol/", "s", "../x"):
@@ -188,6 +347,20 @@ class CatalogTest(Scratch):
         self.assertEqual(got["dropped"]["screened"], 1)
         self.assertNotIn("nazi", json.dumps(got))
 
+    def test_taking_an_identifier_out_never_unscreens_a_premise(self):
+        # I screen the premise as it read before the identifier
+        # table took anything out, so a held term in the query
+        # tail the table removes still drops the premise.
+        self.catalog(
+            "x",
+            op(1, com="camhs referral reference MH12345?note=retard "
+                      "and the moon is a hard drive tonight"),
+            op(2, com="the government is hiding a second moon "
+                      "behind the first one"))
+        got = reads.catalog("x", 10)
+        self.assertEqual([t["no"] for t in got["threads"]], [2])
+        self.assertEqual(got["dropped"]["screened"], 1)
+
     def test_a_profane_or_sexual_premise_is_now_a_premise(self):
         # 2026-11-22: premises were screened by the whole lexicon at its
         # strictest, and the studio's sparks came through thin. Only a slur
@@ -249,6 +422,20 @@ class ThreadTest(Scratch):
         got = reads.thread("x", 7, 20)
         self.assertEqual([p["no"] for p in got["posts"]], [7, 8, 11])
         self.assertEqual(got["dropped"], {"screened": 1, "empty": 1, "pinned": 0, "general": 0})
+
+    def test_taking_an_identifier_out_never_unscreens_a_post(self):
+        # The same screen as the premise: the post as it read
+        # before the table, so its query tail cannot hide a
+        # held term from the guard.
+        self.thread(
+            "x", 7,
+            op(7, com="camhs referral reference MH12345?note=retard "
+                      "and the moon is a hard drive tonight"),
+            {"no": 8, "resto": 7, "time": int(T0),
+             "com": "it says buy eggs"})
+        got = reads.thread("x", 7, 20)
+        self.assertEqual([p["no"] for p in got["posts"]], [8])
+        self.assertEqual(got["dropped"]["screened"], 1)
 
     def test_only_this_threads_numbered_posts_leave_the_hand(self):
         # The catalog already refuses a bool or out-of-range thread number;
