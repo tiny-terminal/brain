@@ -70,6 +70,12 @@ describe("agent definitions from brain/agents/*.toml", () => {
     expect(() => toolIds(["telepathy"])).toThrow(/no OpenClaw equivalent/);
   });
 
+  it("refuses a tool named like an Object member rather than reading the prototype", () => {
+    for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+      expect(() => toolIds([name])).toThrow(/no OpenClaw equivalent/);
+    }
+  });
+
   it("carries temperature, and names each agent", () => {
     const act = defs.find((d) => d.id === "act")!;
     expect(agentEntry(act, "/w")).toMatchObject({ name: "Teeny (playbook draft)", params: { temperature: 0.8 } });

@@ -83,7 +83,7 @@ export const ALWAYS_DENIED = ["group:automation", "group:messaging", "group:node
 export function toolIds(names: readonly string[], memoryTools = false): string[] {
   const out = new Set<string>();
   for (const name of names) {
-    const mapped = name === "memory" && memoryTools ? MEMORY_TOOLS : TOOL_MAP[name];
+    const mapped = name === "memory" && memoryTools ? MEMORY_TOOLS : Object.hasOwn(TOOL_MAP, name) ? TOOL_MAP[name] : undefined;
     if (!mapped) throw new Error(`agent tool "${name}" has no OpenClaw equivalent (agents/definitions.ts TOOL_MAP)`);
     for (const id of mapped) out.add(id);
   }
