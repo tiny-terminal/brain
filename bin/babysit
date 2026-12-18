@@ -18,6 +18,11 @@
 # reseed or a spine restart as the merge needs, never while a generation
 # or an eval runs (hands/lib/teeny_hands/babysit/deploy.py).
 set -euo pipefail
+# I take no arguments: a stray --dry-run must not sweep, merge or deploy exactly like the pinned cron run.
+if [ "$#" -ne 0 ]; then
+  echo "usage: bin/babysit (no arguments)" >&2
+  exit 2
+fi
 # shellcheck source=bin/lib/teeny.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/teeny.sh"
 
