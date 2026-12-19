@@ -208,8 +208,12 @@ def build() -> str:
     # The core cron job this turn is, when it is one of the mind's own wakes
     # (teeny-guardrails reads it off the prompt): that wake is work, never quiet.
     job = os.environ.get("TEENY_WAKE_JOB") or None
-    digest = (wake_digest.build(owed=len(notes) + waiting, reopened=reopened, job=job)
-              if waiting is not None else "")
+    digest = ""
+    if waiting is not None:
+        try:
+            digest = wake_digest.build(owed=len(notes) + waiting, reopened=reopened, job=job)
+        except Exception as exc:  # fail open: the operator's notes and the inbox still go in
+            print(f"reply-queue: digest: {exc}", file=sys.stderr)
     return "\n\n".join(part for part in (operator, digest, inbox) if part)
 
 

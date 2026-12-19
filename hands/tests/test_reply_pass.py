@@ -124,6 +124,18 @@ class OnlyAnswerable(Scratch):
         self.assertLess(text.index("[since your last wake]"), text.index("[inbox pass]"))
         self.assertIn("waiting for you: 1", text)
 
+    def test_a_digest_that_fails_leaves_the_operator_notes_and_the_inbox_pass(self):
+        # Each part fails open on its own: a digest that errs is left out,
+        # it does not take the operator's notes or the inbox pass with it.
+        from unittest import mock
+        import wake_digest
+        with mock.patch.object(reply_pass, "_inbox_pass", return_value=("[inbox pass] Mail waiting: 1", 1)), \
+                mock.patch.object(reply_pass.operator_notes, "open_notes", return_value=([], [])), \
+                mock.patch.object(reply_pass, "render_operator", return_value="[operator] read the deploy note"), \
+                mock.patch.object(wake_digest, "build", side_effect=RuntimeError("digest db locked")):
+            text = reply_pass.build()
+        self.assertEqual(text, "[operator] read the deploy note\n\n[inbox pass] Mail waiting: 1")
+
     def test_an_inbox_pass_that_fails_leaves_the_digest_out_and_keeps_the_operator_notes(self):
         # A failed read is not an empty inbox: the digest would call the wake
         # quiet with mail waiting, and its record would move on past it.
