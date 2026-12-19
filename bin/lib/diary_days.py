@@ -101,7 +101,8 @@ def verify(root: Path) -> tuple[int, str, set[str]]:
             entry = json.loads(line)
         except ValueError:
             raise hand.Refused("the days chain does not verify", at=f"chain.jsonl:{number}") from None
-        if (not isinstance(entry, dict) or canonical(entry) != line or entry.get("seq") != seq + 1
+        if (not isinstance(entry, dict) or set(entry) != {"date", "prev", "seq", "sha256"}
+                or canonical(entry) != line or entry.get("seq") != seq + 1
                 or entry.get("prev") != prev or not DATE.fullmatch(str(entry.get("date")))):
             raise hand.Refused("the days chain does not verify", at=f"chain.jsonl:{number}")
         page = root / DAYS_DIR / f"{entry['date']}.md"
@@ -127,7 +128,7 @@ def _withheld_path() -> Path:
 def _withheld() -> dict[str, Json]:
     try:
         value = json.loads(_withheld_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return value if isinstance(value, dict) else {}
 

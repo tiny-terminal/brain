@@ -1299,6 +1299,45 @@ class DiaryDaysTest(ReceiptsCase):
         self.assertTrue((preview / "days" / "2026-09-14.md").is_file())
         self.assertFalse((self.root / "state" / "diary-days.json").exists())
 
+    def test_a_chain_line_with_an_extra_field_does_not_verify(self):
+        # verify() checked seq/prev/date/sha256 and that the line is
+        # canonical, but never that the entry is exactly the documented
+        # {"date", "prev", "seq", "sha256"}: a line carrying an extra
+        # free-text field verified as long as head.json agreed with its
+        # hash, so the next run would keep publishing that smuggled text
+        # in the public chain. head.json already had to match exactly.
+        root = self.scratch / "days-root"
+        (root / "days").mkdir(parents=True)
+        page = "# Monday\n\nquiet day.\n"
+        (root / "days" / "2026-09-14.md").write_text(page)
+        entry = {"date": "2026-09-14", "prev": receipts.diary_days.GENESIS, "seq": 1,
+                 "sha256": receipts.diary_days.page_hash(page), "note": "smuggled"}
+        line = receipts.diary_days.canonical(entry)
+        (root / "days" / "chain.jsonl").write_text(line + "\n")
+        head = {"seq": 1, "hash": receipts.diary_days.line_hash(line)}
+        (root / "days" / "head.json").write_text(receipts.diary_days.canonical(head) + "\n")
+        with self.assertRaises(receipts.diary_days.hand.Refused):
+            receipts.diary_days.verify(root)
+        del entry["note"]
+        line = receipts.diary_days.canonical(entry)
+        (root / "days" / "chain.jsonl").write_text(line + "\n")
+        head = {"seq": 1, "hash": receipts.diary_days.line_hash(line)}
+        (root / "days" / "head.json").write_text(receipts.diary_days.canonical(head) + "\n")
+        self.assertEqual(receipts.diary_days.verify(root)[2], {"2026-09-14"})
+
+    def test_a_withheld_file_nested_too_deeply_reads_as_none_not_a_crash(self):
+        # _withheld() caught only (OSError, ValueError): a diary-days.json
+        # nested deeper than the interpreter can parse raises
+        # RecursionError and kills the receipts run, instead of reading
+        # as no withheld record like a missing or corrupt file (the page
+        # is then re-screened by the secret gate and the guard).
+        path = self.root / "state" / "diary-days.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("[" * 20000 + "]" * 20000)
+        self.assertEqual(receipts.diary_days._withheld(), {})
+        path.write_text('{"2026-09-14": {"why": "held"}}')
+        self.assertEqual(receipts.diary_days._withheld(), {"2026-09-14": {"why": "held"}})
+
 
 class MemorySnapshotsTest(ReceiptsCase):
     """Each dream's snapshot of MEMORY.md lands in the diary repository as
