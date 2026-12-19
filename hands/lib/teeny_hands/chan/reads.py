@@ -680,7 +680,13 @@ def raw_catalog(board: str, api: RestApi | None = None) -> list[Mapping[str, Any
     threads: list[Mapping[str, Any]] = []
     seen: set[int] = set()
     for page in got if isinstance(got, list) else []:
-        for thread in (page.get("threads") if isinstance(page, Mapping) else None) or []:
+        listed = page.get("threads") if isinstance(page, Mapping) else None
+        if listed is not None and not isinstance(listed, list):
+            # Not a catalog page: a number or bool here crashed the whole
+            # sparks draw with a TypeError, where an unreadable board is
+            # meant to be named in `unavailable` and the rest answer.
+            raise hand.HandError(f"no catalog for /{board}/ (its threads is not a list)")
+        for thread in listed or []:
             no = thread.get("no") if isinstance(thread, Mapping) else None
             if isinstance(no, int) and not isinstance(no, bool) and 0 < no < client._MAX_NO and no not in seen:
                 seen.add(no)

@@ -551,5 +551,19 @@ class SparksTest(Scratch):
         with self.assertRaises(hand.HandError):
             reads.sparks("sci", 3, seed="s")
 
+    def test_a_catalog_whose_threads_is_not_a_list_is_an_unreadable_board(self):
+        # A page whose `threads` is a number or a bool is not a catalog:
+        # iterating it crashed the whole draw with a TypeError, though a
+        # board that cannot be read is meant to be named in `unavailable`
+        # while the rest still answer.
+        self.chan.route("GET", "/sci/catalog.json", [{"page": 1, "threads": 123}])
+        self.chan.route("GET", "/tv/catalog.json", [{"page": 1, "threads": True}])
+        got = reads.sparks("sci,tv,lit", 3, seed="s")
+        self.assertEqual(len(got["sparks"]), 3)
+        self.assertTrue(all(s["board"] == "lit" for s in got["sparks"]))
+        self.assertEqual([u.split(":")[0] for u in got["unavailable"]], ["/sci/", "/tv/"])
+        with self.assertRaises(hand.HandError):
+            reads.catalog("sci", 10)
+
     def test_there_are_never_more_sparks_than_threads(self):
         self.assertEqual(len(reads.sparks("lit", 20, seed="s")["sparks"]), 10)
