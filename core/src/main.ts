@@ -94,12 +94,22 @@ export interface RunningCore {
   stop: () => Promise<void>;
 }
 
-function compactionTrigger(env: Env): number {
+export function compactionTrigger(env: Env): number {
   const given = env.TEENY_COMPACTION_TRIGGER_TOKENS?.trim();
   if (!given) return COMPACTION_TRIGGER_TOKENS;
-  const n = Number(given);
+  // Plain digits only: Number() also reads "5e4" and "0xc350" as a trigger.
+  const n = /^\d+$/.test(given) ? Number(given) : Number.NaN;
   if (!Number.isInteger(n) || n <= KEEP_RECENT_TOKENS) throw new Error(`TEENY_COMPACTION_TRIGGER_TOKENS must be an integer above ${KEEP_RECENT_TOKENS}`);
   return n;
+}
+
+/** TEENY_METER_PORT as plain digits in 1..65535, as the Gateway port already is; Number() also reads "0x1f90" and "1e3" as ports, and a non-number became NaN for the meter to fail on. */
+export function meterPort(env: Env): number {
+  const raw = env.TEENY_METER_PORT?.trim();
+  if (!raw) return METER_PORT;
+  const port = /^\d{1,5}$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`TEENY_METER_PORT is not a port: ${env.TEENY_METER_PORT}`);
+  return port;
 }
 
 /** Where bin/lib/core_config.py wrote the core's config.toml (the wallet reads it from the same place). */
@@ -457,7 +467,7 @@ async function startCoreInner(env: Env, opts: StartOptions): Promise<RunningCore
     try {
       const meter = await startMeter({
         upstream: env.LOCAL_OPENAI_URL,
-        port: Number(env.TEENY_METER_PORT || METER_PORT),
+        port: meterPort(env),
         ...(tracing.otel ? { otlpUrl: tracing.otel.endpoint, captureContent: tracing.otel.captureContent } : {}),
         onCharge: (c) => {
           const row = chargeRow(c);
