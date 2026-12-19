@@ -39,13 +39,21 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         texts = json.load(sys.stdin)
-    except json.JSONDecodeError as error:
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
         print(f"not JSON: {error}", file=sys.stderr)
         return 2
     if not isinstance(texts, list) or not all(isinstance(t, str) for t in texts):
         print("the body must be a JSON list of strings", file=sys.stderr)
         return 2
-    print(json.dumps(measure(argv[0], texts)))
+    try:
+        measured = measure(argv[0], texts)
+    except UnicodeEncodeError:
+        # A lone surrogate (from a \ud800 escape, or a byte that is not
+        # UTF-8 read through surrogateescape) has no UTF-16 length for
+        # the guard to count; refuse it as a bad body, not a traceback.
+        print("the body must be a JSON list of strings the guard can count", file=sys.stderr)
+        return 2
+    print(json.dumps(measured))
     return 0
 
 

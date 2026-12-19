@@ -986,6 +986,17 @@ check "a pick reaches the hand with no vetoed field, whatever the model wrote th
 rm -f "$brain/playbooks/brief.md" "$brain/playbooks/peer-quote.md" "$scratch/hands/brief" "$scratch/hands/story"
 for name in x-quote take show shiplog growth; do rm -f "$brain/playbooks/$name.md"; done
 
+# bin/lib/post_length.py refuses a text with no UTF-16 length (a lone
+# surrogate, a byte that is not UTF-8) with exit 2, not a traceback.
+code=0
+printf '["\\ud800"]' | python3 "$here/../lib/post_length.py" x >/dev/null 2>&1 || code=$?
+check "post_length refuses a lone surrogate with exit 2" test "$code" = 2
+code=0
+printf '["\377"]' | python3 "$here/../lib/post_length.py" x >/dev/null 2>&1 || code=$?
+check "post_length refuses a byte that is not UTF-8 with exit 2" test "$code" = 2
+out="$(printf '["hi"]' | python3 "$here/../lib/post_length.py" x)"
+check "post_length still measures a plain text" grep -q '"lengths": \[2\]' <<<"$out"
+
 if [ "$failures" -gt 0 ]; then
   printf '%d failure(s)\n' "$failures" >&2
   exit 1
