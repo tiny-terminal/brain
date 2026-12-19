@@ -46,6 +46,17 @@ class Surfaces(unittest.TestCase):
         self.assertEqual(sel.off_surface({"id": "f:refusals:moltbook-threads:duplicate", "text": "refused"},
                                          ("moltbook",)), "moltbook")
 
+    def test_a_skipped_surface_is_its_own_word_not_letters_inside_another(self):
+        # `x` is a surface of mine, so EVOLVE_SKIP_SURFACES=x is a setting an
+        # operator can write; it must not leave alone every learning whose
+        # words merely hold the letter.
+        for text in ("the mix law: reach-per-post is my bottleneck", "next fix: measure before I write"):
+            self.assertIsNone(sel.off_surface({"id": "m121", "text": text}, ("x",)), text)
+        self.assertIsNone(sel.off_surface({"id": "m9", "text": "email pacing"}, ("mail",)))
+        self.assertEqual(sel.off_surface({"id": "m9", "text": "posting on x today"}, ("x",)), "x")
+        self.assertEqual(sel.off_surface({"id": "f:act_failed:x-daily", "text": "every run failed",
+                                           "files": ["brain/playbooks/x-daily.md"]}, ("x",)), "x")
+
     def test_nothing_is_left_alone_when_nothing_is_skipped(self):
         self.assertIsNone(sel.off_surface({"id": "m19", "text": "moltbook pacing"}, ()))
 

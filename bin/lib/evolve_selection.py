@@ -36,6 +36,7 @@ Frozen with bin/: a candidate cannot change how it is selected.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Iterable, Mapping
 
 import evolve_outcomes as eo
@@ -98,11 +99,15 @@ def _texts(item: Any) -> list[str]:
 
 
 def off_surface(item: Any, skip: Iterable[str]) -> str | None:
-    """The skipped surface ITEM is about, or None: one whose name appears in
-    its id, subject, text or files (`f:act_failed:moltbook-general`, a
-    learning that says "moltbook pacing", brain/playbooks/moltbook-daily.md)."""
+    """The skipped surface ITEM is about, or None: one whose name appears as
+    its own word in its id, subject, text or files
+    (`f:act_failed:moltbook-general`, a learning that says "moltbook
+    pacing", brain/playbooks/moltbook-general.md). Letters inside another
+    word are no surface: skipping `x` does not leave alone every learning
+    that says "mix", "next" or "fix", and skipping `mail` is not skipping
+    every one that says "email"."""
     said = " ".join(_texts(item)).lower()
-    return next((s for s in skip if s and s in said), None)
+    return next((s for s in skip if s and re.search(rf"(?<![a-z0-9]){re.escape(s)}(?![a-z0-9])", said)), None)
 
 
 def gating_tasks(tasks: Iterable[str], skip: Iterable[str]) -> list[str]:
