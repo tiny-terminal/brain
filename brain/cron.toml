@@ -500,3 +500,16 @@ catch_up = true
 schedule = "30 9 * * *"
 tz = "UTC"
 command = "bin/box originals-count days=7 until=yesterday log"
+
+# I ask a person once per dead channel (home/tools/outage-asks), naming the
+# one fix only they can take: top up my X API credits when X is silent with
+# an x_paused/402 refusal, find the secrets/ key my receipts match when
+# teeny.receipts has no ok run and at least 2 errors in a day, and run
+# hands/moltbook unlock when no Moltbook post or comment has landed while
+# the follow side still does. Hourly at :17. It reads pulse, opens at most
+# one issue per lane per outage (adopting an open ask with the same title
+# instead of duplicating it), never closes one, and writes its result to
+# state/home/work/outage-asks.json for my mind to read.
+[jobs.outage-asks]
+schedule = "17 * * * *"
+command = "bin/box outage-asks"

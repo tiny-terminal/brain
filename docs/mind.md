@@ -883,6 +883,55 @@ the guard wherever it runs. Those change only by a pull request a person
 merges, until the keys sit behind something that enforces the guard for
 them.
 
+### Asking a person about a dead channel: outage-asks
+
+Three of Teeny's channels can each be blocked on a single action only a
+person can take, and nothing used to ask for any of them where a person
+would see it. The `outage-asks` tool (`home/tools/outage-asks/`, run
+hourly as `bin/box outage-asks`) judges those three lanes from pulse and
+opens one issue per outage, with the person's exact fix in the title:
+`Needs a person: top up the X API credits (X silent since …)` when no X
+post or reply has landed for 24 hours and a refusal carrying `x_paused`
+or `402` reached pulse (X silence with no such refusal is `unknown`,
+because a normal `x_paused` refusal never reaches the fields pulse
+carries and `bin/` is frozen); `Needs a person: find the secrets/ key my
+receipts match (see #1046)` when `teeny.receipts` has no ok run and at
+least 2 errors in 24 hours; and `Needs a person: run hands/moltbook
+unlock` when no accepted Moltbook post or comment has landed for
+48 hours and either a write sits hidden (challenge failed or
+unanswered — that alone is enough, no follow check needed) or the
+moltbook-follow job last ran ok in that window. That job row is only
+a proxy for the follow side working — pulse carries no actual follow
+landing, and a successful run may follow nobody — so the ask is not
+proof of a write lock. A lane pulse cannot judge is `unknown` and opens nothing.
+Before opening, the tool searches the open issues for the lane's fixed
+title prefix and adopts an ask that already exists for this outage, so
+there is never more than one open ask per lane; an incomplete search
+(the 100-issue page or broker-clipped rows) opens nothing, and it never
+closes an ask. Because that issue list can be cached for ten minutes, a
+create whose answer never arrived — a timeout, a non-JSON answer, or a
+bare `error` status, which may mean the issue was created and only the
+response lost — leaves a persisted `pending_since` marker: inside the
+cache window the tool waits rather than filing a second ask off a list
+that may predate the first, and after it the search adopts the landed
+ask. Only a definitive answer (a number, a refusal, a rehearsal,
+issuance off) clears the marker, and ambiguous failures count toward
+the same 3-attempt cap and 24-hour cooldown as refusals. The attempt
+is charged in the same pre-dispatch write as the marker, so a run
+stopped after the broker spent a slot but before the answer was
+recorded still counts against that cap — a later run that finds no
+landed ask and a spent count cools down instead of dispatching
+again. A rehearsed open or issuance turned off
+never reaches GitHub and is not charged as an attempt (the
+pre-dispatch charge is refunded, as it is for a landed ask), and a state file
+that can neither be read nor renamed aside stops the run instead of
+being overwritten. A lane counts as recovered only after
+2 consecutive clean runs, because the X pause flaps. Each run writes its
+result to `state/home/work/outage-asks.json`, the copy the mind reads:
+per lane, `status` (`down`, `up` or `unknown`), `since`, `evidence`, the
+open ask's `issue` number and the open `attempts`, plus which issues
+that run `opened` and any `errors`.
+
 ## Who talks to it
 
 - **The operator**: `deploy/tell.sh --mind "..."` leaves
