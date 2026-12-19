@@ -734,8 +734,10 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
                 out.append(change.path)
             continue
         interp, args = match.group(1), match.group(2)
-        if interp.endswith(("sh", "bash")) or (
-                interp.endswith("env") and re.search(r"\b(sh|bash)\b", args)):
+        # bash2 is a versioned name some systems install bash under:
+        # like plain bash, it names a shell script for rule 8.
+        if interp.endswith(("sh", "bash", "bash2")) or (
+                interp.endswith("env") and re.search(r"\b(sh|bash|bash2)\b", args)):
             out.append(change.path)
     return out
 
