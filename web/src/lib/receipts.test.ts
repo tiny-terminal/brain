@@ -70,6 +70,16 @@ describe("parseReceipts", () => {
     expect(parseReceipts('not json\n{"seq":"1","at":"x","kind":"x.post"}\n{"seq":1,"at":"x","kind":"BAD KIND"}\n')).toEqual([])
   })
 
+  it("skips a line that names a key twice instead of reading its last value", () => {
+    const at = "2026-11-11T13:15:25Z"
+    // JSON.parse alone keeps the last seq (999) and the last kind, so
+    // either line would count as a receipt it never plainly was.
+    expect(parseReceipts(`{"seq":1,"seq":999,"at":"${at}","kind":"x.post"}`)).toEqual([])
+    expect(parseReceipts(`{"seq":1,"at":"${at}","kind":"x.post","kind":"wallet.paid"}`)).toEqual([])
+    expect(parseReceipts(`{"seq":1,"at":"${at}","kind":"x.post","ref":{"id":"1","id":"2"}}`)).toEqual([])
+    expect(parseReceipts(`{"seq":1,"at":"${at}","kind":"x.post"}`)).toHaveLength(1)
+  })
+
   it("skips receipts whose seq is not a positive whole number or whose time does not parse", () => {
     const at = "2026-11-11T13:15:25Z"
     for (const seq of [0, -5, 1.5, 1e30]) {
@@ -244,6 +254,20 @@ describe("loadReceipts", () => {
       async (url: string) => {
         if (url.includes("head.json")) return Response.json({ seq: 5 })
         return Response.json({ tree: [{ path: "2026/11/2026-11-11.jsonl", type: "blob", mode: "100644" }], truncated: true })
+      },
+    )
+    const result = await loadReceipts()
+    expect(result.source).toBe("unavailable")
+    expect(result.latest).toEqual([])
+    expect(result.tally).toEqual([])
+  })
+
+  it("says unavailable when the head names seq twice instead of printing its last value", async () => {
+    vi.stubGlobal(
+      "fetch",
+      async (url: string) => {
+        if (url.includes("head.json")) return new Response('{"seq":1,"seq":999}', { status: 200 })
+        return new Response(null, { status: 404 })
       },
     )
     const result = await loadReceipts()

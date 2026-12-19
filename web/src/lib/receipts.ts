@@ -105,6 +105,34 @@ export function receiptUrl(kind: string, ref: Record<string, unknown>): string |
   }
 }
 
+// True when any object in TEXT names a key twice (an escaped spelling counts). JSON.parse alone keeps the last value, so a file that names a field twice is ambiguous about which value was meant: a head naming seq 1 and then 999 would print 999 as the count, and a receipt line naming its kind twice would be tallied as the second kind alone.
+export function hasDuplicateKeys(text: string): boolean {
+  const stack: Array<Set<string> | null> = []
+  let i = 0
+  while (i < text.length) {
+    const ch = text[i] as string
+    if (ch === '"') {
+      let j = i + 1
+      while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1
+      const token = text.slice(i, j + 1)
+      let k = j + 1
+      while (k < text.length && /\s/.test(text[k] as string)) k += 1
+      const top = stack[stack.length - 1]
+      if (top && text[k] === ':') {
+        let key: string
+        try { key = JSON.parse(token) as string } catch { return true }
+        if (top.has(key)) return true
+        top.add(key)
+      }
+      i = j + 1
+    } else if (ch === '{') { stack.push(new Set()); i += 1 }
+    else if (ch === '[') { stack.push(null); i += 1 }
+    else if (ch === '}' || ch === ']') { stack.pop(); i += 1 }
+    else i += 1
+  }
+  return false
+}
+
 /** One receipts file, newest receipt first; lines that are not well-formed receipts are skipped. */
 export function parseReceipts(text: string): Receipt[] {
   const out: Receipt[] = []
@@ -112,6 +140,7 @@ export function parseReceipts(text: string): Receipt[] {
     if (!line.trim()) continue
     let entry: unknown
     try {
+      if (hasDuplicateKeys(line)) continue
       entry = JSON.parse(line)
     } catch {
       continue
@@ -217,6 +246,7 @@ export async function loadReceipts(options: { latest?: number; days?: number } =
   let head = 0
   if (headRead.status === 'ok') {
     try {
+      if (hasDuplicateKeys(headRead.text)) return unavailable
       const parsed = JSON.parse(headRead.text) as { seq?: unknown }
       if (typeof parsed?.seq !== 'number' || !Number.isSafeInteger(parsed.seq) || parsed.seq < 0) return unavailable
       head = parsed.seq
