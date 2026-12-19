@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import unittest
 
-from rent.support import GOOD, T0, Scratch, create_bounty
+from rent.support import GOOD, KEY, T0, Scratch, create_bounty, error
 from teeny_hands import hand, stimuli
 from teeny_hands.people import records
-from teeny_hands.rent import actions, settings
+from teeny_hands.rent import actions, api, settings
 
 DAY = 86400.0
 
@@ -203,6 +203,18 @@ class NamedPersonTest(Scratch):
         self.wrote("ssistan")  # only inside "assistant", never a whole word
         self.rah.on("create_bounty", create_bounty(2360))
         self.assertEqual(actions.post(dict(GOOD))["status"], "posted")
+
+
+class ErrorCodeTest(Scratch):
+    def test_an_error_code_naming_the_key_is_scrubbed_like_the_message(self):
+        # The message is clipped and scrubbed of the key; the code was
+        # neither, so a refusal echoing the key in its code leaked it whole.
+        self.rah.on("get_balance", error(f"bad {KEY} " + "x" * 500, "no"))
+        with self.assertRaises(api.ToolError) as caught:
+            api.tool("get_balance")
+        self.assertNotIn(KEY, str(caught.exception))
+        self.assertNotIn(KEY, caught.exception.code)
+        self.assertLessEqual(len(caught.exception.code), 300)
 
 
 if __name__ == "__main__":

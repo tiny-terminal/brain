@@ -99,7 +99,7 @@ def tool(name: str, arguments: Mapping[str, Any] | None = None, *, write: bool =
     if result.get("isError"):
         error = payload.get("error") if isinstance(payload, Mapping) else None
         error = error if isinstance(error, Mapping) else {}
-        code = str(error.get("code") or "error")
+        code = _clip(error.get("code") or "error", key) or "error"
         message = _clip(error.get("message") or error.get("fix") or "refused", key)
         retry_safe = error.get("isRetrySafe")
         if code == "rate_limited":
