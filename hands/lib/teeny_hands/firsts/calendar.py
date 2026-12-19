@@ -81,11 +81,20 @@ def parse(text: str) -> list[Json]:
             continue
         found = re.match(r"\s*-\s*(first|proof|verify):\s*(.*)", line)
         if current is not None and found:
-            current[found.group(1)] = found.group(2).strip()
+            if found.group(1) in current:
+                # A field named twice is two claims about one first; the
+                # second silently replacing the first would let the page
+                # prove (or announce) what its first line never said.
+                current.setdefault("repeated", []).append(found.group(1))
+            else:
+                current[found.group(1)] = found.group(2).strip()
     for item in firsts:
         missing = [k for k in ("first", "proof", "verify") if not item.get(k)]
+        repeated = item.pop("repeated", [])
         if not _ID.match(item["id"]):
             item["problem"] = "the id is not lowercase letters, digits and dashes"
+        elif repeated:
+            item["problem"] = "names " + ", ".join(sorted(set(repeated))) + " twice"
         elif missing:
             item["problem"] = "missing " + ", ".join(missing)
     return firsts

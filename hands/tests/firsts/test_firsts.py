@@ -137,6 +137,15 @@ class CalendarTest(Scratch):
             self.assertNotIn("problem", item, item)
             self.assertTrue(item["proof"] == "none" or item["proof"] in known, item)
 
+    def test_a_field_named_twice_is_a_problem_not_the_last_one(self):
+        # The second proof line must not silently replace the first: the
+        # first is listed with its problem and is never due.
+        got = calendar.parse(
+            "## x\n- first: a thing\n- proof: L2.x_replies\n"
+            "- proof: L5.promoted\n- verify: the ledger\n")
+        self.assertEqual(got[0]["proof"], "L2.x_replies")
+        self.assertEqual(got[0]["problem"], "names proof twice")
+
     def test_list_says_what_each_proof_has(self):
         self.replies(10)
         by = {f["id"]: f for f in calendar.listing()["firsts"]}
