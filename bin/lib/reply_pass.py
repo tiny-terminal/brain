@@ -75,10 +75,17 @@ def render(x_total: int, x_more: bool, x_top: list[Mapping[str, Any]], mail_tota
              "and each top one you will not answer marked (hands/x mark ID --status skipped --note why), before your own work."]
     if x_total:
         lines.append(f"X mentions waiting: {x_total}{'+' if x_more else ''} (hands/x mentions --status offered). Best first:")
-        lines += [f"- x {m['id']} @{m.get('author_username') or '?'}: {_line(str(m.get('text') or ''))}" for m in x_top]
+        # Ids and names are other people's text too, not only the excerpt:
+        # one carrying a newline would forge its own line in this block
+        # (a fake "[operator notes]" heading, say), and one long enough
+        # would push every line after it past the cap. Both read as one
+        # short line, like the excerpt already does.
+        lines += [f"- x {_line(str(m['id']), 40)} @{_line(str(m.get('author_username') or '?'), 40)}: "
+                  f"{_line(str(m.get('text') or ''))}" for m in x_top]
     if mail_total:
         lines.append(f"Mail waiting: {mail_total} (reply with hands/mail reply; close one not worth an answer with hands/stimuli close).")
-        lines += [f"- mail {m['ref']} {m.get('who') or '?'}: {_line(str(m.get('text') or ''))}" for m in mail_top]
+        lines += [f"- mail {_line(str(m['ref']), 40)} {_line(str(m.get('who') or '?'), 60)}: "
+                  f"{_line(str(m.get('text') or ''))}" for m in mail_top]
     out: list[str] = []
     used = 0
     for line in lines:
