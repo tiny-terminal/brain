@@ -31,6 +31,16 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_mozambique_bi_is_taken_out(self):
+        self.assertEqual(scrub('id 110100123456A ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 020304050607B ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 11010012345A ok'), 'id 11010012345A ok')
+        self.assertEqual(scrub('id 1101001234567A ok'), 'id 1101001234567A ok')
+        self.assertEqual(scrub('id 110100123456a ok'), 'id 110100123456a ok')
+        self.assertEqual(scrub('id 110100123456 ok'), 'id 110100123456 ok')
+        self.assertEqual(scrub('id A110100123456 ok'), 'id A110100123456 ok')
+        self.assertEqual(scrub('id 110100123456AB ok'), 'id 110100123456AB ok')
+
 
 if __name__ == "__main__":
     unittest.main()
