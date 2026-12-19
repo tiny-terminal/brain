@@ -23,6 +23,23 @@ from typing import Any, Collection, Mapping
 
 from .. import hand
 
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A cached post naming `text` twice would be quoted to a drafting turn on its last words, as what somebody said."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 #: How far back "what you said on X lately" looks.
 LATELY_SECS = 86400
 #: The most lines it lists.
@@ -113,7 +130,7 @@ def _post(conn: sqlite3.Connection, post_id: str, cached: bool = True) -> tuple[
     stored = _one(conn, "SELECT value FROM x_cache WHERE key = ?", (f"post:{post_id}",)) if cached else None
     if stored:
         try:
-            post = json.loads(stored["value"])
+            post = _loads(stored["value"])
         except (TypeError, ValueError):
             return None
         if isinstance(post, dict) and post.get("text"):
