@@ -315,6 +315,12 @@ describe("malformed upstream API payloads and blank env fallback", () => {
     expect(compactTokens(999_950_000)).toBe("1.00B")
     expect(compactTokens(999_999_999)).toBe("1.00B")
     expect(compactTokens(1_200_000_000)).toBe("1.20B")
+    expect(compactTokens(999_994_999_999)).toBe("999.99B")
+    // 999,995,000,000 rounds to 1000.00B: the next unit up is where
+    // that count belongs.
+    expect(compactTokens(999_995_000_000)).toBe("1.00T")
+    expect(compactTokens(999_999_999_999)).toBe("1.00T")
+    expect(compactTokens(1_200_000_000_000)).toBe("1.20T")
   })
 })
 

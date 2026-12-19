@@ -231,8 +231,10 @@ export function formatTokens(n: number): string {
 /** 1.2M, 38.9M, 412k: for a place where the full number would not fit. */
 export function compactTokens(n: number): string {
   // A count just under a unit can round up to a thousand of the unit
-  // below it (999,999 is 1000k, 999,999,999 is 1000.0M): promote those
-  // to the next unit, where they read as 1.0M and 1.00B.
+  // below it (999,999 is 1000k, 999,999,999 is 1000.0M, and
+  // 999,999,999,999 is 1000.00B): promote those to the next unit,
+  // where they read as 1.0M, 1.00B and 1.00T.
+  if (n >= 999_995_000_000) return `${(n / 1_000_000_000_000).toFixed(2)}T`
   if (n >= 999_950_000) return `${(n / 1_000_000_000).toFixed(2)}B`
   if (n >= 999_500) return `${(n / 1_000_000).toFixed(1)}M`
   if (n >= 10_000) return `${Math.round(n / 1_000)}k`
