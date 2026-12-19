@@ -1,0 +1,4 @@
+{
+  "description": "Marks open cycle issues whose files already landed under their number",
+  "run": "run.py"
+}
