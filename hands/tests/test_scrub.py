@@ -31,6 +31,14 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_macau_bir_is_taken_out(self):
+        self.assertEqual(scrub('id 1234567(8) ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 7654321(0) ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 2234567(8) ok'), 'id 2234567(8) ok')
+        self.assertEqual(scrub('id 123456(8) ok'), 'id 123456(8) ok')
+        self.assertEqual(scrub('id 12345678(9) ok'), 'id 12345678(9) ok')
+        self.assertEqual(scrub('id 1234567[8] ok'), 'id 1234567[8] ok')
+
 
 if __name__ == "__main__":
     unittest.main()
