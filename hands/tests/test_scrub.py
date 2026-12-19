@@ -31,6 +31,17 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_dms_coordinates_are_taken_out(self):
+        self.assertEqual(scrub('at 41°24\'12.2"N ok'), 'at [address] ok')
+        self.assertEqual(scrub('at 2°10\'26.5"E ok'), 'at [address] ok')
+        self.assertEqual(scrub('at 33°51\'54"S ok'), 'at [address] ok')
+        self.assertEqual(scrub('at 41°24\'12.2" ok'), 'at 41°24\'12.2" ok')
+        self.assertEqual(scrub('at 41° ok'), 'at 41° ok')
+        self.assertEqual(scrub("at 41°24' ok"), "at 41°24' ok")
+        self.assertEqual(scrub('at 1234°24\'12"N ok'), 'at 1234°24\'12"N ok')
+        self.assertEqual(scrub('at 41°99\'12"N ok'), 'at 41°99\'12"N ok')
+        self.assertEqual(scrub('at 41 degrees ok'), 'at 41 degrees ok')
+
 
 if __name__ == "__main__":
     unittest.main()
