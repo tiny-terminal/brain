@@ -43,8 +43,12 @@ class CliTest(Scratch):
         code, out = self.run_main("top", "--slot", "2026-11-18:noon", "--leading", "1")
         self.assertEqual((code, out["ok"], [s["id"] for s in out["stories"]]), (0, True, ["s1", "s2"]))
         self.assertEqual(out["stories"][0]["posts"][0]["text"], "hello")
-        code, out = self.run_main("top", "--slot", "2026-11-18:noon")
+        # The same slot in the same shape is the cache; the default shape
+        # is a different read and must not be served the --leading 1 answer.
+        code, out = self.run_main("top", "--slot", "2026-11-18:noon", "--leading", "1")
         self.assertEqual((code, out["cached"]), (0, True))
+        code, out = self.run_main("top", "--slot", "2026-11-18:noon")
+        self.assertEqual((code, out["cached"]), (0, False))
         code, out = self.run_main("story", cluster(1))
         self.assertEqual((code, out["posts"][0]["by"]), (0, "Ana"))
 

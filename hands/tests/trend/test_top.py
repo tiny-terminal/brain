@@ -68,6 +68,27 @@ class TopTest(Scratch):
         self.assertFalse(top.top("2026-11-18:morning", 10, 1, 3, fresh=True)["cached"])
         self.assertGreater(len(self.calls()), n)
 
+    def test_a_slot_read_in_one_shape_is_not_served_to_another(self):
+        # The cache key is the slot alone, so a small read used to answer a
+        # bigger ask in the same slot (and the other way round): peers
+        # trending, which reads the UTC hour with its own shape, could be
+        # handed stories with no posts by an earlier --leading 0 read.
+        small = top.top("k", 1, 0, 1)
+        self.assertNotIn("posts", small["stories"][0])
+        n = len(self.calls())
+        big = top.top("k", 10, 2, 3)
+        self.assertFalse(big["cached"])
+        self.assertGreater(len(self.calls()), n)
+        self.assertEqual(len(big["stories"]), 4)
+        self.assertEqual(len(big["stories"][0]["posts"]), 3)
+        # Each shape keeps its own answer: both reread from cache now.
+        n = len(self.calls())
+        self.assertTrue(top.top("k", 10, 2, 3)["cached"])
+        again_small = top.top("k", 1, 0, 1)
+        self.assertTrue(again_small["cached"])
+        self.assertEqual(again_small["stories"], small["stories"])
+        self.assertEqual(len(self.calls()), n)
+
     def test_slots_differing_only_by_colon_and_underscore_do_not_share_a_cache(self):
         first = top.top("2026-11-18:morning", 10, 1, 3)
         n = len(self.calls())
@@ -80,7 +101,7 @@ class TopTest(Scratch):
         self.assertEqual(again["key"], first["key"])
 
     def test_a_cache_nested_too_deeply_or_with_the_wrong_shape_is_read_fresh(self):
-        cache = self.root / "state" / "trend" / "top" / "k.json"
+        cache = self.root / "state" / "trend" / "top" / "k.10-1-3.json"
         cache.parent.mkdir(parents=True)
         for kept in ("[" * 10000 + "]" * 10000, '{"stories": "not-a-list"}'):
             cache.write_text(kept)
@@ -114,7 +135,7 @@ class TopTest(Scratch):
             with self.assertRaises(hand.HandError) as caught:
                 top.top("k", 10, 1, 3)
             self.assertEqual(caught.exception.detail["reason"], reason, how)
-        self.assertFalse((self.root / "state" / "trend" / "top" / "k.json").exists())
+        self.assertFalse((self.root / "state" / "trend" / "top" / "k.10-1-3.json").exists())
 
     def test_a_digg_that_cannot_be_reached_is_said_and_never_a_crash(self):
         self.behave_keys({"top:ai": "down", "top:tech": "down", "top:world-business": "down",
@@ -217,7 +238,7 @@ class CacheRaceTest(Scratch):
         def keep(n: int) -> None:
             try:
                 for i in range(40):
-                    top._keep("2026-11-18:morning", {"stories": [{"id": f"{n}-{i}"}]})
+                    top._keep("2026-11-18:morning", 10, 1, 3, {"stories": [{"id": f"{n}-{i}"}]})
             except BaseException as exc:  # noqa: BLE001 - the test collects every failure
                 errors.append(exc)
 

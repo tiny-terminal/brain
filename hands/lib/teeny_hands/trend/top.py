@@ -1,11 +1,14 @@
 """`top` and `story`: Digg's leaderboards (digg.TOPICS), merged, with the X
 posts behind the leading stories, and one story's posts on its own.
 
-A `top` answer is kept under state/trend/top/<key>.json, the key being the
-slot it was read for (`--slot`, which bin/studio passes as `<date>:<slot>`)
-or, with none, the UTC hour. A second read for the same key is that file,
-with `cached: true`: no call to Digg, so a rerun of a slot costs nothing and
-sees what the first run saw. Only an answer with stories is kept.
+A `top` answer is kept under state/trend/top/<key>.<shape>.json, the key
+being the slot it was read for (`--slot`, which bin/studio passes as
+`<date>:<slot>`) or, with none, the UTC hour, and the shape the
+limit/leading/posts it was read with: one slot read two ways (the studio's
+slot, then `peers trending` in the same UTC hour with its own shape) is two
+answers, and neither may stand in for the other. A second read for the same
+key and shape is that file, with `cached: true`: no call to Digg, so a rerun
+of a slot costs nothing and sees what the first run saw. Only an answer with stories is kept.
 
 Every title, description and post goes through the guard's lexical screen,
 the inbound direction, for slurs only (its `hate` category): a story or a
@@ -126,14 +129,16 @@ def cache_key(slot: str | None) -> str:
     return slot
 
 
-def _path(key: str):
+def _path(key: str, limit: int, leading: int, most_posts: int):
     # "%" is outside the key alphabet (_KEY), so encoding ":" as "%3A" can
     # never collide with a literal key: "a:b" and "a_b" are different slots
-    # and must not share one cache file.
-    return _cache_dir() / (key.replace(":", "%3A") + ".json")
+    # and must not share one cache file. The shape suffix holds no dot, so
+    # the last dot of the name is always where it starts: no key can spell
+    # another key-and-shape's file either.
+    return _cache_dir() / (key.replace(":", "%3A") + f".{limit}-{leading}-{most_posts}.json")
 
 
-def _keep(key: str, answer: Json) -> None:
+def _keep(key: str, limit: int, leading: int, most_posts: int, answer: Json) -> None:
     """The answer to its cache file, atomically: a temporary file of its own
     (two reads of one slot at once never share one), renamed over the old.
     Then the oldest files beyond KEEP go; one another read removed first is
@@ -141,7 +146,7 @@ def _keep(key: str, answer: Json) -> None:
     import os
     import tempfile
 
-    path = _path(key)
+    path = _path(key, limit, leading, most_posts)
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=path.stem + ".", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -170,7 +175,7 @@ def top(slot: str | None, limit: int, leading: int, most_posts: int, fresh: bool
     under `unavailable` and the rest come; with no story at all it is an
     error (`reason` says why)."""
     key = cache_key(slot)
-    path = _path(key)
+    path = _path(key, limit, leading, most_posts)
     if not fresh and path.is_file():
         try:
             kept = json.loads(path.read_text(encoding="utf-8"))
@@ -214,7 +219,7 @@ def top(slot: str | None, limit: int, leading: int, most_posts: int, fresh: bool
             unavailable.append({"story": story["id"], "reason": exc.reason, "error": str(exc)})
     answer: Json = {"key": key, "fetched_at": hand.now(), "topics": list(digg.TOPICS), "stories": ranked,
                     "unavailable": unavailable, "dropped_by_screen": dropped, "source": "digg"}
-    _keep(key, answer)
+    _keep(key, limit, leading, most_posts, answer)
     return {**answer, "cached": False}
 
 
