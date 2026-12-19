@@ -659,6 +659,16 @@ hand_bom
 commit
 refuses "a new hand whose shebang is behind a BOM is refused" checks
 
+# scsh ends in "sh" but scsh is a Scheme shell, which shellcheck
+# cannot read (SC1071): the direct spelling must pass like
+# #!/usr/bin/env scsh does, even with a line shellcheck would refuse
+# in a shell script.
+branch
+mkdir -p "$fx/brain/narrative"
+printf '#!/usr/bin/scsh\n(display (car (command-line)))\n' >"$fx/brain/narrative/tool"
+commit
+passes "a scsh script is not shellchecked as sh"
+
 branch
 cat >"$fx/brain/playbooks/ghost.md" <<'EOF'
 +++
