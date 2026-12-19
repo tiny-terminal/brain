@@ -372,6 +372,17 @@ class WrongShapedAlertTest(KeepCase):
         self.assertEqual(notes_keep.alerts(), [])
         self.assertFalse((self.notes / "inbox" / "keep-JOURNAL.md").exists())
 
+    def test_a_deeply_nested_alerts_file_does_not_stop_the_snapshot(self):
+        # alerts.json is in the mind's own home and well under the size
+        # cap, yet nested deeply enough that json.loads recurses out:
+        # that is no alerts, not a snapshot that crashes every run.
+        self.keep.mkdir(parents=True, exist_ok=True)
+        (self.keep / "alerts.json").write_text("[" * 20000 + "]" * 20000)
+        self.journal(3)
+        out = notes_keep.snapshot()
+        self.assertEqual(out["taken"], f"notes/.keep/{stamp(T0)}")
+        self.assertEqual(notes_keep.alerts(), [])
+
     def test_a_whole_alert_is_still_kept_and_its_note_still_written(self):
         self.plant({"file": "JOURNAL.md", "lines_before": 40, "lines_now": 1, "vanished": False,
                     "before_at": "2026-11-29T23:50:00Z", "seen_at": "2026-11-30T00:00:00Z",

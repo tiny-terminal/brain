@@ -233,7 +233,10 @@ def _load_alerts(keep: int) -> list[Json]:
     text = _read_file(keep, ALERTS)
     try:
         value = json.loads(text) if text else []
-    except ValueError:
+    except (ValueError, RecursionError):
+        # A deeply nested alerts.json is no alerts, not a crash: it sits
+        # in the mind's own home, and snapshot()/alerts() must not stop
+        # on a shape the mind (or a torn write) left there.
         return []
     return [a for a in value if _whole_alert(a)] if isinstance(value, list) else []
 
