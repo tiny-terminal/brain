@@ -360,6 +360,16 @@ class RoutedLogLinesThatDoNotParse(unittest.TestCase):
                             + '{"family": "refusals:x:other", "issue": 2}\n')
             self.assertEqual([r["issue"] for r in evolve_route.read_log(path)], [1, 2])
 
+    def test_a_record_whose_issue_is_not_a_number_filed_nothing(self):
+        family = "refusals:x:duplicate"
+        for bad in (True, "7", 7.5, 0, -3, ["7"]):
+            log = [{"family": family, "issue": 4}, {"family": family, "issue": bad}]
+            self.assertEqual(evolve_route.filed_issue(log, family)["issue"], 4, bad)
+            self.assertIsNone(evolve_route.filed_issue(log[1:], family), bad)
+        log = [{"family": family, "to": "draft", "pr": 9},
+               {"family": family, "to": "draft", "pr": True}]
+        self.assertEqual(evolve_route.drafted(log, family)["pr"], 9)
+
     def test_a_missing_log_reads_as_no_records_and_a_non_object_line_is_skipped(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:

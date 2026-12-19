@@ -518,14 +518,24 @@ def read_log(path: Path) -> list[Json]:
     return out
 
 
+def _filed_number(value: Any) -> bool:
+    """Whether VALUE is an issue or pull request number as the log stores
+    one: a positive whole number, not a boolean, a fraction or a word."""
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
 def filed_issue(log: list[Json], family: str) -> Json | None:
-    return next((r for r in reversed(log) if r.get("family") == family and r.get("issue")), None)
+    # A torn record whose issue is not a number filed nothing: it must not
+    # stand as the family's issue (True read as issue 1, "x" crashing the
+    # is_open check), nor hide an earlier record that did file one.
+    return next((r for r in reversed(log)
+                 if r.get("family") == family and _filed_number(r.get("issue"))), None)
 
 
 def drafted(log: list[Json], family: str) -> Json | None:
     """The draft pull request bin/evolve opened for FAMILY's fix, if any."""
-    return next((r for r in reversed(log) if r.get("family") == family and r.get("to") == DRAFT and r.get("pr")),
-                None)
+    return next((r for r in reversed(log) if r.get("family") == family and r.get("to") == DRAFT
+                 and _filed_number(r.get("pr"))), None)
 
 
 #: Fix turns that wrote no usable patch before a family falls back to the
