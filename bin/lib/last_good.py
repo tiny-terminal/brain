@@ -31,6 +31,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -44,10 +45,27 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
 
 
 def _write(path: Path, value: dict) -> None:
+    """Writes PATH whole, by renaming a fresh file over it.
+
+    The fresh file is one I create myself (mkstemp, in PATH's folder),
+    never a name I only expect to be mine: `last-good.tmp` is a name
+    anything that can write state/ can leave as a link, and writing
+    through it would empty whatever the link names, then rename the
+    link itself onto PATH -- so the record I boot from would be a
+    link to a file outside state/, read back by `_read` as if it were
+    mine. Renaming over PATH itself is safe either way: a link there
+    is replaced, not followed.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        os.fchmod(fd, 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(value, indent=2, sort_keys=True) + "\n")
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def _read(path: Path) -> dict | None:
