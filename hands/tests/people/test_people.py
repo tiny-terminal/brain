@@ -184,6 +184,19 @@ class PromptTest(Scratch):
         text = "\n".join(records.prompt_block(batch))
         self.assertIn("cleo@example.org on mail", text)
 
+    def test_a_follow_up_payload_that_is_not_a_table_names_nobody(self):
+        # A torn stored payload can come back as a string or a list; asking
+        # it for its ref used to take the whole people block down, and the
+        # real follow-up beside it still brings its person.
+        self.regulars()
+        made = records.promise({"surface": "mail", "who": "cleo@example.org", "what": "send the notes", "due_in_hours": 1})
+        batch = [{"surface": "self", "kind": "follow_up", "ref": "1", "text": "...", "payload": payload}
+                 for payload in ("promise:1", ["promise:1"], 1)]
+        batch.append({"surface": "self", "kind": "follow_up", "ref": "2", "text": "...",
+                      "payload": {"ref": f"promise:{made['promise']}"}})
+        text = "\n".join(records.prompt_block(batch))
+        self.assertIn("cleo@example.org on mail", text)
+
     def test_first_timers_do_not_use_up_the_prompt_slots(self):
         # MAX_IN_PROMPT caps the records shown, not the people looked at: eight
         # first-timers ahead of a regular must not push her record out.

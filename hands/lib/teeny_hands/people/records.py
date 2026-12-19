@@ -361,7 +361,8 @@ def people_in(batch: Iterable[Mapping[str, Any]]) -> list[tuple[str, str]]:
             if s.get("surface") in SURFACES and isinstance(s.get("who"), str) and key(s["who"]):
                 pair = (s["surface"], key(s["who"]))
             elif (s.get("surface"), s.get("kind")) == ("self", "follow_up"):
-                ref = str((s.get("payload") or {}).get("ref") or "")
+                payload = s.get("payload")
+                ref = str(payload.get("ref") or "") if isinstance(payload, Mapping) else ""
                 text = ref[8:] if ref.startswith("promise:") else ""
                 # isdigit() is wider than int(): a superscript ref
                 # ("promise:\u00b2") passes it and then raises, as does one
