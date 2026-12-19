@@ -79,7 +79,11 @@ def memory_skip_reason(why: str, where: str, note: str) -> str | None:
     """Why a skip is refused, or None when it stands. `frozen` always
     stands: a file the candidate cannot touch is no memory page."""
     path = _first_path(where)
-    on_page = path in {p.lower() for p in MEMORY_PATHS}
+    # The page named anywhere in `where` ("see brain/MEMORY.md", "file:
+    # brain/MEMORY.md") is still where the skip rests; only reading the
+    # first word let a lead-in word carry it past.
+    on_page = any(_first_path(word) in {p.lower() for p in MEMORY_PATHS}
+                  for word in str(where or "").split())
     if why == "already":
         if not path:
             return _NO_FILE

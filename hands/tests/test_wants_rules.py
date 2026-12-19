@@ -99,6 +99,14 @@ class SkipsThatLeanOnTheMemoryPage(unittest.TestCase):
             with self.subTest(where=where):
                 self.assertIsNotNone(wr.memory_skip_reason("already", where, "it is written down"))
 
+    def test_the_memory_file_named_after_a_lead_in_word_is_refused(self):
+        for where in ("see brain/MEMORY.md", "file: brain/MEMORY.md",
+                      "it is in `brain/MEMORY.md`"):
+            with self.subTest(where=where):
+                self.assertIsNotNone(wr.memory_skip_reason("already", where, "it is written down"))
+        self.assertIsNone(wr.memory_skip_reason(
+            "already", "bin/lib/tick.py (see docs/evolve.md)", "the beat does it"))
+
     def test_an_already_naming_no_file_is_refused(self):
         for where in ("", "   "):
             with self.subTest(where=repr(where)):
