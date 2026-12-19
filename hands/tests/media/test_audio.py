@@ -327,6 +327,42 @@ class CutShortTest(unittest.TestCase):
             self.api.download(self.base + "/file.png", 1024 * 1024)
 
 
+class DownloadQueryTest(unittest.TestCase):
+    """An artifact address on Surplus's own host is asked for as given: a
+    signed address names its picture in the query, so dropping the query
+    asks for a different, unsigned address. The key still goes, because
+    the host is Surplus's own."""
+
+    def test_a_signed_artifact_address_keeps_its_query(self):
+        seen = {}
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                seen["path"] = self.path
+                seen["auth"] = self.headers.get("authorization")
+                self.send_response(200)
+                self.send_header("content-length", str(len(MP3)))
+                self.end_headers()
+                self.wfile.write(MP3)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+            api = Surplus(key="k", base=base)
+            self.assertEqual(api.download(base + "/file.png?sig=abc123&v=2", 1024 * 1024), MP3)
+            self.assertEqual(seen, {"path": "/file.png?sig=abc123&v=2", "auth": "Bearer k"})
+            # A relative address already kept its query, and still does.
+            self.assertEqual(api.download("/file.png?sig=abc123", 1024 * 1024), MP3)
+            self.assertEqual(seen["path"], "/file.png?sig=abc123")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
 class ExpressionTest(AudioCase):
     """f99's narration was flat: no voice settings, and no way to direct the
     read. v3 is asked for its most expressive read and takes [tags]; the

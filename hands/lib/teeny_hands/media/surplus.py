@@ -138,11 +138,17 @@ class Surplus:
     def download(self, path_or_url: str, limit: int, timeout: float = 120.0) -> bytes:
         """An artifact: on Surplus's host with the key; a redirect it answers
         is followed once, to wherever it points, without the key."""
-        parsed = urllib.parse.urlparse(path_or_url)
-        own = urllib.parse.urlparse(self._base)
+        parsed = urllib.parse.urlsplit(path_or_url)
+        own = urllib.parse.urlsplit(self._base)
         if parsed.scheme and parsed.netloc and parsed.netloc != own.netloc:
             return _fetch(urllib.request.Request(path_or_url, headers={"user-agent": AGENT}), limit, timeout)
-        path = parsed.path if parsed.scheme else path_or_url
+        # An artifact address on Surplus's own host is asked for as it was
+        # given, query included: a signed address names its picture in the
+        # query (`/file.png?sig=...`), and asking for the bare path is
+        # asking for a different (unsigned) address. `urlsplit`, not
+        # `urlparse`, so a `;params` tail stays part of the path too. A
+        # fragment is never sent, as with any request.
+        path = parsed.path + (f"?{parsed.query}" if parsed.query else "") if parsed.scheme else path_or_url
         request, timeout = self._request("GET", path, None, timeout, {"accept": "*/*"})
         try:
             return _fetch(request, limit, timeout)
