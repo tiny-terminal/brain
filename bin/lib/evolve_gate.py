@@ -706,7 +706,7 @@ def check_invariants(gate_root: Path, copy: Path, rules: BaseRules) -> Refusal |
 
 
 def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
-    """Changed shell scripts in COPY: a .sh name, a shell shebang, or a hand
+    """Changed shell scripts in COPY: a .sh/.bash or shell rc/profile name, a shell shebang, or a hand
     launcher with no usable shebang. The probe runs hands/<name> as a
     command, and without a shebang the kernel runs it as /bin/sh, so such
     a launcher is a shell script for rule 8 whatever its author meant;
@@ -720,7 +720,7 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
         path = copy / change.path
         if not path.is_file() or path.is_symlink():
             continue
-        if change.path.endswith(".sh"):
+        if change.path.endswith((".sh", ".bash", ".bashrc", ".bash_profile", ".bash_login", ".profile")):
             out.append(change.path)
             continue
         try:
@@ -743,7 +743,7 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
 def _is_bare_launcher(copy: Path, rel: str) -> bool:
     """A hand launcher (hands/<name>) whose first line is not a shebang."""
     parts = rel.split("/")
-    if rel.endswith(".sh") or len(parts) != 2 or parts[0] != "hands":
+    if rel.endswith((".sh", ".bash", ".bashrc", ".bash_profile", ".bash_login", ".profile")) or len(parts) != 2 or parts[0] != "hands":
         return False
     try:
         first = (copy / rel).read_bytes()[:1024].split(b"\n", 1)[0].decode("utf-8", "replace")
