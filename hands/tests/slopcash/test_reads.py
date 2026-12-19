@@ -8,7 +8,7 @@ from .support import (
     GITHUB_TOKEN, PROJECT, REPO, SLOPBOT, SLOPBOT_REVIEW, Scratch, comment, listed, manifest, pull,
 )  # fmt: skip
 from teeny_hands import hand
-from teeny_hands.slopcash import reads
+from teeny_hands.slopcash import client, reads
 
 
 class ProjectTest(Scratch):
@@ -95,6 +95,14 @@ class JobsTest(Scratch):
 
     def test_another_steward(self):
         self.assertEqual([j["project"] for j in reads.jobs("SlopDotCash")["jobs"]], ["asi"])
+
+    def test_a_steward_or_repository_ending_in_a_newline_is_no_name(self):
+        with self.assertRaises(hand.HandError):
+            reads.jobs("teenydroid\n")
+        self.assertEqual(self.slop.seen, [])
+        with self.assertRaises(hand.HandError):
+            client.repo(REPO + "\n")
+        self.assertEqual(client.repo(REPO), REPO)
 
 
 class RevisionsTest(Scratch):

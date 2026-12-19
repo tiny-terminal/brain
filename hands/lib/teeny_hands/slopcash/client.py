@@ -29,8 +29,9 @@ _LOCAL = ("127.0.0.1", "localhost", "::1")
 _AGENT = "teeny-hands-slopcash"
 
 _PROJECT = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
-_LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
-_REPO = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
+# \Z, not $: a trailing newline is not part of a login or a repository name.
+_LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\Z")
+_REPO = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}\Z")
 
 
 def _base(name: str, default: str) -> str:
