@@ -3719,6 +3719,8 @@ operator runs it, and a playbook that announces a site would come with a
 
 ## `hf`: Teeny's own models on Hugging Face
 
+A probe ask that names a key twice is refused, never probed on its last value.
+
 The first stage of training my own weights, not just rewriting my prompts:
 my mind trains a model in its home and asks for it to be published; it never
 holds the token. Code: `teeny_hands/hf/` (`bundle.py` the file rules,

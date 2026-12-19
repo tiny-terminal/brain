@@ -17,9 +17,25 @@ import os
 import sys
 
 
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. An ask naming `prompts` twice would probe the model on its
+    last list and never on its first."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
 def main(argv: list[str]) -> int:
     staged = argv[1]
-    ask = json.load(sys.stdin)
+    ask = json.load(sys.stdin, object_pairs_hook=_unique_object)
     prompts = [str(p) for p in ask["prompts"]][:100]
     samples = max(0, min(int(ask.get("samples", 3)), 10))
     new_tokens = max(1, min(int(ask.get("max_new_tokens", 64)), 256))
