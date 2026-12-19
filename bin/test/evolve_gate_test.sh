@@ -746,6 +746,19 @@ check "an uncommitted edit and an untracked file are refused" test "$code" = 1
 check "the uncommitted edit names frozen-path" sh -c "jq -e '.refused[].rule == \"frozen-path\"' '$scratch/out' >/dev/null"
 g reset -q --hard && g clean -qfd
 
+# A file dropped from the index and left on disk (git rm --cached) shows
+# as a deletion in the diff and as untracked to ls-files: the gate must
+# keep the old mode, or the chmod below is invisible to rule 2.
+branch
+g rm -q --cached brain/SOUL.md
+chmod +x "$fx/brain/SOUL.md"
+code=0
+run "$base" || code=$?
+check "a mode change on a file dropped from the index is refused" test "$code" = 1
+check "the dropped-index mode change names escape" sh -c "jq -e 'any(.refused[]; .rule == \"escape\")' '$scratch/out' >/dev/null"
+chmod -x "$fx/brain/SOUL.md"
+g reset -q --hard && g clean -qfd
+
 # --- it fails closed ----------------------------------------------------------------
 code=0
 run no-such-ref HEAD || code=$?

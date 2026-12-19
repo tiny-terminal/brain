@@ -383,21 +383,49 @@ def _changes_worktree(root: Path, base: str) -> list[Change]:
     for new, old in renames.items():
         if new in changes:
             changes[new].old_path = old
-    # Untracked files: new by definition, their content is on disk.
+    # Untracked files: new by definition, their content is on disk. One
+    # exception: a path the diff above already names is a file dropped
+    # from the index (git rm --cached) and left on disk, so the diff
+    # shows a deletion and ls-files shows it untracked. Keep both sides
+    # of that change (the old mode above all), or a mode change on such
+    # a file is overwritten by the untracked entry and rule 2 never
+    # sees it.
     for path in (p for p in _git(root, "ls-files", "-z", "--others", "--exclude-standard").split("\0") if p):
         full = root / path
         try:
             st = full.lstat()
         except OSError:
             continue
+        prior = changes.get(path)
         if (st.st_mode & 0o170000) == 0o120000:
-            changes[path] = Change(status="?", path=path, new_mode="120000", blob=None)
+            changes[path] = Change(status="M" if prior else "?", path=path,
+                                   old_mode=prior.old_mode if prior else None,
+                                   new_mode="120000", blob=None,
+                                   added=0, removed=0)
             continue
         data = full.read_bytes() if full.is_file() else b""
         mode = "100755" if (st.st_mode & 0o111) else "100644"
+        if prior is None:
+            changes[path] = Change(
+                status="?", path=path, new_mode=mode,
+                added=None if _is_binary(data) else _count_lines(data), removed=0,
+                blob=_git(root, "hash-object", path).strip(),
+            )
+            continue
+        base_data = _git_bytes(root, "show", f"{base}:{path}")
+        if _is_binary(data) or _is_binary(base_data):
+            added, removed = None, prior.removed or 0
+        else:
+            added = removed = 0
+            for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+                    None, base_data.splitlines(), data.splitlines(), autojunk=False).get_opcodes():
+                if tag in ("replace", "delete"):
+                    removed += i2 - i1
+                if tag in ("replace", "insert"):
+                    added += j2 - j1
         changes[path] = Change(
-            status="?", path=path, new_mode=mode,
-            added=None if _is_binary(data) else _count_lines(data), removed=0,
+            status="M", path=path, old_mode=prior.old_mode, new_mode=mode,
+            added=added, removed=removed,
             blob=_git(root, "hash-object", path).strip(),
         )
     return sorted(changes.values(), key=lambda c: c.path)
