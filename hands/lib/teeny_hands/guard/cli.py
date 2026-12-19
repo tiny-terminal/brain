@@ -371,10 +371,15 @@ def expire_run(args: argparse.Namespace, body: Any) -> Mapping[str, Any]:
         raise hand.Refused(f"expire only closes links holds, not {args.category!r}", rule="expire")
     if args.direction != "outbound":
         raise hand.Refused(f"expire only closes outbound holds, not {args.direction!r}", rule="expire")
-    try:
-        days = int(args.older_than_days)
-    except (TypeError, ValueError):
-        raise hand.Refused(f"--older-than-days must be a whole number, not {args.older_than_days!r}", rule="expire")
+    # Plain digits only, still refused (exit 2) rather than an argparse
+    # error: int() also reads "1_0", "+5", " 5" and other scripts'
+    # digits, and past Python's digit limit it raises a ValueError
+    # whose message echoes the whole value.
+    raw = args.older_than_days
+    if not isinstance(raw, str) or not raw.isascii() or not raw.isdigit():
+        raise hand.Refused(f"--older-than-days must be a whole number, not {raw!r}", rule="expire")
+    stripped = raw.lstrip("0") or "0"
+    days = int(stripped) if len(stripped) <= 3 else 366
     if not 3 <= days <= 365:
         raise hand.Refused("--older-than-days must be 3..365", rule="expire")
     return holds.expire_stale(args.category, args.direction, days, dry_run=args.dry_run)
@@ -407,10 +412,36 @@ def repeats_count(args: argparse.Namespace, body: Any) -> Mapping[str, Any]:
 
 
 def _days(value: str) -> int:
-    days = int(value)
+    # Plain digits only: int() also reads "1_0", "+5", " 5" and other
+    # scripts' digits, and past Python's digit limit it raises a
+    # ValueError argparse echoes whole.
+    if not value.isascii() or not value.isdigit():
+        raise argparse.ArgumentTypeError("--days is 1..365")
+    stripped = value.lstrip("0") or "0"
+    if len(stripped) > 3:
+        raise argparse.ArgumentTypeError("--days is 1..365")
+    days = int(stripped)
     if not 1 <= days <= 365:
         raise argparse.ArgumentTypeError("--days is 1..365")
     return days
+
+def _bounded(low: int, high: int, what: str):
+    def parse(value: str) -> int:
+        # Plain digits only: int() also reads "1_0", "+5", " 5" and other
+        # scripts' digits, and past Python's digit limit it raises a
+        # ValueError argparse echoes whole. A value wider than `high`
+        # is out of range without ever being converted.
+        if not value.isascii() or not value.isdigit():
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        stripped = value.lstrip("0") or "0"
+        if len(stripped) > len(str(high)):
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        number = int(stripped)
+        if not low <= number <= high:
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        return number
+
+    return parse
 
 
 def parser() -> argparse.ArgumentParser:
@@ -429,26 +460,26 @@ def parser() -> argparse.ArgumentParser:
     holds_p = verbs.add_parser("holds").add_subparsers(dest="action")
     listing = holds_p.add_parser("list")
     listing.add_argument("--status", choices=holds.STATUSES)
-    listing.add_argument("--limit", type=int)
+    listing.add_argument("--limit", type=_bounded(0, 10**9, "--limit"))
     listing.set_defaults(handler=holds_list)
     for decision, name in (("approved", "approve"), ("rejected", "reject")):
         review = holds_p.add_parser(name)
-        review.add_argument("id", type=int)
+        review.add_argument("id", type=_bounded(1, 2**62, "ID"), metavar="ID")
         review.add_argument("--note")
         review.add_argument("--quiet", action="store_true", help="decide without telling the drafter")
         review.set_defaults(handler=_review(decision))
     release = holds_p.add_parser("release")
-    release.add_argument("id", type=int)
+    release.add_argument("id", type=_bounded(1, 2**62, "ID"), metavar="ID")
     release.add_argument("--note")
     release.add_argument("--quiet", action="store_true", help="release without telling the drafter")
     release.set_defaults(handler=holds_release)
 
     review_p = verbs.add_parser("review")
-    review_p.add_argument("--limit", type=int, default=10)
+    review_p.add_argument("--limit", type=_bounded(0, 10**9, "--limit"), default=10)
     review_p.set_defaults(handler=review_run)
     reviews_p = verbs.add_parser("reviews")
     reviews_p.add_argument("--sampled", action="store_true", help="only the releases queued for the operator to read")
-    reviews_p.add_argument("--limit", type=int, default=100)
+    reviews_p.add_argument("--limit", type=_bounded(0, 10**9, "--limit"), default=100)
     reviews_p.set_defaults(handler=reviews_list)
     verbs.add_parser("rescreen").set_defaults(handler=rescreen_run)
 
