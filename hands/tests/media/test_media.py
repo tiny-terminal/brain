@@ -364,6 +364,14 @@ class MediaTest(unittest.TestCase):
         figures._get = working
         self.assertIn("path", figures.portrait("Sam Altman"))
 
+    def test_a_portrait_note_with_no_usable_stamp_is_no_cache(self):
+        from teeny_hands.media import figures
+        self.wiki({"Sam Altman": ("Q1", ["Q5"], True)})
+        note = figures._folder() / f"{figures._key('Sam Altman')}.json"
+        for at in ("soon", T0 + 10 * 365 * 86400):
+            note.write_text(json.dumps({"at": at, "name": "Sam Altman", "why": "cached miss"}))
+            self.assertIn("path", figures.portrait("Sam Altman"))
+
     def test_a_picture_with_nobody_real_in_it_is_asked_for_as_before(self):
         self.image()
         _, _, body = next(c for c in self.api.calls if c[1] == "/v1/images/edits")

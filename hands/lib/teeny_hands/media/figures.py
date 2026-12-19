@@ -145,7 +145,12 @@ def portrait(name: str) -> Json:
             kept = json.loads(note.read_text())
         except ValueError:
             kept = None
-        if isinstance(kept, dict) and now - float(kept.get("at") or 0) < CACHE_DAYS * 86400:
+        at = kept.get("at") if isinstance(kept, dict) else None
+        # A torn note is no cache: a stamp that is not a time would crash
+        # the read, and one ahead of now would never age out.
+        fresh = (isinstance(at, (int, float)) and not isinstance(at, bool)
+                 and 0 <= now - at < CACHE_DAYS * 86400)
+        if fresh:
             if kept.get("why"):
                 return {"name": name, "why": kept["why"]}
             if kept.get("file") and (_folder() / kept["file"]).is_file():
