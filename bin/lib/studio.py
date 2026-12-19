@@ -85,7 +85,7 @@ import formats  # noqa: E402
 # The room and the helpers the formats share, kept answering here
 # (`studio.Room`, ...) for the callers and tests that know them by this module.
 from studio_room import (  # noqa: E402,F401
-    CALL_MIN_SECS, DATA_LINE, UNJUDGED, Json, Room, Stop, TurnFailed, _brief, _judge, _str, _words, ask_core, first_json,
+    CALL_MIN_SECS, DATA_LINE, UNJUDGED, Json, Room, Stop, TurnFailed, _brief, _judge, _loads, _str, _words, ask_core, first_json,
     texts_of)
 from formats.skit import (  # noqa: E402,F401
     SKIT_ASK, SKIT_CUT_SECS, SKIT_PREMISE_MAX, SKIT_RESERVE_SECS, SKIT_RULES, SKIT_SCRIPT_LIMIT, SKIT_SHAPE,
@@ -992,7 +992,7 @@ def read_slot_and_desk(room: Room, args: argparse.Namespace) -> tuple[Json, Json
     desk: Json | None = None
     if args.desk:
         try:
-            desk = json.loads(Path(args.desk).read_text(encoding="utf-8"))
+            desk = _loads(Path(args.desk).read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError) as exc:
             # json recurses per level: a desk file nested too deeply raises
             # RecursionError, not ValueError, so it needs naming here or
@@ -1517,7 +1517,7 @@ def main(argv: list[str]) -> int:
             return detached
     if args.veto:
         try:
-            body = json.loads(sys.stdin.read() or "null")
+            body = _loads(sys.stdin.read() or "null")
         except (ValueError, RecursionError):
             # json recurses per level: a body nested too deeply raises
             # RecursionError, not ValueError, so it needs naming here or
@@ -1527,7 +1527,7 @@ def main(argv: list[str]) -> int:
         return 0
     if args.meme:
         try:
-            body = json.loads(sys.stdin.read() or "null")
+            body = _loads(sys.stdin.read() or "null")
         except (ValueError, RecursionError):
             # json recurses per level: a body nested too deeply raises
             # RecursionError, not ValueError, so it needs naming here or

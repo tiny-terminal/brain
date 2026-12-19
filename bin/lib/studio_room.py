@@ -20,6 +20,26 @@ import provider_error
 Json = dict[str, Any]
 
 
+class _DuplicateKey(ValueError):
+    """A JSON object naming a key twice (see _unique_object)."""
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. An editor answer naming `verdict` twice (none, then pick)
+    would pick on its last word, and a hand naming `ok` twice would
+    read by its last word."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 def _str(value: Any, limit: int = 400) -> str:
     return value.strip()[:limit] if isinstance(value, str) else ""
 
@@ -32,11 +52,13 @@ def first_json(text: str) -> Any:
     if text.startswith("```"):
         text = text.split("\n", 1)[1] if "\n" in text else ""
         text = text.rsplit("```", 1)[0]
-    decoder = json.JSONDecoder()
+    decoder = json.JSONDecoder(object_pairs_hook=_unique_object)
     for i, ch in enumerate(text):
         if ch in "{[":
             try:
                 return decoder.raw_decode(text[i:])[0]
+            except _DuplicateKey:
+                raise  # not a stray brace to skip past: the answer itself is ambiguous
             except ValueError:
                 continue
     raise ValueError("no JSON in the answer")
@@ -142,7 +164,7 @@ class Room:
         except (OSError, subprocess.TimeoutExpired) as exc:
             return -1, f"{type(exc).__name__}: {exc}"
         try:
-            got = json.loads(done.stdout)
+            got = _loads(done.stdout)
         except ValueError:
             got = done.stdout.strip()[:500] or done.stderr.strip()[-500:]
         return done.returncode, got
@@ -314,7 +336,7 @@ def ask_openrouter(root: Path, agent: str, message: str, model: str, secs: int) 
                                      headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=secs) as reply:
-            got = json.loads(reply.read().decode())
+            got = _loads(reply.read().decode())
     except TimeoutError:
         return 124, "", "no answer in time"
     except (urllib.error.URLError, OSError, ValueError) as exc:
