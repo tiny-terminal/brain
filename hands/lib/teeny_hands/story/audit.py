@@ -35,10 +35,11 @@ Json = dict[str, Any]
 #: A GitHub ref's form: gh:<owner/repo>#<n>, n a positive issue/PR number.
 #: The owner is 1-39 ASCII letters, digits and single inner hyphens
 #: (never a leading, trailing or doubled one) and the repo is never "."
-#: or ".." and never ends in ".git" -- the same shapes the dripsplan
+#: or ".." and never ends in ".git" in any case (GitHub names are
+#: case-insensitive) -- the same shapes the dripsplan
 #: slug check refuses. A ref GitHub cannot have is unsourced, not
 #: merely unchecked.
-GH_REF = re.compile(r"(?=[A-Za-z0-9-]{1,39}/)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/(?!\.{1,2}#)(?![^#]*\.git#)[A-Za-z0-9._-]{1,100}#[0-9]*[1-9][0-9]*")
+GH_REF = re.compile(r"(?=[A-Za-z0-9-]{1,39}/)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/(?!\.{1,2}#)(?![^#]*(?i:\.git)#)[A-Za-z0-9._-]{1,100}#[0-9]*[1-9][0-9]*")
 
 #: The ledger tables a ref may name, each with the column its key is.
 TABLES = {

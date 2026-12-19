@@ -4084,7 +4084,9 @@ archive entry; `file:<path>` a file inside the checkout (paths the OS cannot res
 not checked offline and is listed under `unchecked`, but its owner must still be a shape GitHub can have (1-39 letters, digits
 and single inner hyphens, never a leading, trailing or doubled one): a
 ref whose owner breaks that shape is reported unsourced as malformed, not
-listed as unchecked. A beat on X must also
+listed as unchecked. A `gh:` ref whose repository name ends in `.git` in
+any letter case (`.GIT`, `.Git`) is likewise reported unsourced, not listed
+as unchecked. A beat on X must also
 name a post `x_posts` holds, and a beat with no refs is reported. A
 ledger table the audit cannot read (missing, the wrong schema, or a
 database it cannot open) does not crash it: refs into that table are

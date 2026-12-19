@@ -585,19 +585,25 @@ class AuditTest(StoryScratch):
 
     def test_a_gh_ref_github_cannot_have_is_flagged_not_unchecked(self):
         # An owner ending in a hyphen, an owner with a doubled hyphen
-        # and a repo ending in ".git" are shapes GitHub cannot have
+        # and a repo ending in ".git" (any case: GitHub names are
+        # case-insensitive, so ".GIT" is the same refused suffix)
+        # are shapes GitHub cannot have
         # (the dripsplan slug check refuses them), so the audit flags
         # them as malformed instead of listing them as unchecked like
         # a real ref.
         store.beat({**BEAT, "refs": ["gh:someone-/tool#4", "gh:some--one/tool#4",
-                                     "gh:someone/tool.git#4", "gh:some-one/tool#4"]})
+                                     "gh:someone/tool.git#4", "gh:someone/tool.GIT#4",
+                                     "gh:someone/tool.Git#4", "gh:some-one/tool#4",
+                                     "gh:someone/tool.git.txt#4"]})
         got = audit.audit("rent")
         rent = next(s for s in got["storylines"] if s["key"] == "rent")
         flagged = {u["ref"]: u["why"] for u in rent["unsourced"]}
         self.assertEqual(flagged, {"gh:someone-/tool#4": "a gh ref is gh:<owner/repo>#<n>",
                                    "gh:some--one/tool#4": "a gh ref is gh:<owner/repo>#<n>",
-                                   "gh:someone/tool.git#4": "a gh ref is gh:<owner/repo>#<n>"})
-        self.assertEqual([u["ref"] for u in got["unchecked"]], ["gh:some-one/tool#4"])
+                                   "gh:someone/tool.git#4": "a gh ref is gh:<owner/repo>#<n>",
+                                   "gh:someone/tool.GIT#4": "a gh ref is gh:<owner/repo>#<n>",
+                                   "gh:someone/tool.Git#4": "a gh ref is gh:<owner/repo>#<n>"})
+        self.assertEqual([u["ref"] for u in got["unchecked"]], ["gh:some-one/tool#4", "gh:someone/tool.git.txt#4"])
         self.assertFalse(got["clean"])
 
     def test_unusable_file_ref_is_flagged_instead_of_crashing(self):
