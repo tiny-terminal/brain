@@ -31,6 +31,18 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_kenyan_kra_pin_is_taken_out(self):
+        self.assertEqual(scrub('id A123456789Z ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id P987654321Q ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id a123456789z ok'), 'id a123456789z ok')
+        self.assertEqual(scrub('id A12345678Z ok'), 'id A12345678Z ok')
+        self.assertEqual(scrub('id A1234567890Z ok'), 'id A1234567890Z ok')
+        self.assertEqual(scrub('id 1123456789Z ok'), 'id 1123456789Z ok')
+        self.assertEqual(scrub('id A1234567891 ok'), 'id A1234567891 ok')
+        self.assertEqual(scrub('id AA123456789Z ok'), 'id AA123456789Z ok')
+        self.assertEqual(scrub('id A123456789ZZ ok'), 'id A123456789ZZ ok')
+        self.assertEqual(scrub('id A-123456789-Z ok'), 'id A-123456789-Z ok')
+
 
 if __name__ == "__main__":
     unittest.main()
