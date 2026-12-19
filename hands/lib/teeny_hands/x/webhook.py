@@ -70,6 +70,26 @@ MAX_BODY = 1024 * 1024
 Json = dict[str, Any]
 
 
+def _declared_length(value: str | None) -> int | None:
+    """A Content-Length as a body size, or None when it is not plain
+    ASCII digits. The length is read before the signature check, so it
+    must never reach rfile.read unchecked: int() accepts "-5", and
+    read(-5) reads to end of stream, past MAX_BODY, while int() on a
+    non-numeric length raises and drops the connection unanswered. The
+    digit count is capped before converting, too: a digit string past
+    Python's int-conversion limit (4300 digits) passes isdigit() and
+    then int() raises the same unanswered-connection crash, and any
+    length with more than ten significant digits is already far over
+    MAX_BODY. A missing header is a body of 0, as before."""
+    text = (value or "0").strip()
+    if not (text.isascii() and text.isdigit()):
+        return None
+    significant = text.lstrip("0")
+    if len(significant) > 10:
+        return None
+    return int(significant or "0")
+
+
 def _log(message: str) -> None:
     print(f"[x-webhook] {message}", file=sys.stderr, flush=True)
 
@@ -324,8 +344,10 @@ def serve(host: str, port: int) -> None:
             pass
 
         def _answer(self, method: str) -> None:
-            length = int(self.headers.get("content-length") or 0)
-            if length > MAX_BODY:
+            length = _declared_length(self.headers.get("content-length"))
+            if length is None:
+                status, body = 400, {"error": "bad content-length"}
+            elif length > MAX_BODY:
                 status, body = 413, {"error": "too large"}
             else:
                 raw = self.rfile.read(length) if length else b""
