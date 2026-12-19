@@ -33,6 +33,11 @@ class XpostAnswer(unittest.TestCase):
             with self.assertRaises(hand.HandError, msg=(stdout, returncode)):
                 self.post_answering(stdout, returncode)
 
+    def test_an_answer_nested_too_deeply_is_a_hand_error_not_a_crash(self):
+        deep = "[" * 5000 + "]" * 5000 + "\n"
+        with self.assertRaises(hand.HandError):
+            self.post_answering(deep)
+
     def test_an_object_answer_is_returned_as_it_is(self):
         self.assertEqual(self.post_answering('{"dry_run": true}\n'), {"dry_run": True})
 
