@@ -82,8 +82,9 @@ def unresolved(gh: Any, owner: str, name: str, number: int,
     after = None
     for _ in range(MAX_PAGES):
         data = gh.graphql(QUERY, {"owner": owner, "name": name, "number": number, "after": after})
-        pull = (data.get("repository") or {}).get("pullRequest") or {}
-        page = pull.get("reviewThreads")
+        repo = data.get("repository") if isinstance(data, dict) else None
+        pull = repo.get("pullRequest") if isinstance(repo, dict) else None
+        page = pull.get("reviewThreads") if isinstance(pull, dict) else None
         if not isinstance(page, dict) or not isinstance(page.get("nodes"), list):
             # GitHub answers NOT_FOUND as a null: nothing read is not nothing open.
             raise hand.HandError("GitHub did not list the review threads")
@@ -109,8 +110,15 @@ def unresolved(gh: Any, owner: str, name: str, number: int,
                         "who": "trusted" if not whole or any(k == "trusted" for _, k in counted) else "bot",
                         "last": hashlib.sha256(json.dumps([c for c, _ in counted]).encode()).hexdigest()[:16],
                         "comments": shown})
-        info = page.get("pageInfo") or {}
-        if not info.get("hasNextPage"):
+        info = page.get("pageInfo")
+        if info is not None and not isinstance(info, dict):
+            raise hand.HandError("GitHub did not list the review threads")
+        if not (info or {}).get("hasNextPage"):
             return out, False
-        after = info.get("endCursor")
+        cursor = (info or {}).get("endCursor")
+        if not isinstance(cursor, str) or not cursor or cursor == after:
+            # A next page with no new cursor is this page again: reading it
+            # MAX_PAGES times would hand back every thread that many times.
+            raise hand.HandError("GitHub did not list the review threads")
+        after = cursor
     return out, True
