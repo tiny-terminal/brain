@@ -107,7 +107,8 @@ class StoreTest(Scratch):
                 store.secret_for(host)
 
     def test_bad_sites_and_handles(self):
-        for site, handle in (("localhost", "teeny"), ("example.com", "has spaces"), ("", "teeny")):
+        for site, handle in (("localhost", "teeny"), ("example.com", "has spaces"), ("", "teeny"),
+                             ("example.com\n.", "teeny")):
             with self.subTest(site=site, handle=handle), self.assertRaises(hand.HandError):
                 store.create(site, handle)
 

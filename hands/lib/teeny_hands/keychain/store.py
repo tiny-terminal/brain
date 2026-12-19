@@ -34,7 +34,7 @@ from .. import hand
 
 KEY_FILE = "keychain.env"
 KEY_NAME = "KEYCHAIN_KEY"
-_SITE = re.compile(r"^(?=.{3,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+_SITE = re.compile(r"^(?=.{3,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
 _HANDLE = re.compile(r"^[A-Za-z0-9._@+-]{1,100}$")
 #: A generated password: long, from letters, digits and a few symbols most
 #: sites accept, with at least one of each kind.
