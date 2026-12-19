@@ -746,6 +746,28 @@ check "an uncommitted edit and an untracked file are refused" test "$code" = 1
 check "the uncommitted edit names frozen-path" sh -c "jq -e '.refused[].rule == \"frozen-path\"' '$scratch/out' >/dev/null"
 g reset -q --hard && g clean -qfd
 
+# A skip-worktree or assume-unchanged flag hides a tracked file's edit from
+# every diff the gate reads, while the copy still carries the edited file
+# to the doctor: the gate fails closed instead of checking a diff with a
+# hole in it.
+branch
+g update-index --skip-worktree hands/lib/teeny_hands/hand.py
+printf '# a hidden edit\n' >>"$fx/hands/lib/teeny_hands/hand.py"
+code=0
+run "$base" || code=$?
+check "a skip-worktree edit is an error, not a pass" test "$code" = 2
+g update-index --no-skip-worktree hands/lib/teeny_hands/hand.py
+g reset -q --hard && g clean -qfd
+
+branch
+g update-index --assume-unchanged brain/playbooks/morning.md
+printf 'A hidden line.\n' >>"$fx/brain/playbooks/morning.md"
+code=0
+run "$base" || code=$?
+check "an assume-unchanged edit is an error, not a pass" test "$code" = 2
+g update-index --no-assume-unchanged brain/playbooks/morning.md
+g reset -q --hard && g clean -qfd
+
 # --- it fails closed ----------------------------------------------------------------
 code=0
 run no-such-ref HEAD || code=$?

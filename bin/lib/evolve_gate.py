@@ -369,6 +369,16 @@ def _apply_numstat(changes: dict[str, Change], out: str) -> None:
 def _changes_worktree(root: Path, base: str) -> list[Change]:
     """Staged, unstaged and untracked changes vs BASE."""
     changes: dict[str, Change] = {}
+    # A skip-worktree (S) or assume-unchanged (lowercase) index flag hides
+    # a tracked file's edit from every diff below, while make_copy still
+    # carries the edited file to the checkers -- a frozen module edited
+    # under such a flag would reach the doctor with no refusal recorded.
+    # The diff cannot be trusted while a flag is set: fail closed.
+    flagged = [entry[2:] for entry in _git(root, "ls-files", "-v", "-z").split("\0")
+               if len(entry) > 2 and (entry[0] == "S" or entry[0].islower())]
+    if flagged:
+        raise GateError("index flag hides a tracked file from the diff "
+                        "(skip-worktree/assume-unchanged): " + ", ".join(flagged[:5]))
     statuses, _ = _parse_name_status(_git(root, "diff", "--name-status", "-z", "--no-renames", base, "--"))
     raw = _parse_raw(_git(root, "diff", "--raw", "--abbrev=40", "-z", "--no-renames", base, "--"))
     for path, status in statuses.items():
