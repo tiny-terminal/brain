@@ -72,6 +72,25 @@ class BabysitterAuditComment(unittest.TestCase):
     def test_an_inbound_hold_is_never_teenys_own(self):
         self.assertFalse(authorship.teenys_own("inbound", {"surface": "moltbook"}, "a stranger's comment"))
 
+    def test_a_column_that_names_a_key_twice_is_unreadable_not_its_last_value(self):
+        # Whose words a hold is counted as turns on `surface`/`post_kind`
+        # and on `body`; a column naming one twice must not be read as
+        # whichever value came last.
+        audit = audit_comment()
+        for context in (
+            '{"surface": "moltbook", "surface": "github", "post_kind": "comment"}',
+            '{"surface": "github", "post_kind": "pr", "post_kind": "comment"}',
+        ):
+            self.assertIsNone(authorship.code_wrote(context, held(audit)), context)
+            self.assertTrue(authorship.teenys_own("outbound", context, held(audit)), context)
+        for text in (
+            '{"body": "my own draft", "body": ' + json.dumps(audit) + "}",
+            '{"body": ' + json.dumps(audit) + ', "body": "my own draft"}',
+        ):
+            self.assertIsNone(authorship.code_wrote(json.dumps(GITHUB_COMMENT), text), text)
+        # A column that names each key once reads exactly as before.
+        self.assertEqual(authorship.code_wrote(json.dumps(GITHUB_COMMENT), held(audit)), "babysit_audit")
+
     def test_unreadable_columns_read_as_teenys_words(self):
         for context, text in ((None, None), ("not json", "not json"), ("[1, 2]", "[1, 2]"), ("{}", "")):
             self.assertIsNone(authorship.code_wrote(context, text))

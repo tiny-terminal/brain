@@ -81,10 +81,24 @@ def what(name: str) -> str:
     return next((r.what for r in NOT_TEENYS if r.name == name), name)
 
 
+def _no_repeats(pairs: list[tuple[str, Any]]) -> Json:
+    out: Json = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"a hold column names {key!r} twice")
+        out[key] = value
+    return out
+
+
 def _object(raw: Any) -> Any:
     if isinstance(raw, (str, bytes)):
         try:
-            return json.loads(raw)
+            # A column that names a key twice is unreadable, not its last
+            # value: which `surface`/`post_kind` (or which `body`) a hold
+            # carries decides whose words it is counted as, and guessing
+            # the last one can hand Teeny's draft to the babysitter or
+            # the babysitter's audit to Teeny.
+            return json.loads(raw, object_pairs_hook=_no_repeats)
         except ValueError:
             return raw
     return raw
