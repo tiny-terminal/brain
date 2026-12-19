@@ -76,8 +76,9 @@ class PostsTest(Scratch):
         self.assertEqual([c["body"]["params"]["arguments"]["sourceOffset"] for c in self.calls()], [0, 20, 40])
 
     def test_a_cluster_is_a_uuid_and_nothing_is_asked_otherwise(self):
-        with self.assertRaises(hand.HandError):
-            digg.posts("s7")
+        for bad in ("s7", cluster(7) + "\n"):
+            with self.assertRaises(hand.HandError):
+                digg.posts(bad)
         self.assertEqual(self.calls(), [])
 
     def test_a_result_without_its_story_or_sources_is_bad_json(self):

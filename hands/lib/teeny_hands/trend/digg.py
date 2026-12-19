@@ -58,7 +58,7 @@ USER_AGENT = "teeny-hands-trend/1.0"
 TOPICS = ("ai", "tech", "world-business", "entertainment", "sports", "gaming")
 #: Digg's story ids as the posts verb takes them (clusterId, never the short
 #: clusterUrlId).
-CLUSTER = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+CLUSTER = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 _TOPIC = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _RATE = re.compile(r"temporarily unavailable|retry after|rate.?limit|too many requests|\b429\b", re.I)
 #: One response body is read to this many bytes.
