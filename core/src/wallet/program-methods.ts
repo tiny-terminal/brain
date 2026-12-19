@@ -46,9 +46,13 @@ function accountIndexOf(params: Params): number {
 }
 
 /** The native SOL bound: the fixed one, or lower when OPENHUMAN_WALLET_PROGRAM_MAX_NATIVE_LAMPORTS says so (the env can only lower it). */
-function nativeCap(ctx: CoreContext): bigint {
+export function nativeCap(ctx: CoreContext): bigint {
   const raw = ctx.env.OPENHUMAN_WALLET_PROGRAM_MAX_NATIVE_LAMPORTS?.trim();
-  const lower = raw && /^\d+$/.test(raw) ? BigInt(raw) : undefined;
+  // Leading zeros do not count toward the limit, and a value with more than
+  // 20 significant digits is past every lamport amount, so it cannot lower
+  // the cap and is never converted at its full length.
+  const significant = raw && /^\d+$/.test(raw) ? raw.replace(/^0+/, "") : undefined;
+  const lower = significant !== undefined && significant.length <= 20 ? BigInt(significant || "0") : undefined;
   return lower !== undefined && lower < MAX_NATIVE_DEBIT_LAMPORTS ? lower : MAX_NATIVE_DEBIT_LAMPORTS;
 }
 
