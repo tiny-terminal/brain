@@ -613,6 +613,13 @@ function siweMessage(info: SiwxInfo, chainId: number, address: string): string {
   return `${prefix}\n${lines.join("\n")}`;
 }
 
+/** The eip155 chain ids a sign-in challenge offers for eip191, exact or not at all. */
+export function siwxChainIds(chains: Array<{ chainId?: string; type?: string }>): number[] {
+  return chains
+    .filter((c) => c.type === "eip191" && typeof c.chainId === "string" && /^eip155:[0-9]{1,15}$/.test(c.chainId))
+    .map((c) => Number((c.chainId as string).slice(7)));
+}
+
 async function signIn(ctx: CoreContext, challenge: Challenge, requestUrl: string, nowMs: number): Promise<{ header: string; address: string }> {
   const extension = challenge.extensions?.["sign-in-with-x"] as { info?: SiwxInfo; supportedChains?: Array<{ chainId?: string; type?: string }> } | undefined;
   if (!extension) throw SIWX_REFUSED("the challenge does not ask for sign-in-with-x");
@@ -649,9 +656,11 @@ async function signIn(ctx: CoreContext, challenge: Challenge, requestUrl: string
   const expiresAt = instant("expirationTime", info.expirationTime);
   if (expiresAt <= nowMs) throw SIWX_REFUSED("the challenge has expired");
   if (info.notBefore !== undefined) instant("notBefore", info.notBefore);
-  const ids = extension.supportedChains
-    .filter((c) => c.type === "eip191" && typeof c.chainId === "string" && /^eip155:\d+$/.test(c.chainId))
-    .map((c) => Number((c.chainId as string).slice(7)));
+  // Bounded digits only: an unbounded digit string converts through
+  // Number() with rounding (9007199254740993 signs as ...992) or to
+  // Infinity, so the message would name a chain the challenge did not.
+  // 15 digits stays exact, far past any chain id in use.
+  const ids = siwxChainIds(extension.supportedChains);
   const chainId = ids.find((id) => id === 8453) ?? ids[0];
   if (chainId === undefined) throw SIWX_REFUSED("no eip155 chain with eip191 signatures is offered");
   return withSeed(ctx, async (seed, state) => {
