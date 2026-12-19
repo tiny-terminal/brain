@@ -31,6 +31,13 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_registry_path_is_taken_out(self):
+        self.assertEqual(scrub('key HKEY_LOCAL_MACHINE\\SOFTWARE\\Teeny\\Settings ok'), 'key [path] ok')
+        self.assertEqual(scrub('key HKEY_CURRENT_USER\\Environment ok'), 'key [path] ok')
+        self.assertEqual(scrub('key HKEY_LOCAL_MACHINE ok'), 'key HKEY_LOCAL_MACHINE ok')
+        self.assertEqual(scrub('key HKEY_FOO\\Bar ok'), 'key HKEY_FOO\\Bar ok')
+        self.assertEqual(scrub('key HKLM\\SOFTWARE\\Teeny ok'), 'key HKLM\\SOFTWARE\\Teeny ok')
+
 
 if __name__ == "__main__":
     unittest.main()
