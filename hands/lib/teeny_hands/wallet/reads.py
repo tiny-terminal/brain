@@ -263,9 +263,13 @@ def buy_receipt(buy_id: int) -> Json:
 def receipt_for(ref: str) -> Json:
     """`receipt ID`: a payment's number, or `buy-N` for a $TINY buy."""
     text = str(ref).strip()
-    if text.startswith("buy-") and text[4:].isascii() and text[4:].isdigit():
+    # Bounded digits only: an unbounded digit string past Python's
+    # conversion limit raises out of int(), and one past SQLite's integer
+    # range raises OverflowError when bound — both crashes where an
+    # unknown receipt is a plain refusal. 18 digits stays inside both.
+    if text.startswith("buy-") and re.fullmatch(r"[0-9]{1,18}", text[4:]):
         return buy_receipt(int(text[4:]))
-    if text.isascii() and text.isdigit():
+    if re.fullmatch(r"[0-9]{1,18}", text):
         return receipt(int(text))
     raise hand.Refused("a receipt ID is a payment's number or buy-N", rule="unknown")
 
