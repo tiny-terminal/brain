@@ -15,6 +15,13 @@ _HOST = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 #: but every other scrub consumer (moltbook material, bin/health) left
 #: them standing.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: A Bulgarian EGN is
+#: ten digits: birth
+#: date YYMMDD with the
+#: century in the month
+#: (01-12, 21-32 or
+#: 41-52), serial, check.
+_BULGARIAN_EGN = re.compile(r"\b\d{2}(?:0[1-9]|1[0-2]|2[1-9]|3[0-2]|4[1-9]|5[0-2])(?:0[1-9]|[12]\d|3[01])\d{4}\b")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
@@ -35,6 +42,7 @@ def scrub(text: str, max_chars: int = MAX_CHARS) -> str:
     line = " ".join(str(text).split())
     line = _URL.sub("[url]", line)
     line = _EMAIL.sub("[address]", line)
+    line = _BULGARIAN_EGN.sub("[redacted]", line)
     line = _IPV6_QUAD.sub("[host]", line)
     line = _IPV6.sub("[host]", line)
     line = _HOST.sub("[host]", line)
