@@ -255,6 +255,13 @@ def main(argv=None):
     i = 0
     while i < len(argv):
         if argv[i] in ("--page", "--readme") and i + 1 < len(argv):
+            if argv[i + 1] in ("--page", "--readme"):
+                # --page --readme names no page: taking the second flag as
+                # the path would check a file called "--readme" against
+                # the default README and report it unreadable, instead of
+                # saying the first flag was left without its path.
+                print(f"check-offer: {argv[i]} needs a path, not {argv[i + 1]}", file=sys.stderr)
+                return 1
             if argv[i] in seen:
                 # A flag named twice has no one value: keeping the last
                 # silently discards the first, so a call that named two

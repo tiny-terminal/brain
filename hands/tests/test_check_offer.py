@@ -150,6 +150,20 @@ class CheckOfferTest(unittest.TestCase):
                 self.assertEqual(out.getvalue(), "")
                 self.assertIn("given twice", err.getvalue())
 
+    def test_a_flag_left_without_its_path_is_refused_not_read_as_a_path(self):
+        # --page --readme used to take "--readme" as the page path and
+        # report that file unreadable against the default README: the
+        # call named no page at all, so it is refused by name instead.
+        for argv in (("--page", "--readme"), ("--readme", "--page"),
+                     ("--page", "--page"), ("--readme", "--readme")):
+            with self.subTest(argv=argv):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = check_offer.main(list(argv))
+                self.assertEqual(code, 1)
+                self.assertEqual(out.getvalue(), "")
+                self.assertIn("needs a path", err.getvalue())
+
     def test_the_sample_report_labels_add_up_to_its_records(self):
         import re
         page = (REPO / "docs" / "offer.md").read_text(encoding="utf-8")
