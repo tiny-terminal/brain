@@ -81,6 +81,24 @@ import frozen
 
 Json = dict[str, Any]
 
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A routed log row naming `family` or `issue` twice would be read as its last family or issue, so a family already filed could be filed again, or one never filed read as done."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 ROUTABLE = ("refusals", "act_failed", "guard_holds")
 #: The verdicts of a candidate that was built and judged: a prompt-level try.
 ATTEMPTED = ("opened", "parked", "rejected", "regressed", "pr-error", "inconclusive", "unevaluated", "duplicate",
@@ -510,7 +528,7 @@ def read_log(path: Path) -> list[Json]:
         except UnicodeDecodeError:
             continue
         try:
-            value = json.loads(text)
+            value = _loads(text)
         except (ValueError, RecursionError):
             continue
         if isinstance(value, dict):
