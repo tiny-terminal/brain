@@ -146,6 +146,10 @@ def head(parts: tuple[str, ...], name: str, most: int = HEAD_BYTES) -> str | Non
     """The first MOST bytes of a plain file state/home/<parts...>/NAME as
     text; None when it is not there or not a plain file. Never through a
     link, and a FIFO left there opens at once and is refused."""
+    if type(most) is not int or most < 0:
+        # os.read(fd, -1) reads the whole file: a negative count is not a
+        # head at all, and True is not a byte count either.
+        return None
     if name in ("", ".", "..") or "/" in name:
         return None
     try:
