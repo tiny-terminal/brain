@@ -1397,6 +1397,15 @@ class MemorySnapshotsTest(ReceiptsCase):
         self.assertIn("for more", text)
         self.assertIn("[redacted]", text)
 
+    def test_a_bare_number_of_fourteen_to_seventeen_digits_is_redacted_too(self):
+        # A card-length number matched no 7-to-13-digit prefix (the next
+        # digit is a word character), so it used to go out whole; an
+        # 18-digit X post id is public and stays.
+        redact = receipts.diary_memory.redact
+        for number in ("12345678901234", "4111111111111111", "-12345678901234567"):
+            self.assertNotIn(number, redact(f"the number is {number} here"))
+        self.assertIn("123456789012345678", redact("the post is 123456789012345678 here"))
+
     def test_a_snapshot_the_guard_holds_is_withheld_and_never_retried(self):
         bare = self.remote()
         self.snap("20260914T083000Z", "midday", "# MEMORY.md\n\n- [m1] what a retard.\n")

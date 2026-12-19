@@ -74,9 +74,12 @@ _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _URL_QUERY = re.compile(r"(https?://[^\s?#)\]]+)[?#][^\s)\]]*")
 _EVM = re.compile(r"\b0x[0-9a-fA-F]{40}\b")
 _BASE58 = re.compile(r"\b[1-9A-HJ-NP-Za-km-z]{32,44}\b")
-#: A Telegram chat id, a phone number: 7 to 13 digits on their own (an X
-#: post id is 18 or more and public; a year or a count is shorter).
-_LONG_NUMBER = re.compile(r"(?<![\w-])(?<!\d\.)-?\d{7,13}(?!\w)(?!\.\d)")
+#: A Telegram chat id, a phone number, a card number: 7 to 17 digits on
+#: their own (an X post id is 18 or more and public; a year or a count is
+#: shorter). The top end matters: at 13 a 14-to-17-digit number matched no
+#: shorter prefix either (the next digit is a word character), so it went
+#: out whole.
+_LONG_NUMBER = re.compile(r"(?<![\w-])(?<!\d\.)-?\d{7,17}(?!\w)(?!\.\d)")
 
 
 def enabled() -> bool:
