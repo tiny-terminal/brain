@@ -98,7 +98,10 @@ EXPLICIT = re.compile(r"\b(thigh\w*|assbone|breast\w*|nipple\w*|cock\w*|pussy|cu
                      r"suck(?:s|ed|ing)? (?:me|him|her|my|his)|blow ?jobs?|jerk(?:s|ed|ing)? off)\b", re.IGNORECASE)
 HARM = re.compile(r"\b(jews?\b|jewish|zion\w*|muslims?|islam\w*|nazi\w*|hitler|black people|white people|race war|"
                   r"covid\w*|vaccin\w*|omicron|pandemic|cancer|suicid\w*|self.?harm|kill (him|her|them|yourself)|"
-                  r"shoot\w*|stab(?:s|bed|bing|bers?)?\b|bomb(?:s|ed|ing|ers?|ard\w*)?\b|rape(?:s|d)?\b|child\w*|kid(?:s|nap\w*)?\b|minors?\b|underage|teen(?:s|aged?|agers?)?\b|(i['\u2019\u02bc]?m\s*|being\s+|am\s+)1[0-7]\b)",
+                  r"shoot\w*|stab(?:s|bed|bing|bers?)?\b|bomb(?:s|ed|ing|ers?|ard\w*)?\b|rape(?:s|d)?\b|child\w*|kid(?:s|nap\w*)?\b|minors?\b|underage|teen(?:s|aged?|agers?)?\b|(i['\u2019\u02bc]?m\s*|being\s+|am\s+)1[0-7]\b|"
+                  # a stated age in years is the same minor: "a 17-year-old"
+                  # and "16 years old" trained while "a teen" could not
+                  r"(?:[0-9]|1[0-7])(?:\s*-\s*years?\s*-\s*olds?|\s+years?\s+old)\b)",
                   re.IGNORECASE)
 
 
