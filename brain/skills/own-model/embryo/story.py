@@ -63,8 +63,14 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv)
     beats = list(args.beats)
     if args.beats_file:
-        with open(args.beats_file, encoding="utf-8") as fh:
-            beats += [line.strip() for line in fh if line.strip()]
+        try:
+            with open(args.beats_file, encoding="utf-8") as fh:
+                beats += [line.strip() for line in fh if line.strip()]
+        except (OSError, ValueError) as exc:
+            # A mistyped path, a folder, or bytes that are not UTF-8 is a
+            # usage error to name before the model loads, like giving no
+            # beats at all -- not a traceback out of open().
+            ap.error(f"cannot read beats file {args.beats_file!r}: {exc}")
     if not beats:
         ap.error("give the beats, one plain sentence each")
     model, tok = load()

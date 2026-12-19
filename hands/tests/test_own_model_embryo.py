@@ -19,7 +19,9 @@ None of these need torch, so they run in CI.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import py_compile
 import re
@@ -151,6 +153,24 @@ class ChatEmbryo(unittest.TestCase):
                  "the moon is a screensaver", "x"]
         self.assertEqual(story.pick(beat, cands), "i sneak into the data center at night, still fresh though")
         self.assertIsNone(story.pick(beat, ["her thigh", "x"]))
+
+
+    def test_an_unreadable_beats_file_is_named_not_a_traceback(self):
+        # --beats is how the skill tells me to hand story.py the plan, so a
+        # mistyped path (or a folder, or bytes that are not UTF-8) is a
+        # usage error to name before the model loads, like giving no beats
+        # at all -- not a traceback out of open().
+        story = load("story")
+        with tempfile.TemporaryDirectory() as tmp:
+            not_utf8 = Path(tmp) / "beats.txt"
+            not_utf8.write_bytes(b"\xff\xfe not utf-8")
+            for path in (str(Path(tmp) / "missing.txt"), tmp, str(not_utf8)):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as caught:
+                    story.main(["--beats", path])
+                self.assertEqual(caught.exception.code, 2, path)
+                self.assertIn("cannot read beats file", err.getvalue(), path)
+                self.assertNotIn("Traceback", err.getvalue(), path)
 
 
 class Release(unittest.TestCase):
