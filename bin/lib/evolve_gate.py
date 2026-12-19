@@ -735,9 +735,41 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
             continue
         interp, args = match.group(1), match.group(2)
         if interp.endswith(("sh", "bash")) or (
-                interp.endswith("env") and re.search(r"\b(sh|bash)\b", args)):
+                interp.endswith("env") and _env_runs_shell(args)):
             out.append(change.path)
     return out
+
+
+def _env_runs_shell(args: str) -> bool:
+    """Whether an `env` shebang's command is sh or bash: the first word
+    that is neither an env option nor a NAME=value assignment. A shell's
+    name elsewhere (`env FOO=sh python3`, `env python3 sh`) is data for
+    the command env runs, not the command itself."""
+    tokens = args.split()
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if token == "--":
+            i += 1
+            break
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", token) or token in (
+                "-i", "--ignore-environment", "-0", "--null", "-v", "--debug"):
+            i += 1
+            continue
+        if token in ("-u", "--unset", "-C", "--chdir"):
+            i += 2
+            continue
+        if token.startswith(("--unset=", "--chdir=", "--block-signal", "--default-signal",
+                             "--ignore-signal")):
+            i += 1
+            continue
+        if token == "-S":
+            i += 1
+            break
+        if token.startswith("-"):
+            return False
+        break
+    return i < len(tokens) and tokens[i].rsplit("/", 1)[-1] in ("sh", "bash")
 
 
 def _is_bare_launcher(copy: Path, rel: str) -> bool:
