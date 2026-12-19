@@ -28,6 +28,11 @@ _IPV6 = re.compile(r"\b(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}\b"
 _IPV6_QUAD = re.compile(r"(?<![0-9A-Za-z_:])(?:(?:[0-9A-Fa-f]{1,4}:){6}"
                         r"|(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*)?::(?:[0-9A-Fa-f]{1,4}:)*)"
                         r"(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
+#: A Panamanian postal code in its prefixed form (PA-0801, Panama City):
+#: 4 digits after the country prefix, unicode dashes accepted, not
+#: glued to a letter or digit on either side, so bare numbers and
+#: lowercase/short/long lookalikes stand.
+_PANAMANIAN_POSTAL = re.compile(r"(?<![^\W_])PA[-\u2010\u2011\u2012\u2013\u2014\u2212\uff0d]\d{4}(?![^\W_])")
 _KEYISH = re.compile(r"\b(?:sk|pk|ghp|gho|github_pat|xox[a-z]?|AKIA)[-_A-Za-z0-9]{6,}|[A-Za-z0-9_-]{32,}")
 
 
@@ -35,6 +40,7 @@ def scrub(text: str, max_chars: int = MAX_CHARS) -> str:
     line = " ".join(str(text).split())
     line = _URL.sub("[url]", line)
     line = _EMAIL.sub("[address]", line)
+    line = _PANAMANIAN_POSTAL.sub("[address]", line)
     line = _IPV6_QUAD.sub("[host]", line)
     line = _IPV6.sub("[host]", line)
     line = _HOST.sub("[host]", line)
