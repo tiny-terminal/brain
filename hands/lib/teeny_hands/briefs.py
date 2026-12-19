@@ -67,6 +67,19 @@ MAX_LEADS = 10
 Json = dict[str, Any]
 
 
+def _no_repeats(pairs: list[tuple[str, Any]]) -> Json:
+    """A hands/x answer as written: a key named twice is no answer, not
+    its last value (an id or a dry_run named twice could mark a brief
+    posted under a post that was never taken, or leave a taken post's
+    brief open to go out again)."""
+    out: Json = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"hands/x answer names {key!r} twice")
+        out[key] = value
+    return out
+
+
 def _db():
     conn = hand.open_db(SCHEMA)
     # A ledger from before surfaces: every brief in it was an X brief.
@@ -227,8 +240,9 @@ def post(body: Any) -> Json:
                 timeout=300,
             )
             try:
-                result = json.loads(done.stdout.strip().splitlines()[-1]) if done.stdout.strip() else {}
-            except json.JSONDecodeError:
+                result = (json.loads(done.stdout.strip().splitlines()[-1], object_pairs_hook=_no_repeats)
+                          if done.stdout.strip() else {})
+            except ValueError:
                 result = {"raw": done.stdout[-500:]}
             if not isinstance(result, dict):
                 result = {"raw": done.stdout[-500:]}

@@ -23,8 +23,8 @@ import json, os, sys
 body = json.load(sys.stdin)
 with open(os.environ["FAKE_X_LOG"], "a") as log:
     log.write(json.dumps({"argv": sys.argv[1:], "body": body}) + "\\n")
-answer = json.loads(os.environ["FAKE_X_ANSWER"])
-print(json.dumps(answer))
+raw = os.environ.get("FAKE_X_RAW")
+print(raw if raw is not None else json.dumps(json.loads(os.environ["FAKE_X_ANSWER"])))
 sys.exit(int(os.environ.get("FAKE_X_EXIT", "0")))
 """
 
@@ -58,7 +58,12 @@ class BriefTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def x_answers(self, answer, code=0):
+        os.environ.pop("FAKE_X_RAW", None)
         os.environ["FAKE_X_ANSWER"] = json.dumps(answer)
+        os.environ["FAKE_X_EXIT"] = str(code)
+
+    def x_answers_raw(self, raw, code=0):
+        os.environ["FAKE_X_RAW"] = raw
         os.environ["FAKE_X_EXIT"] = str(code)
 
     def status(self, brief_id):
@@ -131,6 +136,22 @@ class BriefTest(unittest.TestCase):
             with self.assertRaises(hand.HandError):
                 briefs.post({"id": brief_id, "text": "hello"})
             self.assertEqual(self.status(brief_id), "open")
+
+    def test_an_x_answer_that_names_a_key_twice_marks_nothing(self):
+        # An answer naming id or dry_run twice cannot be read as written:
+        # its last value would mark the brief posted under a post that was
+        # never taken, or leave a taken post's brief open to go out again.
+        brief_id = briefs.add("post this once")["brief"]["id"]
+        for raw in ('{"id": "111", "id": "999"}',
+                    '{"dry_run": true, "dry_run": false, "id": "111"}',
+                    '{"dry_run": false, "dry_run": true, "id": "111"}'):
+            self.x_answers_raw(raw)
+            with self.assertRaises(hand.HandError):
+                briefs.post({"id": brief_id, "text": "hello"})
+            self.assertEqual(self.status(brief_id), "open")
+        self.x_answers({"id": "111", "kind": "post", "text": "hello"})
+        self.assertTrue(briefs.post({"id": brief_id, "text": "hello"})["marked"])
+        self.assertEqual(self.status(brief_id), "posted")
 
     def test_a_cancelled_brief_is_never_offered(self):
         brief_id = briefs.add("never mind")["brief"]["id"]
