@@ -377,7 +377,7 @@ def register(first: str, last: str, email: str, api: RestApi | None = None) -> J
     for value, what in ((first, "--first"), (last, "--last")):
         if not 1 <= len((value or "").strip()) <= 40:
             raise hand.HandError(f"{what} is 1-40 characters")
-    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email or ""):
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+\Z", email or ""):  # \Z, not $: a trailing newline is not part of an e-mail address
         raise hand.HandError("--email must be an e-mail address")
     if hand.dry_run():
         return {"dry_run": True, "would_register": email}

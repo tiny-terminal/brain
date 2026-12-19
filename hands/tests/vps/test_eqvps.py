@@ -121,6 +121,12 @@ class EqvpsTest(Scratch):
 
     # --- the operator -------------------------------------------------------------------------
 
+    def test_register_refuses_an_email_ending_in_a_newline(self):
+        code, out = self.cli("register", "--first", "Teeny", "--last", "Droid", "--email", "teeny@example.com\n")
+        self.assertEqual(code, 1)
+        self.assertIn("e-mail", out["error"])
+        self.assertEqual(self.eq.writes(), [])
+
     def test_register_prints_the_token_once_and_stores_it_nowhere(self):
         self.configure(EQVPS_API_TOKEN=None)
         self.eq.route("POST", "/auth/register", {"token": "eqvps_NEWtoken", "token_type": "Bearer"})
