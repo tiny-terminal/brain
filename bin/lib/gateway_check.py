@@ -17,7 +17,6 @@ was not written by it.
 from __future__ import annotations
 
 import json
-import re
 import sys
 from urllib.parse import urlsplit
 
@@ -53,7 +52,13 @@ def _safe_endpoint(url: str) -> bool:
         return bool(host)
     if parts.scheme != "http":
         return False
-    return host in _LOOPBACK or re.fullmatch(r"127(\.\d{1,3}){3}", host) is not None
+    if host in _LOOPBACK:
+        return True
+    # 127.999.999.999 is not an address: a resolver may read it as a name and
+    # take it off this machine, so each octet must be a plain byte.
+    octets = host.split(".")
+    return (len(octets) == 4 and octets[0] == "127"
+            and all(o.isdigit() and str(int(o)) == o and int(o) <= 255 for o in octets))
 
 
 def _walk(doc, path: str):

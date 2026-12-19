@@ -825,6 +825,15 @@ fresh
 OPENHUMAN_CORE_BIN="$scratch/no-such-core" fails "a missing core binary fails the doctor" "core runtime"
 check "and says where it looked" grep -q "no executable core at $scratch/no-such-core" "$scratch/doctor.log"
 check "the lockdown script itself refuses a config it cannot read" bash -c "! python3 '$repo/bin/lib/gateway_check.py' lockdown '$scratch/none.json' >/dev/null"
+check "a memory url on 127.999.999.999 is not loopback, however it is spelled" python3 -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("gateway_check", sys.argv[1])
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+assert mod._safe_endpoint("http://127.0.0.1:4318")
+assert mod._safe_endpoint("http://127.1.2.3:4318")
+assert not mod._safe_endpoint("http://127.999.999.999:4318")
+assert not mod._safe_endpoint("http://127.256.0.1:4318")
+assert not mod._safe_endpoint("http://127.01.0.1:4318")' "$repo/bin/lib/gateway_check.py"
 
 # --- TEENY_INBOX=core: this core has no inbound queue -----------------------------------
 fresh
