@@ -134,6 +134,32 @@ class LadderTest(unittest.TestCase):
             os.environ.pop("TEENY_NOW")
         self.assertEqual(len(gh.opened), 2)
 
+    def test_a_proposal_stamped_ahead_of_now_does_not_block_the_week(self):
+        # _recent counted every row at or after a week ago, so a row stamped
+        # in the future (the clock moved back, the state file was restored)
+        # counted as this week's proposal until that date arrived -- and an
+        # infinite stamp blocked proposals for good. A row ahead of now is
+        # not one made in the last week; a row inside the week still is.
+        conn = hand.open_db(cli._SCHEMA)
+        try:
+            with hand.transaction(conn):
+                for at in (hand.now() + 365 * 86400, float("inf")):
+                    conn.execute("INSERT INTO fence_proposals (at, fence, repo, number) VALUES (?, ?, ?, ?)",
+                                 (at, "browser-deny", "tiny-terminal/brain", 1))
+        finally:
+            conn.close()
+        self.assertTrue(cli.propose(None, dict(PROPOSAL))["dry_run"])
+        conn = hand.open_db(cli._SCHEMA)
+        try:
+            with hand.transaction(conn):
+                conn.execute("INSERT INTO fence_proposals (at, fence, repo, number) VALUES (?, ?, ?, ?)",
+                             (hand.now(), "browser-deny", "tiny-terminal/brain", 2))
+        finally:
+            conn.close()
+        with self.assertRaises(hand.Refused) as refused:
+            cli.propose(None, dict(PROPOSAL))
+        self.assertEqual(refused.exception.detail.get("rule"), "weekly")
+
     def test_the_playbook_parses_and_can_only_propose(self):
         got = playbook.load(REPO / "brain", "fence-proposal", REPO / "hands")
         self.assertEqual(got["output"], "hand:ladder propose")

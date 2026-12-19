@@ -135,8 +135,14 @@ def build(fields: Mapping[str, str]) -> dict[str, str]:
 
 
 def _recent(conn) -> int:
-    since = hand.now() - PROPOSAL_DAYS * 86400
-    return conn.execute("SELECT COUNT(*) FROM fence_proposals WHERE at >= ?", (since,)).fetchone()[0]
+    now = hand.now()
+    since = now - PROPOSAL_DAYS * 86400
+    # A row stamped ahead of now (a clock that moved back, a restored or
+    # torn state file) is not a proposal made in the last week: without the
+    # upper bound it stays "recent" until that future date -- forever, for
+    # an infinite stamp -- and blocks every proposal meanwhile.
+    return conn.execute("SELECT COUNT(*) FROM fence_proposals WHERE at >= ? AND at <= ?",
+                        (since, now)).fetchone()[0]
 
 
 def propose(_args: Any, body: Any, gh: Any = None) -> Mapping[str, Any]:
