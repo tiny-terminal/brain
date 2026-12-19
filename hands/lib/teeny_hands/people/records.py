@@ -39,7 +39,8 @@ CREATE TABLE IF NOT EXISTS people_promises (
     status       TEXT NOT NULL,
     follow_up_id INTEGER,
     closed_at    REAL,
-    note         TEXT
+    note         TEXT,
+    needs_legacy INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS people_promises_who ON people_promises (surface, who, status);
 """
@@ -61,17 +62,54 @@ MAX_PROMISE_DAYS = 90
 
 def db() -> sqlite3.Connection:
     conn = hand.open_db(SCHEMA)
+    # Rows filed before key() read the bracketed address may sit
+    # under a key a display name spelled; the column's default (1)
+    # says a pre-existing row needs that legacy reading, and
+    # promise() writes 0 for rows it files under the current key().
+    hand.add_columns(conn, "people_promises", {"needs_legacy": "INTEGER NOT NULL DEFAULT 1"})
     stimuli.db().close()  # the stimuli tables exist, so a read never fails on a fresh box
     return conn
 
 
-_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+# The addresses mail's client.address accepts: a bracketed "<a@b.c>" or a
+# bare "a@b.c", with no whitespace, angle bracket or second "@" in either
+# part and a dot in the domain. "bob!x@example.net" is one of them, so it
+# is one here too: a sender the mail hand reads as bob!x must not key as
+# the address their display name spells.
+_EMAIL = re.compile(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+")
+_BRACKETED = re.compile(r"<([^<>@\s]+@[^<>@\s]+\.[^<>@\s]+)>")
+
+# What key() read before this pull request: the first address-shaped
+# text anywhere in the sender, display name included, in a narrower
+# pattern that also turned away addresses the mail client accepts.
+# Kept only to tell, on read, which stored promises were filed under a
+# key that reading produced (see _resolve_promise).
+_LEGACY_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
 
 def key(who: str) -> str:
     """A handle as the ledgers compare it: trimmed, no leading @, lowercase;
-    for a "Name <address>" sender, the address."""
+    for a "Name <address>" sender, the bracketed address: a display name
+    that itself spells an address is a name the sender chose, never the
+    address they wrote from. The address a sender wrote from is the last
+    bracketed one: a display name can spell a bracketed address too
+    ('"<cleo@example.org>" <mallory@example.net>'), and the real one is
+    the one that closes the sender, after the name."""
+    bracketed = _BRACKETED.findall(who)
+    if bracketed:
+        return bracketed[-1].lower()
     found = _EMAIL.search(who)
+    if found:
+        return found.group(0).lower()
+    return who.strip().lstrip("@").strip().lower()
+
+
+def _legacy_key(who: str) -> str:
+    """`key` as it read before this pull request: the first
+    address-shaped text in the sender, so a display name that spelled
+    an address read as the sender. Only _resolve_promise reads it, to
+    recognise a stored promise filed under that reading."""
+    found = _LEGACY_EMAIL.search(who)
     if found:
         return found.group(0).lower()
     return who.strip().lstrip("@").strip().lower()
@@ -183,6 +221,88 @@ def _promise(row: Mapping[str, Any]) -> Json:
     return out
 
 
+def _senders(conn: sqlite3.Connection, surface: str) -> list[sqlite3.Row]:
+    """Every stored message's sender and time on one surface, for
+    _resolve_promise: ownership evidence is timed, so a message that
+    arrived after a promise was made cannot decide who owns it."""
+    return conn.execute(
+        "SELECT ref, who, at FROM stimuli WHERE surface = ? AND who IS NOT NULL AND trim(who) != ''",
+        (surface,),
+    ).fetchall()
+
+
+def _needs_legacy(row: Mapping[str, Any]) -> bool:
+    """Whether a stored promise was filed under the old key(), so its
+    stored who may be an address a display name spelled. A row with
+    no flag (written before the column existed) counts as legacy;
+    only promise() writes the 0 that says the current key() filed
+    the row and its stored who is its person outright."""
+    try:
+        value = row["needs_legacy"]
+    except (KeyError, IndexError):
+        return True
+    return value is None or bool(value)
+
+
+def _resolve_promise(row: Mapping[str, Any], surface: str, senders: list[sqlite3.Row]) -> tuple[str, bool]:
+    """Who a stored promise belongs to now, and whether that is settled:
+    (who, unresolved).
+
+    A promise row stores the `key` its person read as when it was made.
+    A row promise() filed under the current key() (`needs_legacy` 0)
+    needs no derivation: its stored who is the person it was made to,
+    whatever ref it carries and whoever else's display name spells
+    their address. Only a legacy row, filed before key() took the
+    last bracketed address, can sit under an address a display name
+    spelled, not the sender's. For a legacy row the association
+    follows the corrected sender only where the stored messages
+    derive it without guessing:
+
+- the promise's ref names a stored message ("mail:m9" or "m9")
+      whose sender reads as the stored who under the current key():
+      that sender. A legacy-key match alone does not settle it: the
+      old key reads the display-name string the stored who may spell,
+      so a ref to a speller's message cannot by itself hand the
+      promise to the speller, and promise() accepts any non-empty
+      ref. A legacy-only ref match falls through to the sender check;
+    - every stored message that read as the stored who under the old
+      key, or reads as it now, comes from one corrected sender: that
+      sender (a promise could only be made to someone who wrote, and
+      only they ever read as that who).
+
+    Only messages stored when the promise was made count as evidence
+    (at <= made_at): a later sender cannot become a candidate
+    recipient of an earlier promise, and a later message cannot make
+    an unambiguous promise ambiguous.
+
+    Anything else — two corrected senders behind one stored who, or no
+    stored message behind it at all — is unresolved: the promise stays
+    filed under its stored who, marked, and is nobody's until a person
+    settles it. The stored key alone never reassigns it.
+    """
+    stored = row["who"]
+    if not _needs_legacy(row):
+        return stored, False
+    try:
+        made_at = row["made_at"]
+    except (KeyError, IndexError):
+        made_at = None
+    evidence = [s for s in senders
+                if made_at is None or (s["at"] is not None and s["at"] <= made_at)]
+    ref = row["ref"]
+    if ref:
+        named_rows = [s for s in evidence
+                      if s["ref"] == ref or f"{surface}:{s['ref']}" == ref]
+        named = {key(s["who"]) for s in named_rows}
+        if len(named) == 1 and any(key(s["who"]) == stored for s in named_rows):
+            return named.pop(), False
+    behind = {key(s["who"]) for s in evidence
+              if _legacy_key(s["who"]) == stored or key(s["who"]) == stored}
+    if len(behind) == 1:
+        return behind.pop(), False
+    return stored, True
+
+
 def record(surface: str, who: str, conn: sqlite3.Connection | None = None) -> Json | None:
     """One person's record, or None when they never wrote and were never
     promised anything."""
@@ -191,10 +311,20 @@ def record(surface: str, who: str, conn: sqlite3.Connection | None = None) -> Js
     conn = conn or db()
     try:
         messages = _messages(conn, surface, who)
-        promises = conn.execute(
-            "SELECT * FROM people_promises WHERE surface = ? AND who = ? ORDER BY made_at", (surface, who)
+        rows = conn.execute(
+            "SELECT * FROM people_promises WHERE surface = ? ORDER BY made_at", (surface,)
         ).fetchall()
-        if not messages and not promises:
+        senders = _senders(conn, surface) if rows else []
+        promises: list[Json] = []
+        unresolved: list[Json] = []
+        for row in rows:
+            owner, unsettled = _resolve_promise(row, surface, senders)
+            if unsettled:
+                if row["who"] == who:
+                    unresolved.append({**_promise(row), "unresolved": True})
+            elif owner == who:
+                promises.append(_promise(row))
+        if not messages and not promises and not unresolved:
             return None
         days = sorted({_day(m["at"]) for m in messages})
         out: Json = {
@@ -213,7 +343,9 @@ def record(surface: str, who: str, conn: sqlite3.Connection | None = None) -> Js
         if asked:
             out["asked"] = asked
         if promises:
-            out["promises"] = [_promise(p) for p in promises]
+            out["promises"] = promises
+        if unresolved:
+            out["unresolved_promises"] = unresolved
         return out
     finally:
         if own:
@@ -255,6 +387,7 @@ def _summary(rec: Mapping[str, Any]) -> Json:
     keep = ("surface", "who", "messages", "days", "regular", "first_wrote", "last_wrote")
     out = {k: rec[k] for k in keep if k in rec}
     out["open_promises"] = sum(1 for p in rec.get("promises", []) if p["status"] == "open")
+    out["unresolved_promises"] = len(rec.get("unresolved_promises", []))
     out["asked"] = len(rec.get("asked", []))
     return out
 
@@ -289,7 +422,7 @@ def promise(body: Any) -> Json:
             raise hand.Refused(f"{who} never wrote to you on {surface}: a promise is to someone who did", rule="stranger")
         with hand.transaction(conn):
             cur = conn.execute(
-                "INSERT INTO people_promises (surface, who, what, ref, made_at, due_at, status) VALUES (?,?,?,?,?,?, 'open')",
+                "INSERT INTO people_promises (surface, who, what, ref, made_at, due_at, status, needs_legacy) VALUES (?,?,?,?,?,?, 'open', 0)",
                 (surface, who, what, ref, now, float(due_at)),
             )
             pid = cur.lastrowid
@@ -337,11 +470,22 @@ def forget(surface: str, who: str) -> Json:
     conn = db()
     try:
         with hand.transaction(conn):
-            rows = conn.execute("SELECT follow_up_id FROM people_promises WHERE surface = ? AND who = ?", (surface, who)).fetchall()
-            gone = conn.execute("DELETE FROM people_promises WHERE surface = ? AND who = ?", (surface, who)).rowcount
+            rows = conn.execute("SELECT * FROM people_promises WHERE surface = ?", (surface,)).fetchall()
+            senders = _senders(conn, surface)
+            # A promise filed under an address a display name spelled is
+            # its corrected sender's to forget; an unresolved one goes
+            # only when its stored address is the one being forgotten.
+            mine = []
+            for r in rows:
+                owner, unsettled = _resolve_promise(r, surface, senders)
+                if owner == who or (unsettled and r["who"] == who):
+                    mine.append(r)
+            gone = 0
+            for r in mine:
+                gone += conn.execute("DELETE FROM people_promises WHERE id = ?", (r["id"],)).rowcount
     finally:
         conn.close()
-    for r in rows:
+    for r in mine:
         if r["follow_up_id"]:
             stimuli.drop_follow_up(id=r["follow_up_id"])
     return {"forgot": who, "surface": surface, "promises": gone}
@@ -370,9 +514,10 @@ def people_in(batch: Iterable[Mapping[str, Any]]) -> list[tuple[str, str]]:
                 # the batch still reads.
                 if text.isascii() and text.isdigit() and len(text) <= 18:
                     conn = conn or db()
-                    row = conn.execute("SELECT surface, who FROM people_promises WHERE id = ?", (int(text),)).fetchone()
+                    row = conn.execute("SELECT * FROM people_promises WHERE id = ?", (int(text),)).fetchone()
                     if row:
-                        pair = (row["surface"], row["who"])
+                        owner, _unsettled = _resolve_promise(row, row["surface"], _senders(conn, row["surface"]))
+                        pair = (row["surface"], owner)
             if pair and pair not in found:
                 found.append(pair)
     finally:
@@ -386,6 +531,13 @@ def _ledger(rec: Mapping[str, Any]) -> list[str]:
     for p in rec.get("promises", []):
         mark = f"; promise #{p['id']}" if p["status"] == "open" else ""
         lines.append(f"you promised ({_when(p)}{mark}): {p['what']}")
+    for p in rec.get("unresolved_promises", []):
+        # Surfaced, never attributed: what was promised is not shown as
+        # this person's, because the stored messages cannot say whose
+        # promise it is without guessing.
+        lines.append(f"a promise stored under this address is unresolved (promise #{p['id']}): "
+                     "its sender cannot be derived from the stored messages without guessing, "
+                     "so it is not shown as this person's")
     return lines
 
 
@@ -416,7 +568,7 @@ def prompt_block(batch: Iterable[Mapping[str, Any]], exclude: Iterable[tuple[str
                 rec = record(surface, who, conn)
             except hand.HandError:
                 continue  # one malformed identity must not empty the whole block
-            if not rec or not (rec["regular"] or rec.get("promises")):
+            if not rec or not (rec["regular"] or rec.get("promises") or rec.get("unresolved_promises")):
                 continue
             shown += 1
             lines.append(f"- {who} on {surface}: wrote {rec['messages']} time(s) on {rec['days']} day(s), "
