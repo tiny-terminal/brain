@@ -250,7 +250,8 @@ def agent_models(brain: Path) -> dict[str, dict[str, str]]:
 
     def pin(doc: dict) -> str:
         value = doc.get("model")
-        return value.strip() if isinstance(value, str) and value.strip() and not value.startswith("hint:") else ""
+        value = value.strip() if isinstance(value, str) else ""
+        return value if value and not value.startswith("hint:") else ""
 
     out: dict[str, dict[str, str]] = {}
     for agent, doc in docs.items():

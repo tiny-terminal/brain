@@ -138,6 +138,17 @@ class CoreConfigTest(unittest.TestCase):
             "worker": {"agent_model": "big-model"},
         })
 
+    def test_a_hint_with_a_leading_space_is_a_hint_not_a_model_pin(self):
+        # pin() strips the model it returns, so the hint check must read the
+        # stripped value too: " hint:reasoning" handed the core a lead and
+        # agent model named hint:reasoning, and the helper inherited it.
+        agents = self.root / "brain" / "agents"
+        agents.mkdir(parents=True)
+        (agents / "judge.toml").write_text(
+            'id = "judge"\nmodel = " hint:reasoning"\n[subagents]\nallowlist = ["worker"]\n')
+        (agents / "worker.toml").write_text('id = "worker"\n')
+        self.assertEqual(automation_module().agent_models(self.root / "brain"), {})
+
     def test_a_helper_with_a_pin_of_its_own_keeps_it(self):
         agents = self.root / "brain" / "agents"
         agents.mkdir(parents=True)
