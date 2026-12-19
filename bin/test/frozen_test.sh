@@ -243,6 +243,9 @@ code=0
 check "--files refuses frozen paths" test "$code" = 1
 check "--files names them normalised" sh -c "grep -qF ' bin/act ' '$scratch/err' && grep -qF ' evals/judge.md ' '$scratch/err'"
 check "--files passes allowed paths" "$checker" --files brain/SOUL.md hands/lib/teeny_hands/sparrow/x.py 2>/dev/null
+code=0
+"$checker" --files $'evals/tasks/a\nb.toml' $'hands/lib/teeny_hands/hand/a\nb.py' >"$scratch/out" 2>"$scratch/err" || code=$?
+check "--files refuses a frozen path whose name carries a newline" test "$code" = 1
 
 # --- it fails closed ----------------------------------------------------------------
 code=0

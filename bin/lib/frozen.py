@@ -152,9 +152,12 @@ def _regex(pattern: str) -> re.Pattern[str]:
         else:
             out.append(re.escape(pattern[i]))
             i += 1
+    # DOTALL: git lets a file name carry a newline, and a `.` that stops at
+    # one would let `evals/a\nb.toml` slip past `evals/**` (and a package
+    # file with a newline in its name past a frozen module's pattern).
     if module:
-        return re.compile("".join(out) + r"(?:\.py(?:/.*)?|/.*)")
-    return re.compile("".join(out) + "(?:/.*)?")
+        return re.compile("".join(out) + r"(?:\.py(?:/.*)?|/.*)", re.DOTALL)
+    return re.compile("".join(out) + "(?:/.*)?", re.DOTALL)
 
 
 def normalise(path: str) -> str:
