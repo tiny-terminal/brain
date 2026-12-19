@@ -734,8 +734,11 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
                 out.append(change.path)
             continue
         interp, args = match.group(1), match.group(2)
-        if interp.endswith(("sh", "bash")) or (
-                interp.endswith("env") and re.search(r"\b(sh|bash)\b", args)):
+        # zsh5 is a versioned name some systems install zsh under
+        # (as bash4/bash5 are for bash): like plain zsh, which the
+        # "sh" suffix already catches, it names a shell script for rule 8.
+        if interp.endswith(("sh", "bash", "zsh5")) or (
+                interp.endswith("env") and re.search(r"\b(sh|bash|zsh5)\b", args)):
             out.append(change.path)
     return out
 
