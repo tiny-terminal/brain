@@ -358,6 +358,9 @@ export function checkSimulation(declared: MintTotal[], report: SimulationReport,
   if (report.err !== undefined && report.err !== null) {
     throw refusal("simulation_mismatch", `the transaction fails in simulation: ${JSON.stringify(report.err)}`);
   }
+  if (!/^[0-9]{1,20}$/.test(report.nativeDebitLamports) || BigInt(report.nativeDebitLamports) > 0xffffffffffffffffn) {
+    throw refusal("simulation_mismatch", "the simulation's native debit is not a plain lamport count");
+  }
   const native = BigInt(report.nativeDebitLamports);
   if (native > maxNative) {
     throw refusal(
