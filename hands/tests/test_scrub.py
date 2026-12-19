@@ -26,6 +26,16 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("[::ffff:10.0.0.1]:80"), "[[host]]:80")
         self.assertEqual(scrub("plain 192.0.2.1:8080 stays one host"), "plain [host] stays one host")
 
+    def test_terminal_escapes_and_bidi_overrides_are_taken_out(self):
+        # A quoted error or a receipt is read in a terminal and on a
+        # page: an ESC would start a sequence there, and a bidi
+        # override would reorder the words around it.
+        self.assertEqual(scrub("failed \x1b[31mred\x1b[0m \x07bell"),
+                         "failed [31mred [0m bell")
+        self.assertEqual(scrub("pay \u202eevil\u202c now"), "pay evil now")
+        self.assertEqual(scrub("a\u2066b\u2069c \ufeffd \ud800e"),
+                         "a b c d e")
+
     def test_clock_times_and_scope_separators_survive(self):
         self.assertEqual(scrub("meet at 12:34:56 today"),
                          "meet at 12:34:56 today")
