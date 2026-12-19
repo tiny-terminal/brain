@@ -31,6 +31,14 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_pgp_fingerprint_is_taken_out(self):
+        self.assertEqual(scrub('key 0123 4567 89AB CDEF 0123 4567 89AB CDEF 0123 4567 ok'), 'key [redacted] ok')
+        self.assertEqual(scrub('key 0123 4567 89ab cdef 0123 4567 89ab cdef 0123 4567 ok'), 'key [redacted] ok')
+        self.assertEqual(scrub('key 0123 4567 89AB CDEF 0123 4567 89AB CDEF 0123 ok'), 'key 0123 4567 89AB CDEF 0123 4567 89AB CDEF 0123 ok')
+        self.assertEqual(scrub('key 0123 4567 89AB CDEF 0123 4567 89AB CDEF 0123 4567 89AB ok'), 'key 0123 4567 89AB CDEF 0123 4567 89AB CDEF 0123 4567 89AB ok')
+        self.assertEqual(scrub('key 0123 4567 89AB CDEG 0123 4567 89AB CDEF 0123 4567 ok'), 'key 0123 4567 89AB CDEG 0123 4567 89AB CDEF 0123 4567 ok')
+        self.assertEqual(scrub('key 01234567 89ABCDEF 01234567 89ABCDEF 01234567 ok'), 'key 01234567 89ABCDEF 01234567 89ABCDEF 01234567 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
