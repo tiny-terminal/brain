@@ -31,6 +31,14 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_italian_codice_fiscale_is_taken_out(self):
+        self.assertEqual(scrub('code RSSMRA80A01H501U ok'), 'code [redacted] ok')
+        self.assertEqual(scrub('code BNCPLA85M15F205X ok'), 'code [redacted] ok')
+        self.assertEqual(scrub('code rssmra80a01h501u ok'), 'code rssmra80a01h501u ok')
+        self.assertEqual(scrub('code RSSMRA80F01H501U ok'), 'code RSSMRA80F01H501U ok')
+        self.assertEqual(scrub('code RSSMR80A01H501U ok'), 'code RSSMR80A01H501U ok')
+        self.assertEqual(scrub('code RSSMRA80A01H501 ok'), 'code RSSMRA80A01H501 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
