@@ -338,16 +338,16 @@ def frozen_checker(list_text: str | None):
 #: The diary's layout (its README, "What's here"). Code writes every data
 #: file; a pull request only ever touches the reader-facing ones.
 DIARY_LAYOUT = (
-    re.compile(r"receipts/\d{4}/\d{2}/\d{4}-\d{2}-\d{2}\.jsonl"),
+    re.compile(r"receipts/[0-9]{4}/[0-9]{2}/[0-9]{4}-[0-9]{2}-[0-9]{2}\.jsonl"),
     re.compile(r"head\.json"),
-    re.compile(r"stats/(?:\d{4}-\d{2}-\d{2}|latest)\.json"),
-    re.compile(r"world/(?:\d{4}-\d{2}-\d{2}|latest)\.json"),
+    re.compile(r"stats/(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|latest)\.json"),
+    re.compile(r"world/(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|latest)\.json"),
     re.compile(r"wallet\.json"),
-    re.compile(r"accounts/\d{4}-W\d{2}\.json"),
-    re.compile(r"days/\d{4}-\d{2}-\d{2}\.md"),
+    re.compile(r"accounts/[0-9]{4}-W[0-9]{2}\.json"),
+    re.compile(r"days/[0-9]{4}-[0-9]{2}-[0-9]{2}\.md"),
     re.compile(r"days/chain\.jsonl"),
     re.compile(r"memory/(?:MEMORY\.md|chain\.jsonl|head\.json)"),
-    re.compile(r"giveaways/(?:index|drop-\d+)\.json"),
+    re.compile(r"giveaways/(?:index|drop-[0-9]+)\.json"),
     re.compile(r"verify\.py"),
     re.compile(r"README\.md"),
     re.compile(r"\.gitignore"),
