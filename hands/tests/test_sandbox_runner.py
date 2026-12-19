@@ -6,14 +6,19 @@ startup (the argv check, the root check, then sandbox.serve), so this test
 loads only its `setting` definition from the real file and calls that.
 """
 
+import json
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 RUNNER = REPO / "bin" / "sandbox-runner"
+sys.path.insert(0, str(REPO / "bin" / "lib"))
+
+import sandbox  # noqa: E402
 
 
 def _load_setting():
@@ -65,6 +70,50 @@ class SettingTest(unittest.TestCase):
                     self.setting("SANDBOX_UID")
         finally:
             sys.set_int_max_str_digits(previous_limit)
+
+
+class ServeOneTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.jobs = self.root / "sandbox"
+        (self.jobs / "jobs").mkdir(parents=True)
+        self.work = self.root / "work"
+        self.work.mkdir()
+
+    def leave(self, job_id, job):
+        folder = self.jobs / "jobs" / job_id
+        (folder / "tree").mkdir(parents=True)
+        text = job if isinstance(job, str) else json.dumps(job)
+        (folder / "job.json").write_text(text, encoding="utf-8")
+        return folder
+
+    def test_a_job_that_is_not_an_object_is_dropped_not_a_crash(self):
+        # A job.json that parses as a list, a string or a number reached
+        # job.get and raised AttributeError out of serve_one, stopping the
+        # runner; the folder stayed unacknowledged, so a restart met the
+        # same job and stopped again. It is dropped, like a job that does
+        # not parse at all.
+        for n, text in enumerate(("[]", '"job"', "7")):
+            with self.subTest(text=text):
+                folder = self.leave(f"job{n}", text)
+                self.assertTrue(sandbox.serve_one(self.jobs, self.work))
+                self.assertFalse(folder.exists())
+
+    def test_a_timeout_that_is_not_a_usable_number_is_answered_not_a_crash(self):
+        # The job is acknowledged before its timeout is read, so a timeout
+        # float() cannot read (or a NaN, or a negative count) raised out of
+        # serve_one with no result written and the runner stopped. The job
+        # is answered with why it did not run instead.
+        for n, timeout in enumerate(("soon", float("nan"), -5, True, 0, False, 0.0)):
+            with self.subTest(timeout=timeout):
+                job_id = f"job{n}"
+                self.leave(job_id, {"id": job_id, "args": [], "timeout": timeout})
+                self.assertTrue(sandbox.serve_one(self.jobs, self.work))
+                result = json.loads((self.jobs / "done" / f"{job_id}.json").read_text(encoding="utf-8"))
+                self.assertIsNone(result["code"])
+                self.assertIn("timeout is not a usable number", result["why"])
 
 
 if __name__ == "__main__":

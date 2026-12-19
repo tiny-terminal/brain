@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import selectors
 import shutil
@@ -349,6 +350,11 @@ def serve_one(jobs: Path, work: Path, reap: bool = False, drop: Drop | None = No
             job = json.loads(_read_capped(folder / "job.json", 64 * 1024) or b"{}")
         except ValueError:
             job = {}
+        if not isinstance(job, dict):
+            # A job file that parses but is not an object is no job at all,
+            # like one that does not parse: dropped below, not a crash that
+            # stops the runner on the same folder after every restart.
+            job = {}
         job_id = str(job.get("id") or "")
         if job_id != folder.name or not isinstance(job.get("args"), list):
             shutil.rmtree(folder, ignore_errors=True)
@@ -370,10 +376,19 @@ def serve_one(jobs: Path, work: Path, reap: bool = False, drop: Drop | None = No
         else:
             if drop:
                 drop.own(copy)
-            timeout = float(job.get("timeout") or 300)
-            code, out, why = run_contained([sys.executable, "-m", "unittest", *[str(a) for a in job["args"]]],
-                                           min(timeout, 1800), env=sandbox_env(str(copy)), cwd=str(copy),
-                                           preexec=drop.become_test if drop else None)
+            raw_timeout = job.get("timeout", 300)
+            try:
+                timeout = float(raw_timeout)
+            except (TypeError, ValueError, OverflowError):
+                timeout = math.nan
+            if isinstance(raw_timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
+                # Acknowledged already, so this job is answered, not left
+                # holding the runner: an unusable timeout runs nothing.
+                why = "the runner could not run it: the job's timeout is not a usable number of seconds"
+            else:
+                code, out, why = run_contained([sys.executable, "-m", "unittest", *[str(a) for a in job["args"]]],
+                                               min(timeout, 1800), env=sandbox_env(str(copy)), cwd=str(copy),
+                                               preexec=drop.become_test if drop else None)
     except OSError as exc:
         why = f"the runner could not run it: {exc}"[:300]
     finally:
