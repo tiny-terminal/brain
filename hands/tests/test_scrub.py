@@ -31,6 +31,13 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_bearer_token_is_taken_out(self):
+        self.assertEqual(scrub("auth Bearer abc12345 ok"), "auth [redacted] ok")
+        self.assertEqual(scrub("auth bearer aaa.bbb.ccc ok"), "auth [redacted] ok")
+        self.assertEqual(scrub("the bearer of news ok"), "the bearer of news ok")
+        self.assertEqual(scrub("auth Bearer abc123 ok"), "auth Bearer abc123 ok")
+        self.assertEqual(scrub("auth Bearer token ok"), "auth Bearer token ok")
+
 
 if __name__ == "__main__":
     unittest.main()
