@@ -727,7 +727,11 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
             first = path.read_bytes()[:1024].split(b"\n", 1)[0].decode("utf-8", "replace")
         except OSError:
             continue
-        match = re.match(r"^#!\s*(\S+)(.*)$", first)
+        # A UTF-8 BOM before the shebang (an editor saving one) hides it
+        # from the match below: a hand launcher is still caught as bare,
+        # but a shell script elsewhere in the allowed set was skipped
+        # whole, shellcheck errors and all.
+        match = re.match(r"^#!\s*(\S+)(.*)$", first.removeprefix("\ufeff"))
         if not match:
             parts = change.path.split("/")
             if len(parts) == 2 and parts[0] == "hands" and parts[1] not in ("lib", "tests"):

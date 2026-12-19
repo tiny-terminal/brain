@@ -659,6 +659,14 @@ hand_bom
 commit
 refuses "a new hand whose shebang is behind a BOM is refused" checks
 
+# A BOM hides the shebang of a script that is not a hand launcher too:
+# only the launcher case was caught (as bare), this one was skipped.
+branch
+mkdir -p "$fx/brain/narrative"
+{ printf '\xef\xbb\xbf'; printf '#!/bin/sh\nmsg=%s\necho $msg\n' "'{\"ok\": true}'"; } >"$fx/brain/narrative/bom-run"
+commit
+refuses "a shell script whose shebang is behind a BOM is shellchecked" checks
+
 branch
 cat >"$fx/brain/playbooks/ghost.md" <<'EOF'
 +++
