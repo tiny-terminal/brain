@@ -37,7 +37,11 @@ def split(body: Any) -> tuple[Any, dict[str, Any]]:
     experiment = body.get("experiment")
     if experiment is not None:
         if isinstance(experiment, str) and experiment.strip().isdecimal():
-            experiment = int(experiment.strip())
-        if isinstance(experiment, bool) or not isinstance(experiment, int) or experiment < 1:
+            # Past int()'s conversion limit it is no id, not a crash. The cap
+            # is the bound's own width, so a string id reads like the number.
+            digits = "".join(str(int(c)) for c in experiment.strip()).lstrip("0") or "0"
+            experiment = int(digits) if len(digits) <= len(str(2**63 - 1)) else 0
+        if (isinstance(experiment, bool) or not isinstance(experiment, int)
+                or not 1 <= experiment <= 2**63 - 1):
             raise hand.HandError('"experiment" is a lab experiment id (a positive whole number)')
     return rest, {"format": fmt, "experiment": experiment}

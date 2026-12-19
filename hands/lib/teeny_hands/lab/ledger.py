@@ -95,7 +95,12 @@ def _line(value: Any, name: str, most: int) -> str:
 
 def _whole(value: Any, name: str, low: int, high: int) -> int:
     if isinstance(value, str) and value.strip().isdecimal():
-        value = int(value.strip())
+        # A digit string past int()'s conversion limit is out of range, not
+        # a crash: no field here runs past ten digits.
+        # isdecimal() admits other scripts' digits too; read each one
+        # plainly first, so their leading zeros strip like ASCII ones.
+        digits = "".join(str(int(c)) for c in value.strip()).lstrip("0") or "0"
+        value = int(digits) if len(digits) <= 10 else high + 1
     if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
         raise hand.HandError(f'"{name}" is a whole number from {low} to {high}')
     return value
