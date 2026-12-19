@@ -35,6 +35,20 @@ from typing import Any
 ELLIPSIS = "..."
 
 
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. Inputs naming one hand twice would fit and print only its last answer, so the draft would read a substituted input."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 def size(value: Any) -> int:
     """Bytes of `value` as compact JSON, as jq's tojson writes it."""
     return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
@@ -152,7 +166,11 @@ def main(argv: list[str]) -> int:
         return 2
     share = int(argv[1])
     total = int(argv[2]) if len(argv) == 3 else None
-    inputs = json.load(sys.stdin)
+    try:
+        inputs = _loads(sys.stdin.read())
+    except ValueError:
+        print("act_fit.py: the inputs are not one JSON object", file=sys.stderr)
+        return 2
     if not isinstance(inputs, dict):
         print("act_fit.py: the inputs are not a JSON object", file=sys.stderr)
         return 2
