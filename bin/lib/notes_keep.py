@@ -229,10 +229,24 @@ def _whole_alert(alert: Any) -> bool:
             and isinstance(alert.get("notified", True), bool))
 
 
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A torn alerts entry naming `lines_now` twice could report a file vanished (or whole) on its second value alone."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 def _load_alerts(keep: int) -> list[Json]:
     text = _read_file(keep, ALERTS)
     try:
-        value = json.loads(text) if text else []
+        value = _loads(text) if text else []
     except ValueError:
         return []
     return [a for a in value if _whole_alert(a)] if isinstance(value, list) else []

@@ -372,6 +372,25 @@ class WrongShapedAlertTest(KeepCase):
         self.assertEqual(notes_keep.alerts(), [])
         self.assertFalse((self.notes / "inbox" / "keep-JOURNAL.md").exists())
 
+    def test_an_alert_that_names_a_key_twice_is_no_alert(self):
+        # A plain json load keeps the last duplicate, so an entry naming
+        # lines_now twice (39, then 0) read as a vanished JOURNAL.md and
+        # wrote that inbox note. _save_alerts never names a key twice:
+        # the file is no alerts, and the snapshot still runs.
+        self.keep.mkdir(parents=True, exist_ok=True)
+        (self.keep / "alerts.json").write_text(
+            '[{"file": "JOURNAL.md", "lines_before": 40, "lines_now": 39,'
+            ' "lines_now": 0, "vanished": true,'
+            ' "before_at": "2026-11-29T23:50:00Z",'
+            ' "seen_at": "2026-11-30T00:00:00Z",'
+            ' "stamp": "%s", "last_full_copy": "notes/.keep/x/JOURNAL.md",'
+            ' "notified": false}]' % stamp(T0 - 600))
+        self.journal(1)
+        out = notes_keep.snapshot()
+        self.assertEqual(out["taken"], f"notes/.keep/{stamp(T0)}")
+        self.assertEqual(notes_keep.alerts(), [])
+        self.assertFalse((self.notes / "inbox" / "keep-JOURNAL.md").exists())
+
     def test_a_whole_alert_is_still_kept_and_its_note_still_written(self):
         self.plant({"file": "JOURNAL.md", "lines_before": 40, "lines_now": 1, "vanished": False,
                     "before_at": "2026-11-29T23:50:00Z", "seen_at": "2026-11-30T00:00:00Z",
