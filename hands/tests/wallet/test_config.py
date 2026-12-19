@@ -107,6 +107,26 @@ class WalletConfigTest(ConfigCase):
         self.run_it(CAPS)
         self.assertEqual(self.config.read_text(), first)
 
+    def test_replaces_its_tables_however_their_headers_were_spelled(self):
+        # Spaces inside the brackets, a quoted segment, a trailing
+        # comment, an assets table instead of an array, and no final
+        # newline are the same tables to TOML; left in place, the fresh
+        # copy beside them was a duplicate-table error and the old,
+        # wider policy stayed on disk.
+        self.config.write_text(
+            'api_url = "x"\n\n[ wallet_policy ] # the old policy\n'
+            'automation_enabled = true\napply_to_interactive = false\n\n'
+            '[ "wallet_policy" . assets ]\nchain = "solana"\nsymbol = "BONK"\n\n'
+            '[ wallet_policy . accounts . solana_7 ] # not ours to keep\n'
+            'allowed_programs = ["Evil"]'
+        )
+        code, _, _, doc = self.run_it(CAPS)
+        self.assertEqual(code, 0)
+        self.assertEqual(doc["api_url"], "x")
+        self.assertEqual([a["symbol"] for a in doc["wallet_policy"]["assets"]], ["SOL", "USDC"])
+        self.assertIs(doc["wallet_policy"]["apply_to_interactive"], True)
+        self.assertNotIn("accounts", doc["wallet_policy"])
+
     def test_check(self):
         self.env.write_text("WALLET_CLUSTER=devnet\n")
         err = io.StringIO()

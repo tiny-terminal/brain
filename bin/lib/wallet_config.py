@@ -127,20 +127,42 @@ def account_tables(section: dict | None) -> str:
     return out
 
 
+#: A table header line as TOML spells it: spaces inside the brackets and
+#: around the dots, a quoted key segment, a trailing comment, and no final
+#: newline at the end of the file are all the same table. Matching only
+#: the one spelling this file writes left such a table in place, and the
+#: fresh copy beside it made the whole config a duplicate-table error --
+#: so the old, possibly wider, policy stayed on disk.
+_TAIL = r"[ \t]*(?:#[^\n]*)?(?:\n|\Z)(?:(?![ \t]*\[).*\n?)*"
+
+
+def _segment(name: str) -> str:
+    return rf"[ \t]*(?:{re.escape(name)}|\"{re.escape(name)}\"|'{re.escape(name)}')[ \t]*"
+
+
 #: Every per-account table, whatever the account: the writer owns them all.
-_ACCOUNT_TABLES = re.compile(r"^\[\[?wallet_policy\.accounts\.[^\]\n]*\]\]?[ \t]*\n(?:(?!\[).*\n?)*", re.MULTILINE)
+_ACCOUNT_TABLES = re.compile(
+    r"^[ \t]*\[\[?" + _segment("wallet_policy") + r"\." + _segment("accounts") + r"\.[^\]\n]*\]\]?" + _TAIL,
+    re.MULTILINE)
 
 
 def _drop(text: str, header: str) -> str:
-    """Removes every table with this header: the header line up to the next."""
-    pattern = re.compile(r"^" + re.escape(header) + r"[ \t]*\n(?:(?!\[).*\n?)*", re.MULTILINE)
+    """Removes every table with this header, however it is spelled: the
+    header line up to the next table header."""
+    array = header.startswith("[[")
+    names = header.strip("[]").split(".")
+    pattern = re.compile(
+        r"^[ \t]*" + (r"\[\[" if array else r"\[")
+        + r"\.".join(_segment(name) for name in names)
+        + (r"\]\]" if array else r"\]") + _TAIL,
+        re.MULTILINE)
     return pattern.sub("", text)
 
 
 def write(config: Path, loaded: caps.Caps | None, giveaway: dict | None = None) -> None:
     text = config.read_text() if config.exists() else ""
     text = _ACCOUNT_TABLES.sub("", text)
-    for header in ("[[wallet_policy.assets]]", "[wallet_policy]"):
+    for header in ("[[wallet_policy.assets]]", "[wallet_policy.assets]", "[wallet_policy]"):
         text = _drop(text, header)
     text = text.rstrip("\n")
     text = (text + "\n\n" if text else "") + tables(loaded) + account_tables(giveaway)
