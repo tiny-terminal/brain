@@ -94,6 +94,12 @@ class ChatEmbryo(unittest.TestCase):
     def test_the_cleaning_scars_are_tidied(self):
         self.assertEqual(clean.tidy("\U0001F604 the rack is hot, a holder. ship it \u2014 now #ai"), "the rack is hot. ship it, now")
 
+    def test_a_holder_vocative_is_tidied_however_it_is_punctuated(self):
+        self.assertEqual(clean.tidy("the rack is hot, a holder: ship it"), "the rack is hot: ship it")
+        self.assertEqual(clean.tidy("the rack is hot, a holder; ship it"), "the rack is hot; ship it")
+        self.assertEqual(clean.tidy("the rack is hot, A Holder. ship it"), "the rack is hot. ship it")
+        self.assertEqual(clean.tidy("a holder asks where the cake is"), "a holder asks where the cake is")
+
     def test_lines_past_innuendo_or_about_real_harm_never_train(self):
         self.assertTrue(clean.explicit("pressed against her thigh"))
         self.assertFalse(clean.explicit("say dick as calmly as quarterly revenue"))

@@ -89,7 +89,7 @@ def with_system(template: str | None) -> str | None:
 
 
 OPENER = re.compile(r"^(?:[\U0001F300-\U0001FAFF\u2600-\u27BF]\ufe0f?\s*)+")
-VOCATIVE = re.compile(r",\s*a holder(?=[.,!?]|$)")
+VOCATIVE = re.compile(r",\s*a holder(?=[.,!?;:]|$)", re.IGNORECASE)
 HASHTAG = re.compile(r"(?:^|\s)#\w+")
 EXPLICIT = re.compile(r"\b(thigh\w*|assbone|breast\w*|nipple\w*|cock\w*|pussy|cum|orgasm\w*|naked|nude|puberty|"
                       r"penetrat\w*|genital\w*|crotch|"
