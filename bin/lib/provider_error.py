@@ -44,12 +44,12 @@ CLASSES = (
     ("server", r"\b5\d\d\b|bad gateway|service unavailable|internal server error|overloaded"
                r"|stream ended|completion signal"
                # openclaw said status "error" and gave no reason (2026-12-02).
-               r"|agent turn failed \(error\): error\s*$"),
+               r"|agent turn failed \(error\): error[ \t\r]*$"),
 )
 #: The classes a retry seconds later cannot clear.
 LASTING = ("payment", "auth")
 
-_COMPILED = tuple((name, re.compile(pattern, re.IGNORECASE)) for name, pattern in CLASSES)
+_COMPILED = tuple((name, re.compile(pattern, re.IGNORECASE | re.MULTILINE)) for name, pattern in CLASSES)
 
 
 def classify(text: str) -> str | None:
