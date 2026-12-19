@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_mgrs_is_taken_out(self):
+        self.assertEqual(scrub('at 33TWN1234567890 ok'), 'at [redacted] ok')
+        self.assertEqual(scrub('at 18SUJ2345678901 ok'), 'at [redacted] ok')
+        self.assertEqual(scrub('at 00TWN1234567890 ok'), 'at 00TWN1234567890 ok')
+        self.assertEqual(scrub('at 61TWN1234567890 ok'), 'at 61TWN1234567890 ok')
+        self.assertEqual(scrub('at 33BWN1234567890 ok'), 'at 33BWN1234567890 ok')
+        self.assertEqual(scrub('at 33IWN1234567890 ok'), 'at 33IWN1234567890 ok')
+        self.assertEqual(scrub('at 33TIN1234567890 ok'), 'at 33TIN1234567890 ok')
+        self.assertEqual(scrub('at 33TWN123456789 ok'), 'at 33TWN123456789 ok')
+        self.assertEqual(scrub('at 33TWN12345678901 ok'), 'at 33TWN12345678901 ok')
+        self.assertEqual(scrub('at 33twn1234567890 ok'), 'at 33twn1234567890 ok')
+        self.assertEqual(scrub('at Z33TWN1234567890 ok'), 'at Z33TWN1234567890 ok')
+        self.assertEqual(scrub('at 33T WN 12345 67890 ok'), 'at 33T WN 12345 67890 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
