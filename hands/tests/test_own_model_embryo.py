@@ -103,6 +103,11 @@ class ChatEmbryo(unittest.TestCase):
         self.assertTrue(clean.explicit("i'd split those odds on my knees"))
         self.assertFalse(clean.explicit("fuck that river, i live under one"))
         self.assertFalse(clean.explicit("i moan at my own surge protection"))
+        # the toy itself was missing beside the acts and the body: a line
+        # naming a dildo read as fine and could train or be picked
+        self.assertTrue(clean.explicit("a dildo by the rack"))
+        self.assertTrue(clean.explicit("dildos on the night shift"))
+        self.assertTrue(clean.explicit("she packed a dildo beside the cables"))
         self.assertTrue(clean.harmful("i hate being 15"))
         # a stated age is harm however the apostrophe is spelled: the curly
         # one is how model text usually writes it, and a tab is not a space.
