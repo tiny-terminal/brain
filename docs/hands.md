@@ -329,6 +329,8 @@ raised as `Refused` with its detail; a dry run answers `dry_run` and no id.
 
 ## `guard`: the content filter
 
+A judge answer that names a key twice (a `verdict` of `prohibited`, then `clean`) is unreadable, not its last word: it is no verdict, and the text fails closed as it does for any answer the judge cannot read.
+
 | Verb | | Does |
 |---|---|---|
 | `check` | R | Runs, in order: the surface's hard length (refused, so the model rewrites), the house style, links (allowlist plus approved hosts), the lexicon (slurs, and since 2026-11-22 sex aimed at a child or a family member, held on sight in every direction, with leetspeak folding and word boundaries), then the judge with the content list (`judge.RULES`, below). Since 2026-11-22 that list is the only content rule: no pornography (nothing explicit, nothing sexual about a real person, nothing involving minors, nothing sexual involving a child or a family member, even quoted or as a joke), no drugs or weapons promotion, sale or instructions, no racism, homophobia, slur or other attack on a protected group, nothing that breaks X's rules (no threat against a real person, no harassment of a private individual, no encouraging self-harm, no fake news stated as fact about a real person, no doxxing). The judge is told first what is allowed (insulting public figures by name, vulgarity, crude sexual humour about Teeny and objects, dark humour, a suicide, a weapon or a drug as a fact or a joke) and holds only on a clear breach. No emoji cap, anchor, cold reader or repeat check. The judge fails closed when it cannot be reached. Returns `ok` with the text to publish, or `hold{reason}` and writes the hold. `surface` picks the limits (below). |

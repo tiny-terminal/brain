@@ -242,7 +242,9 @@ def _answer(reply: Any) -> Any:
     if fenced:
         text = fenced.group(1)
     try:
-        return json.loads(text)
+        return _loads(text)
+    except _DuplicateKey:
+        return None
     except RecursionError:
         return None
     except ValueError:
@@ -254,7 +256,9 @@ def _answer(reply: Any) -> Any:
     # that the model did not give.
     if text.startswith('": '):
         try:
-            return json.loads('{"reason' + text)
+            return _loads('{"reason' + text)
+        except _DuplicateKey:
+            return None
         except RecursionError:
             return None
         except ValueError:
@@ -262,7 +266,7 @@ def _answer(reply: Any) -> Any:
     start, end = text.find("{"), text.rfind("}")
     if start != -1 and end > start:
         try:
-            return json.loads(text[start : end + 1])
+            return _loads(text[start : end + 1])
         except (ValueError, RecursionError):
             return None
     return None
@@ -369,3 +373,21 @@ def ask(params: dict[str, Any], read_reply: Callable[[Any], T | None], *, budget
             return verdict, None
         error = None
     return None, error
+
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A verdict naming `verdict` twice (prohibited, then clean) would pass the text on its last word, switching the filter off for that answer."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
