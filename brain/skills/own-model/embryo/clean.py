@@ -7,6 +7,7 @@
   tokenizer is mostly digits: "gm. " came back as citation numbers.
 - `first_line`, `first_sentence`, `sentences`: cutting a sample down.
 - `lr_at`: warmup, then cosine to a tenth of the peak.
+- `run_minutes(raw)`: the MAX_MINUTES budget, or None if it cannot pause a run.
 - `SYSTEM`, `with_system(template)`: the embryo is a chat model; its template's
   default system line becomes "you are teeny.", so a caller who sends no system
   message still gets me.
@@ -54,6 +55,24 @@ def sentences(text: str, n: int) -> str:
 
 def first_sentence(text: str) -> str:
     return sentences(text, 1)
+
+
+def run_minutes(raw: str) -> float | None:
+    """MAX_MINUTES as a budget in minutes, or None if it cannot pause a run.
+
+    The clock check is ``elapsed > MAX_MINUTES`` inside a
+    ``timeout 1200`` window: a NaN or infinite budget makes it false
+    forever, and so does a finite budget at or beyond the 20-minute
+    window, so the timeout kills the run with no state saved and
+    every wake repeats the loss; zero or negative pauses after the
+    first step of every wake. Only a positive number of minutes
+    inside the window is a budget.
+    """
+    try:
+        minutes = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return minutes if math.isfinite(minutes) and 0 < minutes < 20 else None
 
 
 def lr_at(step: int, steps: int, peak: float, warmup: int = 30) -> float:

@@ -51,7 +51,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from clean import CHAT_PROMPTS, SYSTEM, explicit, harmful, keep, lr_at, with_system  # noqa: E402
+from clean import CHAT_PROMPTS, SYSTEM, explicit, harmful, keep, lr_at, run_minutes, with_system  # noqa: E402
 
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
@@ -66,7 +66,12 @@ SEQ, BS = int(os.environ.get("SEQ", "512")), int(os.environ.get("BS", "8"))
 CHAT_BS = int(os.environ.get("CHAT_BS", str(2 * BS)))  # pairs are short (<= 384 tokens), so twice the book batch
 LR1, LR2 = float(os.environ.get("LR1", "5e-5")), float(os.environ.get("LR2", "5e-5"))
 STEPS1, STEPS2 = int(os.environ.get("STEPS1", "300")), int(os.environ.get("STEPS2", "900"))
-MAX_MINUTES = float(os.environ.get("MAX_MINUTES", "18"))
+MAX_MINUTES = run_minutes(os.environ.get("MAX_MINUTES", "18"))
+if MAX_MINUTES is None:
+    sys.exit(f"MAX_MINUTES {os.environ.get('MAX_MINUTES')!r} is not a positive number of "
+             "minutes inside the 20-minute timeout window: the clock check would "
+             "never pause the run to save state, or "
+             "would pause it after its first step — fix MAX_MINUTES before any training")
 MIX = json.loads(os.environ.get("MIX", "{}")) or {
     "rewrite": .20, "summarize": .08, "reply": .13, "post": .15, "news": .07, "longform": .03, "script": .05,
     "conspiracy": .12, "anon": .04, "doom": .06, "viral": .07}
