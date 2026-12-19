@@ -47,6 +47,7 @@ providers.
 from __future__ import annotations
 
 import base64
+import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
@@ -89,20 +90,30 @@ def bad(reason: str) -> hand.Refused:
 
 
 def _int(value: Any, what: str) -> int:
-    try:
-        number = int(str(value))
-    except (TypeError, ValueError):
-        raise bad(f"{what} is not a whole number") from None
-    if number < 0:
+    # Plain digits only: int() also reads "1_0", "+5", surrounding spaces and
+    # other scripts' digits, so a quote field written that way would silently
+    # name a different amount than the one it appears to name.
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise bad(f"{what} is not a whole number")
+    if isinstance(value, str):
+        text = value.strip()
+        if not re.fullmatch(r"[0-9]{1,78}", text):
+            raise bad(f"{what} is not a whole number")
+        value = int(text)
+    if value < 0:
         raise bad(f"{what} is negative")
-    return number
+    return value
 
 
 def _decimal(value: Any, what: str) -> Decimal:
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         raise bad(f"it gives no {what}")
+    # A string amount is plain decimal only: Decimal also reads "1e2" and
+    # "1_0", which would value the quote a hundredfold (or tenfold) higher.
+    if isinstance(value, str) and not re.fullmatch(r"[0-9]+(\.[0-9]*)?|\.[0-9]+", value.strip()):
+        raise bad(f"its {what} is not a number")
     try:
-        number = Decimal(str(value))
+        number = Decimal(str(value).strip())
     except InvalidOperation:
         raise bad(f"its {what} is not a number") from None
     if not number.is_finite() or number < 0:
