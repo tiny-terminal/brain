@@ -11,6 +11,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -651,6 +652,39 @@ class PostQueueTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, 2)
         self.assertIn("unreadable line", err.getvalue())
         self.assertNotIn("Traceback", err.getvalue())
+
+    def test_a_queue_that_swallows_the_next_flag_is_refused(self):
+        # `--queue $Q --now <time>` with Q empty and unquoted hands the
+        # tool `--now` as the queue path: `next` then answers from an
+        # empty queue named `--now`, exit 0, and the staged post in the
+        # real queue is never returned. Refuse it before any lock or
+        # queue file is created; `./--now` still names such a file.
+        cwd = os.getcwd()
+        os.chdir(self.tmp.name)
+        self.addCleanup(os.chdir, cwd)
+        try:
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = post_queue.main(["next", "--queue", "--now", T0])
+            self.assertEqual(code, 1)
+            self.assertIn("--queue needs a value", err.getvalue())
+            self.assertFalse(Path("--now.lock").exists())
+            self.assertFalse(Path("--now").exists())
+            # The guard is not --queue-only: a non-path flag that swallows
+            # the next flag is refused the same way.
+            args = ["next", "--queue", self.queue, "--reason", "--now", T0]
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = post_queue.main(args)
+            self.assertEqual(code, 1)
+            self.assertIn("--reason needs a value", err.getvalue())
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = post_queue.main(["next", "--queue", "./--now", "--now", T0])
+            self.assertEqual(code, 0)
+            self.assertIsNone(json.loads(out.getvalue())["entry"])
+        finally:
+            os.chdir(cwd)
 
     def test_the_mind_prompt_names_a_command_its_shell_can_run(self):
         # The mind's home has bin/teeny only, not bin/box: it runs a tool from

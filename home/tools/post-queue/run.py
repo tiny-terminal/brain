@@ -276,6 +276,12 @@ def split_flags(argv):
     A flag given twice raises ValueError: keeping only the last value
     would silently discard the first, so `--reason voice --reason gap`
     recorded a refusal nobody asked for."""
+    # A flag whose next word is another flag has no value either:
+    # `--queue $Q --now <time>` with Q empty and unquoted handed me
+    # `--now` as the queue path, and a path is the one flag value that
+    # silently succeeds spelled like a flag -- `next` answered from an
+    # empty queue named `--now` (exit 0) instead of the staged posts.
+    # A queue really named that way can still be written `./--now`.
     flags = {}
     positional = []
     i = 0
@@ -285,6 +291,8 @@ def split_flags(argv):
                    "--kind", "--ready", "--expires") and i + 1 < len(argv):
             if arg[2:] in flags:
                 raise ValueError(f"{arg} given twice")
+            if argv[i + 1].startswith("--"):
+                raise ValueError(f"{arg} needs a value")
             flags[arg[2:]] = argv[i + 1]
             i += 2
         else:
