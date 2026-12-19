@@ -190,6 +190,10 @@ refuses "refuses a four-field schedule" $'[jobs.x]\nschedule = "* * * *"\ncomman
 refuses "refuses an unknown job key" $'[jobs.x]\nschedule = "*/5 * * * *"\ncommand = "bin/heartbeat"\nprompt = "post something"'
 refuses "refuses an uppercase name" $'[jobs.X]\nschedule = "*/5 * * * *"\ncommand = "bin/heartbeat"'
 refuses "refuses a non-boolean enabled" $'[jobs.x]\nschedule = "*/5 * * * *"\ncommand = "bin/heartbeat"\nenabled = "no"'
+refuses "refuses jobs that is not a table" 'jobs = [1]'
+refuses "refuses empty jobs that is not a table" 'jobs = []'
+refuses "refuses false jobs that is not a table" 'jobs = false'
+refuses "refuses a job that is not a table" $'[jobs]\nx = [1, 2]'
 
 # --- the rules Teeny cannot edit: what a brain job runs, how often, how many ---
 refuses "refuses a job every minute" $'[jobs.x]\nschedule = "* * * * *"\ncommand = "bin/heartbeat"'

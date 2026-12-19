@@ -426,9 +426,14 @@ def _jobs(path: Path, default_tz: str, pinned: bool, brain: Path | None = None, 
     if unknown:
         raise PolicyError(f"{path}: unknown top-level keys: {', '.join(sorted(unknown))}")
     tz = doc.get("tz") or default_tz
+    jobs = doc.get("jobs", {})
+    if not isinstance(jobs, dict):
+        raise PolicyError(f"{path}: jobs must be a table of jobs")
     out = []
-    for name, job in sorted((doc.get("jobs") or {}).items()):
+    for name, job in sorted(jobs.items()):
         where = f"{path}: jobs.{name}"
+        if not isinstance(job, dict):
+            raise PolicyError(f"{where}: a job must be a table")
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
             raise PolicyError(f"{where}: name must be lowercase letters, digits and dashes")
         extra = set(job) - {"schedule", "command", "agent", "prompt", "tz", "enabled", "catch_up", "catch_up_hours",
