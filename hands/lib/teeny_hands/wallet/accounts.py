@@ -143,6 +143,24 @@ CREATE TABLE IF NOT EXISTS wallet_accounts (
 """
 
 
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A closed accounts page naming its total twice would be published on its last total."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 def db():
     conn = store.db()
     conn.executescript(SCHEMA)
@@ -677,4 +695,4 @@ def closed_pages(conn=None) -> list[Json]:
     finally:
         if own:
             conn.close()
-    return [json.loads(r["page"]) for r in rows]
+    return [_loads(r["page"]) for r in rows]

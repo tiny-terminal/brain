@@ -2668,6 +2668,8 @@ TinySecurity was on (fixed in openhuman#8654).
 
 ## `wallet`: Teeny's own wallet, Solana, EVM and Bitcoin from one recovery phrase
 
+A closed accounts page that names a key twice is refused, never published on its last value.
+
 The keys never leave the core. OpenHuman (the `web3` build) holds the
 encrypted recovery phrase and signs. That one phrase derives a Solana
 address, an EVM address (the same on every EVM network) and a Bitcoin
