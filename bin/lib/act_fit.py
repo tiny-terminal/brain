@@ -128,8 +128,13 @@ def fit(inputs: dict, share: int, total: int | None = None) -> tuple[dict, list[
                 high = level - 1
         for name in inputs:
             if sizes[name] > low:
-                inputs[name], _ = fit_one(inputs[name], low)
-                cut.add(name)
+                # Only an input fit_one could actually shrink is named cut:
+                # one with no list and no string left (a bare number, a
+                # mapping of small fields) comes back whole, and naming it
+                # would tell the model and the run record it was cut.
+                inputs[name], was_cut = fit_one(inputs[name], low)
+                if was_cut:
+                    cut.add(name)
         # Whatever could not be cut to the level (no list, no string left)
         # is made up from the biggest of the rest.
         sizes = {name: size(value) for name, value in inputs.items()}
