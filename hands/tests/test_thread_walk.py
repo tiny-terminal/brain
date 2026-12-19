@@ -64,6 +64,21 @@ class ThreadWalkFlagsTest(unittest.TestCase):
             self.assertNotIn("Traceback", proc.stderr, argv)
             self.assertIn(message, proc.stderr, argv)
 
+    def test_a_flag_value_that_swallows_the_next_flag_is_refused(self):
+        # --json $OUT --quiet with OUT empty and unquoted hands --quiet
+        # over as the output path: a path is the one value that succeeds
+        # spelled like a flag, so the walk wrote its flatten to a file
+        # named --quiet, unquietly, exit 0. Refuse a flag-shaped value
+        # as a missing one; ./--quiet still names such a file.
+        for argv, message in ((("--json", "--quiet"), "--json needs a value"),
+                              (("--config", "--quiet"),
+                               "--config needs a value"),
+                              (("--sort", "--quiet"), "--sort needs a value")):
+            proc = self.run_tool(*argv)
+            self.assertEqual(proc.returncode, 1, argv)
+            self.assertNotIn("Traceback", proc.stderr, argv)
+            self.assertIn(message, proc.stderr, argv)
+
     def test_find_and_quiet_may_still_repeat(self):
         # --find is repeatable by design and --quiet idempotent: the
         # duplicate refusal must not catch either. The run gets past

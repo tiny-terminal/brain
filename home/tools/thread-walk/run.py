@@ -296,7 +296,11 @@ def main():
     def need_value(flag):
         # A flag at the end of the line has no value: say so, instead of
         # crashing on args[i + 1] (an IndexError traceback).
-        if i + 1 >= len(args):
+        # A flag where the value belongs is the same missing value
+        # (`--json $OUT --quiet` with OUT empty and unquoted): --json
+        # would take --quiet as its path and write the flatten to a
+        # file named --quiet, unquietly, exit 0. ./--quiet still works.
+        if i + 1 >= len(args) or args[i + 1].startswith("--"):
             sys.exit(f"{flag} needs a value")
         return args[i + 1]
 
