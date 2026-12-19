@@ -9,6 +9,7 @@ studio"). Its words for the write turn, the chart videos it reads
 from __future__ import annotations
 
 import json
+import math
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -158,9 +159,22 @@ def study_source(room: "Room", item: str) -> tuple[Json | None, str]:
 
 
 def study_seconds(study: Json) -> float:
-    """The study's shots' seconds, added up (a shot with none counts as 0)."""
-    return float(sum(s.get("seconds") for s in _remake_rules().study_shots(study)
-                     if isinstance(s.get("seconds"), (int, float)) and not isinstance(s.get("seconds"), bool)))
+    """The study's shots' seconds, added up (a shot with none counts as 0).
+    A shot whose seconds are not a finite number makes the total infinite,
+    so the range check refuses the study instead of crashing on it."""
+    total = 0.0
+    for shot in _remake_rules().study_shots(study):
+        secs = shot.get("seconds")
+        if not isinstance(secs, (int, float)) or isinstance(secs, bool):
+            continue
+        try:
+            value = float(secs)
+        except OverflowError:
+            return math.inf
+        if not math.isfinite(value):
+            return math.inf
+        total += value
+    return total
 
 
 def _setting(shot: Json) -> str:
