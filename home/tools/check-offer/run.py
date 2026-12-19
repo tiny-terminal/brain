@@ -255,6 +255,12 @@ def main(argv=None):
     i = 0
     while i < len(argv):
         if argv[i] in ("--page", "--readme") and i + 1 < len(argv):
+            if not argv[i + 1]:
+                # --page "$PAGE" with PAGE empty arrives quoted as
+                # --page "": Path("") is ".", so the checker blamed a
+                # directory instead of refusing the empty value.
+                print(f"check-offer: {argv[i]} needs a value", file=sys.stderr)
+                return 1
             if argv[i] in seen:
                 # A flag named twice has no one value: keeping the last
                 # silently discards the first, so a call that named two

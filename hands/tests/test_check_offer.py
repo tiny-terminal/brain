@@ -150,6 +150,19 @@ class CheckOfferTest(unittest.TestCase):
                 self.assertEqual(out.getvalue(), "")
                 self.assertIn("given twice", err.getvalue())
 
+    def test_an_empty_flag_value_is_refused_not_read_as_the_current_folder(self):
+        # --page "$PAGE" with PAGE empty arrives quoted as --page "":
+        # Path("") is ".", so I blamed a directory for a missing page
+        # instead of refusing the empty value as a usage error.
+        for argv in (("--page", ""), ("--readme", "")):
+            with self.subTest(argv=argv):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = check_offer.main(list(argv))
+                self.assertEqual(code, 1)
+                self.assertEqual(out.getvalue(), "")
+                self.assertIn("needs a value", err.getvalue())
+
     def test_the_sample_report_labels_add_up_to_its_records(self):
         import re
         page = (REPO / "docs" / "offer.md").read_text(encoding="utf-8")
