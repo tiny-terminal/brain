@@ -383,6 +383,10 @@ def _changes_worktree(root: Path, base: str) -> list[Change]:
     for new, old in renames.items():
         if new in changes:
             changes[new].old_path = old
+            if old in changes and changes[old].old_mode:
+                # The mode it had under its old name, so a rename that also
+                # chmods is still a mode change (rule 2), not a pure rename.
+                changes[new].old_mode = changes[old].old_mode
     # Untracked files: new by definition, their content is on disk.
     for path in (p for p in _git(root, "ls-files", "-z", "--others", "--exclude-standard").split("\0") if p):
         full = root / path
@@ -417,6 +421,10 @@ def _changes_commits(root: Path, base: str, head: str) -> list[Change]:
     for new, old in renames.items():
         if new in changes:
             changes[new].old_path = old
+            if old in changes and changes[old].old_mode:
+                # The mode it had under its old name, so a rename that also
+                # chmods is still a mode change (rule 2), not a pure rename.
+                changes[new].old_mode = changes[old].old_mode
     _apply_numstat(changes, _git(root, "diff", "--numstat", "-z", "-M", rng, "--"))
     return sorted(changes.values(), key=lambda c: c.path)
 
@@ -514,7 +522,9 @@ def rule_escape(changes: list[Change], base_tree: set[str], base_blobs_map: dict
             reasons.append("path contains '...'")
         if change.new_mode == "120000" or change.old_mode == "120000":
             reasons.append("symlink")
-        if change.status in ("M", "T") and change.old_mode and change.new_mode \
+        if (change.status in ("M", "T")
+                or (change.status == "A" and change.old_path is not None)) \
+                and change.old_mode and change.new_mode \
                 and change.old_mode != change.new_mode \
                 and "120000" not in (change.old_mode, change.new_mode):
             reasons.append(f"mode change {change.old_mode} -> {change.new_mode}")

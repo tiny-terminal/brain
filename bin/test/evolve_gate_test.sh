@@ -547,6 +547,12 @@ commit
 refuses "a mode change on a brain file is refused" escape
 
 branch
+g mv brain/playbooks/morning.md brain/playbooks/morning-renamed.md
+chmod +x "$fx/brain/playbooks/morning-renamed.md"
+commit
+refuses "a rename that also changes the mode is refused" escape
+
+branch
 cat >>"$fx/brain/cron.toml" <<'EOF'
 
 [jobs.noisy]
