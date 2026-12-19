@@ -243,6 +243,23 @@ class HelpersTest(unittest.TestCase):
         self.assertFalse(workarounds.touches_hand(["hands/lib/teeny_hands/moltbookish/a.py", "hands/tests/x.py",
                                                    "brain/agents/mind.md", None], key))
 
+    def test_touches_hand_reads_the_entry_module_a_hand_actually_runs(self):
+        # hands/brief runs briefs.py, film/image/video run media/, and
+        # git/requests/stimuli run their *_cli.py: a fix merged there is a
+        # change to that hand, so its workaround's ask can close.
+        lib = "hands/lib/teeny_hands/"
+        self.assertTrue(workarounds.touches_hand([lib + "briefs.py"], "brief:add:x"))
+        for hand in ("film", "image", "video"):
+            self.assertTrue(workarounds.touches_hand([lib + "media/cli.py"], f"{hand}:make:x"), hand)
+        self.assertTrue(workarounds.touches_hand([lib + "git_cli.py"], "git:push:x"))
+        self.assertTrue(workarounds.touches_hand([lib + "requests_cli.py"], "requests:list:x"))
+        self.assertTrue(workarounds.touches_hand([lib + "stimuli_cli.py"], "stimuli:add:x"))
+        # Another hand's entry module, or a look-alike folder, is not it.
+        self.assertFalse(workarounds.touches_hand([lib + "briefs.py"], "film:make:x"))
+        self.assertFalse(workarounds.touches_hand([lib + "media/cli.py"], "brief:add:x"))
+        self.assertFalse(workarounds.touches_hand([lib + "mediaish/cli.py"], "film:make:x"))
+        self.assertFalse(workarounds.touches_hand([lib + "git_cli.py"], "requests:list:x"))
+
     def test_named_asks_reads_the_ledger_line_only(self):
         body = "Fixes the id check.\n\nLedger ask: 41 (build_requests)\nask 9\nLedger ask: 7 (elsewhere)\n"
         self.assertEqual(workarounds.named_asks(body), {41})

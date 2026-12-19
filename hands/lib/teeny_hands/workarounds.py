@@ -315,12 +315,35 @@ def digest_lines() -> list[str]:
 # --- the babysitter: a workaround's ask closes when the hand change merges ------------
 
 
+#: Hands whose entry point is not the module of the same name: the library
+#: paths (under hands/lib/teeny_hands/) a change to them really lands in.
+#: hands/brief runs briefs.py, hands/film, hands/image and hands/video run
+#: media/, and hands/git, hands/requests and hands/stimuli run their
+#: *_cli.py. Without these, a merged fix to one of those hands never counts
+#: as changing it, so its workaround's ask waits on a person for ever.
+_ENTRY_MODULES = {
+    "brief": ("briefs.py",),
+    "film": ("media/",),
+    "image": ("media/",),
+    "video": ("media/",),
+    "git": ("git_cli.py",),
+    "requests": ("requests_cli.py",),
+    "stimuli": ("stimuli_cli.py",),
+}
+
+
 def touches_hand(filenames: list[str], key: str) -> bool:
     """Whether a pull request's files change the hand KEY names: its script
-    hands/<hand>, its package or module under hands/lib/teeny_hands/."""
+    hands/<hand>, its package or module under hands/lib/teeny_hands/, or
+    the entry module its script actually runs (_ENTRY_MODULES)."""
     name = key.split(":", 1)[0]
     lib = f"hands/lib/teeny_hands/{name}"
-    return any(f == f"hands/{name}" or f == f"{lib}.py" or f.startswith(f"{lib}/") for f in filenames if f)
+    extra = tuple(f"hands/lib/teeny_hands/{path}" for path in _ENTRY_MODULES.get(name, ()))
+    return any(
+        f == f"hands/{name}" or f == f"{lib}.py" or f.startswith(f"{lib}/")
+        or any(f == path or (path.endswith("/") and f.startswith(path)) for path in extra)
+        for f in filenames if f
+    )
 
 
 def named_asks(body: Any) -> set[int]:
