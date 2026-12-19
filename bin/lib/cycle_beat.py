@@ -57,7 +57,10 @@ def write(daily: bool, record: Mapping[str, Any]) -> None:
     target = path(daily)
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps({"at": iso(now()), **record}, default=str))
+    # The heartbeat's own time wins: a record carrying its own `at` (an old
+    # run's, a torn one) must not make a fresh heartbeat read as stale, or
+    # a stale one as fresh.
+    tmp.write_text(json.dumps({**record, "at": iso(now())}, default=str))
     tmp.replace(target)
 
 
