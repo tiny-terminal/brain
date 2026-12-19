@@ -88,8 +88,14 @@ export function parseUpstream(raw: string): Upstream {
   }
   if (url.protocol !== "http:") throw new Error("BROWSER_PROXY_URL must be an http:// proxy URL");
   if (!url.hostname) throw new Error("BROWSER_PROXY_URL has no host");
-  const user = decodeURIComponent(url.username);
-  const pass = decodeURIComponent(url.password);
+  let user: string;
+  let pass: string;
+  try {
+    user = decodeURIComponent(url.username);
+    pass = decodeURIComponent(url.password);
+  } catch {
+    throw new Error("BROWSER_PROXY_URL has a malformed percent-encoding"); // never the value: it carries a password
+  }
   return {
     host: url.hostname.replace(/^\[|\]$/g, ""),
     port: url.port ? Number(url.port) : 80,
