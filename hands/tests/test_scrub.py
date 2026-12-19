@@ -31,6 +31,15 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_andorran_nrt_is_taken_out(self):
+        self.assertEqual(scrub('id F-123456-Z ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id L-712345-Y ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id B-123456-Z ok'), 'id B-123456-Z ok')
+        self.assertEqual(scrub('id F-12345-Z ok'), 'id F-12345-Z ok')
+        self.assertEqual(scrub('id F-1234567-Z ok'), 'id F-1234567-Z ok')
+        self.assertEqual(scrub('id F123456Z ok'), 'id F123456Z ok')
+        self.assertEqual(scrub('id f-123456-z ok'), 'id f-123456-z ok')
+
 
 if __name__ == "__main__":
     unittest.main()
