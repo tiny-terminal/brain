@@ -268,6 +268,24 @@ class BountyTest(Scratch):
         with self.assertRaises(hand.Refused):  # set once
             actions.claim({"bounty_id": bounty_id, "address": STRANGER, "source_id": "1302"})
 
+    def test_a_held_reply_cannot_be_named_as_the_claim(self):
+        # The auto-claim skips held replies; the explicit claim must too,
+        # or the prize binds to an address from a reply the guard held.
+        bounty_id = self.picked()
+        self.conversation(X_POST)
+        self.conversation("1200", reply("1302", "alice", f"mine: {WINNER} or {STRANGER}", DEADLINE + 3 * HOUR, "1200"))
+        self.at(DEADLINE + 4 * HOUR)
+        self.assertNotIn("claimed", actions.entries(bounty_id))  # two addresses: not taken on its own
+        conn = wallet_store.db()
+        try:
+            conn.execute("UPDATE bounty_entries SET held = 1 WHERE source_id = '1302'")
+        finally:
+            conn.close()
+        with self.assertRaises(hand.Refused) as caught:
+            actions.claim({"bounty_id": bounty_id, "address": WINNER, "source_id": "1302"})
+        self.assertEqual(caught.exception.detail["rule"], "held")
+        self.assertIsNone(self.row(bounty_id)["claim_address"])
+
     def test_the_winner_reply_is_taken_as_the_claim(self):
         bounty_id = self.claimed()
         row = self.row(bounty_id)

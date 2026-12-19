@@ -506,6 +506,11 @@ def claim(body: Any) -> Json:
                 raise hand.Refused("that reply is not one the bounty has collected", rule="source")
             if entry["channel"] != winner["channel"] or entry["author"].lower() != winner["author"].lower():
                 raise hand.Refused("that reply is not from the winning account", rule="author")
+            if entry["held"]:
+                # The auto-claim only reads unheld replies and a held entry
+                # can never win; naming one here must not bind the prize to
+                # an address out of a reply the guard held.
+                raise hand.Refused("the guard held that reply", rule="held")
             if address not in _addresses(entry["text"]):
                 raise hand.Refused("that reply does not carry this address", rule="address")
             _set_claim(conn, row, address, source_id)
