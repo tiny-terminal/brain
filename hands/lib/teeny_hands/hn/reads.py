@@ -102,20 +102,27 @@ def alive(item: Any) -> bool:
 
 
 def kids(item: Mapping[str, Any]) -> list[int]:
-    """An item's reply ids; [] when the answer's kids is not a list, so a
-    shape-corrupt kids neither crashes the walk nor, as a string, is read
-    character by character as reply ids. Entries that are not usable ids
-    ([2, None], ["x"]) are dropped the same way, so one bad entry neither
-    fails the whole thread nor stops the inbox sweep."""
+    """An item's reply ids, once each; [] when the answer's kids is not a
+    list, so a shape-corrupt kids neither crashes the walk nor, as a string,
+    is read character by character as reply ids. Entries that are not usable
+    ids ([2, None], ["x"]) and repeats ([2, 2]) are dropped the same way, so
+    one bad entry neither fails the whole thread nor stops the inbox sweep,
+    and a reply named twice is read and listed once, as `submitted_ids`
+    already reads a user's list."""
     got = item.get("kids")
     if not isinstance(got, list):
         return []
-    out = []
+    out: list[int] = []
+    seen: set[int] = set()
     for kid in got:
         try:
-            out.append(client.item_id(kid))
+            kid = client.item_id(kid)
         except hand.HandError:
             continue
+        if kid in seen:
+            continue
+        seen.add(kid)
+        out.append(kid)
     return out
 
 
@@ -177,19 +184,44 @@ def walk(root: Mapping[str, Any], max_depth: int, budget: Budget,
     """The comments under `root` in the order HN's page shows them, each
     with its depth (a reply to `root` is 1), down to `max_depth`, reading at
     most `budget` items. A dead or deleted comment is not listed; the replies
-    under it are judged on their own. True as well when the budget ran out
-    with comments still unread."""
+    under it are judged on their own. A reply named from two places is read
+    once, at the shallowest depth it is reached from, and its replies are
+    read from that depth. True as well when the budget ran out with
+    comments still unread."""
     out: list[tuple[Json, int]] = []
     stack = [(kid, 1) for kid in reversed(kids(root))]
+    root_id = root.get("id")
+    # The shallowest depth each reply was read at, and the answer read
+    # there. A reply named from two places is read once; reached again
+    # from a shallower place, it is listed at that depth and its replies
+    # are read from there too, so a deeper first visit cannot hide them
+    # past max_depth without `truncated` saying so.
+    depths: dict[int, int] = {root_id: 0} if type(root_id) is int else {}
+    held: dict[int, Mapping[str, Any] | None] = {}
+    listed: dict[int, int] = {}
     while stack:
+        kid, depth = stack.pop()
+        if kid in depths and depth >= depths[kid]:
+            continue  # already read in this walk at this depth or shallower
+        if kid in depths:
+            depths[kid] = depth
+            if kid in listed:
+                out[listed[kid]] = (out[listed[kid]][0], depth)
+            got = held.get(kid)
+            if got is not None and depth < max_depth:
+                stack.extend((k, depth + 1) for k in reversed(kids(got)))
+            continue
         if budget.left <= 0:
             return out, True
-        kid, depth = stack.pop()
+        depths[kid] = depth
         budget.left -= 1
         got = fetch(client.item_id(kid))
         if not isinstance(got, Mapping):
+            held[kid] = None
             continue
+        held[kid] = got
         if alive(got):
+            listed[kid] = len(out)
             out.append((dict(got), depth))
         if depth < max_depth:
             stack.extend((k, depth + 1) for k in reversed(kids(got)))
