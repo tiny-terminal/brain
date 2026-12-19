@@ -1391,9 +1391,30 @@ the adult boards cannot be put in.
 
 **What leaves the hand.** A comment is HTML: it reaches a reader as plain
 text, `<br>` a new line, greentext kept, `>>123` reply links and every
-address and key-like string taken out (`teeny_hands/scrub.py`), a
-software licence key among them: a licence, product, activation,
-registration, subscription, CD, game or redeem key or code, behind
+address and key-like string taken out (`teeny_hands/scrub.py`), an
+examination or assessment identifier among them: a labelled exam
+candidate, centre, entry, registration, script, result, appeal or
+remark reference, a named board's or test's candidate or
+registration number, a ucas personal id, a test candidate, centre
+or taker identifier, a qualification or grade certificate, a
+statement of results, a result slip, an access arrangement, a
+special consideration or a review of marking reference, or an
+exam, candidate, assessment, qualification, examiner or
+invigilator id leaves as `[key]`, from one table in
+`chan/reads.py`; an exam score, a candidate count, a
+qualification level, a slash score after a bare exam
+result and a number with no label are not identifiers
+and stay; an AQA candidate, four digits with or
+without its number or id word, leaves too; a spaced
+or hyphenated value leaves whole while its groups
+hold at most thirty-two letters and digits between
+them (eight four-digit groups leave as `[key]`; nine
+stay, over the limit), and a label inside one
+uninterrupted token of scrub's key-like length
+leaves with the whole token as `[redacted]`, never
+split; a software licence key among them: a
+licence, product, activation, registration,
+subscription, CD, game or redeem key or code, behind
 the name it goes by, named after itself or bare in its grouped
 spelling, however its groups were spaced when pasted, however
 many groups it holds, and a token glued to it with a
