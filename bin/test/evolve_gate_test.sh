@@ -431,6 +431,13 @@ commit
 passes "a new hand whose test lives in a test package passes"
 
 branch
+hand_sparrow
+put hands/lib/teeny_hands/sparrow/tool.bash "msg='x'"
+printf 'echo $msg\n' >>"$fx/hands/lib/teeny_hands/sparrow/tool.bash"
+commit
+refuses "a changed .bash script with a shellcheck error is refused" checks
+
+branch
 hand_sparrow wren
 commit
 passes "a new hand whose row is already on main passes (its library is already on main too)"
