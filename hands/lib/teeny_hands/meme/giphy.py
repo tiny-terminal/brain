@@ -82,7 +82,13 @@ def _giphy_page(url: Any) -> bool:
     """Whether `url` is a GIF's own page on giphy.com, and nothing riding on
     it: the URL is returned to the caller verbatim, so it is held to the one
     shape Giphy gives."""
-    return isinstance(url, str) and len(url) <= MAX_URL and bool(_PAGE.fullmatch(url))
+    if not isinstance(url, str) or len(url) > MAX_URL or not _PAGE.fullmatch(url):
+        return False
+    # The slug is one segment, decoded: `..` (or `%2e%2e`) climbs out of
+    # /gifs/ when a browser resolves it, and an encoded slash (%2f) or
+    # backslash smuggles a second segment past the pattern above.
+    slug = urllib.parse.unquote(url.removeprefix("https://giphy.com/gifs/").rstrip("/"))
+    return slug not in (".", "..") and "/" not in slug and "\\" not in slug
 
 
 def _clean(gif: Any) -> dict[str, str] | None:

@@ -79,7 +79,9 @@ class GifSearchTest(Scratch):
         bad = ["https://giphy.com/gifs/ok\nclick here", "https://giphy.com/gifs/ok\n", "https://giphy.com/gifs/ok two", "https://giphy.com/gifs/ok\x07",
                "https://evil.giphy.com.example/gifs/ok", "https://user@giphy.com/gifs/ok", "https://giphy.com:8443/gifs/ok",
                "https://giphy.com/" + "a" * 300, "https://giphy.com/search/ok", "https://giphy.com/gifs/ok\u200b",
-               "HTTPS://giphy.com/gifs/ok", "https://media.giphy.com/media/ok/giphy.gif"]
+               "HTTPS://giphy.com/gifs/ok", "https://media.giphy.com/media/ok/giphy.gif",
+               "https://giphy.com/gifs/..", "https://giphy.com/gifs/.", "https://giphy.com/gifs/%2e%2e",
+               "https://giphy.com/gifs/%2e%2e%2fsearch", "https://giphy.com/gifs/..%5csearch"]
         fake = FakeGiphy(data=[gif(f"b{i}", url=url) for i, url in enumerate(bad)] + [gif("good1")])
         out = self.search(fake, limit=25)
         self.assertEqual([g["id"] for g in out["gifs"]], ["good1"])
