@@ -33,6 +33,17 @@ describe("readJsonFile and the ledger readers", () => {
     await expect(ledger.reserve(() => { throw new Error("must not decide"); })).rejects.toThrow(/no records list/);
     expect(readFileSync(file, "utf8")).toBe("{}");
   });
+
+  it("reads a recent limit that is no count as no records, not as all but the last", () => {
+    const dir = tmp();
+    const rec = (id: string) => ({ id, quoteId: id, createdAtMs: 1, updatedAtMs: 1, origin: "test", originClass: "test", policyApplied: true, chain: "solana", assetSymbol: "USDC", toAddress: "x", amountRaw: "1", status: "pending" });
+    writeFileSync(join(dir, "spend-ledger.json"), JSON.stringify({ records: [rec("a"), rec("b"), rec("c")] }));
+    const ledger = new SpendLedger(dir);
+    expect(ledger.recent(-1)).toEqual([]);
+    expect(ledger.recent(Number.NaN)).toEqual([]);
+    expect(ledger.recent(1.9).map((r) => r.id)).toEqual(["c"]);
+    expect(ledger.recent(2).map((r) => r.id)).toEqual(["c", "b"]);
+  });
 });
 
 describe("writeFileAtomic", () => {

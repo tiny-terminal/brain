@@ -61,9 +61,10 @@ export class SpendLedger {
     return doc.records as LedgerRecord[];
   }
 
-  /** The newest LIMIT records, newest first. */
+  /** The newest LIMIT records, newest first. A limit that is no count reads as none, never as slice's from-the-end. */
   recent(limit: number): LedgerRecord[] {
-    return this.records().slice().reverse().slice(0, limit);
+    const count = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0;
+    return this.records().slice().reverse().slice(0, count);
   }
 
   private write(records: LedgerRecord[]): void {
