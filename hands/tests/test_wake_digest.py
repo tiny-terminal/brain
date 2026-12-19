@@ -123,6 +123,69 @@ class Kinds(Scratch):
         self.assertEqual(told, ["end", "end", "project"] * 3)
         self.assertEqual(wd.load_last()["quiet_streak"], 0)
 
+    def test_a_torn_last_wake_record_is_a_first_wake_not_no_digest(self):
+        # A stamp too large for a float, an inbox mtime that is not a
+        # number, a streak that is not a count: each torn field reads
+        # as unset, so the digest still builds and rewrites the record
+        # instead of failing open on every wake after it.
+        note = self.notes / "inbox" / "idea.md"
+        note.write_text("a thing")
+        os.utime(note, (NOW - 60, NOW - 60))
+        wd.state_path().parent.mkdir(parents=True, exist_ok=True)
+        wd.state_path().write_text(
+            '{"at": 1' + "0" * 400 + ', "inbox": {"idea.md": "junk"}, "quiet_streak": "junk"}')
+        text = self.wake()
+        self.assertIn("new or changed in notes/inbox/: idea.md", text)
+        self.assertEqual(wd.load_last()["at"], NOW)
+        self.assertEqual(wd.load_last()["quiet_streak"], 0)
+        wd.state_path().write_text(json.dumps(
+            {"at": float("nan"), "inbox": {"idea.md": [NOW]}, "quiet_streak": float("inf")}))
+        self.assertIn("idea.md", self.wake(at=NOW + 3600))
+
+    def test_a_last_wake_stamp_in_the_future_is_a_first_wake(self):
+        # A clock stepped back (or a torn write) leaves `at` ahead of
+        # now: every (since, now] window is then empty and the record
+        # rewrite drops it for good, so it reads as no earlier wake.
+        note = self.notes / "inbox" / "idea.md"
+        note.write_text("a thing")
+        os.utime(note, (NOW - 60, NOW - 60))
+        wd.state_path().parent.mkdir(parents=True, exist_ok=True)
+        wd.state_path().write_text(json.dumps(
+            {"at": NOW + 3600, "inbox": {"idea.md": NOW - 60}, "quiet_streak": 0}))
+        text = self.wake()
+        self.assertIn("No earlier wake on record", text)
+        self.assertEqual(wd.load_last()["at"], NOW)
+
+    def test_a_torn_streak_on_a_quiet_wake_counts_from_no_streak(self):
+        # No new note or other work, so the streak itself is read:
+        # a streak that is not a count starts again at one quiet
+        # wake, and one past the project wake starts the project
+        # and then counts from one again.
+        wd.state_path().parent.mkdir(parents=True, exist_ok=True)
+        for torn in ("junk", float("inf")):
+            wd.state_path().write_text(json.dumps(
+                {"at": NOW - 3600, "inbox": {}, "quiet_streak": torn}))
+            self.assertIn("Quiet wakes since your last project: 1", self.wake())
+            self.assertEqual(wd.load_last()["quiet_streak"], 1)
+        wd.state_path().write_text(json.dumps(
+            {"at": NOW - 3600, "inbox": {}, "quiet_streak": 99}))
+        self.assertIn("starts a project", self.wake())
+        self.assertEqual(wd.load_last()["quiet_streak"], 0)
+        self.assertIn("Quiet wakes since your last project: 1", self.wake(at=NOW + 3600))
+
+    def test_a_note_with_a_nonpositive_mtime_is_new_once_not_every_wake(self):
+        # Zero and negative are mtimes a filesystem can record, so
+        # a note seen with one is not new again on the next wake.
+        for name, mtime in (("epoch.md", 0), ("before.md", -3600)):
+            note = self.notes / "inbox" / name
+            note.write_text("a thing")
+            os.utime(note, (mtime, mtime))
+        self.assertIn("before.md", self.wake(at=NOW - 3600))
+        text = self.wake()
+        self.assertIn("Nothing new", text)
+        self.assertNotIn("epoch.md", text)
+        self.assertNotIn("before.md", text)
+
     def test_waiting_replies_make_it_owed_and_reset_the_streak(self):
         self.wake(at=NOW - 7200)
         self.wake(at=NOW - 3600)
