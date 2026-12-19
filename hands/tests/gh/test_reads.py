@@ -4,7 +4,7 @@ log, against the fake GitHub."""
 from __future__ import annotations
 
 from .support import TOKEN, Scratch
-from teeny_hands.gh import contributing, reads
+from teeny_hands.gh import cache, contributing, reads
 from teeny_hands.gh.client import GitHubApi, GitHubError, split_repo, where
 
 
@@ -68,6 +68,22 @@ class ReadsTest(Scratch):
         reads.whoami()
         reads.whoami()
         self.assertEqual(len(self.gh.requests("GET", "/user")), 1)
+
+    def test_an_answer_i_cannot_write_down_costs_a_hit_never_the_read(self):
+        # A lone surrogate is how a torn name can arrive in GitHub's JSON:
+        # I can hold the answer, but sqlite cannot encode it, so caching
+        # it fails and the read still answers -- twice, since nothing
+        # was stored. A kind with no TTL is the same: the answer stands.
+        calls = []
+
+        def fetch():
+            calls.append(1)
+            return {"login": "\ud800"}
+
+        self.assertEqual(cache.cached("whoami", (), fetch), {"login": "\ud800"})
+        self.assertEqual(cache.cached("whoami", (), fetch), {"login": "\ud800"})
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(cache.cached("other", (), lambda: {"ok": True}), {"ok": True})
 
     def test_the_cache_can_be_switched_off(self):
         self.configure(GH_CACHE_ENABLED="0")
