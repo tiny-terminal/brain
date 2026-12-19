@@ -38,6 +38,18 @@ class ProviderErrorTest(unittest.TestCase):
             LIVE_BARE + "\n": "server",
             "core unreachable: timed out": "timeout",
             "error sending request: connection refused": "connection",
+            # The spellings the providers and the core's fetch actually use:
+            # Anthropic's low-balance and bad-key lines, OpenAI's bad-key
+            # line, and Node's connection codes. None of these matched
+            # before, so a lasting failure was retried like a passing one
+            # and a cut connection was read as the playbook's own fault.
+            "Your credit balance is too low to access the API": "payment",
+            "invalid x-api-key": "auth",
+            "Incorrect API key provided: sk-...": "auth",
+            "fetch failed: read ECONNRESET": "connection",
+            "connect ECONNREFUSED 127.0.0.1:443": "connection",
+            "socket hang up": "connection",
+            "connect ETIMEDOUT 10.0.0.1:443": "timeout",
         }
         for text, kind in cases.items():
             with self.subTest(text=text):

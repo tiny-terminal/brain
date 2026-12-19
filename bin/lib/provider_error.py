@@ -35,12 +35,15 @@ import sys
 #: (class, pattern), first match wins. Read against the core's error text,
 #: e.g. "model error: local-openai returned HTTP 402 (insufficient_allowance)".
 CLASSES = (
-    ("payment", r"\b402\b|insufficient[_ ](?:allowance|credits?|balance|funds|quota)|payment required"),
-    ("auth", r"\b40[13]\b|invalid[_ ]api[_ ]key|api key not set|unauthori[sz]ed|forbidden|authentication failed"),
+    ("payment", r"\b402\b|insufficient[_ ](?:allowance|credits?|balance|funds|quota)|payment required"
+                 r"|credit balance is too low"),
+    ("auth", r"\b40[13]\b|invalid[_ ]api[_ ]key|invalid x-api-key|incorrect api key"
+              r"|api key not set|unauthori[sz]ed|forbidden|authentication failed"),
     ("rate_limit", r"\b429\b|rate[_ -]?limit|too many requests"),
-    ("timeout", r"timed out|timeout|deadline exceeded"),
+    ("timeout", r"timed out|timeout|etimedout|deadline exceeded"),
     ("connection", r"connection (?:refused|reset|closed)|could not connect|failed to connect|unreachable"
-                   r"|no route to host|name resolution|dns error"),
+                   r"|no route to host|name resolution|dns error"
+                   r"|econnreset|econnrefused|socket hang up|fetch failed|network error"),
     ("server", r"\b5\d\d\b|bad gateway|service unavailable|internal server error|overloaded"
                r"|stream ended|completion signal"
                # openclaw said status "error" and gave no reason (2026-12-02).
