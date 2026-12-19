@@ -106,6 +106,24 @@ _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 _SHAPE = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
 
 
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A dispatch's last answer naming `status` twice would be shown on its last word."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 def db() -> sqlite3.Connection:
     conn = rules.db()
     conn.executescript(SCHEMA)
@@ -364,7 +382,7 @@ def _shown(row: Mapping[str, Any]) -> Json:
             out[key] = _iso(row[key])
     if row.get("last"):
         try:
-            out["last"] = json.loads(row["last"])
+            out["last"] = _loads(row["last"])
         except ValueError:
             out["last"] = row["last"]
     return out
