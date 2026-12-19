@@ -15,7 +15,7 @@ REPO = HERE.parents[2]
 
 from x.support import FakeX  # noqa: E402
 from teeny_hands import hand, stimuli  # noqa: E402
-from teeny_hands.telegram import actions, inbox  # noqa: E402
+from teeny_hands.telegram import actions, client, inbox  # noqa: E402
 
 import tempfile  # noqa: E402
 import unittest  # noqa: E402
@@ -289,6 +289,25 @@ class TelegramTest(unittest.TestCase):
         self.seen(msg(1, OWNER, 10, "hey", sender_id=OWNER))
         code, out, _ = self.cli("send", body={"chat_id": OWNER, "text": "hi steve"})
         self.assertEqual((code, out["sent"]), (0, OWNER), out)
+
+    def test_a_base_that_would_carry_the_token_wrong_is_refused(self):
+        # The token is part of every URL and paths are glued onto the
+        # base: plain http would send it in the clear, and after a query
+        # or a fragment every method would land in the wrong place.
+        for base in ("http://api.telegram.org",
+                     "https://api.telegram.org?x=1",
+                     "https://api.telegram.org#top",
+                     "https://api.telegram.org?",
+                     "https://api.telegram.org#",
+                     "https://user:secret@api.telegram.org",
+                     "https://@api.telegram.org",
+                     "https://api.telegram.org:99999",
+                     "https:///bot"):
+            with self.subTest(base=base):
+                with self.assertRaises(hand.HandError):
+                    client.Bot(TOKEN, base)
+        self.assertIsNotNone(client.Bot(TOKEN, "https://api.telegram.org"))
+        self.assertIsNotNone(client.Bot(TOKEN, self.tg.base))
 
 
 if __name__ == "__main__":

@@ -1647,7 +1647,11 @@ two. The mind answers with `say_telegram`.
 | `send` | A | `{chat_id, text, reply_to?}`. Only into a chat Teeny has seen (never cold; a stranger's DM only with DMs open; a group only inside `TELEGRAM_CHATS` when set). `reply_to` must be a message Teeny read there and the guard did not hold. Guarded (surface `telegram`, 4096 characters), at most `TELEGRAM_MAX_SENDS_PER_DAY` (60) a day and `TELEGRAM_MAX_PER_CHAT_HOUR` (8) per chat an hour. Shows the "typing…" status first. Under `DRY_RUN` it answers `would_send` and writes nothing. |
 
 The token is in every Bot API URL, so it never leaves `telegram/client.py`.
-Errors carry Telegram's description, never a URL.
+Errors carry Telegram's description, never a URL. A `TELEGRAM_API_BASE`
+override must name a host over https (a local fake excepted) with a
+possible port and nothing else: no credentials (not even an empty
+userinfo), and no query or fragment, not even an empty `?` or `#`,
+because the transport glues each path onto the base.
 
 ## `stats`: real numbers only
 

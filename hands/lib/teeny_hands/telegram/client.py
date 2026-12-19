@@ -7,18 +7,41 @@ else in the hands builds one. Every method is a POST with a JSON body.
 
 from __future__ import annotations
 
+import urllib.parse
 from typing import Any, Mapping
 
 from .. import hand
 from ..rest import RestApi, RestError
 
 DEFAULT_BASE = "https://api.telegram.org"
+_LOCAL = ("127.0.0.1", "localhost", "::1")
+
+
+def _base(value: str | None) -> str:
+    base = (value or DEFAULT_BASE).rstrip("/")
+    parts = urllib.parse.urlsplit(base)
+    if parts.scheme != "https" and (parts.hostname or "") not in _LOCAL:
+        raise hand.HandError("TELEGRAM_API_BASE must be https")
+    # The token rides in every URL and the transport glues each path onto
+    # the base, so a query, a fragment or credentials in it would put
+    # every method after them (or send the credentials along with the
+    # token): a base is a scheme, a host and a path, only. urlsplit
+    # reports an empty query/fragment/userinfo as "", so the raw
+    # delimiters are refused too.
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    if not parts.hostname or "@" in parts.netloc or "?" in base or "#" in base \
+            or port is not None and not 1 <= port <= 65535:
+        raise hand.HandError("TELEGRAM_API_BASE must be an https base with no query, fragment or credentials")
+    return base
 
 
 class Bot:
     def __init__(self, token: str, base: str | None = None) -> None:
         self._token = token
-        self._api = RestApi("Telegram", base or DEFAULT_BASE, None, "teeny-hands/telegram")
+        self._api = RestApi("Telegram", _base(base), None, "teeny-hands/telegram")
 
     def __repr__(self) -> str:
         return "Bot(telegram)"
