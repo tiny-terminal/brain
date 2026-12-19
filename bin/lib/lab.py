@@ -175,12 +175,19 @@ def port(base: int, offset: int) -> int:
     only ports that are neither the live core's nor the mind's broker's. So
     no two offsets share a port, whatever BROKER_PORT is set to. Every lab's
     port comes from here."""
+    if base < 1 or offset < 0:
+        raise LabError(f"a lab port counts up from a base of 1 or more by an offset of 0 or more, "
+                       f"not base {base} offset {offset}")
     taken = {7788, box.DEFAULT_BROKER_PORT, box.broker_port()}
     core = os.environ.get("OPENHUMAN_CORE_PORT", "")
     if core.isdecimal():
         taken.add(int(core))
     free = (p for p in itertools.count(base) if p not in taken)
-    return next(itertools.islice(free, offset, None))
+    chosen = next(itertools.islice(free, offset, None))
+    if chosen + GATEWAY_OFFSET > 65535:
+        raise LabError(f"a lab on port {chosen} would put its gateway on {chosen + GATEWAY_OFFSET}, "
+                       f"past the last port there is: EVOLVE_LAB_PORT is too high")
+    return chosen
 
 
 def in_use(port: int) -> bool:

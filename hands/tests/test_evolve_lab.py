@@ -354,6 +354,14 @@ class LabPorts(LabCase):
         self.addCleanup(os.environ.pop, "OPENHUMAN_CORE_PORT", None)
         self.assertTrue(set(self.ports(7785)).isdisjoint({7790, 7788, 7795}))
 
+    def test_a_lab_port_that_leaves_no_room_for_its_gateway_is_refused(self):
+        # The gateway listens GATEWAY_OFFSET above the core, so a base near
+        # the top of the port range names ports that do not exist.
+        for base, offset in ((0, 0), (-5, 0), (18789, -1), (65500, 100), (45536, 0)):
+            with self.assertRaises(lab.LabError, msg=f"base {base} offset {offset}"):
+                lab.port(base, offset)
+        self.assertEqual(lab.port(45535, 0), 45535)
+
     def test_every_lab_evolve_starts_gets_its_port_from_the_skipping_rule(self):
         started = []
 
