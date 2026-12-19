@@ -12,6 +12,7 @@ does not apply.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from .. import hand
@@ -102,7 +103,15 @@ def any_active() -> bool:
 
 
 def seen(item_id: int, at: float) -> None:
-    """The inbox read every comment in this watch up to `at`."""
+    """The inbox read every comment in this watch up to `at`.
+
+    A time that is not a finite number moves nothing: infinity would put
+    `last_seen` past every real comment, so no later comment on the thread
+    would ever be filed, and NaN reaches SQLite as NULL, which the
+    NOT NULL column refuses with a crash instead of a scan that goes on.
+    """
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at):
+        return
     conn = db()
     with hand.transaction(conn):
         conn.execute("UPDATE hn_watch SET last_seen = MAX(last_seen, ?) WHERE item_id = ?", (at, item_id))

@@ -63,6 +63,20 @@ class CliTest(Scratch):
         self.assertEqual((code, out["added"]), (0, 1))
         self.assertEqual(self.run_hand("watch", "remove", "50")[1]["removed"], 50)
 
+    def test_a_seen_time_that_is_not_finite_moves_nothing(self):
+        # Infinity would put last_seen past every real comment, so the
+        # thread would never file again; NaN reaches SQLite as NULL and
+        # the NOT NULL column would refuse it with a crash. Neither is a
+        # time the inbox read up to, so neither moves the watch.
+        self.items(story(50, "followed"))
+        watch.add(50)
+        before = watch.listing()["watches"][0]["last_seen"]
+        for bad in (float("inf"), float("-inf"), float("nan"), True, "soon"):
+            watch.seen(50, bad)
+            self.assertEqual(watch.listing()["watches"][0]["last_seen"], before, bad)
+        watch.seen(50, before + 60)
+        self.assertEqual(watch.listing()["watches"][0]["last_seen"], before + 60)
+
     def test_a_refusal_exits_2_and_errors_exit_1(self):
         for n in range(watch.MAX_WATCHES):
             self.items(story(100 + n))
