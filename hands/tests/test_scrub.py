@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_uk_driving_licence_is_taken_out(self):
+        self.assertEqual(scrub('id SMITH901231AB9CD ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id JONES850615XY3ZW ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id smith901231ab9cd ok'), 'id smith901231ab9cd ok')
+        self.assertEqual(scrub('id SMIT901231AB9CD ok'), 'id SMIT901231AB9CD ok')
+        self.assertEqual(scrub('id ASMITH901231AB9CD ok'), 'id ASMITH901231AB9CD ok')
+        self.assertEqual(scrub('id SMITH90123AB9CD ok'), 'id SMITH90123AB9CD ok')
+        self.assertEqual(scrub('id SMITH9012311AB9CD ok'), 'id SMITH9012311AB9CD ok')
+        self.assertEqual(scrub('id SMITH901231A9CD ok'), 'id SMITH901231A9CD ok')
+        self.assertEqual(scrub('id SMITH901231ABC9CD ok'), 'id SMITH901231ABC9CD ok')
+        self.assertEqual(scrub('id 1SMITH901231AB9CD ok'), 'id 1SMITH901231AB9CD ok')
+        self.assertEqual(scrub('id SMITH901231AB9CD1 ok'), 'id SMITH901231AB9CD1 ok')
+        self.assertEqual(scrub('id SMITH-901231-AB-9-CD ok'), 'id SMITH-901231-AB-9-CD ok')
+
 
 if __name__ == "__main__":
     unittest.main()
