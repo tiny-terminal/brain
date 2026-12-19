@@ -127,6 +127,22 @@ describe("models", () => {
     expect((await t.rpc("inference_update_model_settings", { model_registry: "no" })).error).toBeDefined();
   });
 
+  it("refuses a registry entry with a blank id or provider, or a window that is not a positive whole number", async () => {
+    await t.rpc("inference_update_model_settings", { model_registry: [{ id: "kept", provider: "local-openai", context_window: 1000 }] });
+    for (const entry of [
+      { id: "", provider: "local-openai", context_window: 1000 },
+      { id: "m", provider: " ", context_window: 1000 },
+      { id: "m", provider: "local-openai", context_window: 0 },
+      { id: "m", provider: "local-openai", context_window: -5 },
+      { id: "m", provider: "local-openai", context_window: 1.5 },
+    ]) {
+      expect((await t.rpc("inference_update_model_settings", { model_registry: [entry] })).error, JSON.stringify(entry)).toBeDefined();
+    }
+    // a refused registry replaces nothing
+    const config = (await t.rpc("get_config")).result as { config: { model_registry: { id: string }[] } };
+    expect(config.config.model_registry.map((m) => m.id)).toEqual(["kept"]);
+  });
+
   it("config_update_model_settings keeps the default model and needs all seven keys", async () => {
     const params = loadContract("config_update_model_settings").params.example;
     await t.rpc("config_update_model_settings", params);

@@ -28,7 +28,17 @@ function registryOf(p: Record<string, unknown>): ModelRegistryEntry[] {
   if (!Array.isArray(reg)) throw new RpcError("model_registry must be an array", -32602);
   return reg.map((e, i) => {
     const o = e as Record<string, unknown>;
-    if (typeof o !== "object" || o === null || typeof o.id !== "string" || typeof o.provider !== "string" || typeof o.context_window !== "number") {
+    if (
+      typeof o !== "object" ||
+      o === null ||
+      typeof o.id !== "string" ||
+      o.id.trim() === "" ||
+      typeof o.provider !== "string" ||
+      o.provider.trim() === "" ||
+      typeof o.context_window !== "number" ||
+      !Number.isInteger(o.context_window) ||
+      o.context_window <= 0
+    ) {
       throw new RpcError(`model_registry[${i}] needs id, provider and context_window`, -32602);
     }
     return o as ModelRegistryEntry;
