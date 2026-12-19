@@ -33,7 +33,9 @@ export function apiUrl(path: string): string | undefined {
   const apiRaw = process.env.MIND_API_URL?.trim()
   if (apiRaw) {
     const base = normalizeBase(apiRaw, false)
-    return base ? `${base}${path}` : undefined
+    if (base) return `${base}${path}`
+    // A malformed newer setting does not erase a working older one:
+    // fall through to MIND_FEED_URL instead of reading as unavailable.
   }
   const feedRaw = process.env.MIND_FEED_URL?.trim()
   if (feedRaw) {
