@@ -27,6 +27,7 @@ comes from Moltbook, not a stranger, but it is still only data here.
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -62,13 +63,19 @@ def enabled() -> bool:
 
 
 def _number(value: Any) -> Decimal | None:
+    # A plain decimal only: Decimal() also reads "1e2" and "1_0", so a
+    # reading that never wrote 100 or 10 could still answer with them.
+    # The challenge counts small things; a magnitude past a million is
+    # no reading of it either.
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    if isinstance(value, str) and not re.fullmatch(r"-?[0-9]+(\.[0-9]+)?", value.strip()):
         return None
     try:
         number = Decimal(str(value).strip())
     except InvalidOperation:
         return None
-    return number if number.is_finite() else None
+    return number if number.is_finite() and abs(number) <= 1_000_000 else None
 
 
 def _read(prompt: str) -> tuple[Decimal, str, Decimal] | None:
