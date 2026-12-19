@@ -57,9 +57,13 @@ def story_row(row: Json) -> Json | None:
     summary = _clean(row.get("description"), 600)
     if summary:
         out["summary"] = summary
-    for key, name in (("diggScore", "score"), ("postCount", "sources"), ("uniqueAuthors", "authors"),
-                      ("rank", "rank")):
-        if isinstance(row.get(key), int) and not isinstance(row.get(key), bool):
+    # A score may be negative; a count of sources or authors may not, and
+    # a rank starts at one. A torn row's negative count is no count at
+    # all, left out like a missing one rather than quoted to the writer.
+    for key, name, least in (("diggScore", "score", None), ("postCount", "sources", 0),
+                             ("uniqueAuthors", "authors", 0), ("rank", "rank", 1)):
+        if isinstance(row.get(key), int) and not isinstance(row.get(key), bool) \
+                and (least is None or row[key] >= least):
             out[name] = row[key]
     if isinstance(row.get("publishedAt"), str):
         out["published_at"] = row["publishedAt"][:40]
@@ -81,7 +85,8 @@ def post_row(row: Json) -> Json | None:
     # How many people reacted to it, when Digg says (the studio's heat).
     for key, name in (("likes", "likes"), ("retweets", "reposts"), ("reposts", "reposts"), ("views", "views"),
                       ("viewCount", "views"), ("impressions", "views")):
-        if isinstance(row.get(key), int) and not isinstance(row.get(key), bool) and name not in out:
+        if isinstance(row.get(key), int) and not isinstance(row.get(key), bool) and row[key] >= 0 \
+                and name not in out:
             out[name] = row[key]
     if isinstance(row.get("posted_at"), str):
         out["at"] = row["posted_at"][:40]

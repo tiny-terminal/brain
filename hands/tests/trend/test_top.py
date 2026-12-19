@@ -173,6 +173,20 @@ class TopTest(Scratch):
         self.assertEqual((got["likes"], got["reposts"], got["views"]), (120, 30, 9000))
         self.assertNotIn("likes", top.post_row(post("Bo", "no counts")))
 
+    def test_a_negative_count_is_no_count_not_a_number_to_quote(self):
+        # Digg's counts are strangers' data too: a torn row's -3 sources
+        # or -5 likes is not a count, and a rank starts at one. A score
+        # may be negative and stays; a later spelling of a count that is
+        # a real one still counts.
+        story = top.story_row(row(1, "ai", -4, postCount=-3, uniqueAuthors=-1, rank=0))
+        self.assertEqual(story["score"], -4)
+        for name in ("sources", "authors", "rank"):
+            self.assertNotIn(name, story)
+        got = top.post_row({**post("Ana", "big news", n=3), "likes": -5, "retweets": -2,
+                            "reposts": 30, "views": -9, "viewCount": 9000})
+        self.assertNotIn("likes", got)
+        self.assertEqual((got["reposts"], got["views"]), (30, 9000))
+
 
 class StoryTest(Scratch):
     def test_one_story_every_kind_of_source(self):
