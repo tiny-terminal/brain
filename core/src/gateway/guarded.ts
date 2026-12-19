@@ -14,12 +14,16 @@ export class GuardedRunner implements AgentRunner {
 
   async run(req: AgentRunRequest): Promise<AgentRunResult> {
     if (this.opts.holdsShell(req.agentId)) {
-      const deadline = Date.now() + (this.opts.waitMs ?? 30_000);
+      // A wait that is not a finite positive number is no wait at all: a NaN
+      // deadline never passes, so the turn would poll forever instead of failing closed.
+      const waitMs = this.opts.waitMs !== undefined && Number.isFinite(this.opts.waitMs) && this.opts.waitMs > 0 ? this.opts.waitMs : this.opts.waitMs === undefined ? 30_000 : 0;
+      const pollMs = this.opts.pollMs !== undefined && Number.isFinite(this.opts.pollMs) && this.opts.pollMs > 0 ? this.opts.pollMs : 100;
+      const deadline = Date.now() + waitMs;
       while (!this.opts.proven()) {
         if (Date.now() >= deadline) {
           throw new AgentRunError("teeny-guardrails is not loaded on the Gateway; a shell agent does not run without it", "guardrails_not_loaded");
         }
-        await new Promise((r) => setTimeout(r, this.opts.pollMs ?? 100));
+        await new Promise((r) => setTimeout(r, pollMs));
       }
     }
     return this.inner.run(req);

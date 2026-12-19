@@ -27,6 +27,15 @@ describe("GuardedRunner", () => {
     expect(new AgentRunError("x")).toBeInstanceOf(Error);
   });
 
+  it("fails closed at once on a wait that is not a finite number, not poll forever", async () => {
+    const i = inner();
+    for (const waitMs of [Number.NaN, Number.POSITIVE_INFINITY, -1]) {
+      const g = new GuardedRunner(i, { proven: () => false, holdsShell: () => true, waitMs, pollMs: Number.NaN });
+      await expect(g.run(req("worker"))).rejects.toMatchObject({ kind: "guardrails_not_loaded" });
+    }
+    expect(i.ran).toEqual([]);
+  });
+
   it("waits for the file when a restart has just cleared the proof", async () => {
     let proven = false;
     const g = new GuardedRunner(inner(), { proven: () => proven, holdsShell: () => true, waitMs: 2000, pollMs: 10 });
