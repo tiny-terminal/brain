@@ -31,6 +31,14 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_brazilian_cpf_is_taken_out(self):
+        self.assertEqual(scrub('cpf 111.444.777-35 ok'), 'cpf [redacted] ok')
+        self.assertEqual(scrub('cpf 529.982.247-25 ok'), 'cpf [redacted] ok')
+        self.assertEqual(scrub('cpf 111.444.777-3 ok'), 'cpf 111.444.777-3 ok')
+        self.assertEqual(scrub('cpf 111.444.777-355 ok'), 'cpf 111.444.777-355 ok')
+        self.assertEqual(scrub('cpf 11.444.777-35 ok'), 'cpf 11.444.777-35 ok')
+        self.assertEqual(scrub('cpf 11144477735 ok'), 'cpf 11144477735 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
