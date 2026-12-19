@@ -19,6 +19,34 @@ export function transportAllowed(url: string): boolean {
   return loopback && u.username === "" && u.password === "" && u.search === "" && (u.pathname === "/" || u.pathname === "");
 }
 
+/** True when any object in TEXT names a key twice (an escaped spelling counts). JSON.parse alone keeps the last value, so an answer that names a field twice is ambiguous about which value was meant. */
+function hasDuplicateKeys(text: string): boolean {
+  const stack: Array<Set<string> | null> = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i] as string;
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      const token = text.slice(i, j + 1);
+      let k = j + 1;
+      while (k < text.length && /\s/.test(text[k] as string)) k += 1;
+      const top = stack[stack.length - 1];
+      if (top && text[k] === ":") {
+        let key: string;
+        try { key = JSON.parse(token) as string; } catch { return true; }
+        if (top.has(key)) return true;
+        top.add(key);
+      }
+      i = j + 1;
+    } else if (ch === "{") { stack.push(new Set()); i += 1; }
+    else if (ch === "[") { stack.push(null); i += 1; }
+    else if (ch === "}" || ch === "]") { stack.pop(); i += 1; }
+    else i += 1;
+  }
+  return false;
+}
+
 export async function jsonRpc<T>(deps: Deps, url: string, method: string, params: unknown, exactKeys: readonly string[] = []): Promise<T> {
   if (!transportAllowed(url)) throw new Error(`rpc ${method}: the node endpoint must be https (http only for a plain loopback node)`);
   let response: Response;
@@ -39,6 +67,7 @@ export async function jsonRpc<T>(deps: Deps, url: string, method: string, params
     let text = await response.text();
     // A u64 past 2^53 would be rounded by JSON.parse: for the named keys keep the digits as a string.
     for (const key of exactKeys) text = text.replace(new RegExp(`("${key}"\\s*:\\s*)(\\d{16,})(?=\\s*[,}\\]])`, "g"), '$1"$2"');
+    if (hasDuplicateKeys(text)) throw new Error("duplicate keys");
     body = JSON.parse(text) as typeof body;
   } catch {
     throw new Error(`rpc ${method}: the node sent something that is not JSON`);
