@@ -46,6 +46,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import math
 import os
 import re
 import sqlite3
@@ -180,11 +181,16 @@ def is_on(value: str | None, when: str) -> bool:
     if when == "zero":
         return v == "0"
     try:
-        return float(v) > 0
+        number = float(v)
     except ValueError:
         # A number that doesn't parse is refused where it is read; here it
         # counts as on, so the ladder never under-counts a switch.
         return True
+    # NaN and the infinities parse, but none of them is a count: `nan > 0`
+    # is false, so a cap set to it (MIND_MAILS_PER_DAY=nan) read as no cap
+    # at all, where the same unreadable cap written as a word counted as
+    # on. A number that is not finite counts as on too.
+    return not math.isfinite(number) or number > 0
 
 
 # --- drop events ---------------------------------------------------------------------------

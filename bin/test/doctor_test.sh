@@ -232,6 +232,11 @@ check "and names the switch and the level it needs" grep -q '^FAIL autonomy ladd
 fresh; mkdir -p "$root/secrets"; printf 'EVOLVE=1\nEVOLVE_AUTO_PROMOTE=0\n' >"$root/secrets/evolve.env"
 check "passes EVOLVE=1 with self-edit at L4" doctor
 check "and says the switch is within its level" grep -q '^ok   autonomy ladder: 1 switch(es) on' "$scratch/doctor.log"
+# A per-day cap set to NaN is no count: like a cap that does not parse, it
+# counts as on, so the ladder never under-counts a switch.
+fresh; mkdir -p "$root/secrets"; printf 'MIND_MAILS_PER_DAY=nan\n' >"$root/secrets/teeny.env"
+check "passes MIND_MAILS_PER_DAY=nan with mail at L3" doctor
+check "and counts the NaN cap as a switch that is on" grep -q '^ok   autonomy ladder: 1 switch(es) on' "$scratch/doctor.log"
 # Self-merge is its own rung (L5, the operator's decision of 2026-11-15), so
 # granting it leaves EVOLVE_AUTO_PROMOTE refused under merge at L4.
 # The studio switch: a word that is neither on nor off fails the doctor (it
