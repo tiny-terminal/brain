@@ -457,7 +457,7 @@ def report(days: int) -> Json:
         rows: dict[str, list[tuple[str, float, int]]] = {}
         latest_detail: dict[str, Json] = {}
         for row in conn.execute("SELECT date, component, value, detail FROM world_scores WHERE date <= ? ORDER BY date", (latest,)):
-            detail = json.loads(row["detail"] or "{}")
+            detail = _detail(row["detail"])
             rows.setdefault(row["component"], []).append((row["date"], float(row["value"]), _version(detail)))
             latest_detail[row["component"]] = {"date": row["date"], **detail}
     finally:
@@ -547,13 +547,25 @@ def report(days: int) -> Json:
     }
 
 
+def _detail(raw: Any) -> Json:
+    """A row's detail as the table it was written as. A torn detail, or
+    one that is not a table at all, is no detail: the row still counts
+    at its value, at version 1, instead of taking the whole report or
+    history down with it."""
+    try:
+        detail = json.loads(raw or "{}")
+    except (TypeError, ValueError, RecursionError):
+        return {}
+    return detail if isinstance(detail, dict) else {}
+
+
 def _version(detail: Json) -> int:
     """A row's version: what its detail says, 1 for rows written before
-    components carried one."""
-    try:
-        return int(detail.get("version", 1))
-    except (TypeError, ValueError):
-        return 1
+    components carried one. Only a plain whole number from 1 is a
+    version; a true, a fraction, a word or an endless number in that
+    place is no version, not version 1 by truncation or a crash."""
+    version = detail.get("version", 1)
+    return version if isinstance(version, int) and not isinstance(version, bool) and version >= 1 else 1
 
 
 def _reach_line(split: Json) -> str:
@@ -585,7 +597,7 @@ def history(days: int) -> Json:
     by_date: dict[str, Json] = {}
     for row in rows:
         day = by_date.setdefault(row["date"], {"date": row["date"], "values": {}, "parts": {}})
-        detail = json.loads(row["detail"] or "{}")
+        detail = _detail(row["detail"])
         day["values"][row["component"]] = _num(row["value"])
         day["parts"][row["component"]] = detail.get("parts", {})
         if _version(detail) != 1:

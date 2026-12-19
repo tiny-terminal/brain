@@ -457,3 +457,24 @@ class PeopleInAttentionTest(Scratch):
         self.assertAlmostEqual(attention["credit"], round(math.log(240 / 230), 4))
         self.assertTrue(any("version 2 counted zero" in line for line in out["reading"]))
         self.assertEqual(collect.history(7)["rows"][-1]["versions"], {"attention": 2})
+
+    def test_a_torn_detail_is_no_detail_not_a_lost_report(self):
+        # A detail that is torn JSON, not a table, or carries a version
+        # that is not a plain whole number must not take report/history
+        # down: the row counts at its value, at version 1.
+        conn = collect.db()
+        rows = (("2026-09-12", 180, "{torn"),
+                ("2026-09-13", 190, "[1, 2]"),
+                ("2026-09-14", 200, '{"version": 1e999}'),
+                ("2026-09-15", 210, '{"version": true}'),
+                ("2026-09-16", 220, '{"version": 2.9}'))
+        for date, value, detail in rows:
+            conn.execute("INSERT INTO world_scores VALUES (?, 'attention', ?, ?, 0)", (date, value, detail))
+        conn.close()
+        out = collect.report(7)
+        attention = {c["component"]: c for c in out["components"]}["attention"]
+        self.assertEqual((attention["version"], attention["rebased"]), (1, 0))
+        history = collect.history(7)
+        self.assertEqual([row["values"]["attention"] for row in history["rows"]],
+                         [180, 190, 200, 210, 220])
+        self.assertTrue(all("versions" not in row for row in history["rows"]))
