@@ -21,6 +21,10 @@ export function buildRegistry(modules: readonly RpcMethods[] = MODULES): Map<str
   const registry = new Map<string, RpcHandler>();
   for (const mod of modules) {
     for (const [name, handler] of Object.entries(mod)) {
+      if (!name || name !== name.trim() || name.includes(".")) {
+        throw new Error(`rpc method name ${JSON.stringify(name)} is not a plain method name`);
+      }
+      if (typeof handler !== "function") throw new Error(`rpc method ${name} has no handler function`);
       if (registry.has(name)) throw new Error(`rpc method ${name} is served by two modules`);
       registry.set(name, handler);
     }
