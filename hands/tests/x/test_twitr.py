@@ -239,6 +239,51 @@ class WritesTest(Twitr):
         self.assertEqual(self.core.calls, [])
 
 
+
+class BaseTest(Twitr):
+    def test_a_base_that_would_glue_the_paid_path_wrong_is_refused(self):
+        # The path is glued onto TWITR_API_BASE before the wallet gate sees
+        # the URL, so a query/fragment in the base puts the paid path after
+        # it; credentials, an impossible port, whitespace and an authority
+        # urlsplit itself refuses must not reach a paid call either.
+        for bad in (
+            "https://twitr.sh?x=1",
+            "https://twitr.sh#top",
+            "https://twitr.sh?",
+            "https://twitr.sh#",
+            "https://user:secret@twitr.sh",
+            "https://@twitr.sh",
+            "https://twitr.sh:99999",
+            "https://twitr.sh:0",
+            "https:///api",
+            "http://twitr.sh",
+            "https://twitr.sh\t/api",
+            "https://twitr.sh /api",
+            "https://user:s@twitr.sh\uff0fevil:443",
+        ):
+            with self.subTest(base=bad), self.assertRaises(hand.HandError):
+                twitr.TwitrApi(bad, "tinyterminal_", twitr.DEFAULT_NETWORK, twitr.FLOOR)
+        self.assertEqual(self.core.calls, [])
+        for good in ("https://twitr.sh", "https://twitr.sh/", "https://twitr.test", "http://127.0.0.1:8123"):
+            twitr.TwitrApi(good, "tinyterminal_", twitr.DEFAULT_NETWORK, twitr.FLOOR)
+
+    def test_a_refused_base_still_reads_from_x_and_refuses_only_twitr_writes(self):
+        # client() used to construct TwitrApi up front, so a refused base
+        # blocked even the calls that never touch twitr. Reads fall back
+        # to X, a quote (an X write) still goes out, and only the plain
+        # twitr write is refused, before any core call.
+        self.configure(TWITR_API_BASE="http://twitr.sh")
+        self.x.route("GET", "/2/tweets/77", {"data": {"id": "77", "text": "from x"}})
+        self.assertEqual(twitr.client().get_post("77")["text"], "from x")
+        created = self.x.route("POST", "/2/tweets", {"data": {"id": "98"}}, status=201)
+        self.assertEqual(twitr.client().create_post("look", quote="5"), "98")
+        self.assertEqual(created.times[0], 1)
+        with self.assertRaises(hand.HandError):
+            twitr.client().create_post("hi")
+        with self.assertRaises(hand.HandError):
+            twitr.client().like_post("77")
+        self.assertEqual(self.core.calls, [])
+
 class AccountTest(Twitr):
     def test_connect_signs_in_and_cannot_pay(self):
         self.core.answer(200, {"handle": "tinyterminal_", "connect_url": "https://twitr.test/connect/abc", "expires_in": 900, "other": 1})
