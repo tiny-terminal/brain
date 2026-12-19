@@ -72,11 +72,11 @@ def _sdk() -> Any:
 
 
 def _sequence_order(value: str) -> int:
-    """A message's place in its conversation. An id that is not a plain decimal number — a superscript isdigit() accepts but int() refuses, or a decimal string too long for int() to convert — sorts as unsequenced instead of crashing the decrypt."""
-    if not value.isdecimal():
+    """A message's place in its conversation. An id that is not a plain decimal number — a superscript isdigit() accepts but int() refuses, a non-ASCII digit, or a significant part too long for int() to convert — sorts as unsequenced instead of crashing the decrypt. Zero padding is not length: the id is read by its significant digits."""
+    if not value.isascii() or not value.isdigit():
         return 0
     try:
-        return int(value)
+        return int(value.lstrip("0") or "0")
     except ValueError:
         return 0
 
