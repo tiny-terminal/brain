@@ -41,6 +41,14 @@ class Block(unittest.TestCase):
         for line in text.splitlines():
             self.assertLessEqual(len(line), 260)
 
+    def test_mail_past_the_scan_is_counted_with_a_plus_not_as_the_scan(self):
+        # The mail scan stops at MAIL_SCAN, so a fuller inbox reads as
+        # "200+", the way X mentions past their scan read as "100+":
+        # "Mail waiting: 200" would say the count is exact when it is not.
+        mail = [{"ref": "m1", "who": "bo@example.com", "text": "a question for you"}]
+        self.assertIn("Mail waiting: 200+", reply_pass.render(0, False, [], 200, mail, mail_more=True))
+        self.assertIn("Mail waiting: 200 (", reply_pass.render(0, False, [], 200, mail))
+
     def test_the_block_names_the_caps_the_guardrails_enforce(self):
         text = reply_pass.render(1, False, [mention(1, "hello there friend")], 0, [])
         self.assertIn("at most 3 X replies and 2 mail replies", text)
@@ -89,6 +97,11 @@ class Backlogs(Scratch):
         conn = self.mention(5)
         conn.execute("INSERT INTO x_replies (in_reply_to, claimed_at) VALUES ('5', 1)")
         self.assertIn("- x 5 ", reply_pass.build())
+
+    def test_mail_past_the_scan_reads_as_two_hundred_plus(self):
+        for i in range(reply_pass.MAIL_SCAN + 1):
+            stimuli.add("mail", "message", f"m{i}", f"hello {i}", who="bo@example.com")
+        self.assertIn("Mail waiting: 200+", reply_pass.build())
 
     def test_two_hundred_older_x_mentions_do_not_hide_the_mail_waiting(self):
         for i in range(250):

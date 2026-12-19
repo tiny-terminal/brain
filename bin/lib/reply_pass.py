@@ -67,7 +67,7 @@ def candidates(mentions: list[Mapping[str, Any]], shown: int = X_SHOWN) -> list[
 
 
 def render(x_total: int, x_more: bool, x_top: list[Mapping[str, Any]], mail_total: int, mail_top: list[Mapping[str, Any]],
-           limit: int = MAX_CHARS) -> str:
+           limit: int = MAX_CHARS, mail_more: bool = False) -> str:
     """The block, cut to `limit` characters at a line end."""
     if not x_total and not mail_total:
         return ""
@@ -77,7 +77,7 @@ def render(x_total: int, x_more: bool, x_top: list[Mapping[str, Any]], mail_tota
         lines.append(f"X mentions waiting: {x_total}{'+' if x_more else ''} (hands/x mentions --status offered). Best first:")
         lines += [f"- x {m['id']} @{m.get('author_username') or '?'}: {_line(str(m.get('text') or ''))}" for m in x_top]
     if mail_total:
-        lines.append(f"Mail waiting: {mail_total} (reply with hands/mail reply; close one not worth an answer with hands/stimuli close).")
+        lines.append(f"Mail waiting: {mail_total}{'+' if mail_more else ''} (reply with hands/mail reply; close one not worth an answer with hands/stimuli close).")
         lines += [f"- mail {m['ref']} {m.get('who') or '?'}: {_line(str(m.get('text') or ''))}" for m in mail_top]
     out: list[str] = []
     used = 0
@@ -175,7 +175,7 @@ def _mail(conn: Any) -> list[Mapping[str, Any]]:
     so a long X backlog cannot push it out of view."""
     rows = conn.execute(
         "SELECT * FROM stimuli WHERE status = 'pending' AND surface = 'mail' AND kind = 'message' ORDER BY at, rowid LIMIT ?",
-        (MAIL_SCAN,)).fetchall()
+        (MAIL_SCAN + 1,)).fetchall()
     return [stimuli._row(r) for r in rows]
 
 
@@ -231,7 +231,10 @@ def _inbox_pass() -> tuple[str, int]:
     # each is answered in its own conversation's session, never from this block.
     offered = [] if stimuli.x_replies() else _offered(conn)
     mail = _mail(conn)
-    text = render(len(offered), len(offered) >= X_SCAN, candidates(offered), len(mail), mail[:MAIL_SHOWN])
+    mail_more = len(mail) > MAIL_SCAN
+    mail = mail[:MAIL_SCAN]
+    text = render(len(offered), len(offered) >= X_SCAN, candidates(offered), len(mail), mail[:MAIL_SHOWN],
+                  mail_more=mail_more)
     return text, len(offered) + len(mail)
 
 
