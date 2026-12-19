@@ -2372,7 +2372,9 @@ decide.
 
 **Templates (memegen).** `templates` and `template` need the `memegen`
 service (`deploy/compose.yaml`, profile `memegen`; `MEMEGEN_URL`, default
-`http://memegen:5000`): the upstream memegen (`vendor/memegen`, a pinned
+`http://memegen:5000`; an http(s) base with a host and a possible port
+and no query, fragment or credentials, since the path is glued onto it):
+the upstream memegen (`vendor/memegen`, a pinned
 commit, never edited) behind `deploy/memegen/front.py`. memegen takes a
 picture to paste in only as a URL and downloads only from public addresses
 (a `file://` URL answers 415, a bare path 422), so the art is mounted

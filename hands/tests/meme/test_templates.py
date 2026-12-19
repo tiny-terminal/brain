@@ -271,6 +271,30 @@ class RenderTest(Service):
 
 
 class ServiceDownTest(Scratch):
+    def test_a_service_base_that_would_glue_the_path_wrong_is_refused(self):
+        # The path is glued onto MEMEGEN_URL, and the not-reachable error
+        # names the base: after a query or a fragment the path would land
+        # in the wrong place, and credentials would ride in that error.
+        # The trailing-space base is quoted: env() writes teeny.env
+        # unquoted otherwise, and the env parser strips the space before
+        # base_url() ever sees it, so the subtest would read a good base.
+        bad = ["http://memegen:5000?x=1", "http://memegen:5000#top", "http://memegen:5000?",
+               "http://memegen:5000#", "http://user:secret@memegen:5000", "http://@memegen:5000",
+               "http://memegen:99999", "http://memegen:0", "http://memegen:abc",
+               "ftp://memegen:21", "file:///etc", "https:///x", '"http://memegen:5000 "',
+               "http://mem\tegen:5000", "http://[bad]", "//memegen:5000", "memegen:5000"]
+        for base in bad:
+            with self.subTest(base=base):
+                self.env(MEMEGEN_URL=base)
+                with self.assertRaisesRegex(hand.HandError, "MEMEGEN_URL must be an http"):
+                    templates.listing(None, 10)
+        for base, want in [("http://memegen:5000", "http://memegen:5000"),
+                           ("https://memegen.example:8443/front/", "https://memegen.example:8443/front"),
+                           ("http://127.0.0.1:5000", "http://127.0.0.1:5000")]:
+            with self.subTest(base=base):
+                self.env(MEMEGEN_URL=base)
+                self.assertEqual(templates.base_url(), want)
+
     def test_the_service_down_is_a_clean_error(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
         port = server.server_address[1]

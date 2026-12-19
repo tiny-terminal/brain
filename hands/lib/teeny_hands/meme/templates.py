@@ -78,7 +78,27 @@ _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 def base_url() -> str:
-    return (hand.setting("MEMEGEN_URL") or DEFAULT_URL).rstrip("/")
+    """Where the service is: an http(s) base (the compose service is plain
+    http on its own network), a host and a possible port, and nothing the
+    path would glue onto wrongly — no query or fragment (empty ones
+    included, since the raw delimiters are what glue), no credentials
+    (they would also ride in the not-reachable error, which names the
+    base), no whitespace or control characters, and no other scheme for
+    the opener to follow instead of HTTP."""
+    value = hand.setting("MEMEGEN_URL") or DEFAULT_URL
+    refused = hand.HandError("MEMEGEN_URL must be an http(s) base with no query, "
+                             "fragment or credentials", rule="service")
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in value) or "?" in value or "#" in value:
+        raise refused
+    try:
+        parts = urllib.parse.urlsplit(value)
+        host = (parts.hostname or "").lower()
+        port = parts.port
+    except ValueError:
+        raise refused from None
+    if parts.scheme not in ("http", "https") or not host or "@" in parts.netloc or port == 0:
+        raise refused
+    return value.rstrip("/")
 
 
 def _open(method: str, path: str, body: Any = None, timeout: float = 30.0,
