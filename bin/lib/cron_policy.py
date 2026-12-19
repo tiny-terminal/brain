@@ -439,6 +439,30 @@ def _jobs(path: Path, default_tz: str, pinned: bool, brain: Path | None = None, 
         if len(expr.split()) != 5:
             raise PolicyError(f"{where}: schedule must be a five-field cron expression, got {expr!r}")
         minutes = fire_minutes(expr, where)
+        # fire_minutes reads only the minute and hour (the most a job can
+        # fire in a day), so a numeric day field naming no day -- the 32nd,
+        # a 13th month, an 8th weekday, a zero step -- passed this check
+        # and was seeded for the core to refuse (or never fire). A field
+        # written with names is the core's to judge, as before.
+        day_specs = expr.split()[2:]
+        day_values = []
+        for spec, low, high, field in zip(day_specs, (1, 1, 0), (31, 12, 7),
+                                          ("day of month", "month", "day of week")):
+            # Extension syntax the core supports (MON, 1#2, 5L) is the
+            # core's to judge, like a named field; plain numeric syntax
+            # is validated here.
+            day_values.append(None if any(char.isalpha() or char == "#" for char in spec)
+                              else _field(spec, low, high, f"{where}: {field}"))
+        # Each field in range is not enough: the 31st of February (or of a
+        # 30-day month) names no day either, and with the weekday field
+        # unrestricted nothing else can fire it. A restricted weekday
+        # fires on its own days (cron's OR), and February keeps its leap
+        # day, so only a day/month pair that never occurs is refused.
+        month_days = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+        if (day_specs[2] == "*" and day_values[0] is not None and day_values[1] is not None
+                and not any(day <= month_days[month - 1]
+                            for day in day_values[0] for month in day_values[1])):
+            raise PolicyError(f"{where}: {expr!r} names no day that occurs")
         if min_gap(minutes) < MIN_GAP_MINUTES:
             raise PolicyError(f"{where}: {expr!r} fires more often than every {MIN_GAP_MINUTES} minutes")
         if "agent" in job or "prompt" in job:
