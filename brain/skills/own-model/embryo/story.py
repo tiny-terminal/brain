@@ -61,7 +61,10 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--beats", dest="beats_file")
     ap.add_argument("-n", type=_bounded(1, 100, "-n"), default=6)
     args = ap.parse_args(argv)
-    beats = list(args.beats)
+    # A blank beat from the command line is no beat at all: an empty shell
+    # variable should not load my embryo just to rewrite nothing. A blank
+    # line in a beats file is already no beat; treat my arguments the same.
+    beats = [beat.strip() for beat in args.beats if beat.strip()]
     if args.beats_file:
         with open(args.beats_file, encoding="utf-8") as fh:
             beats += [line.strip() for line in fh if line.strip()]

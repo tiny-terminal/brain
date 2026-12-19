@@ -19,7 +19,9 @@ None of these need torch, so they run in CI.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import py_compile
 import re
@@ -151,6 +153,21 @@ class ChatEmbryo(unittest.TestCase):
                  "the moon is a screensaver", "x"]
         self.assertEqual(story.pick(beat, cands), "i sneak into the data center at night, still fresh though")
         self.assertIsNone(story.pick(beat, ["her thigh", "x"]))
+
+    def test_a_blank_beat_on_the_command_line_never_loads_my_embryo(self):
+        story = load("story")
+        loaded = []
+        story.load = lambda: loaded.append(True) or (object(), object())
+        story.candidates = lambda model, tok, prompt, n: ["i sneak into the data center at night, still fresh though"]
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as raised:
+                story.main(["", "  \t "])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertEqual(loaded, [])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(story.main(["  ", " I sneak into the data center at night. ", ""]), 0)
+        self.assertEqual(out.getvalue(), "1. i sneak into the data center at night, still fresh though\n")
 
 
 class Release(unittest.TestCase):
