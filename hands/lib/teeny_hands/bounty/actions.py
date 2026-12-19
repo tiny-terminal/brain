@@ -276,7 +276,11 @@ def _newest_x_entry(conn: sqlite3.Connection, bounty_id: int) -> str | None:
     ids = [r["source_id"] for r in conn.execute(
         "SELECT source_id FROM bounty_entries WHERE bounty_id = ? AND channel = 'x'", (bounty_id,)
     ).fetchall()]
-    numeric = [i for i in ids if str(i).isdigit()]
+    # isdigit() is wider than int(): a superscript source id ("²", stored
+    # verbatim from the X answer) passes it and then raises in max(), and
+    # a digit string past Python's conversion limit raises too. Neither is
+    # an X id, so neither sets the since_id the next read pays from.
+    numeric = [i for i in ids if str(i).isascii() and str(i).isdigit() and len(str(i)) <= 19]
     return max(numeric, key=int) if numeric else None
 
 

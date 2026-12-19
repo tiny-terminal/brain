@@ -159,6 +159,26 @@ class BountyTest(Scratch):
         self.assertNotIn("since_id", first.query)
         self.assertEqual(second.query["since_id"], "1104")
 
+    def test_a_source_id_that_is_not_plain_digits_does_not_block_collection(self):
+        # isdigit() is wider than int(): a superscript source id stored
+        # verbatim from an X answer ("²") passed it and then raised in
+        # max(key=int), as a digit string past int()'s conversion limit
+        # does; _collect catches only HandError, so one such row blocked
+        # every later collection. Neither is an X id, so neither may set
+        # the since_id.
+        bounty_id = self.open_and_announce()
+        self.collect_entries(bounty_id)
+        conn = wallet_store.db()
+        for source_id in ("²", "9" * 5000):
+            conn.execute(
+                "INSERT INTO bounty_entries (bounty_id, channel, source_id, author, text, collected_at)"
+                " VALUES (?, 'x', ?, 'mallory', 'x', ?)", (bounty_id, source_id, T0))
+        conn.commit()
+        conn.close()
+        actions.entries(bounty_id)
+        [second] = self.web.requests("GET", "/2/tweets/search/recent")[1:2]
+        self.assertEqual(second.query["since_id"], "1104")
+
     def test_moltbook_comments_are_entries_too(self):
         bounty_id = self.open_and_announce(channels=["x", "moltbook"])
         actions.link(bounty_id, None, "mb-1")
