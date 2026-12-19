@@ -37,6 +37,7 @@ class ProviderErrorTest(unittest.TestCase):
             LIVE_BARE: "server",
             LIVE_BARE + "\n": "server",
             "core unreachable: timed out": "timeout",
+            "local-openai returned HTTP 408": "timeout",
             "error sending request: connection refused": "connection",
         }
         for text, kind in cases.items():
