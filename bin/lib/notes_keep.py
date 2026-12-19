@@ -311,10 +311,14 @@ def keep_set(stamps: list[str], now: float, pinned: set[str]) -> set[str]:
     """Which snapshots stay: every one of the last RECENT_SECS, the newest of
     each UTC hour inside HOURLY_SECS, of each UTC day inside DAILY_SECS, the
     latest, and every one an open alert names."""
-    kept = set(pinned) | ({stamps[-1]} if stamps else set())
+    # A stamp in the future is no snapshot of mine yet (a clock set ahead, or a
+    # folder the mind named): it is not the latest, and its negative age does
+    # not keep it in every window. Pinned stamps still stay.
+    past = [s for s in stamps if _time_of(s) <= now]
+    kept = set(pinned) | ({past[-1]} if past else set())
     hours: dict[str, str] = {}
     days: dict[str, str] = {}
-    for s in stamps:
+    for s in past:
         age = now - _time_of(s)
         if age <= RECENT_SECS:
             kept.add(s)
@@ -367,7 +371,10 @@ def snapshot() -> Json:
         for name in os.listdir(keep):
             if name.startswith(PARTIAL):
                 _remove(keep, name)  # an interrupted snapshot: no other run holds the lock
-        stamps = _stamps(keep)
+        # Future-stamped folders are left alone, like a stamp that is not a
+        # real time: never the previous snapshot to compare against, and
+        # never pruned here.
+        stamps = [s for s in _stamps(keep) if _time_of(s) <= t]
         prev, before = None, {}
         for s in reversed(stamps):
             fd = _open_dir(keep, s)
