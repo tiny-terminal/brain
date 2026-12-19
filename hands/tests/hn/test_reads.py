@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from .support import HOUR, MINUTE, T0, Scratch, comment, story
 from teeny_hands import hand
-from teeny_hands.hn import reads
+from teeny_hands.hn import client, reads
 
 
 class PlainTextTest(Scratch):
@@ -28,6 +28,15 @@ class PlainTextTest(Scratch):
     def test_code_and_escaped_tags_stay_as_written(self):
         self.assertEqual(reads.plain("<pre><code>  x = 1 &lt;b&gt;\n</code></pre>"), "x = 1 <b>")
         self.assertEqual(reads.plain(None), "")
+
+
+class ItemIdTest(Scratch):
+    def test_an_id_is_plain_ascii_digits(self):
+        self.assertEqual(client.item_id(" 123 "), 123)
+        self.assertEqual(client.item_id(123), 123)
+        for value in ("1_000", "+123", "١٢٣", "１２３", 12.0, True):
+            with self.assertRaises(hand.HandError):
+                client.item_id(value)
 
 
 class FeedsTest(Scratch):
