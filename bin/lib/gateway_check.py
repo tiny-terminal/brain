@@ -49,6 +49,10 @@ def _safe_endpoint(url: str) -> bool:
         host = (parts.hostname or "").lower()
     except ValueError:
         return False
+    # No query or fragment either, as the OTEL check below already holds:
+    # a key riding in ?api_key=... is a secret value in the config file.
+    if parts.query or parts.fragment:
+        return False
     if parts.scheme == "https":
         return bool(host)
     if parts.scheme != "http":
