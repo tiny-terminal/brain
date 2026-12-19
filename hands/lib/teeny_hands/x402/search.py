@@ -115,10 +115,23 @@ def _n(value: Any) -> int:
 def _url(value: Any) -> str:
     if not isinstance(value, str) or not value.strip() or len(value) > MAX_URL_CHARS:
         raise hand.Refused("each url is an http(s) URL", rule="urls")
-    parts = urllib.parse.urlsplit(value.strip())
-    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
+    text = value.strip()
+    # urlsplit silently drops tabs/newlines and never looks at the port, so
+    # whitespace inside, a percent-encoded authority, an empty "@" and an
+    # impossible port all used to pass and be paid for as written; a broken
+    # IPv6 literal raised ValueError instead of a refusal (in _result that
+    # crashed normalising an answer already paid for).
+    if any(ord(c) <= 0x20 or ord(c) == 0x7F for c in text) or "\\" in text:
         raise hand.Refused("each url is an http(s) URL with a host and no credentials", rule="urls")
-    return value.strip()
+    try:
+        parts = urllib.parse.urlsplit(text)
+        port = parts.port
+    except ValueError:
+        raise hand.Refused("each url is an http(s) URL with a host and no credentials", rule="urls") from None
+    if (parts.scheme not in ("http", "https") or not parts.hostname or "@" in parts.netloc
+            or "%" in parts.netloc or port == 0):
+        raise hand.Refused("each url is an http(s) URL with a host and no credentials", rule="urls")
+    return text
 
 
 def _urls(values: Any) -> list[str]:

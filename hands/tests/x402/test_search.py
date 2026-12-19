@@ -143,6 +143,13 @@ class SearchTest(Scratch):
         self.refused(lambda: search.contents(["https://e.com/%d" % i for i in range(11)]), "urls")
         self.refused(lambda: search.contents(["file:///etc/passwd"]), "urls")
         self.refused(lambda: search.contents(["https://user:pw@example.com/"]), "urls")
+        for bad in ("https://@example.com/a", "https://example.com:99999/a",
+                    "https://example.com:0/a", "https://example.com:abc/a",
+                    "https://exa mple.com/a", "https://example.com/a b",
+                    "https://%65xample.com/a", "https://example.com%20x/a",
+                    "https://[::1/a", "https://example.com/\ta"):
+            self.refused(lambda bad=bad: search.contents([bad]), "urls")
+        self.assertEqual(self.fetched(), [])
         self.configure(X402_FIRECRAWL="1")
         self.refused(lambda: search.crawl("q", n=11), "n")
         self.assertEqual(self.fetched(), [])
