@@ -197,8 +197,11 @@ def _present(db: eo._Db) -> set[str] | None:
 def kind_shares(check: Mapping[str, Any], src: eo.Sources, since: float,
                 until: float) -> dict[str, tuple[int, int]] | None:
     """{kind: (holds, sends + holds)} of an outbound guard_holds CHECK in
-    [SINCE, UNTIL), one per kind of write KINDS knows on its surface; None
-    when the surface has none or a ledger cannot be read."""
+    [SINCE, UNTIL), one per kind of write KINDS knows on its surface: the
+    holds CHECK takes, of the attempts of that kind (its sends plus every
+    hold of it, as `share` counts the pooled denominator: a category
+    check's other-category holds are attempts too); None when the surface
+    has none or a ledger cannot be read."""
     surface = check.get("surface")
     if check.get("kind") != "guard_holds" or check.get("hold_direction", "outbound") != "outbound" \
             or surface not in KINDS:
@@ -213,10 +216,11 @@ def kind_shares(check: Mapping[str, Any], src: eo.Sources, since: float,
         out: dict[str, tuple[int, int]] = {}
         for kind, tables in KINDS[surface].items():
             got = holds(db, check, since, until, kind)
+            held = holds(db, {"surface": surface}, since, until, kind)
             sent = _count_sends(db, tables, present, since, until, True)
-            if got is None or sent is None:
+            if got is None or held is None or sent is None:
                 return None
-            out[kind] = (got, sent + got)
+            out[kind] = (got, sent + held)
         return out
     finally:
         db.close()
