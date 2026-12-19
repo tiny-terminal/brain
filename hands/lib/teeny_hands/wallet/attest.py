@@ -80,19 +80,30 @@ def find_evidence(text):
     return found
 
 
+#: The words that name an applied operation, whole words only: a name
+#: inside another word ("sum" in "summary", "per" in "percentage",
+#: "add" in "address") names no operation the solver applied.
+_APPLIED_WORDS = {
+    "multiply": ("multiply", "multiplies", "multiplied", "multiplying",
+                 "multiplication", "times", "product", "products"),
+    "add": ("add", "adds", "added", "adding", "addition", "additions",
+            "sum", "sums", "summed", "summing", "summation",
+            "total", "totals", "totalled", "totaled", "totalling",
+            "totaling", "plus"),
+    "subtract": ("subtract", "subtracts", "subtracted", "subtracting",
+                 "subtraction", "minus", "difference", "differences"),
+    "divide": ("divide", "divides", "divided", "dividing", "division",
+               "divisions", "per", "quotient", "quotients"),
+}
+_APPLIED = {word: op for op, words in _APPLIED_WORDS.items() for word in words}
+
+
 def recognise_applied(operation):
-    """Map the solver's applied-operation string to a known operation."""
-    applied = operation.strip().lower()
-    for op in OPERATIONS:
-        if op in applied or applied.startswith(op[:4]):
-            return op
-    synonyms = {"times": "multiply", "product": "multiply",
-                "sum": "add", "total": "add", "plus": "add",
-                "minus": "subtract", "difference": "subtract",
-                "divided": "divide", "per": "divide", "quotient": "divide"}
-    for word, op in synonyms.items():
-        if word in applied:
-            return op
+    """Map the solver's applied-operation string to a known operation:
+    the first whole word in it that names one, or None."""
+    for word in re.findall(r"[a-z]+", operation.lower()):
+        if word in _APPLIED:
+            return _APPLIED[word]
     return None
 
 
