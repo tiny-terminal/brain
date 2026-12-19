@@ -10,6 +10,42 @@ import { judgeAllowedFetch, judgeBrowser, judgeUrl, newBrowserState, openclawLiv
 import { exitCodeOf, NativeState } from "./native.js";
 import type { AgentPolicy, GuardrailsPolicy } from "./policy.js";
 
+/** True when any object in TEXT names a key twice (an escaped spelling counts). JSON.parse alone keeps the last value, so an answer that names a field twice is ambiguous about which value was meant. */
+function hasDuplicateKeys(text: string): boolean {
+  const stack: Array<Set<string> | null> = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i] as string;
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      const token = text.slice(i, j + 1);
+      let k = j + 1;
+      while (k < text.length && /\s/.test(text[k] as string)) k += 1;
+      const top = stack[stack.length - 1];
+      if (top && text[k] === ":") {
+        let key: string;
+        try { key = JSON.parse(token) as string; } catch { return true; }
+        if (top.has(key)) return true;
+        top.add(key);
+      }
+      i = j + 1;
+    } else if (ch === "{") { stack.push(new Set()); i += 1; }
+    else if (ch === "[") { stack.push(null); i += 1; }
+    else if (ch === "}" || ch === "]") { stack.pop(); i += 1; }
+    else i += 1;
+  }
+  return false;
+}
+
+/** A wake digest record, or null when it is not one object naming each field once: anything unclear leaves the full budget. */
+export function wakeRecord(text: string): { kind?: unknown; quiet_streak?: unknown; at?: unknown; job?: unknown } | null {
+  if (hasDuplicateKeys(text)) return null;
+  let rec: unknown;
+  try { rec = JSON.parse(text) as unknown; } catch { return null; }
+  return typeof rec === "object" && rec !== null && !Array.isArray(rec) ? (rec as { kind?: unknown; quiet_streak?: unknown; at?: unknown; job?: unknown }) : null;
+}
+
 export interface ToolEvent {
   toolName: string;
   params: Record<string, unknown>;
@@ -206,13 +242,13 @@ export class Guardrails {
     if (typeof prompt !== "string") return;
     const own = ownWakeOf(prompt);
     if (!own && !prompt.replace(CRON_PREFIX, "").startsWith(HOURLY_WAKE_PROMPT)) return;
-    let rec: { kind?: unknown; quiet_streak?: unknown; at?: unknown; job?: unknown } | null;
+    let rec: ReturnType<typeof wakeRecord>;
     try {
-      rec = JSON.parse(readFileSync(join(this.policy.stateDir, "wake", "digest.json"), "utf8")) as typeof rec;
+      rec = wakeRecord(readFileSync(join(this.policy.stateDir, "wake", "digest.json"), "utf8"));
     } catch {
       return;
     }
-    if (typeof rec !== "object" || rec === null) return;
+    if (rec === null) return;
     // One second of slack: `at` may be whole seconds.
     if (typeof rec.at !== "number" || rec.at * 1000 < started - 1000) return;
     // An own wake's record names its job: a record of the hourly wake is not this run's.
