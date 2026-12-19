@@ -28,6 +28,24 @@ from ..wallet import solana
 from . import caps, store
 
 Json = dict[str, Any]
+
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A claim proof naming a key twice would be published on its last value, and the published proof would not be the stored one."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
 DIR = "giveaways"
 INDEX = "index.json"
 PREVIEW = "giveaway-preview"
@@ -95,7 +113,7 @@ def round_json(conn: sqlite3.Connection, row: sqlite3.Row) -> Json:
         "draw_order": [d["handle"] for d in order],
         "claims": [
             {"index": int(d["leaf_index"]), "handle": d["handle"], "kind": d["kind"], "address": d["address"],
-             "amount_atomic": str(int(d["amount_raw"])), "proof": json.loads(d["proof"] or "[]")}
+             "amount_atomic": str(int(d["amount_raw"])), "proof": _loads(d["proof"] or "[]")}
             for d in claims
         ],
         "txs": txs,
