@@ -735,7 +735,10 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
             continue
         interp, args = match.group(1), match.group(2)
         if interp.endswith(("sh", "bash")) or (
-                interp.endswith("env") and re.search(r"\b(sh|bash)\b", args)):
+                # oksh ends in "sh" as a direct interpreter, so it is
+                # checked; after env the word boundary before the suffix
+                # is gone and it was skipped.
+                interp.endswith("env") and re.search(r"\b(sh|bash|oksh)\b", args)):
             out.append(change.path)
     return out
 

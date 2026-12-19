@@ -659,6 +659,15 @@ hand_bom
 commit
 refuses "a new hand whose shebang is behind a BOM is refused" checks
 
+# env oksh is the same shell a direct #!/bin/oksh is checked as, but
+# after env the name does not end the way sh and bash do, so the
+# shellcheck half used to skip this launcher entirely.
+branch
+hand_bom
+printf '#!/usr/bin/env oksh\nmsg=%s\necho $msg\n' "'{\"ok\": true}'" >"$fx/hands/bom"
+commit
+refuses "a new hand run by env oksh is shellchecked" checks
+
 branch
 cat >"$fx/brain/playbooks/ghost.md" <<'EOF'
 +++
