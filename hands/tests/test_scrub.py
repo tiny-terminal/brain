@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_bic_is_taken_out(self):
+        self.assertEqual(scrub('bank ABCDGB2L ok'), 'bank [redacted] ok')
+        self.assertEqual(scrub('bank ABCDGB2LXYZ ok'), 'bank [redacted] ok')
+        self.assertEqual(scrub('bank ABCDGB2 ok'), 'bank ABCDGB2 ok')
+        self.assertEqual(scrub('bank ABCDGB2LX ok'), 'bank ABCDGB2LX ok')
+        self.assertEqual(scrub('bank ABCDGB2LXY ok'), 'bank ABCDGB2LXY ok')
+        self.assertEqual(scrub('bank ABCDGB2LXYZW ok'), 'bank ABCDGB2LXYZW ok')
+        self.assertEqual(scrub('bank abcdgb2l ok'), 'bank abcdgb2l ok')
+        self.assertEqual(scrub('bank ABC1GB2L ok'), 'bank ABC1GB2L ok')
+        self.assertEqual(scrub('bank ABCDG12L ok'), 'bank ABCDG12L ok')
+        self.assertEqual(scrub('bank AABCDGB2L ok'), 'bank AABCDGB2L ok')
+        self.assertEqual(scrub('bank ABCDGB2LA ok'), 'bank ABCDGB2LA ok')
+        self.assertEqual(scrub('bank ABCD-GB2L ok'), 'bank ABCD-GB2L ok')
+
 
 if __name__ == "__main__":
     unittest.main()
