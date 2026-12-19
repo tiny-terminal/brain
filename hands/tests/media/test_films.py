@@ -290,6 +290,23 @@ class FilmTest(unittest.TestCase):
         self.assertEqual(out["status"], "done", out)
         shots = [r for r in self.rows() if r["kind"] == "shot"]
         self.assertTrue(all(r["cost_micro"] == 1_500_000 and r["estimated"] == 0 for r in shots))
+             
+    def test_an_over_long_clip_quote_is_an_odd_quote_not_a_crash(self):
+        self.api.quote = "9" * 5000
+        out = self.make()
+        self.assertEqual(out["status"], "done", out)
+        shots = [r for r in self.rows() if r["kind"] == "shot"]
+        self.assertTrue(all(r["cost_micro"] == 1_500_000 and r["estimated"] == 0 for r in shots))
+        self.api.quote = None
+        self.api.ceiling = "9" * 5000
+        out = self.make()
+        self.assertEqual(out["status"], "done", out)
+        shots = [r for r in self.rows() if r["kind"] == "shot"]
+        self.assertTrue(all(r["cost_micro"] == 1_500_000 and r["estimated"] == 0 for r in shots))
+        self.assertEqual(films._shots._micros(1500000), 1500000)
+        self.assertEqual(films._shots._micros(0), 0)
+        self.assertIsNone(films._shots._micros(None))
+        self.assertIsNone(films._shots._micros(7.5))
 
     def test_each_clip_is_bought_at_the_shortest_length_that_covers_its_beat(self):
         out = self.make()
