@@ -420,7 +420,11 @@ def brief(family: str, items: list[Any], tried: list[Json], paths: list[str], st
         "",
         "## prompt-level fixes already tried",
         *(_tried_lines(tried, spans) or [f"- none: {cause}"]),
-        "",
+    ]
+    # The tail (where, done when, and the lane's own ask) is what the reader
+    # acts on, so it is kept whole: a long findings/tried list is what the
+    # BRIEF_CHARS cut takes, never the frozen-fix instructions at the end.
+    tail = [
         "## where",
         f"- the words: {', '.join(files) or 'none'}",
         f"- the code: {', '.join(paths)}" + (f" (frozen: {', '.join(stuck)})" if stuck else ""),
@@ -431,15 +435,19 @@ def brief(family: str, items: list[Any], tried: list[Json], paths: list[str], st
         "answer that it is already done as done), with a test that reproduces the refusal.",
     ]
     if issue:
-        lines += ["", "Teeny cannot change frozen paths (evals/frozen.txt) itself, so this is open for anyone to "
-                  "pick up. The numbers come from Teeny's run logs; nothing here is a person's words."]
+        tail += ["", "Teeny cannot change frozen paths (evals/frozen.txt) itself, so this is open for anyone to "
+                 "pick up. The numbers come from Teeny's run logs; nothing here is a person's words."]
     elif draft:
-        lines += ["", FIX_ASK.format(paths=", ".join(stuck))]
+        tail += ["", FIX_ASK.format(paths=", ".join(stuck))]
     elif stuck:
-        lines += ["", FROZEN_FIX.format(paths=", ".join(stuck))]
+        tail += ["", FROZEN_FIX.format(paths=", ".join(stuck))]
     else:
-        lines += ["", "This is a fix, not a feature: no new hand is needed. Touch no frozen path."]
-    return title, "\n".join(lines)[:BRIEF_CHARS]
+        tail += ["", "This is a fix, not a feature: no new hand is needed. Touch no frozen path."]
+    head, end = "\n".join(lines), "\n".join(tail)
+    if len(head) + 2 + len(end) <= BRIEF_CHARS:
+        return title, head + "\n\n" + end
+    room = max(0, BRIEF_CHARS - len(end) - 2)
+    return title, (head[:room].rstrip() + "\n\n" + end)[:BRIEF_CHARS]
 
 
 def route(family: str, items: list[Any], tried: list[Json], tree: Path, pats: Sequence[str], spans: Iterable[int],
