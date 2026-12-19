@@ -103,6 +103,9 @@ def read_raw():
         raise ReadFailed("pulse did not answer UTF-8 text") from None
     except OSError as exc:
         raise ReadFailed(f"could not run {cli}: {exc}") from None
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()[:200]
+        raise ReadFailed(f"pulse exited {proc.returncode}: {detail}")
     try:
         answer = json.loads(proc.stdout)
     except (ValueError, RecursionError):

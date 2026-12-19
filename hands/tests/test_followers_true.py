@@ -20,6 +20,7 @@ FAKE_CLI = """#!/bin/sh
 [ "$1" = pulse ] || exit 9
 if [ -f "$FAKE_DIR/sleep" ]; then sleep "$(cat "$FAKE_DIR/sleep")"; fi
 cat "$FAKE_DIR/pulse.json"
+if [ -f "$FAKE_DIR/exit" ]; then exit "$(cat "$FAKE_DIR/exit")"; fi
 """
 
 
@@ -442,6 +443,16 @@ class FollowersTrueTest(unittest.TestCase):
         for bad in ("٧", "1_0", "+7"):
             code, _ = self.run_tool("stats", "--days", bad)
             self.assertEqual(code, 2, bad)
+
+    def test_a_pulse_that_exits_nonzero_is_a_failed_read_even_with_an_ok_answer(self):
+        self.record(333)
+        self.reading(334)
+        (self.dir / "exit").write_text("9")
+        code, out = self.run_tool("record")
+        self.assertEqual(code, 3)
+        self.assertIn("exited 9", out["error"])
+        self.assertEqual(out["accepted"], 333)
+        self.assertEqual(len(self.lines()), 1)
 
 
 if __name__ == "__main__":
