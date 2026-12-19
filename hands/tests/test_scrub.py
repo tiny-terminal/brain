@@ -31,6 +31,17 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_jamaican_trn_is_taken_out(self):
+        self.assertEqual(scrub('id 123-456-789 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 987-654-321 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 123456789 ok'), 'id 123456789 ok')
+        self.assertEqual(scrub('id 123-456-78 ok'), 'id 123-456-78 ok')
+        self.assertEqual(scrub('id 123-456-7890 ok'), 'id 123-456-7890 ok')
+        self.assertEqual(scrub('id 12-3456-789 ok'), 'id 12-3456-789 ok')
+        self.assertEqual(scrub('id 123 456 789 ok'), 'id 123 456 789 ok')
+        self.assertEqual(scrub('id x123-456-789 ok'), 'id x123-456-789 ok')
+        self.assertEqual(scrub('id 123-456-789A ok'), 'id 123-456-789A ok')
+
 
 if __name__ == "__main__":
     unittest.main()
