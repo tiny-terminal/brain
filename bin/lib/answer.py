@@ -59,14 +59,29 @@ def items(text: str) -> list[dict]:
     if text.startswith("```"):
         text = text.split("\n", 1)[1] if "\n" in text else ""
         text = text.rsplit("```", 1)[0]
-    starts = [i for i in (text.find("{"), text.find("[")) if i >= 0]
+    starts = [i for i, ch in enumerate(text) if ch in "{["]
     if not starts:
         raise ValueError("no JSON in the answer")
-    value = _parse(text[min(starts):])
-    found = value if isinstance(value, list) else [value]
-    if not all(isinstance(i, dict) and isinstance(i.get("action"), str) for i in found):
-        raise ValueError("every item needs an action")
-    return found
+    # A brace in the prose before the answer ("note {see}: {...}") is not
+    # the answer: a start that does not parse at all is passed over for the
+    # next one. A start that does parse is the answer, action or not, so a
+    # wrapper object is still refused rather than unwrapped. When nothing
+    # parses, the first start's error is the one reported, as before.
+    first_error: ValueError | None = None
+    for start in starts:
+        try:
+            value = _parse(text[start:])
+        except ValueError as error:
+            if str(error).startswith("control character"):
+                raise
+            if first_error is None:
+                first_error = error
+            continue
+        found = value if isinstance(value, list) else [value]
+        if not all(isinstance(i, dict) and isinstance(i.get("action"), str) for i in found):
+            raise ValueError("every item needs an action")
+        return found
+    raise first_error  # type: ignore[misc]
 
 
 if __name__ == "__main__":

@@ -47,6 +47,17 @@ class AnswerControlCharacters(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIn("every item needs an action", self.refused(text))
 
+    def test_a_brace_in_the_prose_before_the_answer_is_not_the_answer(self):
+        self.assertEqual(
+            self.items('note {see}: {"action": "post", "text": "hi"}'),
+            [{"action": "post", "text": "hi"}])
+        self.assertEqual(
+            self.items('draft [v2] follows: [{"action": "post", "text": "hi"}]'),
+            [{"action": "post", "text": "hi"}])
+        # A wrapper that parses is still the answer, and still refused.
+        self.assertIn("every item needs an action",
+                      self.refused('{"items": [{"action": "post"}]}'))
+
     def test_no_json_is_refused(self):
         self.assertIn("no JSON in the answer", self.refused("gm\nfren"))
 
