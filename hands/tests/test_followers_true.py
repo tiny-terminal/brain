@@ -286,6 +286,19 @@ class FollowersTrueTest(unittest.TestCase):
                                  "verdict": "accepted"}) + "\n")
         self.assertEqual(self.record(1)["verdict"], "accepted", "only four good readings, so still warming up")
 
+    def test_a_stored_line_naming_a_key_twice_is_skipped(self):
+        # A stored line that names raw twice says two readings at once:
+        # plain json.loads keeps the last, so this line would load as a
+        # pending rejected 19 and confirm the next low reading outright,
+        # even though its first raw is the series' own 335. It is corrupt
+        # the same way a boolean count is, and is skipped whole.
+        self.series(333, 334, 333, 333, 335)
+        with self.state.open("a") as fh:
+            fh.write('{"at": "2026-12-06T00:00:00Z", "raw": 335, "raw": 19,'
+                     ' "accepted": 335, "verdict": "rejected", "pending": true}\n')
+        out = self.record(19)
+        self.assertEqual((out["verdict"], out["accepted"]), ("rejected", 335))
+
     def test_a_stored_line_whose_accepted_value_disagrees_with_its_verdict_is_skipped(self):
         # An accepted line accepts its own reading and a rejected line
         # keeps the series' last accepted value, so a stored line whose

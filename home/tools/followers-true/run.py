@@ -135,6 +135,15 @@ def is_count(value):
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+def _no_repeats(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"repeated key {key!r}")
+        obj[key] = value
+    return obj
+
+
 def load(path):
     """Every good line of the series. A corrupt line is skipped; a file that
     exists but cannot be read is a StateError."""
@@ -148,7 +157,7 @@ def load(path):
     rows = []
     for line in raw_lines:
         try:
-            row = json.loads(line.decode("utf-8"))
+            row = json.loads(line.decode("utf-8"), object_pairs_hook=_no_repeats)
         except (ValueError, RecursionError):   # UnicodeDecodeError is a ValueError too
             # A line nested deeper than this interpreter can parse is a corrupt line
             # the same way a line that is not JSON is -- skip it.
