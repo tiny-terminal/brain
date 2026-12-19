@@ -91,7 +91,9 @@ def quiet_hours() -> tuple[int, int]:
         start, end = (int(x) for x in raw.split("-")) if raw else DEFAULT_QUIET
     except ValueError:
         return DEFAULT_QUIET
-    if not (0 <= start <= 23 and 0 <= end <= 23):
+    # The end is exclusive, so 24 is midnight: 22-24 is a night that ends
+    # when the day does, not a typo to fall back from.
+    if not (0 <= start <= 23 and 0 <= end <= 24):
         return DEFAULT_QUIET
     return (start, end)
 

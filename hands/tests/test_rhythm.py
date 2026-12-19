@@ -214,6 +214,24 @@ class WanderTest(unittest.TestCase):
         self.assertEqual(len(self.reads()), 1)
 
 
+class QuietHoursTest(unittest.TestCase):
+    def setUp(self):
+        self._env = dict(os.environ)
+        os.environ.update(CALENDAR_TZ="UTC", TEENY_QUIET_HOURS="22-24")
+        hand._ENV_CACHE = None
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self._env)
+        hand._ENV_CACHE = None
+
+    def test_quiet_hours_may_end_at_midnight(self):
+        self.assertEqual(rhythm.quiet_hours(), (22, 24))
+        self.assertTrue(rhythm.is_night(T0 + 16 * 3600))  # 23:00
+        self.assertFalse(rhythm.is_night(T0 + 14.5 * 3600))  # 21:30
+        self.assertFalse(rhythm.is_night(T0 + 17.5 * 3600))  # 00:30 the next day
+
+
 class TimeOfDayTest(unittest.TestCase):
     def test_after_midnight_is_night_not_afternoon(self):
         os.environ.update(CALENDAR_TZ="UTC", TEENY_QUIET_HOURS="off")
