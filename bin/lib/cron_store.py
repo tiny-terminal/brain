@@ -46,6 +46,7 @@ the pair (runningAtMs, lastRunAtMs), which changes when a run starts.
 from __future__ import annotations
 
 import json
+import math
 import os
 import sqlite3
 import subprocess
@@ -257,12 +258,23 @@ def runs(timeout: float = 120) -> list[Json]:
     return _sq_runs() if backend() == "sqlite" else _core_runs(timeout)
 
 
+def _seq(run: Json) -> int | float:
+    """A run's seq as an order, or 0 when it is torn: a string seq compared
+    against a number crashed last_runs (and the runs-of sort), a NaN seq
+    stuck as newest forever, and a bool seq ordered as 1. A plain finite
+    number is the only seq that orders anything."""
+    value = run.get("seq")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    return value if isinstance(value, int) or math.isfinite(value) else 0
+
+
 def last_runs(all_runs: list[Json]) -> dict[str, Json]:
     """Each job's newest run (highest seq)."""
     newest: dict[str, Json] = {}
     for run in all_runs:
         key = str(run.get("job_id"))
-        if key not in newest or (run.get("seq") or 0) > (newest[key].get("seq") or 0):
+        if key not in newest or _seq(run) > _seq(newest[key]):
             newest[key] = run
     return newest
 
@@ -307,7 +319,14 @@ def claim_now(job_id: str, occurrence_ms: int, now_ms: int) -> tuple[Any, bool]:
 
 def _utc(ms: Any) -> str:
     import datetime as dt
-    return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S") if isinstance(ms, (int, float)) else ""
+    if isinstance(ms, bool) or not isinstance(ms, (int, float)):
+        return ""
+    try:
+        return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    except (OverflowError, ValueError, OSError):
+        # A torn timestamp (infinite, NaN, or past the calendar) is no
+        # time to print, not a crash in the crons table.
+        return ""
 
 
 def _table(rows: list[list[str]], header: list[str]) -> str:
@@ -334,7 +353,7 @@ def main(argv: list[str]) -> int:
         elif argv[:1] == ["runs-of"] and len(argv) == 2:
             name = argv[1]
             ids = {j["id"] for j in jobs() if j["name"] == name}
-            mine = sorted((r for r in runs() if r["job_id"] in ids), key=lambda r: r.get("seq") or 0, reverse=True)[:20]
+            mine = sorted((r for r in runs() if r["job_id"] in ids), key=_seq, reverse=True)[:20]
             rows = [[_utc(r["started_ms"]), r.get("duration_ms") if r.get("duration_ms") is not None else "",
                      r.get("status") or "", str(r.get("output") or "")[:120].replace("\n", " ")] for r in mine]
             print(_table(rows, ["started", "ms", "status", "output"]))

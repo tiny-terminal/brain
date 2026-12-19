@@ -335,5 +335,26 @@ class CatchUpOnOpenClawTest(StoreCase):
         self.assertEqual(quiet["running"], ["teeny.self-improve"])  # now it holds the slot
 
 
+class TornRowTest(unittest.TestCase):
+    def test_a_torn_seq_orders_as_nothing_not_as_a_crash(self):
+        # A string seq crashed the comparison in last_runs, a NaN seq
+        # stuck as newest forever, and True ordered as seq 1.
+        good = {"job_id": "j1", "seq": 2, "output": "good"}
+        for torn in ("3", float("nan"), float("inf"), True, None, [3]):
+            newest = cron_store.last_runs([good, {"job_id": "j1", "seq": torn, "output": "torn"}])
+            self.assertEqual(newest["j1"]["output"], "good", torn)
+            newest = cron_store.last_runs([{"job_id": "j1", "seq": torn, "output": "torn"}, good])
+            self.assertEqual(newest["j1"]["output"], "good", torn)
+        newer = {"job_id": "j1", "seq": 3, "output": "newer"}
+        self.assertEqual(cron_store.last_runs([good, newer])["j1"]["output"], "newer")
+
+    def test_a_torn_timestamp_prints_as_no_time(self):
+        # _utc took any int/float: True printed the epoch, and an
+        # infinite, NaN or past-the-calendar stamp crashed bin/crons.
+        for torn in (True, float("inf"), float("nan"), 10**30, -(10**30), "soon", None):
+            self.assertEqual(cron_store._utc(torn), "", torn)
+        self.assertEqual(cron_store._utc(ms("2026-11-27T10:05")), "2026-11-27 10:05:00")
+
+
 if __name__ == "__main__":
     unittest.main()
