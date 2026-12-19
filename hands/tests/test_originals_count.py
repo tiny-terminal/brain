@@ -119,6 +119,17 @@ class CountTest(Base):
                 self.assertIsNone(out)
                 self.assertIn("twice", err)
 
+    def test_an_empty_source_is_a_usage_error_not_the_public_diary(self):
+        # source= (a box word whose variable came up empty) named a local
+        # copy and gave none: falling through to the public diary would
+        # count that instead, silently, and exit 0.
+        for argv in (("source=",), ("--source", ""), ("--source=",)):
+            with self.subTest(argv=argv):
+                code, out, err = self.run_tool(*argv)
+                self.assertEqual(code, 2)
+                self.assertIsNone(out)
+                self.assertIn("source", err)
+
     def test_until_9999_12_30_and_max_today_do_not_overflow_receipt_files(self):
         # 9999-12-30 passes parse_args (end + 1 day == 9999-12-31), so
         # receipt_files must stop at last without computing date.max + 1 day.

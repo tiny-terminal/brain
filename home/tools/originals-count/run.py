@@ -122,6 +122,12 @@ def parse_args(argv: list[str], today: dt.date) -> dict:
                 raise Usage(f"{arg} needs a value")
             value = args.pop(0)
         opts[name] = value
+    if opts["source"] == "":
+        # A source named but empty (source=, a box word whose variable came
+        # up empty) is not "no source": reader() would fall through to the
+        # public diary and count that, silently, instead of the local copy
+        # the caller named. Refuse it, like a flag named twice.
+        raise Usage("source needs a directory, not an empty value")
     if not _ASCII_DIGITS.fullmatch(opts["days"]):
         raise Usage(f"days must be a whole number, not {opts['days']!r}")
     try:
