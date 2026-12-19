@@ -39,6 +39,7 @@ every transaction the giveaway wallet is asked to sign.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from decimal import Decimal, DecimalException
 from typing import Mapping
@@ -98,6 +99,13 @@ def to_atomic(value: object, what: str) -> int:
     zero) as atomic units; ValueError otherwise."""
     if isinstance(value, bool) or value is None:
         raise ValueError(f"{what} is a positive number of $TINY")
+    # A string amount is plain decimal only: Decimal also reads "1e2" and
+    # "1_0", so a cap or a pool written that way would silently hold a
+    # hundred (or ten) times what it appears to name, as in rent/settings.
+    if isinstance(value, str) and not re.fullmatch(r"[0-9]+(\.[0-9]*)?|\.[0-9]+", value.strip()):
+        raise ValueError(f"{what} is a positive number of $TINY")
+    if not isinstance(value, (int, float, str)):
+        raise ValueError(f"{what} is a positive number of $TINY")
     try:
         tokens = Decimal(str(value).strip())
     except (DecimalException, ValueError):
@@ -121,10 +129,11 @@ def _whole(env: Mapping[str, str], key: str, ceiling: int) -> int:
     raw = str(env.get(key) or "").strip()
     if not raw:
         raise CapsError(f"{key} is not set")
-    try:
-        value = int(raw)
-    except ValueError:
-        raise CapsError(f"{key} is not a whole number") from None
+    # Whole digits only: int() also reads "1_0", "+5" and other scripts'
+    # digits, so a cap written that way would silently stretch.
+    if not re.fullmatch(r"[0-9]{1,18}", raw):
+        raise CapsError(f"{key} is not a whole number")
+    value = int(raw)
     if value <= 0:
         raise CapsError(f"{key} must be above zero")
     if value > ceiling:
