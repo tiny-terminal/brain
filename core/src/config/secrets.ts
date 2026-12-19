@@ -43,7 +43,13 @@ export class Sealer {
 
   open(sealed: string): string {
     if (!sealed.startsWith(PREFIX)) throw new Error("not a sealed secret");
-    const raw = Buffer.from(sealed.slice(PREFIX.length), "base64");
+    const body = sealed.slice(PREFIX.length);
+    // Whole canonical base64 only: Buffer.from skips characters it does not
+    // know, so garbage spliced into a sealed secret would open as if it had
+    // never been touched.
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body) || body.length % 4 !== 0) throw new Error("sealed secret is not whole base64");
+    const raw = Buffer.from(body, "base64");
+    if (raw.toString("base64") !== body) throw new Error("sealed secret is not whole base64");
     if (raw.length < 28) throw new Error("sealed secret is truncated");
     const decipher = createDecipheriv("aes-256-gcm", this.key, raw.subarray(0, 12));
     decipher.setAuthTag(raw.subarray(12, 28));
