@@ -71,6 +71,16 @@ class ShapeTest(support.Scratch):
     def test_the_whole_narration_fits_one_speech_call(self):
         long = {**FILM, "beats": [dict(FILM["beats"][0], narration="y" * 390) for _ in range(7)]}
         self.assertIn("2500", film.shape(long)[1])
+        # Seven beats a paragraph apart: the breaks count too, so 2,499
+        # characters of narration is a 2,511-character call.
+        breaks = {**FILM, "beats": [dict(FILM["beats"][0], narration="y" * 357) for _ in range(7)]}
+        self.assertIn("2500", film.shape(breaks)[1])
+        # Under one call's worth, breaks included, still fits.
+        fits = {**FILM, "beats": [dict(FILM["beats"][0], narration="y" * 355) for _ in range(7)]}
+        self.assertEqual(film.shape(fits)[1], "")
+        # A direction is not a word: tags alone are no narration.
+        tags = {**FILM, "beats": [dict(b, narration="[whispers]") for b in FILM["beats"]]}
+        self.assertIn("no narration", film.shape(tags)[1])
 
 
 class ScreenTest(support.Scratch):

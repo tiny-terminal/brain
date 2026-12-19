@@ -45,9 +45,12 @@ Json = dict[str, Any]
 BEATS = (3, 8)
 SUBJECTS = ("figure", "teeny")
 MAX_NARRATION = 400
-#: The whole narration is read in one call; ElevenLabs v3 takes 2,500
-#: characters on Surplus (media/audio.py).
+#: The whole narration is read in one call, the spoken beats a paragraph
+#: apart; ElevenLabs v3 takes 2,500 characters on Surplus (media/audio.py).
 MAX_NARRATION_TOTAL = 2500
+#: An ElevenLabs v3 direction in the narration ("[whispers]"): how a line
+#: is read, never a word of it (media/narration.py's TAG).
+_TAG = re.compile(r"\[[^\[\]\n]{1,30}\]")
 MAX_SFX = 3
 MAX_SFX_CHARS = 120
 HOLD = (1, 8)
@@ -105,7 +108,7 @@ def shape(raw: Any) -> tuple[Json, str]:
     if bad:
         return head, bad
     film: Json = {**head, "text": raw.get("text") if isinstance(raw.get("text"), str) else "", "beats": []}
-    total = 0
+    spoken: list[int] = []
     for n, beat in enumerate(beats_raw, 1):
         if not isinstance(beat, dict):
             return film, f"beat {n} is not an object"
@@ -124,7 +127,8 @@ def shape(raw: Any) -> tuple[Json, str]:
         narration = rules._line(beat.get("narration"), MAX_NARRATION + 1)
         if len(narration) > MAX_NARRATION:
             return film, f"beat {n}'s narration is over {MAX_NARRATION} characters"
-        total += len(narration)
+        if _TAG.sub(" ", narration).split():
+            spoken.append(len(narration))
         sfx = _strings(beat.get("sfx"), MAX_SFX_CHARS, MAX_SFX)
         if sfx is None:
             return film, f"beat {n}'s sound effects are at most {MAX_SFX} lines of {MAX_SFX_CHARS} characters"
@@ -137,9 +141,12 @@ def shape(raw: Any) -> tuple[Json, str]:
         if not narration and hold is None:
             kept["hold"] = 3
         film["beats"].append(kept)
-    if not total:
+    if not spoken:
         return film, "a film has no narration"
-    if total > MAX_NARRATION_TOTAL:
+    # The voice reads the spoken beats a paragraph apart
+    # (media/narration.joined), so the breaks between them count against
+    # the one call's limit too.
+    if sum(spoken) + 2 * (len(spoken) - 1) > MAX_NARRATION_TOTAL:
         return film, f"the narration is over {MAX_NARRATION_TOTAL} characters in all"
     return film, ""
 
