@@ -531,6 +531,14 @@ commit
 refuses "a symlink in the diff is refused" escape
 
 branch
+rm "$fx/brain/cron.toml"
+ln -s ../evals/frozen.txt "$fx/brain/cron.toml"
+commit
+refuses "a cron.toml that is a symlink is refused" escape
+check "the cron checker is skipped, not run through the link" \
+  sh -c "! jq -e '.refused[] | select(.rule == \"cron\")' '$scratch/out' >/dev/null && jq -e '.skipped[] | select(.check == \"cron\")' '$scratch/out' >/dev/null"
+
+branch
 mkdir -p "$fx/spine"
 g mv brain/playbooks/morning.md spine/morning.md
 commit

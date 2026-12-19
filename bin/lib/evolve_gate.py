@@ -998,17 +998,27 @@ def main(argv: list[str] | None = None) -> int:
                 refused.append(size_refusal)
             copy = make_copy(root, head, scratch_path)
             sandbox = "bwrap" if _bwrap_ready(copy) else "none"
-            # Phase B: pure dynamic (only the gate's own code runs).
-            for refusal in (check_cron(gate_root, copy, rules),
-                            check_invariants(gate_root, copy, rules),
-                            check_shellcheck(copy, changes)):
-                if refusal:
-                    refused.append(refusal)
+            # Phase B: pure dynamic (only the gate's own code runs). Not
+            # through a symlink, though: the copy preserves the link, so
+            # seed-cron, the invariants reader and shellcheck would read
+            # whatever it points at, outside the candidate tree, and quote
+            # it back in the refusal detail. The candidate is already
+            # refused for the link itself; the skip is reported.
+            skipped: list[dict] = []
+            has_symlink = any(c.new_mode == "120000" or c.old_mode == "120000" for c in changes)
+            if has_symlink:
+                for check in ("cron", "invariants", "shellcheck"):
+                    skipped.append({"check": check,
+                                    "detail": "not run: the diff holds a symlink"})
+            else:
+                for refusal in (check_cron(gate_root, copy, rules),
+                                check_invariants(gate_root, copy, rules),
+                                check_shellcheck(copy, changes)):
+                    if refusal:
+                        refused.append(refusal)
             # Phase C: executing dynamic (candidate code runs). Only when the
             # diff touches no frozen path and holds no symlink: a candidate
             # that rewrote frozen code could make the checker run its own.
-            skipped: list[dict] = []
-            has_symlink = any(c.new_mode == "120000" or c.old_mode == "120000" for c in changes)
             if frozen_refusal is None and not has_symlink:
                 doctor_refusal = check_doctor(gate_root, copy)
                 if doctor_refusal:
