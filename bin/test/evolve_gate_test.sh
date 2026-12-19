@@ -201,6 +201,7 @@ cat >"$fx/AGENTS.md" <<'EOF'
 | `deepnest` | A new hand in the gate's tests | scripts | [docs](docs/hands.md#deepnest) |
 | `bare` | A new hand in the gate's tests | scripts | [docs](docs/hands.md#bare) |
 | `bom` | A new hand in the gate's tests | scripts | [docs](docs/hands.md#bom) |
+| `dupkey` | A new hand in the gate's tests | scripts | [docs](docs/hands.md#dupkey) |
 EOF
 g add -A
 g commit -q -m base
@@ -385,6 +386,33 @@ class TestBom(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         out = json.loads(proc.stdout)
         self.assertIsInstance(out, dict)
+
+if __name__ == "__main__":
+    unittest.main()
+EOF
+}
+# A new hand that breaks the contract: it prints one JSON object naming
+# the same key twice, so readers disagree on its value (json.loads keeps
+# the last). The probe must refuse it, not read it as the last value.
+hand_dupkey() {
+  cat >"$fx/hands/dupkey" <<'EOF'
+#!/bin/sh
+echo '{"ok": true, "ok": false}'
+EOF
+  chmod +x "$fx/hands/dupkey"
+  cat >"$fx/hands/tests/test_dupkey.py" <<'EOF'
+"""hands/tests/test_dupkey.py: the dupkey hand prints one JSON object."""
+import subprocess
+import unittest
+from pathlib import Path
+
+HAND = Path(__file__).resolve().parents[1] / "dupkey"
+
+class TestDupkey(unittest.TestCase):
+    def test_one_object(self):
+        proc = subprocess.run([str(HAND)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(proc.stdout.count('"ok"'), 1)
 
 if __name__ == "__main__":
     unittest.main()
@@ -641,6 +669,15 @@ else
   # deeply nested answer passes here; the probe is the only check that
   # would catch it.
   passes "a new hand printing one JSON object nested too deeply passes without a sandbox (probe skipped)"
+fi
+
+branch
+hand_dupkey
+commit
+if [ "$have_sandbox" = 1 ]; then
+  refuses "a new hand naming a key twice in its answer is refused" hand-contract checks
+else
+  passes "a new hand naming a key twice passes without a sandbox (probe skipped)"
 fi
 
 branch

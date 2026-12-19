@@ -832,6 +832,18 @@ def _test_file(copy: Path, name: str) -> Path | None:
     return None
 
 
+def _object_no_duplicate_keys(pairs: list) -> dict:
+    """A JSON object as a dict, refusing a key named twice: json.loads
+    keeps the last value, another reader may keep the first, so a hand
+    answer naming a key twice is not one unambiguous JSON object."""
+    obj: dict = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key {key!r}")
+        obj[key] = value
+    return obj
+
+
 def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
                 sandbox: str, base_hand_rows: set[str]) -> tuple[list[Refusal], list[dict]]:
     """Rules 7 and 8, the hand half: a new hand has no test that parses, or
@@ -919,7 +931,7 @@ def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
         # hand is refused for breaking the contract, the same as a malformed
         # answer.
         try:
-            parsed = json.loads(stdout.strip())
+            parsed = json.loads(stdout.strip(), object_pairs_hook=_object_no_duplicate_keys)
             if not isinstance(parsed, dict):
                 raise ValueError("not an object")
         except (json.JSONDecodeError, ValueError, RecursionError):
