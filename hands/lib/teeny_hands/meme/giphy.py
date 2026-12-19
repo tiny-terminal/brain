@@ -36,7 +36,7 @@ GIPHY_API_BASE = "https://api.giphy.com"
 TIMEOUT_SECONDS = 20.0
 MAX_ANSWER_BYTES = 2 * 1024 * 1024
 #: What `x post` accepts as gif_id.
-GIF_ID = re.compile(r"^[A-Za-z0-9]{1,64}$")
+GIF_ID = re.compile(r"^[A-Za-z0-9]{1,64}\Z")  # \Z, not $: a trailing newline is not part of an id
 RATINGS = ("g", "pg")
 MAX_QUERY = 50
 MAX_TITLE = 120

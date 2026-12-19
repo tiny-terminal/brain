@@ -189,7 +189,7 @@ CREATE TABLE IF NOT EXISTS x_media (
 #: answers with a bare 400.
 _X_ID = re.compile(r"^[0-9]{1,19}$")
 _X_ID_MAX = 2**63 - 1
-_GIF_ID = re.compile(r"^[A-Za-z0-9]{1,64}$")
+_GIF_ID = re.compile(r"^[A-Za-z0-9]{1,64}\Z")  # \Z, not $: a trailing newline is not part of an id
 _MEDIA_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 

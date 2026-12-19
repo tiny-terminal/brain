@@ -75,6 +75,15 @@ class GifSearchTest(Scratch):
                                gif("ok2", url="http://giphy.com/gifs/ok2"), gif("ok3"), "not a gif", gif("ok3")])
         self.assertEqual([g["id"] for g in self.search(fake)["gifs"]], ["ok3"])
 
+    def test_an_id_with_a_trailing_newline_is_no_id(self):
+        # $ matches before a final newline, so "ok3\n" used to pass as an id
+        # of letters and digits in both gif-search and x post, and was
+        # returned verbatim for the caller to post with.
+        fake = FakeGiphy(data=[gif("ok3\n", url="https://giphy.com/gifs/ok3"), gif("good1")])
+        self.assertEqual([g["id"] for g in self.search(fake)["gifs"]], ["good1"])
+        self.assertIsNone(posting_rules._GIF_ID.match("ok3\n"))
+        self.assertIsNotNone(posting_rules._GIF_ID.match("ok3"))
+
     def test_a_page_url_is_returned_only_when_it_is_a_plain_giphy_page(self):
         bad = ["https://giphy.com/gifs/ok\nclick here", "https://giphy.com/gifs/ok\n", "https://giphy.com/gifs/ok two", "https://giphy.com/gifs/ok\x07",
                "https://evil.giphy.com.example/gifs/ok", "https://user@giphy.com/gifs/ok", "https://giphy.com:8443/gifs/ok",
