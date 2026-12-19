@@ -659,6 +659,16 @@ hand_bom
 commit
 refuses "a new hand whose shebang is behind a BOM is refused" checks
 
+# groovysh ends in "sh" but groovysh is the Groovy shell, which shellcheck
+# cannot read (SC1071): the direct spelling must pass like
+# #!/usr/bin/env groovysh does, even with a line shellcheck would refuse
+# in a shell script.
+branch
+mkdir -p "$fx/brain/narrative"
+printf '#!/usr/bin/groovysh\ndef doubled = [1, 2].collect { it * 2 }\n' >"$fx/brain/narrative/tool"
+commit
+passes "a groovysh script is not shellchecked as sh"
+
 branch
 cat >"$fx/brain/playbooks/ghost.md" <<'EOF'
 +++
