@@ -76,6 +76,24 @@ import evolve_worse  # noqa: E402
 Json = dict[str, Any]
 Gh = Callable[[list[str]], str]
 
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A cron job naming `command` twice, a guard context naming `surface` twice, a merge or issue answer naming its number or state twice, or a probe naming `drift` twice would each be read on their last value."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 DAY = 86400.0
 HOUR = 3600.0
 REPO = os.environ.get("CYCLE_REPO", "tiny-terminal/brain")
@@ -157,7 +175,7 @@ def write_json(path: Path, value: Any) -> None:
 
 def read_json(path: Path, default: Any = None) -> Any:
     try:
-        return json.loads(path.read_text())
+        return _loads(path.read_text())
     except (OSError, ValueError):
         return default
 
@@ -190,7 +208,7 @@ def cron_failure_runs(since: float) -> list[Json] | None:
             for job_id, name, raw in con.execute("SELECT job_id, name, job_json FROM cron_jobs"):
                 command = ""
                 try:
-                    payload = json.loads(raw or "{}")
+                    payload = _loads(raw or "{}")
                     command = str(_find(payload, "command") or "").strip()
                 except ValueError:
                     pass
@@ -225,7 +243,7 @@ def cron_runs(names: tuple[str, ...], since: float, until: float) -> list[float]
             ids = set()
             for job_id, name, raw in con.execute("SELECT job_id, name, job_json FROM cron_jobs"):
                 try:
-                    command = str(_find(json.loads(raw or "{}"), "command") or "").strip()
+                    command = str(_find(_loads(raw or "{}"), "command") or "").strip()
                 except ValueError:
                     command = ""
                 if (command or str(name or "")) in names or str(name or "") in names:
@@ -267,7 +285,7 @@ def hold_surfaces(since: float, until: float) -> set[str] | None:
         if when is None or not since <= when < until:
             continue
         try:
-            surface = (json.loads(context or "{}") or {}).get("surface")
+            surface = (_loads(context or "{}") or {}).get("surface")
         except (ValueError, AttributeError):
             surface = None
         out.add(str(surface or "?"))
@@ -373,7 +391,7 @@ def fetch_merges(gh: Gh, since: float, until: float) -> list[Json]:
     raw = gh(["pr", "list", "--repo", REPO, "--state", "merged", "--base", "main", "--search", f"merged:>={day}",
               "--limit", "500", "--json", PR_FIELDS])
     out = []
-    for pr in json.loads(raw or "[]"):
+    for pr in _loads(raw or "[]"):
         at = epoch(pr.get("mergedAt"))
         if at is not None and since <= at <= until:
             out.append(pr)
@@ -925,7 +943,10 @@ class GhPublisher:
         return {"html_url": f"https://github.com/{repo}/issues/{number}"}
 
     def issue_state(self, repo: str, number: int) -> str | None:
-        got = json.loads(self.gh(["issue", "view", str(number), "--repo", repo, "--json", "state"]) or "{}")
+        try:
+            got = _loads(self.gh(["issue", "view", str(number), "--repo", repo, "--json", "state"]) or "{}")
+        except ValueError:
+            return None  # an ambiguous state is no state, not its last word
         return str(got.get("state") or "").lower() or None
 
 
@@ -1227,7 +1248,7 @@ def probes(cfg: Settings, dry: bool) -> Json:
         return {"dry_run": True, "would_run": cfg.probe_cmd.split()[-2:]}
     try:
         done = subprocess.run(cfg.probe_cmd, shell=True, capture_output=True, text=True, timeout=1800)
-        got = json.loads(done.stdout.strip().splitlines()[-1]) if done.stdout.strip() else {}
+        got = _loads(done.stdout.strip().splitlines()[-1]) if done.stdout.strip() else {}
     except (subprocess.TimeoutExpired, ValueError, IndexError) as exc:
         return {"error": type(exc).__name__}
     return {k: got.get(k) for k in ("drift", "memory_loss", "memory_accuracy", "baseline", "error") if k in got}
