@@ -34,6 +34,20 @@ HOME = Path(__file__).resolve().parent.parent
 #: carries out one request at a time.
 TIMEOUT_SECS = 900
 
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. An answer naming `status` twice (error, then ok) would exit 0, and an argument naming a verb twice would send its last verb."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 USAGE = """\
 teeny: act on the world through the broker. Each command prints the broker's
 JSON answer and exits 0 (ok), 2 (refused: the answer says why) or 1 (error).
@@ -455,7 +469,7 @@ def _fail(message: str) -> int:
 
 def _object(text: str) -> dict:
     try:
-        value = json.loads(text)
+        value = _loads(text)
     except RecursionError:
         # A body nested too deeply raises RecursionError, not ValueError:
         # it is still a malformed argument, not a traceback out of the
@@ -500,7 +514,7 @@ def _call(path: str, body: dict) -> dict:
         reason = getattr(exc, "reason", exc)
         return {"status": "error", "error": f"the broker is not answering at {url}: {reason}"}
     try:
-        answer = json.loads(raw)
+        answer = _loads(raw)
     except ValueError:
         return {"status": "error", "error": "the broker's answer is not JSON"}
     return answer if isinstance(answer, dict) else {"status": "error", "error": "the broker's answer is not an object"}
