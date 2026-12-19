@@ -176,6 +176,11 @@ class PaywallTest(Scratch):
             "https://facilitator.example?q=1",
             "https://facilitator.example#frag",
             "https://facilitator.example\tbad",
+            "https://[::1",
+            "https://facilitator.example\\api",
+            "https://facilitator.example:0",
+            "https://facilitator%2eexample",
+            "http://127.0.0.1:0",
         ]
         real_urlopen = urllib.request.urlopen
         facilitator_calls: list[str] = []

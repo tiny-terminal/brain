@@ -188,16 +188,16 @@ def grade_request(body: Any) -> Json:
 
 def _facilitator_base() -> str:
     base = (hand.setting("X402_FACILITATOR_URL") or "").rstrip("/")
-    if not base or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in base):
+    if not base or "\\" in base or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in base):
         raise hand.HandError("X402_FACILITATOR_URL is not an https URL")
-    parsed = urllib.parse.urlsplit(base)
     try:
-        _ = parsed.port
+        parsed = urllib.parse.urlsplit(base)
+        port = parsed.port
     except ValueError:
         raise hand.HandError("X402_FACILITATOR_URL is not an https URL") from None
     host = parsed.hostname or ""
     allowed = (parsed.scheme == "https" and bool(host)) or (parsed.scheme == "http" and host == "127.0.0.1")
-    if not allowed or parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment:
+    if not allowed or port == 0 or "%" in parsed.netloc or parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment:
         raise hand.HandError("X402_FACILITATOR_URL is not an https URL")
     return base
 
