@@ -726,6 +726,35 @@ class PostQueueTest(unittest.TestCase):
                 self.assertIsNone(data)
                 self.assertNotIn("Traceback", err.getvalue())
 
+    def test_an_empty_post_queue_file_override_is_refused_not_the_default_queue(self):
+        # POST_QUEUE_FILE="" named no queue: it used to fall through to
+        # the default queue, so a caller pointing the tool at another
+        # queue staged (or handed out) posts in the real one instead.
+        import os
+        default = Path(self.tmp.name) / "default.jsonl"
+        old_env = os.environ.get("POST_QUEUE_FILE")
+        old_default = post_queue.default_queue_path
+        os.environ["POST_QUEUE_FILE"] = ""
+        post_queue.default_queue_path = lambda: str(default)
+        try:
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(err):
+                code = post_queue.main(["add", "notes/draft.md", "--now", T0])
+            self.assertEqual(code, 1)
+            self.assertIn("POST_QUEUE_FILE is empty", err.getvalue())
+            self.assertFalse(default.exists())
+            # An explicit --queue still wins over the empty override.
+            code, data = self.run_tool("add", "notes/draft.md", "--now", T0)
+            self.assertEqual(code, 0, data)
+            self.assertFalse(default.exists())
+        finally:
+            post_queue.default_queue_path = old_default
+            if old_env is None:
+                del os.environ["POST_QUEUE_FILE"]
+            else:
+                os.environ["POST_QUEUE_FILE"] = old_env
+
 
 if __name__ == "__main__":
     unittest.main()

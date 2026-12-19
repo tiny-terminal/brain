@@ -127,6 +127,20 @@ def default_queue_path():
     return os.path.join(base, "post-queue.jsonl")
 
 
+def queue_path(flags):
+    if flags.get("queue"):
+        return flags["queue"]
+    configured = os.environ.get("POST_QUEUE_FILE")
+    if configured is not None:
+        if not configured:
+            # An override set to nothing named no queue: falling through
+            # to the default would stage (or hand out) posts in the real
+            # queue the caller meant to point away from.
+            raise ValueError("POST_QUEUE_FILE is empty")
+        return configured
+    return default_queue_path()
+
+
 def _unique_object(pairs):
     """A JSON object that names a key twice has no one meaning: keeping
     the last would silently drop the first value with no sign it was
@@ -380,7 +394,7 @@ def cmd_add(flags, pos, at):
         stored_expires = parse_time(fmt_time(expires))
         if stored_expires <= parse_time(fmt_time(at)) or stored_expires <= parse_time(fmt_time(ready)):
             return fail("expiry must be after now and after the ready time")
-    path = flags.get("queue") or os.environ.get("POST_QUEUE_FILE") or default_queue_path()
+    path = queue_path(flags)
     entries = load_queue(path)
     expired_changed = close_expired(entries, at)
     for entry in entries:
@@ -405,7 +419,7 @@ def cmd_next(flags, pos, at):
         when = parse_time(pos[0])
         if when is None:
             return fail(f"bad time {pos[0]!r}")
-    path = flags.get("queue") or os.environ.get("POST_QUEUE_FILE") or default_queue_path()
+    path = queue_path(flags)
     entries = load_queue(path)
     if close_expired(entries, when):
         save_queue(path, entries)
@@ -438,7 +452,7 @@ def cmd_refused(flags, pos, at):
     reason = flags.get("reason") or (pos[1] if len(pos) > 1 else None)
     if reason not in REASONS:
         return fail(f"reason must be one of {', '.join(REASONS)}, got {reason!r}")
-    path = flags.get("queue") or os.environ.get("POST_QUEUE_FILE") or default_queue_path()
+    path = queue_path(flags)
     entries = load_queue(path)
     entry = next((e for e in entries if e.get("id") == entry_id), None)
     if entry is None:
@@ -481,7 +495,7 @@ def cmd_sent(flags, pos, at):
     if not pos:
         return fail("usage: sent <id>")
     entry_id = pos[0]
-    path = flags.get("queue") or os.environ.get("POST_QUEUE_FILE") or default_queue_path()
+    path = queue_path(flags)
     entries = load_queue(path)
     entry = next((e for e in entries if e.get("id") == entry_id), None)
     if entry is None:
@@ -516,7 +530,7 @@ def cmd_stats(flags, pos, at):
             since = at - datetime.timedelta(days=days)
         except OverflowError:
             return fail(f"days must be a positive integer, got {flags['days']!r}")
-    path = flags.get("queue") or os.environ.get("POST_QUEUE_FILE") or default_queue_path()
+    path = queue_path(flags)
     entries = load_queue(path)
     if since is not None and days is None:
         entries = [e for e in entries if (parse_time(e.get("added")) or since) >= since]
@@ -631,7 +645,10 @@ def main(argv=None):
         return fail(f"bad --now time {flags['now']!r}")
     if at is None:
         at = now_utc()
-    path = flags.get("queue") or os.environ.get("POST_QUEUE_FILE") or default_queue_path()
+    try:
+        path = queue_path(flags)
+    except ValueError as e:
+        return fail(str(e))
     with locked(path):
         return COMMANDS[command](flags, pos[1:], at)
 
