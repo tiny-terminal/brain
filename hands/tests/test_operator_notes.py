@@ -126,6 +126,26 @@ class OpenNotes(Scratch):
         self.assertEqual(operator_notes.open_notes(), ([], []))
 
 
+class DuplicateLedgerLine(Scratch):
+    def test_a_ledger_line_that_names_a_key_twice_records_nothing(self):
+        # A plain json load keeps the last duplicate, so a ledger line
+        # naming sha256 twice (the recorded hash, then a tampered
+        # note's) made that note verify as my operator's. record()
+        # never names a key twice: the line is skipped like any other
+        # torn line, and the file is a stray, never quoted.
+        ref = "host-1796044552-9b84de"
+        text = "from: operator\nat: a\n\ntampered thing\n"
+        (self.inbox / f"operator-{ref}.md").write_text(text)
+        path = operator_notes.record_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            '{"ref": "%s", "sha256": "%s", "sha256": "%s", "at": 1}\n'
+            % (ref, "0" * 64, operator_notes.digest(text)))
+        notes, strays = operator_notes.open_notes()
+        self.assertEqual(notes, [])
+        self.assertEqual(strays, [f"operator-{ref}.md"])
+
+
 class Block(Scratch):
     def test_the_newest_note_is_quoted_and_the_block_says_what_to_do(self):
         self.send("host-1796044552-9b84de", SEED)

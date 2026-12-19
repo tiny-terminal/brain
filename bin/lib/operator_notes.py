@@ -69,6 +69,20 @@ def record(ref: str, text: str) -> None:
         fh.write(line + "\n")
 
 
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A torn ledger line naming `sha256` twice could make a note verify against a hash `record` never wrote."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 def _records() -> dict[str, tuple[str, float]]:
     """ref -> (sha256, when), the newest line for each ref."""
     found: dict[str, tuple[str, float]] = {}
@@ -78,7 +92,7 @@ def _records() -> dict[str, tuple[str, float]]:
         return found
     for line in lines:
         try:
-            row = json.loads(line)
+            row = _loads(line)
             ref, sha, at = row["ref"], row["sha256"], float(row["at"])
         except (ValueError, KeyError, TypeError, RecursionError):
             continue
