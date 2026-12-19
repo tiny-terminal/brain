@@ -366,7 +366,14 @@ def _pr_number(entry: Json) -> int | None:
     if isinstance(number, int) and not isinstance(number, bool):
         return number
     tail = str(entry.get("pr_url") or "").rstrip("/").rsplit("/", 1)[-1]
-    return int(tail) if tail.isdigit() else None
+    # A plain PR number only: isdigit() alone lets a superscript through to
+    # an int() that refuses it, and a tail thousands of digits long crashes
+    # the same way, so one torn archive row took down the whole report.
+    # Zero padding is not length: read the significant digits.
+    if not (tail.isascii() and tail.isdigit()):
+        return None
+    significant = tail.lstrip("0") or "0"
+    return int(significant) if len(significant) <= 19 else None
 
 
 def human_merged(db: Ledgers, t: float) -> tuple[float, str]:
