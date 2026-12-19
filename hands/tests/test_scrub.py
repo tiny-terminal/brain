@@ -31,6 +31,17 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_philsys_psn_is_taken_out(self):
+        self.assertEqual(scrub('id 7391-2846-5017 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 7391 2846 5017 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 739128465017 ok'), 'id 739128465017 ok')
+        self.assertEqual(scrub('id 7391-2846 5017 ok'), 'id 7391-2846 5017 ok')
+        self.assertEqual(scrub('id 7391-2846-501 ok'), 'id 7391-2846-501 ok')
+        self.assertEqual(scrub('id 7391-2846-50171 ok'), 'id 7391-2846-50171 ok')
+        self.assertEqual(scrub('id x7391-2846-5017 ok'), 'id x7391-2846-5017 ok')
+        self.assertEqual(scrub('id 7391-2846-5017-9012 ok'), 'id 7391-2846-5017-9012 ok')
+        self.assertEqual(scrub('id 739-12846-5017 ok'), 'id 739-12846-5017 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
