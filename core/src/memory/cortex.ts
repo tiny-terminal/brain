@@ -106,6 +106,34 @@ function slices(text: string, max: number): string[] {
   return out;
 }
 
+/** True when any object in TEXT names a key twice (an escaped spelling counts). JSON.parse alone keeps the last value, so an answer that names a field twice is ambiguous about which value was meant. */
+function hasDuplicateKeys(text: string): boolean {
+  const stack: Array<Set<string> | null> = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i] as string;
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      const token = text.slice(i, j + 1);
+      let k = j + 1;
+      while (k < text.length && /\s/.test(text[k] as string)) k += 1;
+      const top = stack[stack.length - 1];
+      if (top && text[k] === ":") {
+        let key: string;
+        try { key = JSON.parse(token) as string; } catch { return true; }
+        if (top.has(key)) return true;
+        top.add(key);
+      }
+      i = j + 1;
+    } else if (ch === "{") { stack.push(new Set()); i += 1; }
+    else if (ch === "[") { stack.push(null); i += 1; }
+    else if (ch === "}" || ch === "]") { stack.pop(); i += 1; }
+    else i += 1;
+  }
+  return false;
+}
+
 /** The text of a stored event: its v3 envelope's own text, or a v2 envelope's. */
 export function decodeEvent(event: RawEvent): { id: string; text: string; observedAt: string; kind: string } | undefined {
   const labels = event.context?.labels ?? [];
@@ -118,7 +146,9 @@ export function decodeEvent(event: RawEvent): { id: string; text: string; observ
   let text: string | undefined;
   if (parts.length > 0 && parts.every((p, i) => p.n === i)) {
     try {
-      envelope = JSON.parse(parts.map((p) => p.slice).join("")) as Record<string, unknown>;
+      const joined = parts.map((p) => p.slice).join("");
+      if (hasDuplicateKeys(joined)) throw new Error("duplicate keys");
+      envelope = JSON.parse(joined) as Record<string, unknown>;
       text = event.content?.text ?? "";
     } catch {
       envelope = undefined;
@@ -128,6 +158,7 @@ export function decodeEvent(event: RawEvent): { id: string; text: string; observ
     let raw = event.content?.text ?? "";
     for (const candidate of [raw, raw.replace(/^\[[a-z]+\]\s/, "")]) {
       try {
+        if (hasDuplicateKeys(candidate)) continue;
         const parsed = JSON.parse(candidate) as Record<string, unknown>;
         if (parsed && typeof parsed === "object" && parsed.v === 2) {
           envelope = parsed;
@@ -205,6 +236,7 @@ export class CortexClient {
     }
     if (!text) return {};
     try {
+      if (hasDuplicateKeys(text)) throw new CortexError(`CortexDB answered ${route} with something that is not JSON`);
       return JSON.parse(text) as unknown;
     } catch {
       throw new CortexError(`CortexDB answered ${route} with something that is not JSON`);
@@ -276,10 +308,12 @@ export class CortexClient {
     let at: { c?: string; skip: number; seen: string[] } = { skip: 0, seen: [] };
     if (opts.cursor) {
       try {
-        const parsed = JSON.parse(Buffer.from(opts.cursor, "base64url").toString("utf8")) as { c?: string; skip?: number; s?: unknown };
+        const raw = Buffer.from(opts.cursor, "base64url").toString("utf8");
+        if (hasDuplicateKeys(raw)) throw new Error("duplicate keys");
+        const parsed = JSON.parse(raw) as { c?: string; skip?: number; s?: unknown };
         at = {
           ...(typeof parsed.c === "string" ? { c: parsed.c } : {}),
-          skip: Number.isInteger(parsed.skip) ? (parsed.skip as number) : 0,
+          skip: Number.isInteger(parsed.skip) && (parsed.skip as number) >= 0 ? (parsed.skip as number) : 0,
           seen: Array.isArray(parsed.s) ? parsed.s.filter((x): x is string => typeof x === "string") : [],
         };
       } catch {
