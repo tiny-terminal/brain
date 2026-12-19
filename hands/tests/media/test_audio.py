@@ -155,7 +155,7 @@ class AudioTest(AudioCase):
         self.assertEqual(caught.exception.detail["cost_micro"], 160)
 
     def test_invalid_times_are_no_words_so_the_normalized_alignment_is_used(self):
-        for bad in (-1.0, float("nan"), float("inf")):
+        for bad in (-1.0, float("nan"), float("inf"), 10**309):
             broken = alignment("ab")
             broken["character_start_times_seconds"][0] = bad
             self.assertEqual(audio.words_of(broken), [])

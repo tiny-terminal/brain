@@ -115,7 +115,12 @@ def _sum(total: int | None, more: int | None) -> int | None:
 def _span(start: Any, end: Any) -> bool:
     """A real stretch of time: numbers, finite, not negative, not backwards."""
     for value in (start, end):
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return False
+        try:
+            if not math.isfinite(value):
+                return False
+        except OverflowError:  # a JSON int too large for a float, e.g. 10**309
             return False
     return 0 <= start <= end
 

@@ -98,9 +98,12 @@ def clock(beats: list[Json], words: list[Json], beat_max: float = BEAT_MAX) -> J
     for word in words:
         start = word.get("start") if isinstance(word, dict) else None
         end = word.get("end") if isinstance(word, dict) else None
-        if (isinstance(start, bool) or isinstance(end, bool)
-                or not isinstance(start, (int, float)) or not isinstance(end, (int, float))
-                or not math.isfinite(start) or not math.isfinite(end)
+        try:
+            finite = (isinstance(start, (int, float)) and isinstance(end, (int, float))
+                      and math.isfinite(start) and math.isfinite(end))
+        except OverflowError:  # a JSON int too large for a float, e.g. 10**309
+            finite = False
+        if (isinstance(start, bool) or isinstance(end, bool) or not finite
                 or not previous_end <= start <= end):
             raise hand.Refused("the narration timings are not in order", rule="clock")
         previous_end = float(end)
