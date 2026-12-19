@@ -128,6 +128,19 @@ class DetachTmpdirTest(unittest.TestCase):
         self.assertIn("2026-11-23T08:30:11Z", note["error"])
         self.assertTrue(lines[2].startswith("--- "))
 
+    def test_a_killed_run_with_a_long_start_line_still_gets_its_note(self):
+        # The start line carries the whole command; past the old 4096-byte
+        # tail it read back as a fragment and the killed run went unsaid.
+        log = self.root / "state" / "job" / "run.log"
+        log.parent.mkdir(parents=True)
+        log.write_text("--- 2026-11-23T08:30:11Z bin/dream " + "x" * 5000 + "\n")
+        self.detach(Path(self.tmp.name) / "scratch", "--lock", "job")
+        self.child_result()
+        lines = log.read_text().splitlines()
+        note = json.loads(lines[1])
+        self.assertFalse(note["ok"])
+        self.assertIn("2026-11-23T08:30:11Z", note["error"])
+
     def test_a_run_that_said_how_it_ended_gets_no_note(self):
         log = self.root / "state" / "job" / "run.log"
         log.parent.mkdir(parents=True)

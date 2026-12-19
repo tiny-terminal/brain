@@ -85,11 +85,26 @@ def _unfinished(path: Path) -> str | None:
     that run was killed (or died) before it could say how it ended."""
     try:
         with open(path, "rb") as fh:
-            fh.seek(max(0, fh.seek(0, os.SEEK_END) - 4096))
-            tail = fh.read().decode("utf-8", "replace")
+            # The last line whole, however long it is: a start line carries
+            # the whole command, and one past a fixed tail read back as a
+            # fragment that does not start with "--- ", so a killed run
+            # whose command was long left no note. Read backwards until
+            # the newline before the last non-empty line is in hand.
+            fh.seek(0, os.SEEK_END)
+            pos = fh.tell()
+            chunks: list[bytes] = []
+            tail = b""
+            while pos > 0:
+                step = min(4096, pos)
+                pos -= step
+                fh.seek(pos)
+                chunks.append(fh.read(step))
+                tail = b"".join(reversed(chunks))
+                if b"\n" in tail.rstrip():
+                    break
     except FileNotFoundError:
         return None
-    lines = [line for line in tail.splitlines() if line.strip()]
+    lines = [line for line in tail.decode("utf-8", "replace").splitlines() if line.strip()]
     return lines[-1] if lines and lines[-1].startswith("--- ") else None
 
 
