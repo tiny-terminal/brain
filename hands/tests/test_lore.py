@@ -119,6 +119,12 @@ class EventsTest(LoreScratch):
         self.assertEqual([(e["kind"], e.get("gen", e.get("bounty_id"))) for e in out["events"]],
                          [("generation", 1), ("bounty_paid", 1)])
 
+    def test_a_stamp_naming_no_timezone_is_no_event_not_local_time(self):
+        self.archive({"id": "g1c1", "gen": 1, "merged_at": iso(T0 - 60)[:-1]},
+                     {"id": "g2c1", "gen": 2, "merged_at": iso(T0 - 60)})
+        out = events.recent(1)
+        self.assertEqual([(e["kind"], e["gen"]) for e in out["events"]], [("generation", 2)])
+
     def test_an_archive_line_nested_too_deeply_is_skipped_not_a_lost_source(self):
         self.archive({"id": "g1c1", "gen": 1, "merged_at": iso(T0 - 60)})
         path = self.root / "state" / "evolve" / "archive.jsonl"

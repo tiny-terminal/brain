@@ -54,7 +54,16 @@ def _when(value: Any) -> float | None:
             return None
     elif isinstance(value, str) and value:
         try:
-            at = dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+            stamp = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except (ValueError, OverflowError, OSError):
+            return None
+        if stamp.tzinfo is None:
+            # A stamp naming no timezone names no instant: timestamp() would
+            # read it in this box's local zone, so the same ledger line would
+            # be a different event (or none) on a box set elsewhere.
+            return None
+        try:
+            at = stamp.timestamp()
         except (ValueError, OverflowError, OSError):
             return None
     else:
