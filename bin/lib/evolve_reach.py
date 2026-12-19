@@ -248,6 +248,9 @@ def _replied(conn: sqlite3.Connection, item: Item, in_reply_to: Any, own: set[st
     mention, author, conv = str(got[0]["id"]), str(got[0]["author_id"] or ""), str(got[0]["conversation_id"])
     item.source = "reply-own-thread" if conv in own else "reply-their-thread"
     item.target = author or None
+    if not author:
+        item.answered = False
+        return True
     back = _rows(conn, "SELECT count(*) AS n FROM x_mentions WHERE conversation_id = ? AND author_id = ? AND id != ? "
                  "AND seen_at > ? AND seen_at < ?", (conv, author, mention, item.at, until))
     item.answered = bool(back and back[0]["n"])
