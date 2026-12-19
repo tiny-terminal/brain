@@ -135,6 +135,11 @@ class VoiceDataGateTest(unittest.TestCase):
                "not UTF-8": (b'{"id": "\xff"}\n', labels), "a repeated id": ((good + good).encode(), labels),
                "a broken manifest": (good.encode(), "{"), "a list manifest": (good.encode(), "[]"),
                "an id labelled twice": (good.encode(), '{"r0": "other", "r0": "own"}'),
+               # NaN and Infinity are Python's json extensions, not JSON:
+               # a dataset holding one is not the JSON Lines it claims to
+               # be, however own its labels say it is.
+               "a NaN in the data": (b'{"id": "r0", "messages": [{"role": "assistant", "content": NaN}]}\n', labels),
+               "an Infinity in the manifest": (good.encode(), '{"r0": Infinity}'),
                "nested too deeply": (b'{"id": "r0", "x": ' + b"[" * 2000 + b"]" * 2000 + b"}\n", labels)}
         for why, (data, manifest) in bad.items():
             with self.subTest(why=why):

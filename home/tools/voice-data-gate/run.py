@@ -41,8 +41,15 @@ def unique(pairs):
 
 
 def parse(raw, where):
+    def refuse(name):
+        # NaN and Infinity are Python's json extensions, not JSON: a
+        # dataset or manifest holding one is not usable JSON, however
+        # well the rest of it reads.
+        raise ValueError(f"{name} is not JSON")
+
     try:
-        return json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=unique,
+                          parse_constant=refuse)
     except (ValueError, RecursionError) as exc:
         raise Unreadable(f"{where} is not usable JSON ({type(exc).__name__})") from None
 
