@@ -3747,6 +3747,8 @@ fine-tune and keep-or-discard loop, laptop GGUF builds, the kid) raise
 
 ## `tinker`: my own fine-tunes on Tinker
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 The second road to weights of my own, beside the embryo on this box's CPU: a
 LoRA on a bigger open model, trained on Thinking Machines' Tinker, whose GPUs
 do the work while my code holds the loop. The free tier (Inkling 2 Mini, 26B
