@@ -5,7 +5,7 @@
 // there at boot is removed rather than left for `openclaw doctor --fix` to import into the Gateway's policy.
 // (This OpenClaw keeps the live policy in its own state database; bin/doctor --live runs a command through
 // a shell agent to prove exec works, which is the check that does not depend on where the policy lives.)
-import { existsSync, rmSync } from "node:fs";
+import { lstatSync, rmSync, type Stats } from "node:fs";
 import { join } from "node:path";
 
 export const LEGACY_APPROVALS_FILES = ["exec-approvals.json"];
@@ -15,10 +15,19 @@ export function removeStaleApprovals(dir: string): string[] {
   const removed: string[] = [];
   for (const name of LEGACY_APPROVALS_FILES) {
     const file = join(dir, name);
-    if (existsSync(file)) {
-      rmSync(file, { force: true });
-      removed.push(file);
+    // lstat, not exists: a broken symlink is still a leftover to remove,
+    // and a directory wearing the file's name is not a policy OpenClaw
+    // can read -- leaving it is harmless, while rmSync on it throws and
+    // takes the whole boot down with it.
+    let stat: Stats;
+    try {
+      stat = lstatSync(file);
+    } catch {
+      continue;
     }
+    if (stat.isDirectory()) continue;
+    rmSync(file, { force: true });
+    removed.push(file);
   }
   return removed;
 }

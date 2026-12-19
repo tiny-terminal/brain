@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -13,5 +13,17 @@ describe("removeStaleApprovals", () => {
     expect(existsSync(join(dir, "exec-approvals.json"))).toBe(false);
     expect(existsSync(join(dir, "openclaw.json"))).toBe(true);
     expect(removeStaleApprovals(dir)).toEqual([]);
+  });
+
+  it("leaves a directory wearing the approvals name (it is no policy, and removing it would take the boot down) and removes a broken symlink", () => {
+    const dir = mkdtempSync(join(tmpdir(), "approvals-"));
+    mkdirSync(join(dir, "exec-approvals.json"));
+    expect(removeStaleApprovals(dir)).toEqual([]);
+    expect(lstatSync(join(dir, "exec-approvals.json")).isDirectory()).toBe(true);
+
+    const dir2 = mkdtempSync(join(tmpdir(), "approvals-"));
+    symlinkSync(join(dir2, "gone.json"), join(dir2, "exec-approvals.json"));
+    expect(removeStaleApprovals(dir2)).toEqual([join(dir2, "exec-approvals.json")]);
+    expect(() => lstatSync(join(dir2, "exec-approvals.json"))).toThrow();
   });
 });
