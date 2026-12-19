@@ -94,7 +94,7 @@ def fallback(root: Path, state: Path, reason: str) -> tuple[bool, str]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) >= 4 and argv[0] == "record":
+    if len(argv) in (4, 5) and argv[0] == "record":
         print(json.dumps(record(Path(argv[1]), Path(argv[2]), argv[3], argv[4] if len(argv) > 4 else None)))
         return 0
     if len(argv) == 4 and argv[0] == "fallback":
