@@ -589,6 +589,8 @@ request to Teeny's own repository goes by `teeny pr`, never `/gh`.
 
 ## `babysit`: reviews, triages and merges pull requests on Teeny's own repositories
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 The babysitter watches the open pull requests on `BABYSIT_REPOS` (default
 `tiny-terminal/brain` and `tiny-terminal/diary`; a repository `GITHUB_USER` does
 not own is never watched). It reads through hands/gh's transport, so the
