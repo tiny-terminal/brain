@@ -162,6 +162,21 @@ class WanderTest(unittest.TestCase):
         self.assertEqual(state["mood"], "")
         self.assertNotIn("wander_turn", state)
 
+    def test_a_mind_state_with_wrong_shaped_stamps_reads_as_never(self):
+        # mind.json that parses can still hold a word or Infinity
+        # where the wander/quiet stamps and the quiet streak belong:
+        # resting(), quiet(), and wander() did float()/int() on them and
+        # crashed the beat instead of reading them as never / no streak.
+        (hand.state_dir() / "mind.json").write_text(json.dumps(
+            {"day": "2026-09-14", "quiet_streak": "many", "last_quiet_at": "soon",
+             "last_action_at": "never", "last_wander": "soon",
+             "wander_turn": float("inf")}))
+        self.assertFalse(rhythm.resting(rhythm.load()))
+        self.assertTrue(rhythm.quiet())
+        self.assertEqual(rhythm.load()["quiet_streak"], 1)
+        self.assertTrue(self.look(0))
+        self.assertEqual([s["ref"].split(":")[0] for s in self.looks()], ["moltbook-hot"])
+
     def test_a_source_that_is_down_or_empty_falls_through_to_the_next(self):
         self.look(0)
         self.answers[("hn", "top")] = (1, {"ok": False, "error": "boom"})

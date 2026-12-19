@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import random
 import secrets
@@ -143,6 +144,25 @@ def save(state: Mapping[str, Any]) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(dict(state), ensure_ascii=False, sort_keys=True) + "\n")
     os.replace(tmp, path)
+
+
+def _stamp(state: Mapping[str, Any], key: str) -> float:
+    """A timestamp kept in mind.json, or 0 when it is not a finite number:
+    a hand edit or a torn write another tool repaired can leave a word, a
+    list, or Infinity there, and float() on it crashed the beat instead
+    of reading as never."""
+    value = state.get(key, 0)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    try:
+        return float(value) if math.isfinite(value) else 0.0
+    except OverflowError:  # a JSON int too large for a float, e.g. 10**309
+        return 0.0
+
+
+def _count(state: Mapping[str, Any], key: str) -> int:
+    """A count kept in mind.json, or 0 when it is not a finite number."""
+    return max(0, int(_stamp(state, key)))
 
 
 def _level(state: Mapping[str, Any]) -> float:
@@ -399,12 +419,12 @@ def wander(run_hand: RunHand) -> bool:
     state = load()
     if energy(state) < IDLE_MIN_ENERGY:
         return False
-    last = float(state.get("last_wander", 0) or 0)
+    last = _stamp(state, "last_wander")
     if hand.now() - last < IDLE_EVERY_SECS:
         return False
     try:
         turn = int(state.get("wander_turn", 0) or 0) % len(LOOKS)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         turn = 0
     state["last_wander"] = hand.now()
     save(state)
@@ -434,11 +454,11 @@ def wander(run_hand: RunHand) -> bool:
 
 def resting(state: Mapping[str, Any]) -> bool:
     """True while the back-off holds the next quiet moment."""
-    streak = int(state.get("quiet_streak", 0) or 0)
+    streak = _count(state, "quiet_streak")
     if streak <= 0:
         return False
     wait = QUIET_BACKOFF_MINS[min(streak, len(QUIET_BACKOFF_MINS)) - 1] * 60
-    since = hand.now() - float(state.get("last_quiet_at", 0) or 0)
+    since = hand.now() - _stamp(state, "last_quiet_at")
     return wait > 0 and since < wait - QUIET_BACKOFF_SLACK_SECS
 
 
@@ -472,7 +492,7 @@ def quiet() -> bool:
     e = energy(state)
     lines = ["Nothing new came in. What are you up to right now? Think, keep track of yourself, or do one small thing.",
              time_of_day()]
-    last = float(state.get("last_action_at", 0) or 0)
+    last = _stamp(state, "last_action_at")
     if state["actions_today"] and last:
         lines.append(f"Your last action out in the world was {ago(last)} ({state['actions_today']} action(s) today).")
     elif last:
@@ -494,7 +514,7 @@ def quiet() -> bool:
     else:
         lines.append("Saying nothing to anyone is fine; leave yourself a trace (`journal`, `remember`, `feel` or `follow_up`).")
     payload = {"energy": e, "actions_today": state["actions_today"], "follow_ups": len(waiting), "notes_today": kept}
-    state.update(quiet_streak=int(state.get("quiet_streak", 0) or 0) + 1, last_quiet_at=hand.now())
+    state.update(quiet_streak=_count(state, "quiet_streak") + 1, last_quiet_at=hand.now())
     save(state)
     return stimuli.add("self", "quiet", f"{int(hand.now())}:{secrets.token_hex(3)}", "\n".join(lines), payload=payload)
 
