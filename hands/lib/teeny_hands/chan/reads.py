@@ -680,7 +680,11 @@ def raw_catalog(board: str, api: RestApi | None = None) -> list[Mapping[str, Any
     threads: list[Mapping[str, Any]] = []
     seen: set[int] = set()
     for page in got if isinstance(got, list) else []:
-        for thread in (page.get("threads") if isinstance(page, Mapping) else None) or []:
+        listed = page.get("threads") if isinstance(page, Mapping) else None
+        # A torn page whose threads are not a list is no page of threads,
+        # like a page that is not a mapping: skip it, never crash the
+        # read (or a sparks draw over several boards) on it.
+        for thread in listed if isinstance(listed, list) else []:
             no = thread.get("no") if isinstance(thread, Mapping) else None
             if isinstance(no, int) and not isinstance(no, bool) and 0 < no < client._MAX_NO and no not in seen:
                 seen.add(no)

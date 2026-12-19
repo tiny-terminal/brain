@@ -428,6 +428,20 @@ class CatalogTest(Scratch):
         self.assertEqual([t["no"] for t in reads.catalog("x", 10)["threads"]], [2])
         self.assertEqual(len(reads.sparks("x", 2, seed="s")["sparks"]), 1)
 
+    def test_a_catalog_page_whose_threads_are_not_a_list_is_skipped(self):
+        # A torn page (threads as a number, a string or a mapping) is no
+        # page of threads: it must not crash the catalog read, and the
+        # pages after it still answer, the way a non-mapping page is
+        # already skipped.
+        self.chan.route("GET", "/x/catalog.json", [
+            {"page": 1, "threads": 5},
+            {"page": 2, "threads": "nope"},
+            {"page": 3, "threads": {"no": 9}},
+            {"page": 4, "threads": [op(2, com="birds are drones that charge on power lines")]},
+        ])
+        got = reads.catalog("x", 10)
+        self.assertEqual([t["no"] for t in got["threads"]], [2])
+
     def test_the_catalog_is_cached_ten_minutes(self):
         self.catalog("lit", op(1))
         reads.catalog("lit", 5)
