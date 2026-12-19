@@ -29,6 +29,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -71,7 +72,10 @@ def fallback(root: Path, state: Path, reason: str) -> tuple[bool, str]:
     if os.environ.get("SPINE_LAB") == "1":
         return False, "a lab spine never falls back"
     good = _read(state / "last-good")
-    if not good or not isinstance(good.get("commit"), str):
+    # `record` writes the full sha it resolved; anything else in the state
+    # file (a branch name that has since moved, a word git reads as an
+    # option) is not the commit that ran, so there is nothing to fall back to.
+    if not good or not isinstance(good.get("commit"), str) or not re.fullmatch(r"[0-9a-f]{40}", good["commit"]):
         return False, "no state/last-good"
     head = _git(root, "rev-parse", "HEAD")
     if head.returncode != 0:
