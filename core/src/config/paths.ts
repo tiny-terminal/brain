@@ -31,7 +31,10 @@ export interface ServeSettings {
 }
 
 export function serveSettings(env: Env): ServeSettings {
-  const port = Number(env.OPENHUMAN_CORE_PORT || 7788);
+  // Plain digits only, as the Gateway port in main.ts already is: Number()
+  // also reads "0x1f90", "1e3" and "+7788" as ports.
+  const raw = env.OPENHUMAN_CORE_PORT?.trim();
+  const port = raw ? (/^\d{1,5}$/.test(raw) ? Number(raw) : Number.NaN) : 7788;
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error(`OPENHUMAN_CORE_PORT is not a port: ${env.OPENHUMAN_CORE_PORT}`);
   }
