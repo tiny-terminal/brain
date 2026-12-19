@@ -590,8 +590,14 @@ def recurs(entry: Mapping[str, Any], item: Any) -> bool:
     """Whether a growth finding is worse than when ENTRY was a candidate on
     it: its miss (the share on the wrong side of its check) grew. Its number
     is how many posts it rests on, which is no measure of how bad it is."""
-    then = (entry.get("learning") or {}).get("miss")
+    learning = entry.get("learning")
+    then = learning.get("miss") if isinstance(learning, Mapping) else None
     now = getattr(item, "miss", None)
-    if not isinstance(then, (int, float)) or not isinstance(now, (int, float)):
-        return False
-    return now > then
+
+    def share(value: Any) -> bool:
+        # A miss is a share: a bool, a non-finite number, or one outside
+        # [0, 1] is no share at all, however it was stored.
+        return (isinstance(value, (int, float)) and not isinstance(value, bool)
+                and math.isfinite(value) and 0 <= value <= 1)
+
+    return share(then) and share(now) and now > then

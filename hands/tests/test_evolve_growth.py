@@ -244,5 +244,24 @@ class Mixed(unittest.TestCase):
         self.assertEqual(ef.mix([], [f1, f2, g1], 4, 2, 1), ["f:a", "f:g", "f:b"])
 
 
+class Recurs(unittest.TestCase):
+    def item(self, miss):
+        return type("Item", (), {"miss": miss})()
+
+    def test_a_growth_finding_recurs_only_when_its_miss_share_grew(self):
+        self.assertTrue(er.recurs({"learning": {"miss": 0.2}}, self.item(0.5)))
+        self.assertTrue(er.recurs({"learning": {"miss": 0}}, self.item(1)))
+        self.assertFalse(er.recurs({"learning": {"miss": 0.5}}, self.item(0.2)))
+        self.assertFalse(er.recurs({"learning": {"miss": 0.5}}, self.item(0.5)))
+
+    def test_a_miss_that_is_no_share_proves_no_recurrence(self):
+        for then, now in [(False, 0.5), (0.2, True), (float("nan"), 0.5), (0.2, float("inf")),
+                          (-0.1, 0.5), (0.2, 1.5), ("0.2", 0.5), (None, 0.5), (0.2, None)]:
+            self.assertFalse(er.recurs({"learning": {"miss": then}}, self.item(now)), (then, now))
+        for learning in (None, "miss", [0.2], 0.2):
+            self.assertFalse(er.recurs({"learning": learning}, self.item(0.5)), learning)
+        self.assertFalse(er.recurs({}, self.item(0.5)))
+
+
 if __name__ == "__main__":
     unittest.main()
