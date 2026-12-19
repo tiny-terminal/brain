@@ -179,6 +179,10 @@ class Url:
     path: str
     query: str | None
     fragment: str | None
+    # An "@" stood in the authority, even with nothing before it:
+    # "https://@tinyhumans.ai" carries empty credentials, which the
+    # username and password alone (both "") cannot tell from none.
+    has_userinfo: bool = False
 
 
 _SCHEME = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.\-]*):(.*)$", re.DOTALL)
@@ -207,7 +211,8 @@ def parse_url(absolute: str) -> Url | None:
             end = min(end, at)
     authority, tail = rest[:end], rest[end:]
     username = password = ""
-    if "@" in authority:
+    has_userinfo = "@" in authority
+    if has_userinfo:
         userinfo, _, authority = authority.rpartition("@")
         username, _, password = userinfo.partition(":")
     host, colon, port_text = authority.partition(":")
@@ -238,7 +243,7 @@ def parse_url(absolute: str) -> Url | None:
         tail, _, fragment = tail.partition("#")
     if "?" in tail:
         tail, _, query = tail.partition("?")
-    return Url(scheme, username, password, host, port, tail or "/", query, fragment)
+    return Url(scheme, username, password, host, port, tail or "/", query, fragment, has_userinfo)
 
 
 @dataclass(frozen=True)
@@ -369,7 +374,7 @@ def judge_link(link: FoundLink, allowlist: list[AllowlistEntry]) -> str | None:
         return "not a parseable URL"
     if url.scheme not in ("https", "http"):
         return f"scheme {url.scheme}: is not http(s)"
-    if url.username or url.password:
+    if url.username or url.password or url.has_userinfo:
         return "credentials in the URL"
     host = url.host
     if not _ASCII_HOST.match(host):

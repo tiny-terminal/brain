@@ -115,6 +115,10 @@ class JudgeLinkTest(unittest.TestCase):
 
     def test_says_which_trick_it_saw(self):
         self.assertEqual(verdict("https://tinyhumans.ai@evil.example/"), "credentials in the URL")
+        # Empty credentials are credentials too: nothing before the "@"
+        # still puts a userinfo in the authority a browser sends.
+        self.assertEqual(verdict("https://@tinyhumans.ai/"), "credentials in the URL")
+        self.assertEqual(verdict("https://:@tinyhumans.ai/"), "credentials in the URL")
         self.assertEqual(verdict("https://tinyhumаns.ai/"), "punycode host")
         self.assertEqual(verdict("https://xn--tinyhumns-x3a.ai/"), "punycode host")
         self.assertEqual(verdict("https://1.2.3.4/"), "raw IP address")
