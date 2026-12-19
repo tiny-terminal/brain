@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from .support import HOUR, MINUTE, T0, Scratch, comment, story
 from teeny_hands import hand
-from teeny_hands.hn import reads
+from teeny_hands.hn import client, reads
 
 
 class PlainTextTest(Scratch):
@@ -210,3 +210,19 @@ class UserAndSearchTest(Scratch):
         self.hn.route("GET", "/api/v1/search", {"hits": [{"objectID": "²", "_tags": ["story"], "title": "x"}]})
         got = reads.search("superscript", None, 5)
         self.assertEqual([r["id"] for r in got["results"]], ["²"])
+
+
+class BaseTest(Scratch):
+    def test_a_base_with_a_query_fragment_or_credentials_is_refused(self):
+        # The transport glues paths onto the base: after a query or a
+        # fragment every path would land in the wrong place.
+        for base in ("https://hacker-news.firebaseio.com/v0?x=1",
+                     "https://hacker-news.firebaseio.com/v0#top",
+                     "https://user:secret@hacker-news.firebaseio.com/v0",
+                     "https://hacker-news.firebaseio.com:99999/v0"):
+            with self.subTest(base=base):
+                self.configure(HN_API_BASE=base)
+                with self.assertRaises(hand.HandError):
+                    client.api()
+        self.configure(HN_API_BASE="https://hacker-news.firebaseio.com/v0")
+        self.assertIsNotNone(client.api())

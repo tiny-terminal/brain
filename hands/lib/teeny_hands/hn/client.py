@@ -31,6 +31,16 @@ def _base(name: str, default: str) -> str:
     parts = urllib.parse.urlsplit(value)
     if parts.scheme != "https" and (parts.hostname or "").lower() not in _LOCAL:
         raise hand.HandError(f"{name} must be https")
+    # The transport glues each path onto the base, so a query, a fragment
+    # or credentials in it would put every path after them (or send the
+    # credentials along): a base is a scheme, a host and a path, only.
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    if not parts.hostname or parts.username or parts.password or parts.query or parts.fragment \
+            or port is not None and not 1 <= port <= 65535:
+        raise hand.HandError(f"{name} must be an https base with no query, fragment or credentials")
     return value
 
 
