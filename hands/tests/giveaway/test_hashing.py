@@ -82,6 +82,22 @@ class MerkleTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 merkle.leaf_hash(bytes(32), amount)
 
+    def test_a_value_that_is_not_a_hash_is_no_leaf_and_no_proof(self):
+        # A leaf, root and proof step are 32-byte hashes. I once built a
+        # tree over a short value, and an empty proof read that same short
+        # value as its own root, so it checked out as a claim tree.
+        leaf = self.leaves()[0]
+        self.assertTrue(merkle.verify([], leaf, leaf))
+        for bad in (b"", b"short", bytes(33), "ab" * 32):
+            with self.assertRaises(ValueError, msg=bad):
+                merkle.build([bad])
+            with self.assertRaises(ValueError, msg=bad):
+                merkle.build([leaf, bad])
+            with self.assertRaises(ValueError, msg=bad):
+                merkle.node_hash(leaf, bad)
+            self.assertFalse(merkle.verify([], bad, bad), msg=bad)
+            self.assertFalse(merkle.verify([bad], leaf, leaf), msg=bad)
+
 
 class DrawOrderTest(unittest.TestCase):
     BLOCKHASH = "4sGjMW1sUnHzSxGspuhpqLDx6wiyjNtZAMdL4VZHirAn"

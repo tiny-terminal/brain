@@ -35,7 +35,14 @@ def leaf_hash(claimant: bytes | str, total_amount: int) -> bytes:
     return keccak256(b"\x00" + inner)
 
 
+def _is_hash(value: object) -> bool:
+    """A leaf, node, root or proof step as the program holds it: 32 bytes."""
+    return isinstance(value, bytes) and len(value) == 32
+
+
 def node_hash(a: bytes, b: bytes) -> bytes:
+    if not _is_hash(a) or not _is_hash(b):
+        raise ValueError("a node is hashed from two 32-byte hashes")
     return keccak256(min(a, b) + max(a, b))
 
 
@@ -43,6 +50,8 @@ def build(leaves: Sequence[bytes]) -> tuple[bytes, list[list[bytes]]]:
     """(root, the proof of each leaf in order). At least one leaf."""
     if not leaves:
         raise ValueError("a tree needs at least one leaf")
+    if any(not _is_hash(leaf) for leaf in leaves):
+        raise ValueError("a leaf is a 32-byte hash")
     proofs: list[list[bytes]] = [[] for _ in leaves]
     # Which current-level node each leaf sits under.
     position = list(range(len(leaves)))
@@ -61,7 +70,11 @@ def build(leaves: Sequence[bytes]) -> tuple[bytes, list[list[bytes]]]:
 
 
 def verify(proof: Sequence[bytes], root: bytes, leaf: bytes) -> bool:
-    """The program's check: fold the proof into the leaf and compare."""
+    """The program's check: fold the proof into the leaf and compare. A
+    root, leaf or proof step that is not a 32-byte hash proves nothing:
+    without that, an empty proof read any short value as its own root."""
+    if not _is_hash(root) or not _is_hash(leaf) or any(not _is_hash(step) for step in proof):
+        return False
     current = leaf
     for sibling in proof:
         current = node_hash(current, sibling)
