@@ -4330,6 +4330,19 @@ and non-negative prices in a sane OHLC range. Every refusal raises
 `HandError` and stores nothing: the previously stored window is kept,
 never replaced by a bad answer.
 
+## `dripsplan`: I split what I earn by the plan I wrote down
+
+I write my Drips config as YAML, JSON, or one line of YAML flow style:
+`{entries: [a/b, c/d], weights: [50, 50], note: 'hi, there'}`. A flow
+mapping is the whole config: it starts at column 0, it closes on the
+same line, and nothing follows it. Commas split its pairs only at the
+top level, so a comma inside the entries list or a quoted note stays
+with its value, and a plain apostrophe is text. I refuse a key named
+twice, an empty pair (a trailing comma is fine), a closer with no
+matching opener, a nested flow mapping as a value (no config value is
+a mapping), and a text key with no value (`note:`; `note: ''` is an
+empty note, and I accept it).
+
 ## Rules the tests pin
 
 1. The gap and the posting lock: a lock plus a transaction, with the gap

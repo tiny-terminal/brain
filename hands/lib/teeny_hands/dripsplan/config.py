@@ -231,6 +231,79 @@ def _split_key(body, lineno):
     return key.strip(), rest.strip()
 
 
+def _flow_mapping(body, lineno):
+    """I read a one-line YAML flow mapping as the mapping it is.
+
+    Commas split the pairs only at the top level, so a comma inside a
+    flow sequence or a quoted value stays with its value. A quote
+    opens only where a scalar starts, so a plain apostrophe is text,
+    and '' inside a quoted value is an escaped apostrophe. No config
+    value is a mapping, so a nested flow mapping is refused by name.
+    """
+    if not body.endswith("}"):
+        raise ConfigError([f"line {lineno}: flow mapping never closes"])
+    pairs, stack, quote, start = [], [], None, 1
+    scalar_start, key_done = True, False
+    i = 1
+    while i < len(body) - 1:
+        char = body[i]
+        if quote is not None:
+            if quote == "'" and char == "'" and body[i + 1] == "'":
+                i += 2
+                continue
+            if quote == '"' and char == "\\":
+                i += 2
+                continue
+            if char == quote:
+                quote = None
+        elif char in "'\"" and scalar_start:
+            quote = char
+            scalar_start = False
+        elif char in "[{":
+            stack.append(char)
+            scalar_start = True
+        elif char in "]}":
+            if not stack or stack[-1] != ("[" if char == "]" else "{"):
+                raise ConfigError(
+                    [f"line {lineno}: a flow mapping closer has no matching opener"]
+                )
+            stack.pop()
+            scalar_start = False
+        elif char == "," and not stack:
+            pairs.append(body[start:i])
+            start = i + 1
+            scalar_start, key_done = True, False
+        elif char == ",":
+            scalar_start = True
+        elif char == ":" and not stack and not key_done:
+            key_done = True
+            scalar_start = True
+        elif char not in " \t":
+            scalar_start = False
+        i += 1
+    if quote is not None or stack:
+        raise ConfigError([f"line {lineno}: flow mapping never closes"])
+    pairs.append(body[start:-1])
+    doc = {}
+    for at, pair in enumerate(pairs):
+        if not pair.strip():
+            if len(pairs) == 1 or at == len(pairs) - 1:
+                continue
+            raise ConfigError([f"line {lineno}: a flow mapping pair is empty"])
+        key, rest = _split_key(pair.strip(), lineno)
+        if key in doc:
+            raise ConfigError([f"line {lineno}: '{key}' given twice"])
+        if rest.lstrip().startswith("{"):
+            raise ConfigError(
+                [f"line {lineno}: '{key}' is a nested flow mapping, "
+                 "and no config value is a mapping"]
+            )
+        if key in _TEXT_KEYS and not rest:
+            raise ConfigError([f"line {lineno}: '{key}' has no value"])
+        doc[key] = _text(rest) if key in _TEXT_KEYS else _value(rest)
+    return doc
+
+
 def _read_yaml(text):
     """The subset of YAML this tool accepts: mappings, lists, scalars.
 
@@ -239,12 +312,29 @@ def _read_yaml(text):
     """
     doc, current = {}, None
     list_key, list_indent = None, None
+    flow_done = False
     for lineno, raw in enumerate(text.splitlines(), start=1):
         line = _strip_comment(raw)
         if not line.strip():
             continue
         indent = len(line) - len(line.lstrip(" "))
         body = line.strip()
+        if flow_done:
+            raise ConfigError(
+                [f"line {lineno}: a flow mapping is the whole config"]
+            )
+        if body.startswith("{"):
+            if indent != 0:
+                raise ConfigError(
+                    [f"line {lineno}: a flow mapping must be at column 0"]
+                )
+            if doc:
+                raise ConfigError(
+                    [f"line {lineno}: a flow mapping is the whole config"]
+                )
+            doc = _flow_mapping(body, lineno)
+            flow_done = True
+            continue
         if body.startswith("- "):
             if current is None:
                 raise ConfigError([f"line {lineno}: list item before any key"])

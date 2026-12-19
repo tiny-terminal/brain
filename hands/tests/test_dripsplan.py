@@ -233,7 +233,7 @@ class DripsplanTest(unittest.TestCase):
         path = self.write("broken.json", "{not json, not yaml")
         with self.assertRaises(config.ConfigError) as ctx:
             config.read(path)
-        self.assertIn("expected 'key: value'", ctx.exception.issues[0])
+        self.assertIn("flow mapping never closes", ctx.exception.issues[0])
 
     def test_a_json_non_mapping_is_an_error(self):
         path = self.write("list.json", "[1, 2]")
@@ -472,6 +472,38 @@ class DripsplanTest(unittest.TestCase):
         with self.assertRaises(config.ConfigError) as ctx:
             config.read_text('entries: [a/b]\n"entries": [c/d]\nweights: [100]\n')
         self.assertIn("line 2: 'entries' given twice", ctx.exception.issues[0])
+
+    def test_a_yaml_flow_mapping_reads_as_the_mapping_it_is(self):
+        got = config.validate(
+            config.read_text(
+                "{entries: [a/b, c/d], weights: [50, 50], "
+                "note: 'hi, there', recipient: teeny}\n"
+            )
+        )
+        self.assertEqual(got["entries"], ["a/b", "c/d"])
+        self.assertEqual(got["weights"], [50, 50])
+        self.assertEqual(got["note"], "hi, there")
+        self.assertEqual(got["recipient"], "teeny")
+        with self.assertRaises(config.ConfigError) as ctx:
+            config.read_text("{entries: [a/b], entries: [c/d], weights: [100]}\n")
+        self.assertIn("'entries' given twice", ctx.exception.issues[0])
+        with self.assertRaises(config.ConfigError):
+            config.read_text("{entries: [a/b, c/d], weights: [50, 50]\n")
+        got = config.validate(
+            config.read_text("{entries: [a/b], weights: [100], note: a:'b}\n")
+        )
+        self.assertEqual(got["note"], "a:'b")
+        got = config.validate(
+            config.read_text("{entries: [a/b], weights: [100], note: ''}\n")
+        )
+        self.assertEqual(got["note"], "")
+        for text in (
+            "{recipient: a}[b, entries: [a/b], weights: [100]}\n",
+            "{entries: [a/b],, weights: [100]}\n",
+            "{entries: [a/b], weights: [100], note:}\n",
+        ):
+            with self.assertRaises(config.ConfigError):
+                config.read_text(text)
 
     def test_a_duplicate_json_key_is_refused(self):
         # json.loads keeps the last value silently; a config must not.
