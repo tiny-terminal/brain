@@ -69,6 +69,33 @@ MAX_RECORD_BYTES = 512 * 1024
 LIMIT_DEFAULT = 10
 
 
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A run pick naming its post twice would be read back as its last post, and a slot intent naming a key twice as its last word."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
+def _stored(raw):
+    if not raw:
+        return None
+    try:
+        return _loads(raw)
+    except (ValueError, RecursionError):
+        return None
+
 def db():
     conn = hand.open_db(SCHEMA)
     hand.add_columns(conn, "studio_runs", COLUMNS)
@@ -138,10 +165,10 @@ def runs(limit: int = LIMIT_DEFAULT, full: bool = False) -> Json:
                 "seed": r["seed"], "explore": bool(r["explore"]), "outcome": r["outcome"], "reason": r["reason"],
                 "models": {"writer": r["writer_model"], "editor": r["editor_model"]},
                 "pitches": r["pitches"], "drafts": r["drafts"], "calls": r["calls"], "secs": r["secs"],
-                "pick": json.loads(r["pick"]) if r["pick"] else None, "kind": r["kind"] or "run",
+                "pick": _stored(r["pick"]), "kind": r["kind"] or "run",
                 "post_id": r["post_id"]}
         if full:
-            item["record"] = json.loads(r["record"])
+            item["record"] = _stored(r["record"])
         out.append(item)
     return {"runs": out}
 
@@ -189,7 +216,7 @@ def _intent(raw: str | None) -> Any:
     if not raw:
         return None
     try:
-        return json.loads(raw)
+        return _loads(raw)
     except (ValueError, RecursionError):
         return {"truncated": True, "intent": raw[:MAX_INTENT_CHARS]}
 

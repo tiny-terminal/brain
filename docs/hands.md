@@ -3997,6 +3997,8 @@ Teeny's own hand (docs/roadmap.md, A13). Reads only; DRY_RUN does not apply.
 
 ## `story`: the story so far, and the studio's desk
 
+A run pick, record or slot intent that names a key twice is unreadable, never its last value.
+
 The running stories Teeny's posts come back to, and the desk whose newest
 events the studio's feed offers as at most two cards of Teeny's own. Teeny's own hand (not frozen): it decides which story a post
 belongs to, never what happened. Code: `teeny_hands/story/`.
