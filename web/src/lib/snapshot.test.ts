@@ -445,6 +445,54 @@ describe("checkSnapshot", () => {
       }),
     ).toBeUndefined()
   })
+  it("refuses a tally that is not biggest first", () => {
+    // assemble sorts the tally by count descending, kind ascending on a
+    // tie, and the counter prints the rows in the order it is given: a
+    // tally running smallest first is a snapshot assemble never
+    // produced, and would lead with the rarest kind.
+    const live = {
+      ...HOME,
+      receipts: {
+        ...HOME.receipts,
+        head: 11,
+        latest: [{ seq: 11, kind: "x.post", at: "2026-11-28T00:00:00Z" }],
+        tally: [
+          { kind: "x.post", count: 7 },
+          { kind: "x.reply", count: 3 },
+          { kind: "x.repost", count: 1 },
+        ],
+        window: { from: "2026-11-28T00:00:00Z", count: 11, complete: false },
+      },
+    }
+    expect(checkSnapshot(live)).toBeTruthy()
+    expect(
+      checkSnapshot({
+        ...live,
+        receipts: { ...live.receipts, tally: [...live.receipts.tally].reverse() },
+      }),
+    ).toBeUndefined()
+    // A tie runs kind ascending, as assemble's sort leaves it.
+    const tied = {
+      ...live,
+      receipts: {
+        ...live.receipts,
+        head: 4,
+        latest: [{ seq: 4, kind: "x.post", at: "2026-11-28T00:00:00Z" }],
+        tally: [
+          { kind: "x.post", count: 2 },
+          { kind: "x.reply", count: 2 },
+        ],
+        window: { from: "2026-11-28T00:00:00Z", count: 4, complete: false },
+      },
+    }
+    expect(checkSnapshot(tied)).toBeTruthy()
+    expect(
+      checkSnapshot({
+        ...tied,
+        receipts: { ...tied.receipts, tally: [...tied.receipts.tally].reverse() },
+      }),
+    ).toBeUndefined()
+  })
   it("refuses a live snapshot with a tally but no window", () => {
     expect(
       checkSnapshot({
