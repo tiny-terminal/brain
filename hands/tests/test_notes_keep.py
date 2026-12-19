@@ -123,6 +123,31 @@ class SnapshotTest(KeepCase):
         # 48 hourly ones (the six-hour window lies inside them) and about 13 daily ones.
         self.assertLessEqual(len(self.stamps()), 48 + 15)
 
+    def test_a_folder_nested_past_the_bound_is_left_and_stops_no_snapshot(self):
+        self.journal(2)
+        notes_keep.snapshot()
+        # A snapshot folder and an interrupted one, each nested deeper than
+        # pruning will descend: neither can be emptied, so both stay, and
+        # neither the cleanup before the snapshot nor the pruning after it
+        # may fail the run or claim a pruning that did not happen.
+        deep = self.keep / stamp(T0 - 20 * DAY)
+        (deep / "a" / "b" / "c" / "d").mkdir(parents=True)
+        (deep / "a" / "b" / "c" / "d" / "left.md").write_text("left\n")
+        partial = self.keep / ".partial-20261101T000000Z"
+        (partial / "a" / "b" / "c" / "d").mkdir(parents=True)
+        (partial / "a" / "b" / "c" / "d" / "left.md").write_text("left\n")
+        plain = self.keep / stamp(T0 - 19 * DAY)
+        plain.mkdir(parents=True)
+        (plain / "JOURNAL.md").write_text("old\n")
+        self.at(T0 + 600)
+        self.journal(3)
+        out = notes_keep.snapshot()
+        self.assertEqual(out["taken"], f"notes/.keep/{stamp(T0 + 600)}")
+        self.assertEqual(out["pruned"], [stamp(T0 - 19 * DAY)])
+        self.assertTrue((deep / "a" / "b" / "c" / "d" / "left.md").exists())
+        self.assertTrue(partial.exists())
+        self.assertFalse(plain.exists())
+
 
 class SymlinkTest(KeepCase):
     def test_a_symlink_in_notes_is_never_followed(self):

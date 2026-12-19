@@ -186,26 +186,36 @@ def _stamps(keep: int) -> list[str]:
 # --- removing without following a link ---------------------------------------------------
 
 
-def _remove(parent: int, name: str, depth: int = 0) -> None:
+def _remove(parent: int, name: str, depth: int = 0) -> bool:
     """Removes NAME from PARENT: a link or file is unlinked, a real folder is
-    emptied first, never through a link. Bounded depth: a snapshot is flat."""
+    emptied first, never through a link. Bounded depth: a snapshot is flat.
+    Answers whether NAME is gone. A folder nested past the bound, or one I
+    cannot empty, is left where it is: the mind can leave anything in
+    notes/, and one such folder must not stop every snapshot after it."""
     try:
         found = os.stat(name, dir_fd=parent, follow_symlinks=False)
     except FileNotFoundError:
-        return
+        return True
     if not stat.S_ISDIR(found.st_mode):
-        os.unlink(name, dir_fd=parent)
-        return
+        try:
+            os.unlink(name, dir_fd=parent)
+        except OSError:
+            return False
+        return True
     fd = _open_dir(parent, name)
     if fd is None:
-        return
+        return False
     try:
         if depth < 4:
             for child in os.listdir(fd):
                 _remove(fd, child, depth + 1)
     finally:
         os.close(fd)
-    os.rmdir(name, dir_fd=parent)
+    try:
+        os.rmdir(name, dir_fd=parent)
+    except OSError:
+        return False
+    return True
 
 
 # --- the alerts --------------------------------------------------------------------------
@@ -413,8 +423,7 @@ def snapshot() -> Json:
             _save_alerts(open_alerts)
         kept = keep_set(stamps, t, {a["stamp"] for a in open_alerts})
         for s in stamps:
-            if s not in kept:
-                _remove(keep, s)
+            if s not in kept and _remove(keep, s):
                 out["pruned"].append(s)
     finally:
         os.close(keep)  # and the lock with it
