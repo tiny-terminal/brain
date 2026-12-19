@@ -171,7 +171,10 @@ def embed_template(release: str, bundle: str) -> None:
         template = fh.read()
     with open(tpath, encoding="utf-8") as fh:
         config = json.load(fh)
-    config["chat_template"] = template
+    # A blank jinja file is a torn write, not a template: embedding it
+    # would wipe the chat template tokenizer_config already carries.
+    if template.strip():
+        config["chat_template"] = template
     for key in ("is_local", "local_files_only"):
         config.pop(key, None)
     with open(tpath, "w", encoding="utf-8") as fh:
