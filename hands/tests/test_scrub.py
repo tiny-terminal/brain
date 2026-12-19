@@ -31,6 +31,17 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_burkinabe_cnib_is_taken_out(self):
+        self.assertEqual(scrub('id B12345678 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id B87654321 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id A12345678 ok'), 'id A12345678 ok')
+        self.assertEqual(scrub('id B1234567 ok'), 'id B1234567 ok')
+        self.assertEqual(scrub('id B123456789 ok'), 'id B123456789 ok')
+        self.assertEqual(scrub('id b12345678 ok'), 'id b12345678 ok')
+        self.assertEqual(scrub('id B1234 5678 ok'), 'id B1234 5678 ok')
+        self.assertEqual(scrub('id AB12345678 ok'), 'id AB12345678 ok')
+        self.assertEqual(scrub('id B1234567A ok'), 'id B1234567A ok')
+
 
 if __name__ == "__main__":
     unittest.main()
