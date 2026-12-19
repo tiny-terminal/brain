@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_steam_id_is_taken_out(self):
+        self.assertEqual(scrub('player STEAM_0:1:12345678 ok'), 'player [redacted] ok')
+        self.assertEqual(scrub('player STEAM_1:0:87654321 ok'), 'player [redacted] ok')
+        self.assertEqual(scrub('player STEAM_6:1:12345678 ok'), 'player STEAM_6:1:12345678 ok')
+        self.assertEqual(scrub('player STEAM_0:2:12345678 ok'), 'player STEAM_0:2:12345678 ok')
+        self.assertEqual(scrub('player steam_0:1:12345678 ok'), 'player steam_0:1:12345678 ok')
+        self.assertEqual(scrub('player STEAM_0:1:12345678901 ok'), 'player STEAM_0:1:12345678901 ok')
+        self.assertEqual(scrub('player STEAM_0:1: ok'), 'player STEAM_0:1: ok')
+        self.assertEqual(scrub('player STEAM-0:1:12345678 ok'), 'player STEAM-0:1:12345678 ok')
+        self.assertEqual(scrub('player STEAM_0-1-12345678 ok'), 'player STEAM_0-1-12345678 ok')
+        self.assertEqual(scrub('player ASTEAM_0:1:12345678 ok'), 'player ASTEAM_0:1:12345678 ok')
+        self.assertEqual(scrub('player STEAM_0:1:12345678A ok'), 'player STEAM_0:1:12345678A ok')
+        self.assertEqual(scrub('player STEAM_0:1:1234ABCD ok'), 'player STEAM_0:1:1234ABCD ok')
+
 
 if __name__ == "__main__":
     unittest.main()
