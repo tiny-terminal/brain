@@ -31,6 +31,21 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_indian_gstin_is_taken_out(self):
+        self.assertEqual(scrub('id 27ABCDE1234F1Z5 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 06PQRST6789K2Z3 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 27abcde1234f1z5 ok'), 'id 27abcde1234f1z5 ok')
+        self.assertEqual(scrub('id 7ABCDE1234F1Z5 ok'), 'id 7ABCDE1234F1Z5 ok')
+        self.assertEqual(scrub('id 271ABCDE1234F1Z5 ok'), 'id 271ABCDE1234F1Z5 ok')
+        self.assertEqual(scrub('id 27ABCD1234F1Z5 ok'), 'id 27ABCD1234F1Z5 ok')
+        self.assertEqual(scrub('id 27ABCDEF1234F1Z5 ok'), 'id 27ABCDEF1234F1Z5 ok')
+        self.assertEqual(scrub('id 27ABCDE123F1Z5 ok'), 'id 27ABCDE123F1Z5 ok')
+        self.assertEqual(scrub('id 27ABCDE12345F1Z5 ok'), 'id 27ABCDE12345F1Z5 ok')
+        self.assertEqual(scrub('id 27ABCDE1234F1A5 ok'), 'id 27ABCDE1234F1A5 ok')
+        self.assertEqual(scrub('id A27ABCDE1234F1Z5 ok'), 'id A27ABCDE1234F1Z5 ok')
+        self.assertEqual(scrub('id 27ABCDE1234F1Z5A ok'), 'id 27ABCDE1234F1Z5A ok')
+        self.assertEqual(scrub('id 27-ABCDE1234F1Z5 ok'), 'id 27-ABCDE1234F1Z5 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
