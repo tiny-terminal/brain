@@ -111,8 +111,14 @@ def load_state(path, at):
 
 
 def append_log(directory, entry):
-    with (directory / "log.jsonl").open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(entry, sort_keys=True) + "\n")
+    with (directory / "log.jsonl").open("a+b") as handle:
+        handle.seek(0, os.SEEK_END)
+        lead = b""
+        if handle.tell():
+            handle.seek(-1, os.SEEK_END)
+            if handle.read(1) != b"\n":
+                lead = b"\n"
+        handle.write(lead + (json.dumps(entry, sort_keys=True) + "\n").encode())
 
 
 def save_state(directory, name, value):

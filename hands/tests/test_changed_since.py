@@ -223,6 +223,15 @@ class ChangedSinceTest(unittest.TestCase):
         self.assertEqual(result["gap_seconds"], 7200)
         self.assertEqual(result["next_at"], "2026-12-03T08:05:00Z")
 
+    def test_a_torn_log_line_does_not_swallow_the_next_entry(self):
+        self.read(T0)
+        with Path(self.directory, "log.jsonl").open("a", encoding="utf-8") as handle:
+            handle.write('{"at": "2026-12-03T07:00:00Z", "kind": "du')
+        self.due(T1)
+        _, result, _ = self.call("stats", "--hours", "48", "--now", T2)
+        self.assertEqual(result["checks_made"], 1)
+        self.assertEqual(result["due_calls"], 1)
+
     def test_stats_calls_are_logged(self):
         self.read(T0)
         self.call("stats", "--hours", "48", "--now", T1)
