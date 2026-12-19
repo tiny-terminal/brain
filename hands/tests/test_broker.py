@@ -246,6 +246,15 @@ class StartUpTest(BrokerCase):
         self.assertEqual((library / "SOUL.md").read_text(), (REPO / "brain" / "SOUL.md").read_text())
         self.assertFalse(stale.exists(), "a skill dropped from the repo leaves the library")
 
+    def test_a_request_that_names_a_field_twice_is_refused_not_carried_out_as_its_last_value(self):
+        # A plain json load keeps the last duplicate, so a body naming a
+        # field twice was ledgered and carried out as its second value
+        # with no sign the first was there.
+        self.start()
+        code, out = self.post("/goals", raw=b'{"verb": "list", "verb": "list"}')
+        self.assertEqual((code, out["status"]), (403, "refused"), out)
+        self.assertEqual(self.hand_calls(), [])
+
     def test_the_port_defaults_to_7790(self):
         self.settings(BROKER_PORT=None)
         self.assertEqual(self.broker("install").returncode, 0)

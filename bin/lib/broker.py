@@ -162,6 +162,21 @@ import webfetch  # noqa: E402
 
 Json = dict[str, Any]
 
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A request naming a field twice could be ledgered as one ask and carried out as another."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 #: Loopback only: the broker is never reachable from off the box.
 HOST = "127.0.0.1"
 DEFAULT_PORT = 7790
@@ -550,7 +565,7 @@ def _oh(method: str, params: Json) -> Any:
                           timeout=OH_TIMEOUT_SECS)
     if proc.returncode != 0:
         raise RuntimeError(f"the core's {method} failed: {proc.stderr.strip()[-300:] or f'exit {proc.returncode}'}")
-    return json.loads(proc.stdout) if proc.stdout.strip() else None
+    return _loads(proc.stdout) if proc.stdout.strip() else None
 
 
 def _wakes() -> list[Json]:
@@ -1621,7 +1636,7 @@ class Handler(BaseHTTPRequestHandler):
         if not raw.strip():
             return {}
         try:
-            body = json.loads(raw)
+            body = _loads(raw)
         except (ValueError, UnicodeDecodeError):
             raise Refused("the body is not JSON") from None
         if not isinstance(body, dict):
