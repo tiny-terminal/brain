@@ -93,7 +93,9 @@ def _texts(item: Any) -> list[str]:
     text and the files it points at."""
     get = item.get if isinstance(item, Mapping) else (lambda k, d=None: getattr(item, k, d))
     out = [str(get(k, "") or "") for k in ("id", "kind", "subject", "text")]
-    out += [str(f) for f in get("files", None) or []]
+    files = get("files", None) or []
+    out += [files] if isinstance(files, str) else \
+        [str(f) for f in files] if isinstance(files, Iterable) else []
     return out
 
 
