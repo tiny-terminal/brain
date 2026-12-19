@@ -434,6 +434,33 @@ class VoteTest(Scratch):
         self.assertEqual([t["votes"] for t in got["tally"]], [0, 2, 0])
         self.assertEqual(got["winner"], self.ids[1])
 
+    def test_a_change_of_mind_seen_in_one_batch_counts_the_last_post(self):
+        # One ingest poll stamps every row it stores with the same seen_at
+        # and inserts the timeline newest first, so ann's two replies land
+        # in one batch, newest row first. Her last post (9002) is the vote
+        # that counts, not the first one the batch happened to store last.
+        self.opened()
+        self._rows([("9002", "id-ann", "ann", "2", T0 + 100),
+                    ("9001", "id-ann", "ann", "1", T0 + 100)])
+        got = self.votes.current()["vote"]["so_far"]
+        self.assertEqual(got["accounts"], 1)
+        self.assertEqual([t["votes"] for t in got["tally"]], [0, 1, 0])
+        self.assertEqual(got["winner"], self.ids[1])
+
+    def test_a_smaller_id_seen_in_a_later_poll_does_not_overwrite_the_last_post(self):
+        # The last vote is the last post, not the last row an ingest batch
+        # happened to see: ann's later post (9002, vote 2) is seen in an
+        # earlier poll, her earlier post (9001, vote 1) only in a later
+        # poll with a larger seen_at. Post id outranks seen_at, so the
+        # tally still follows 9002.
+        self.opened()
+        self._rows([("9002", "id-ann", "ann", "2", T0 + 100),
+                    ("9001", "id-ann", "ann", "1", T0 + 200)])
+        got = self.votes.current()["vote"]["so_far"]
+        self.assertEqual(got["accounts"], 1)
+        self.assertEqual([t["votes"] for t in got["tally"]], [0, 1, 0])
+        self.assertEqual(got["winner"], self.ids[1])
+
     def _rows(self, rows):
         conn = hand.db()
         conn.executemany(
