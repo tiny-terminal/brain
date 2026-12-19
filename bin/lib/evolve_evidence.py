@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import sqlite3
 import sys
 import tomllib
@@ -378,6 +379,15 @@ def heard(db: Ledgers, now: float) -> Json | None:
     return {"note": HEARD_NOTE, "about_you": about, "by_source": dict(sorted(by_source.items()))}
 
 
+def _count(value: Any) -> int | float | None:
+    """A cached count as a number, or None: a torn cache row may hold a
+    string, a boolean or a non-finite float where the count belongs, and
+    sorting the stories by it must not crash the evidence."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value if math.isfinite(value) else None
+
+
 def outside(db: Ledgers, since: float, now: float) -> Json | None:
     """What Teeny read of the world lately: the notes of surface `world` by
     their first line (an idle look at a feed is left out: it is a list of
@@ -398,8 +408,8 @@ def outside(db: Ledgers, since: float, now: float) -> Json | None:
             continue
         if isinstance(item, dict) and item.get("title") and (item.get("time") or 0) >= since \
                 and str(item.get("id")) not in known:
-            stories.append({"title": short(item["title"], 120), "points": item.get("score"),
-                            "comments": item.get("descendants")})
+            stories.append({"title": short(item["title"], 120), "points": _count(item.get("score")),
+                            "comments": _count(item.get("descendants"))})
     stories.sort(key=lambda s: -(s.get("points") or 0))
     if not notes and not stories and not ears:
         return None
