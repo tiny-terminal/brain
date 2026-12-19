@@ -174,15 +174,25 @@ def _run(argv: list[str], *, env: dict | None = None, timeout: float,
         raise GateError(f"cannot run {' '.join(argv[:2])}: {exc}")
 
 
+def _git_env() -> dict[str, str]:
+    """This process's environment without git's own variables: --root names
+    the checkout to check, but an inherited GIT_DIR, GIT_WORK_TREE or
+    GIT_INDEX_FILE (a git hook exports them) would point every git call at
+    another repository or index, and the gate would pass or refuse that
+    one instead of the candidate."""
+    return {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+
+
 def _git(root: str | Path, *args: str) -> str:
-    proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+                          env=_git_env())
     if proc.returncode != 0:
         raise GateError(f"git {' '.join(args)}: {proc.stderr.strip()}")
     return proc.stdout
 
 
 def _git_bytes(root: str | Path, *args: str) -> bytes:
-    proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True)
+    proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True, env=_git_env())
     if proc.returncode != 0:
         raise GateError(f"git {' '.join(args)}: {proc.stderr.decode(errors='replace').strip()}")
     return proc.stdout

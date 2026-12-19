@@ -746,6 +746,20 @@ check "an uncommitted edit and an untracked file are refused" test "$code" = 1
 check "the uncommitted edit names frozen-path" sh -c "jq -e '.refused[].rule == \"frozen-path\"' '$scratch/out' >/dev/null"
 g reset -q --hard && g clean -qfd
 
+# --- an inherited GIT_DIR does not move the gate to another checkout -------
+# A git hook exports GIT_DIR/GIT_WORK_TREE; with them inherited, git -C
+# would resolve BASE..HEAD in that other checkout (here a clean clone at
+# the base, so the diff is empty) and pass this candidate's frozen edit.
+branch
+put bin/act "loosened"
+commit
+git clone -q "$fx" "$scratch/other"
+git -C "$scratch/other" switch -q --detach "$base"
+code=0
+GIT_DIR="$scratch/other/.git" GIT_WORK_TREE="$scratch/other" run "$base" HEAD || code=$?
+check "a GIT_DIR naming another checkout does not pass a frozen edit" test "$code" = 1
+check "the frozen edit is still the one named" sh -c "jq -e '.refused[].rule == \"frozen-path\"' '$scratch/out' >/dev/null"
+
 # --- it fails closed ----------------------------------------------------------------
 code=0
 run no-such-ref HEAD || code=$?
