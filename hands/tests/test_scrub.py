@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_lei_is_taken_out(self):
+        self.assertEqual(scrub('id ABCD1234EFGH5678IJ90 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 1234567890ABCDEFGH12 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id ABCD1234EFGH5678IJ9 ok'), 'id ABCD1234EFGH5678IJ9 ok')
+        self.assertEqual(scrub('id ABCD1234EFGH5678IJ901 ok'), 'id ABCD1234EFGH5678IJ901 ok')
+        self.assertEqual(scrub('id abcd1234efgh5678ij90 ok'), 'id abcd1234efgh5678ij90 ok')
+        self.assertEqual(scrub('id ABCD1234EFGH5678IJ9A ok'), 'id ABCD1234EFGH5678IJ9A ok')
+        self.assertEqual(scrub('id ZABCD1234EFGH5678IJ90 ok'), 'id ZABCD1234EFGH5678IJ90 ok')
+        self.assertEqual(scrub('id ABCD1234EFGH5678IJ90Z ok'), 'id ABCD1234EFGH5678IJ90Z ok')
+        self.assertEqual(scrub('id ABCD-1234EFGH5678IJ90 ok'), 'id ABCD-1234EFGH5678IJ90 ok')
+        self.assertEqual(scrub('id ABCD1234 EFGH5678IJ90 ok'), 'id ABCD1234 EFGH5678IJ90 ok')
+        self.assertEqual(scrub('id ABCD1234EFGH5678I90 ok'), 'id ABCD1234EFGH5678I90 ok')
+        self.assertEqual(scrub('id ABCD1234EFGH5678IJ9-0 ok'), 'id ABCD1234EFGH5678IJ9-0 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
