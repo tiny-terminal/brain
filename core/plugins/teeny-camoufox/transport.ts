@@ -6,6 +6,42 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 
 export type Answer = Record<string, unknown> & { ok: boolean; error?: string };
+/** True when any object in TEXT names a key twice (an escaped spelling counts). JSON.parse alone keeps the last value, so an answer that names a field twice is ambiguous about which value was meant. */
+function hasDuplicateKeys(text: string): boolean {
+  const stack: Array<Set<string> | null> = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i] as string;
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      const token = text.slice(i, j + 1);
+      let k = j + 1;
+      while (k < text.length && /\s/.test(text[k] as string)) k += 1;
+      const top = stack[stack.length - 1];
+      if (top && text[k] === ":") {
+        let key: string;
+        try { key = JSON.parse(token) as string; } catch { return true; }
+        if (top.has(key)) return true;
+        top.add(key);
+      }
+      i = j + 1;
+    } else if (ch === "{") { stack.push(new Set()); i += 1; }
+    else if (ch === "[") { stack.push(null); i += 1; }
+    else if (ch === "}" || ch === "]") { stack.pop(); i += 1; }
+    else i += 1;
+  }
+  return false;
+}
+
+/** One driver line as an answer, or undefined when it is not one object naming each field once. */
+export function answerLine(line: string): (Answer & { id?: number }) | undefined {
+  if (hasDuplicateKeys(line)) return undefined;
+  let a: unknown;
+  try { a = JSON.parse(line) as unknown; } catch { return undefined; }
+  return typeof a === "object" && a !== null && !Array.isArray(a) ? (a as Answer & { id?: number }) : undefined;
+}
+
 
 export interface Transport {
   call(op: string, args?: Record<string, unknown>, timeoutMs?: number): Promise<Answer>;
@@ -53,12 +89,8 @@ export class DriverProcess implements Transport {
     this.child = child;
     this.fresh = true;
     createInterface({ input: child.stdout }).on("line", (line) => {
-      let a: Answer & { id?: number };
-      try {
-        a = JSON.parse(line) as Answer & { id?: number };
-      } catch {
-        return;
-      }
+      const a = answerLine(line);
+      if (!a) return;
       const w = typeof a.id === "number" ? this.waiting.get(a.id) : undefined;
       if (!w) return;
       clearTimeout(w.timer);
