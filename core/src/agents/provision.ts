@@ -37,7 +37,14 @@ export class AgentCatalog {
   reload(): void {
     const native = this.root ? loadNativeDefs(this.brainDir, this.root) : { defs: [], errors: {} };
     this.nativeErrors = native.errors;
-    this.defs = new Map([SIMPLE_AGENT, ...loadAgentDefs(this.brainDir), ...native.defs].map((d) => [d.id, d]));
+    const defs = new Map<string, AgentDef>();
+    for (const def of [SIMPLE_AGENT, ...loadAgentDefs(this.brainDir), ...native.defs]) {
+      // Two definitions with one id: the later silently replaced the earlier in the map,
+      // and one agent (its prompt, tools and model) simply never existed.
+      if (defs.has(def.id)) throw new Error(`agent id "${def.id}" is defined twice`);
+      defs.set(def.id, def);
+    }
+    this.defs = defs;
   }
 
   definitions(): AgentDef[] {

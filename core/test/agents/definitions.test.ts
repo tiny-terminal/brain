@@ -135,6 +135,16 @@ describe("AgentCatalog", () => {
     expect(readFileSync(join(ws, "AGENTS.md"), "utf8")).toBe("v2\n");
     expect(() => catalog.prepare("nobody")).toThrow(/unknown agent/);
   });
+
+  it("refuses two definitions with one id, not whichever loaded last", () => {
+    const dir = mkdtempSync(join(tmpdir(), "brain-"));
+    mkdirSync(join(dir, "agents"), { recursive: true });
+    const toml = 'id = "x"\nomit_identity = true\n[tools]\nnamed = []\n';
+    writeFileSync(join(dir, "agents/x.toml"), toml);
+    writeFileSync(join(dir, "agents/y.toml"), toml);
+    const out = mkdtempSync(join(tmpdir(), "oc-"));
+    expect(() => new AgentCatalog(dir, out)).toThrow(/agent id "x" is defined twice/);
+  });
 });
 
 describe("repeat_limit in an agent's toml", () => {
