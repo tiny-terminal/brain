@@ -281,6 +281,14 @@ assert "evolve" in brain and "evolve-credit" in brain and "evolve-watch" not in 
 assert "evolve" not in pinned and "evolve-credit" not in pinned and "evolve-watch" in pinned' "$repo/brain/cron.toml" "$repo/evals/cron.pinned.toml"
 check "and the schedule passes seed-cron --check" env -u TEENY_ROOT "$repo/bin/seed-cron" --check --file "$repo/brain/cron.toml"
 
+check "a torn epoch past float range or non-finite reads as no time, not a crash" python3 -c 'import json, sys
+sys.path.insert(0, sys.argv[1] + "/bin/lib")
+sys.path.insert(0, sys.argv[1] + "/hands/lib")
+import evolve_outcomes as o
+assert o._epoch(json.loads("{\"at\": 1" + "0" * 400 + "}")["at"]) is None
+assert o._epoch(float("inf")) is None and o._epoch(float("nan")) is None
+assert o._epoch(1700000000000) == 1700000000.0 and o._epoch(1700000000) == 1700000000.0' "$repo"
+
 if [ "$failures" -gt 0 ]; then
   printf '%d failure(s)\n' "$failures" >&2
   exit 1
