@@ -136,6 +136,27 @@ class CreditTest(Scratch):
         credit.probed(token, 200)
         self.assertEqual(row()["strikes"], 1)
 
+    def test_a_probe_answer_after_its_lease_changes_nothing(self):
+        self.refused()
+        self.at(T0 + 15 * MINUTE)
+        at, token = credit.enter()
+        self.assertTrue(token)
+        # Nobody else probes, so the row still names this prober; but its
+        # lease has run out, and its answer is stale either way it went:
+        # a late 200 does not end the pause, a late 402 does not lengthen it.
+        late = T0 + 15 * MINUTE + credit.PROBE_LEASE
+        self.at(late)
+        self.assertGreater(credit.probed(token, 200), late)
+        self.assertEqual((row()["strikes"], row()["until"]), (1, T0 + 15 * MINUTE))
+        self.assertGreater(credit.probed(token, 402), late)
+        self.assertEqual((row()["strikes"], row()["until"]), (1, T0 + 15 * MINUTE))
+        # The next caller probes afresh, and that answer counts.
+        at, fresh = credit.enter()
+        self.assertTrue(fresh)
+        self.assertNotEqual(fresh, token)
+        self.assertIsNone(credit.probed(fresh, 200))
+        self.assertIsNone(row())
+
     def test_calls_already_under_way_neither_lengthen_nor_end_it(self):
         first = credit.ran_out()
         self.at(T0 + MINUTE)

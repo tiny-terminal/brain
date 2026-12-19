@@ -133,7 +133,15 @@ def probed(token: str, status: int | None) -> float | None:
                 row = _row(conn)
                 if row is None:
                     return None
-                if row["probe"] != token:
+                lease_over = (not isinstance(row["probe_until"], (int, float))
+                              or isinstance(row["probe_until"], bool)
+                              or row["probe_until"] <= now)
+                if row["probe"] != token or lease_over:
+                    # The lease is the probe's whole claim on the row: an
+                    # answer that arrives after it ran out is stale, even
+                    # when nobody else has probed since and the row still
+                    # names this prober, so it neither ends the pause nor
+                    # lengthens it. The next caller probes afresh.
                     return max(now + 1, _next_at(row, now))
                 if status == 200:
                     conn.execute("DELETE FROM x_credit_pause WHERE id = 1")
