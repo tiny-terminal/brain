@@ -597,6 +597,10 @@ token stays hands/gh's, and every word it publishes goes through
 (`bin/babysit`, every 10 minutes) runs `sweep`. Frozen to Teeny, like
 `gh`: the code that merges Teeny's changes is not Teeny's to edit.
 
+A doctor report or fallback marker that names a key twice is read as no
+report, and a history line that names a key twice is skipped: an
+ambiguous record is never settled on its last value.
+
 The audit is code, never a model. A pull request is strangers' text, and
 the thing that decides whether it merges must not be something it can talk
 to. It reads the title, body, branch, every commit, every changed file's

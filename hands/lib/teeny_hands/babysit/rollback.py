@@ -64,6 +64,23 @@ from .api import PullsApi
 
 Json = dict[str, Any]
 
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A doctor report naming `ok` twice, or a fallback marker naming `at` twice, would judge a deploy on its last word instead of as no report at all."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 ROLLBACK_WINDOW_MINUTES = 60
 ROLLBACK_BLOCK_HOURS = 24
 DOCTOR = "doctor.json"
@@ -175,7 +192,7 @@ def _when(value: Any) -> float | None:
 
 def _read(name: str) -> Json | None:
     try:
-        value = json.loads((hand.state_dir() / name).read_text(encoding="utf-8"))
+        value = _loads((hand.state_dir() / name).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     return value if isinstance(value, dict) else None
@@ -204,7 +221,7 @@ def _doctor_failures(start: float, end: float) -> list[str]:
         lines = []
     for line in lines:
         try:
-            kept = json.loads(line)
+            kept = _loads(line)
         except ValueError:
             continue
         if isinstance(kept, dict) and _inside(kept, start, end):
