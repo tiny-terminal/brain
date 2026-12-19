@@ -660,6 +660,12 @@ commit
 refuses "a new hand whose shebang is behind a BOM is refused" checks
 
 branch
+put brain/narrative/tool.ebuild "msg='x'"
+printf 'echo $msg\n' >>"$fx/brain/narrative/tool.ebuild"
+commit
+refuses "a changed .ebuild script with a shellcheck error is refused" checks
+
+branch
 cat >"$fx/brain/playbooks/ghost.md" <<'EOF'
 +++
 description = "a note from a hand that does not exist"
