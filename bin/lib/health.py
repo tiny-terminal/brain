@@ -406,9 +406,23 @@ def _path() -> Path:
     return hand.state_dir() / "health.json"
 
 
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A torn health.json naming `failures`/`alarm` twice could clear the count and the alarm the first values raised."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 def load() -> Json:
     try:
-        state = json.loads(_path().read_text())
+        state = _loads(_path().read_text())
     except (FileNotFoundError, ValueError):
         return dict(FRESH)
     return {**FRESH, **state} if isinstance(state, dict) else dict(FRESH)

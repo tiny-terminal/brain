@@ -39,6 +39,21 @@ CUT = error("model error: local-openai returned: provider stream ended before a 
 ISSUES = "/repos/tiny-terminal/brain/issues"
 
 
+class HealthStateTest(unittest.TestCase):
+    def test_a_state_that_names_a_key_twice_reads_as_fresh(self):
+        # A plain json load keeps the last duplicate, so a health.json
+        # naming failures and alarm twice (5 and an alarm, then 0 and
+        # null) loaded as no failures and no alarm: the count the alarm
+        # raised on was cleared by a value save() never wrote twice.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "health.json"
+            path.write_text('{"failures": 5, "failures": 0,'
+                            ' "alarm": "raised", "alarm": null}')
+            with mock.patch.object(health, "_path", lambda: path):
+                state = health.load()
+        self.assertEqual(state, health.FRESH)
+
+
 class HealthTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
