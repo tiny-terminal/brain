@@ -52,18 +52,18 @@ def path_finding(path: str) -> Finding | None:
     """Why a path may not be published, or None."""
     parts = [p for p in path.replace("\\", "/").split("/") if p]
     # Case is not a disguise: .ENV, ID_RSA and SECRETS/ are the same files.
-    lowered = [p.lower() for p in parts]
-    for part in lowered[:-1]:
+    # Every component is read, the leaf included: a file called `secrets`
+    # itself, and one under `.env.d/` or `teeny.env/`, are no safer than
+    # `secrets/teeny.env`.
+    for part in (p.lower() for p in parts):
         for name, rule in _DIR_RULES:
             if part == name:
                 return Finding(path, rule)
-    if lowered:
-        leaf = lowered[-1]
         for pattern, rule in _PATH_RULES:
             # .pub halves of SSH keys are public.
-            if fnmatch.fnmatch(leaf, pattern) and not (pattern == "id_*" and leaf.endswith(".pub")):
+            if fnmatch.fnmatch(part, pattern) and not (pattern == "id_*" and part.endswith(".pub")):
                 return Finding(path, rule)
-        if leaf in ("teeny.env", "core.token", "openhuman.key"):
+        if part in ("teeny.env", "core.token", "openhuman.key"):
             return Finding(path, "a Teeny secret file")
     return None
 
