@@ -92,6 +92,10 @@ def call(path, query=None):
         # page failed, so the thread's rows are partial and the run exits
         # nonzero — the same as a timeout, not a traceback.
         return {"status": "error", "raw": f"cannot run {cli}: {exc}"}
+    # The broker exits 0 only when the call is ok (a refused call exits 2),
+    # so a nonzero exit is a failed page even if it printed an ok answer first.
+    if p.returncode != 0:
+        return {"status": "error", "raw": f"broker exited {p.returncode}: {(p.stdout + p.stderr)[:300]}"}
     try:
         return _loads(p.stdout)
     except RecursionError:

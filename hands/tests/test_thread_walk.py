@@ -371,6 +371,28 @@ class ThreadWalkFlagsTest(unittest.TestCase):
         self.assertIn("mine: 1 rows, 1 answered, 0 unanswered", proc.stdout)
         self.assertIn("FOUND late", proc.stdout)
 
+    def test_a_broker_that_exits_nonzero_is_a_fetch_failure_even_with_an_ok_answer(self):
+        # I read the exit code before the answer: a broker that printed an ok
+        # page and then exited nonzero did not give me that page.
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = Path(tmp) / "teeny"
+            cli.write_text(
+                "#!/bin/sh\n"
+                "echo '{\"status\": \"ok\", \"result\": {\"json\": {\"comments\": [], \"has_more\": false, \"count\": 0}}}'\n"
+                "exit 9\n"
+            )
+            cli.chmod(0o755)
+            proc = self.run_tool(
+                "52d1af95-51a1-4dd8-84e0-5de3d3aa334c",
+                "--find", "dddddddd-1111-2222-3333-444444444444,late",
+                TEENY_CLI=str(cli),
+            )
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("FETCH-FAILED", proc.stdout)
+        self.assertIn("broker exited 9", proc.stdout)
+        self.assertIn("UNKNOWN late", proc.stdout)
+        self.assertNotIn("MISSING late", proc.stdout)
+
     def test_a_missing_cli_binary_is_a_fetch_failure_not_a_traceback(self):
         # A plain clone has no bin/teeny: the page failed, so the run ends
         # FETCH-FAILED with exit 1, the way a timeout does — no traceback.
