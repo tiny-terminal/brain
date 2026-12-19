@@ -247,6 +247,14 @@ def split_flags(argv):
                 continue
             if i + 1 >= len(argv):
                 raise ValueError(f"{argv[i]} needs a value")
+            if argv[i] == "--state-dir" and argv[i + 1].startswith("--"):
+                # `--state-dir $DIR --due` with DIR empty and unquoted
+                # swallows --due as the folder: I would read stdin as a
+                # check answer and record it under a folder called --due
+                # instead of answering the due check. A path is the one
+                # flag value that silently succeeds spelled like a
+                # flag.
+                raise ValueError("--state-dir needs a value")
             flags[argv[i][2:]] = argv[i + 1]
             i += 2
         elif argv[i].startswith("--"):

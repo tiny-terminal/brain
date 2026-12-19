@@ -325,6 +325,25 @@ class ChangedSinceTest(unittest.TestCase):
                 self.assertIn("changed-since:", error)
         self.assertFalse(Path(self.directory).exists())
 
+    def test_a_state_dir_that_swallows_the_next_flag_is_refused(self):
+        # `--state-dir $DIR --due` with DIR empty and unquoted hands me
+        # --due as the folder. Refuse it as a missing value instead of
+        # reading stdin as a check answer under a folder called --due.
+        output = io.StringIO()
+        errors = io.StringIO()
+        cwd = os.getcwd()
+        os.chdir(self.temp.name)
+        try:
+            with mock.patch("sys.stdin", mock.Mock(buffer=io.BytesIO(b"answer\n"))):
+                with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                    code = changed_since.main(["dispatches", "--state-dir", "--due", "--now", T0])
+        finally:
+            os.chdir(cwd)
+        self.assertEqual(code, 2)
+        self.assertEqual(output.getvalue(), "")
+        self.assertIn("--state-dir needs a value", errors.getvalue())
+        self.assertFalse(Path(self.temp.name, "--due").exists())
+
     def test_default_state_is_in_the_box_work_folder(self):
         with mock.patch.dict(os.environ, {"TEENY_CLI": "/h/bin/teeny"}, clear=False):
             self.assertEqual(changed_since.state_dir({}), Path("/h/work/changed-since"))
