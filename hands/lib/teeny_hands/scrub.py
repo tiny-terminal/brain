@@ -15,6 +15,13 @@ _HOST = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 #: but every other scrub consumer (moltbook material, bin/health) left
 #: them standing.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: A Spanish social
+#: security number is
+#: a two-digit province,
+#: seven or eight digits
+#: and two control digits,
+#: joined by slashes.
+_SPANISH_SOCIAL_SECURITY = re.compile(r"(?<![A-Za-z0-9/])\d{2}/\d{7,8}/\d{2}(?!\d|/\d|[A-Za-z])")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
@@ -35,6 +42,7 @@ def scrub(text: str, max_chars: int = MAX_CHARS) -> str:
     line = " ".join(str(text).split())
     line = _URL.sub("[url]", line)
     line = _EMAIL.sub("[address]", line)
+    line = _SPANISH_SOCIAL_SECURITY.sub("[redacted]", line)
     line = _IPV6_QUAD.sub("[host]", line)
     line = _IPV6.sub("[host]", line)
     line = _HOST.sub("[host]", line)

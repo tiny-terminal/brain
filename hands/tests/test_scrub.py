@@ -31,6 +31,21 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_spanish_social_security_number_is_taken_out(self):
+        self.assertEqual(scrub('id 28/12345678/40 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 08/1234567/90 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 281234567840 ok'), 'id 281234567840 ok')
+        self.assertEqual(scrub('id 2/12345678/40 ok'), 'id 2/12345678/40 ok')
+        self.assertEqual(scrub('id 281/12345678/40 ok'), 'id 281/12345678/40 ok')
+        self.assertEqual(scrub('id 28/123456/40 ok'), 'id 28/123456/40 ok')
+        self.assertEqual(scrub('id 28/123456789/40 ok'), 'id 28/123456789/40 ok')
+        self.assertEqual(scrub('id 28/12345678/4 ok'), 'id 28/12345678/4 ok')
+        self.assertEqual(scrub('id 28/12345678/400 ok'), 'id 28/12345678/400 ok')
+        self.assertEqual(scrub('id A28/12345678/40 ok'), 'id A28/12345678/40 ok')
+        self.assertEqual(scrub('id 28/12345678/40A ok'), 'id 28/12345678/40A ok')
+        self.assertEqual(scrub('id 28/12345678/40/12 ok'), 'id 28/12345678/40/12 ok')
+        self.assertEqual(scrub('id 28-12345678-40 ok'), 'id 28-12345678-40 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
