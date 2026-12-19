@@ -67,6 +67,13 @@ def _base() -> str:
     host = (parts.hostname or "").lower()
     if not host or (parts.scheme != "https" and not (parts.scheme == "http" and host in _LOCAL)):
         raise hand.HandError("CHAN_API_BASE must be https")
+    # The transport builds each request as base + path, so a base carrying
+    # a query or fragment puts every path inside it ("...?x=1/x/catalog.json"
+    # asks for the root, with the catalog in the query), and credentials in
+    # the base would ride along to whatever host it names. A base is an
+    # origin and a path, nothing else.
+    if parts.query or parts.fragment or parts.username or parts.password:
+        raise hand.HandError("CHAN_API_BASE must be https")
     return value
 
 
