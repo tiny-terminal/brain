@@ -192,6 +192,18 @@ class EligibilityTest(RoundCase):
         self.assertEqual(reasons["botty"], eligibility.AGENT)
         self.assertEqual(self.web.requests("GET", "/2/users"), [])  # every winner was known locally
 
+    def test_my_own_account_is_mine_however_its_handle_is_spelled(self):
+        # The entry's handle is lowered before the compare, so an own
+        # handle given in its usual case (or with its @) never matched
+        # and my own reply could enter my own round.
+        entry = {"handle": "teenydroid", "held": False, "unscreened": False, "address": "somewhere"}
+        facts = eligibility.Facts(created_at=0.0, followers=99, follows=True)
+        for own in ("TeenyDroid", "@teenydroid", "@TeenyDroid"):
+            self.assertEqual(
+                eligibility.local_reason(entry, own_handle=own, agent=False, duplicate=False,
+                                         facts=facts, deadline=200 * DAY),
+                eligibility.OWN, own)
+
     def test_the_bare_entry_template_is_not_a_duplicate(self):
         rows = [{"id": i, "created_at": i, "text": f"drop #1 entering, my wallet: {address(i)}"} for i in range(5)]
         self.assertEqual(eligibility.duplicates(rows), set())

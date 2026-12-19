@@ -174,7 +174,7 @@ def account_reason(facts: Facts, at: float, final: bool) -> str | None:
 def local_reason(entry: Mapping[str, Any], *, own_handle: str, agent: bool, duplicate: bool,
                  facts: Facts, deadline: float) -> str | None:
     """The first local rule `entry` fails, or None."""
-    if entry["handle"].lower() == own_handle:
+    if str(entry["handle"]).strip().removeprefix("@").lower() == own_handle.strip().removeprefix("@").lower():
         return OWN
     if entry["held"]:
         return HELD
