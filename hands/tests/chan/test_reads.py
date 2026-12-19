@@ -262,6 +262,186 @@ class PlainTextTest(Scratch):
             self.assertEqual(reads.plain(text), expected, text)
 
 
+    def test_charity_fundraising_and_gift_aid_identifiers_are_taken_out_from_one_table(self):
+        # A Gift Aid claim, a charity annual
+        # return or a fundraising complaint
+        # number is a short run of letters,
+        # digits, hyphens and spaces, so
+        # none of the family reaches scrub's
+        # key-like screen and the number a
+        # charity, a fundraiser or a donor
+        # asks for first, and the handle one
+        # claim, return or inquiry is filed
+        # under, left whole. I take every
+        # spelling out from one table; the
+        # label is what tells a real one
+        # from a lookalike -- a charity
+        # count, a donor count, a
+        # fundraising total, a Gift Aid rate
+        # -- which stays standing. The
+        # examples are built, not anyone's
+        # real numbers.
+        for text, expected in (
+            ('charity commission for england and wales reference GA12345678', 'charity commission for england and wales reference [key]'),
+            ('charity commission for northern ireland reference 12345678', 'charity commission for northern ireland reference [key]'),
+            ('office of the scottish charity regulator reference GA12345678', 'office of the scottish charity regulator reference [key]'),
+            ('scottish charitable incorporated organisation reference 12345678', 'scottish charitable incorporated organisation reference [key]'),
+            ('scottish charitable incorporated organization reference GA12345678', 'scottish charitable incorporated organization reference [key]'),
+            ('charitable incorporated organisation reference 12345678', 'charitable incorporated organisation reference [key]'),
+            ('charitable incorporated organization reference GA12345678', 'charitable incorporated organization reference [key]'),
+            ('gift aid small donations scheme reference 12345678', 'gift aid small donations scheme reference [key]'),
+            ('community amateur sports club reference GA12345678', 'community amateur sports club reference [key]'),
+            ('fundraising preference service reference 12345678', 'fundraising preference service reference [key]'),
+            ('scottish charity register reference GA12345678', 'scottish charity register reference [key]'),
+            ('register of charities reference 12345678', 'register of charities reference [key]'),
+            ('fundraising regulator reference GA12345678', 'fundraising regulator reference [key]'),
+            ('charity commission reference 12345678', 'charity commission reference [key]'),
+            ('charity register reference GA12345678', 'charity register reference [key]'),
+            ('charity tribunal reference 12345678', 'charity tribunal reference [key]'),
+            ('exempt charity reference GA12345678', 'exempt charity reference [key]'),
+            ('excepted charity reference 12345678', 'excepted charity reference [key]'),
+            ('oscr reference GA12345678', 'oscr reference [key]'),
+            ('ccni reference 12345678', 'ccni reference [key]'),
+            ('charity trustee disqualification reference GA12345678', 'charity trustee disqualification reference [key]'),
+            ('charity independent examination reference 12345678', 'charity independent examination reference [key]'),
+            ('charity governing document reference GA12345678', 'charity governing document reference [key]'),
+            ('charity serious incident reference 12345678', 'charity serious incident reference [key]'),
+            ('charity annual accounts reference GA12345678', 'charity annual accounts reference [key]'),
+            ('charity annual return reference 12345678', 'charity annual return reference [key]'),
+            ('charity statutory inquiry reference GA12345678', 'charity statutory inquiry reference [key]'),
+            ('serious incident report reference 12345678', 'serious incident report reference [key]'),
+            ('fundraising investigation reference GA12345678', 'fundraising investigation reference [key]'),
+            ('fundraising registration reference 12345678', 'fundraising registration reference [key]'),
+            ('charity trustee appointment reference GA12345678', 'charity trustee appointment reference [key]'),
+            ('charity trustee resignation reference 12345678', 'charity trustee resignation reference [key]'),
+            ('fundraising agreement reference GA12345678', 'fundraising agreement reference [key]'),
+            ('fundraising complaint reference 12345678', 'fundraising complaint reference [key]'),
+            ('fundraising campaign reference GA12345678', 'fundraising campaign reference [key]'),
+            ('sponsorship agreement reference 12345678', 'sponsorship agreement reference [key]'),
+            ('gift aid declaration reference GA12345678', 'gift aid declaration reference [key]'),
+            ('permanent endowment reference 12345678', 'permanent endowment reference [key]'),
+            ('expendable endowment reference GA12345678', 'expendable endowment reference [key]'),
+            ('charity dissolution reference 12345678', 'charity dissolution reference [key]'),
+            ('charity winding up reference GA12345678', 'charity winding up reference [key]'),
+            ('independent examination reference 12345678', 'independent examination reference [key]'),
+            ('statutory inquiry reference GA12345678', 'statutory inquiry reference [key]'),
+            ('fundraising appeal reference 12345678', 'fundraising appeal reference [key]'),
+            ('sponsorship appeal reference GA12345678', 'sponsorship appeal reference [key]'),
+            ('donor declaration reference 12345678', 'donor declaration reference [key]'),
+            ('gift aid repayment reference GA12345678', 'gift aid repayment reference [key]'),
+            ('charity fundraising reference 12345678', 'charity fundraising reference [key]'),
+            ('charity campaign reference GA12345678', 'charity campaign reference [key]'),
+            ('charity trustee reference 12345678', 'charity trustee reference [key]'),
+            ('endowment fund reference GA12345678', 'endowment fund reference [key]'),
+            ('donor agreement reference 12345678', 'donor agreement reference [key]'),
+            ('gift aid claim reference GA12345678', 'gift aid claim reference [key]'),
+            ('gift aid audit reference 12345678', 'gift aid audit reference [key]'),
+            ('charity inquiry reference GA12345678', 'charity inquiry reference [key]'),
+            ('charity merger reference 12345678', 'charity merger reference [key]'),
+            ('charity appeal reference GA12345678', 'charity appeal reference [key]'),
+            ('charity audit reference 12345678', 'charity audit reference [key]'),
+            ('legacy pledge reference GA12345678', 'legacy pledge reference [key]'),
+            ('charitable giving reference 12345678', 'charitable giving reference [key]'),
+            ('regular giving reference GA12345678', 'regular giving reference [key]'),
+            ('fundraising reference 12345678', 'fundraising reference [key]'),
+            ('fundraiser reference GA12345678', 'fundraiser reference [key]'),
+            ('gift aid reference 12345678', 'gift aid reference [key]'),
+            ('endowment reference GA12345678', 'endowment reference [key]'),
+            ('benefactor reference 12345678', 'benefactor reference [key]'),
+            ('sponsorship reference GA12345678', 'sponsorship reference [key]'),
+            ('philanthropy reference 12345678', 'philanthropy reference [key]'),
+            ('donor reference GA12345678', 'donor reference [key]'),
+            ('gift aid claim reference: GA12345678', 'gift aid claim reference: [key]'),
+            ('gift aid claim reference=GA12345678', 'gift aid claim reference=[key]'),
+            ('the gift aid claim reference is GA12345678', 'the gift aid claim reference is [key]'),
+            ('"giftAidClaimReference": "GA12345678"', '"giftAidClaimReference": "[key]"'),
+            ('gift_aid_claim_reference GA12345678', 'gift_aid_claim_reference [key]'),
+            ('gift-aid-claim-reference GA12345678', 'gift-aid-claim-reference [key]'),
+            ('Gift Aid Claim Reference GA12345678', 'Gift Aid Claim Reference [key]'),
+            ('gift\taid\tclaim\treference GA12345678', 'gift aid claim reference [key]'),
+            ('gift  aid  claim  reference   GA12345678', 'gift aid claim reference [key]'),
+            ('gift\xa0aid\xa0claim\xa0reference GA12345678', 'gift aid claim reference [key]'),
+            ('gift aid claim reference 1234 5678 9012', 'gift aid claim reference [key]'),
+            ('gift aid claim reference ab12 cd34 ef56', 'gift aid claim reference [key]'),
+            ('gift aid claim reference AB CD1234 EF56', 'gift aid claim reference [key]'),
+            ('gift aid claim reference AB 1234 5678', 'gift aid claim reference [key]'),
+            ('gift aid claim reference GA-1234-5678', 'gift aid claim reference [key]'),
+            ('gift aid claim reference (GA12345678)', 'gift aid claim reference [key]'),
+            ('gift aid claim reference [GA12345678]', 'gift aid claim reference [key]'),
+            ('gift aid claim reference ****-****-5678', 'gift aid claim reference [key]'),
+            ('gift aid claim reference **** **** 5678', 'gift aid claim reference [key]'),
+            ('gift aid claim reference xxxx-xxxx-5678', 'gift aid claim reference [key]'),
+            ('gift aid claim reference GA12345678?ref=abc123', 'gift aid claim reference [key]'),
+            ('gift aid claim reference GA12345678&ref=abc123', 'gift aid claim reference [key]'),
+            ('gift aid claim reference GA12345678&ref=' + 'a.' * 20, 'gift aid claim reference [key]'),
+            ('gift aid claim reference GA12345678?' + 'x=1&' * 126, 'gift aid claim reference [key]'),
+            ('gift aid claim reference 1234\xa05678', 'gift aid claim reference [key]'),
+            ('gift aid claim reference 1234&nbsp;5678', 'gift aid claim reference [key]'),
+            ('gift aid claim reference 1234  5678', 'gift aid claim reference [key]'),
+            ('gift aid claim reference 1234\t5678', 'gift aid claim reference [key]'),
+            ('gift aid claim reference ****\xa0****\xa05678', 'gift aid claim reference [key]'),
+            ('gift aid claim reference xxxx\txxxx\t5678', 'gift aid claim reference [key]'),
+            ('gift aid claim 1234\u20135678', 'gift aid claim [key]'),
+            ('gift aid claim 2024\u201305\u201312', 'gift aid claim 2024\u201305\u201312'),
+            ('gift aid claim 12\u201301\u20132026', 'gift aid claim 12\u201301\u20132026'),
+            ('gift aid claim reference GA12345678?ref=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', 'gift aid claim reference [key]'),
+            ('gift aid claim reference https://example.com/case?id=12345678', 'gift aid claim reference [url]'),
+            ('gift aid claim reference john.doe@example.com', 'gift aid claim reference [address]'),
+            ('gift aid claim reference www.example.com/case?id=12345678', 'gift aid claim reference [key]'),
+            ('gift aid claim reference www.example.com/case?ref=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', 'gift aid claim reference [key]'),
+            ("my gift aid claim's reference is GA12345678", "my gift aid claim's reference is [key]"),
+            ('charity count 12345678', 'charity count 12345678'),
+            ('donor count 12345678', 'donor count 12345678'),
+            ('fundraising total 12345678', 'fundraising total 12345678'),
+            ('gift aid rate 12345678', 'gift aid rate 12345678'),
+            ('my donor is 12345678', 'my donor is 12345678'),
+            ('donor is pending', 'donor is pending'),
+            ('gift aid claim is pending', 'gift aid claim is pending'),
+            ('gift aid claim 2026', 'gift aid claim 2026'),
+            ('gift aid claim 2026-01-01', 'gift aid claim 2026-01-01'),
+            ('gift aid claim 2026/01/01', 'gift aid claim 2026/01/01'),
+            ('gift aid claim 01/01/2026', 'gift aid claim 01/01/2026'),
+            ('gift aid claim (2026/01/01)', 'gift aid claim (2026/01/01)'),
+            ('claim number 12345678', 'claim number 12345678'),
+            ('charity donation reference 12345678', 'charity donation reference 12345678'),
+            ('charity collection licence reference 12345678', 'charity collection licence reference 12345678'),
+            ('trustee in bankruptcy reference 12345678', 'trustee in bankruptcy reference 12345678'),
+            ('payroll giving reference 12345678', 'payroll giving reference 12345678'),
+            ('company registration reference 12345678', 'company registration reference 12345678'),
+            ('research funding reference 12345678', 'research funding reference 12345678'),
+            ('12345678', '12345678'),
+            # I take a space-grouped value six groups whole,
+            # never five with the last four digits standing,
+            # and a shorter value in front of prose still
+            # stops at the prose.
+            ('gift aid claim reference 1234 5678 9012 3456 7890 1234', 'gift aid claim reference [key]'),
+            ('gift aid claim reference 1234 5678 donations', 'gift aid claim reference [key] donations'),
+            # A slash in a query value goes with the tail
+            # whole, on either introducer.
+            ('gift aid claim reference GA12345678?ref=a/b', 'gift aid claim reference [key]'),
+            ('gift aid claim reference GA12345678&ref=a/b/c ok', 'gift aid claim reference [key] ok'),
+            # I never take the first two groups of an en-dash
+            # date on their own; the two-group value above
+            # still leaves whole.
+            ('gift aid claim 2024\u201305\u20131', 'gift aid claim 2024\u201305\u20131'),
+            # A value straight after an explicit "#" is
+            # taken, the marker staying in my label; the
+            # same noun with no marker is one word and stays.
+            ('donor #12345678', 'donor #[key]'),
+            ('donor # 12345678', 'donor # [key]'),
+            ('gift aid claim #12345678', 'gift aid claim #[key]'),
+            ('donor12345678', 'donor12345678'),
+            # A bare number with a count's unit behind it is
+            # a count when my label carries no explicit
+            # marker, and an identifier when it does.
+            ('fundraising appeal 12345 donations', 'fundraising appeal 12345 donations'),
+            ('fundraising appeal 12345 donors', 'fundraising appeal 12345 donors'),
+            ('charity appeal 12345 donations', 'charity appeal 12345 donations'),
+            ('fundraising appeal reference 12345 donations', 'fundraising appeal reference [key] donations'),
+        ):
+            self.assertEqual(reads.plain(text), expected, text)
+
+
 class BoardFenceTest(Scratch):
     def test_only_safe_boards_are_read_whatever_is_asked(self):
         for name in ("pol", "b", "r9k", "/pol/", "s", "../x"):
@@ -359,6 +539,50 @@ class CatalogTest(Scratch):
         self.assertEqual([t["no"] for t in got["threads"]], [2])
         self.assertEqual(got["dropped"]["screened"], 1)
         self.assertIn("[key]", got["threads"][0]["premise"])
+
+    def test_a_charity_label_in_the_subject_takes_its_value_from_the_body(self):
+        # I run my charity table on the assembled premise: a
+        # label at the end of the subject with its value at
+        # the start of the body is one identifier in the text
+        # a reader sees, and I take it there. A premise with
+        # no label keeps its words whole.
+        self.catalog("x",
+                     op(1, sub="gift aid claim reference",
+                        com="GA12345678 is my claim and the moon is full",
+                        replies=5),
+                     op(2, sub="birds",
+                        com="birds are drones that charge on power lines",
+                        replies=1))
+        got = reads.catalog("x", 10)
+        premises = {t["no"]: t["premise"] for t in got["threads"]}
+        self.assertEqual(premises[1],
+                         "gift aid claim reference: [key] is my claim and the moon is full")
+        self.assertEqual(premises[2],
+                         "birds: birds are drones that charge on power lines")
+        self.assertNotIn("GA12345678", json.dumps(got))
+
+    def test_masking_a_charity_identifier_never_drops_or_stretches_a_premise(self):
+        # I judge the minimum and the clip on the premise
+        # before my charity table runs: masking alone must
+        # not drop a premise that was long enough, and must
+        # not pull later source into the excerpt. A count
+        # inside the excerpt stays, as it should.
+        long_body = ("gift aid claim reference 1234 5678 9012 3456 7890 1234 "
+                     + "word " * 45 + "charity count 87654321 tail")
+        self.catalog("x",
+                     op(1, com="gift aid claim AB12345678", replies=9),
+                     op(2, com="gift aid claim AB12", replies=8),
+                     op(3, com=long_body, replies=7),
+                     op(4, com="charity count 87654321 and the moon is a hard drive",
+                        replies=6))
+        got = reads.catalog("x", 10)
+        premises = {t["no"]: t["premise"] for t in got["threads"]}
+        self.assertEqual(sorted(premises), [1, 3, 4])
+        self.assertEqual(premises[1], "gift aid claim [key]")
+        self.assertIn("[key]", premises[3])
+        self.assertNotIn("87654321", premises[3])
+        self.assertIn("87654321", premises[4])
+        self.assertEqual(got["dropped"]["empty"], 1)
 
     def test_a_slur_past_the_screening_clip_never_leaves_the_hand(self):
         # I screen the whole subject, unclipped: masking a
@@ -484,6 +708,29 @@ class ThreadTest(Scratch):
         self.assertEqual([p["no"] for p in got["posts"]], [7, 9])
         self.assertEqual(got["dropped"]["screened"], 1)
         self.assertIn("[url]", got["posts"][1]["text"])
+
+    def test_a_charity_label_in_the_subject_takes_its_value_from_the_post(self):
+        # As with a premise, I run my charity table on the
+        # subject and the body together, and I clip the body
+        # before the table runs, so masking cannot pull
+        # later source into the excerpt. A count inside the
+        # excerpt stays.
+        long_body = ("gift aid claim reference 1234 5678 9012 3456 7890 1234 "
+                     + "word " * 228 + "charity count 87654321 tail")
+        self.thread("x", 7,
+                    op(7, sub="gift aid claim reference",
+                       com="GA12345678 is my claim and the moon is full"),
+                    {"no": 8, "resto": 7, "time": int(T0), "com": long_body},
+                    {"no": 9, "resto": 7, "time": int(T0),
+                     "com": "charity count 87654321 and the moon is a hard drive"})
+        got = reads.thread("x", 7, 20)
+        posts = {p["no"]: p for p in got["posts"]}
+        self.assertEqual(posts[7]["subject"], "gift aid claim reference")
+        self.assertEqual(posts[7]["text"],
+                         "[key] is my claim and the moon is full")
+        self.assertIn("[key]", posts[8]["text"])
+        self.assertNotIn("87654321", posts[8]["text"])
+        self.assertIn("87654321", posts[9]["text"])
 
     def test_only_this_threads_numbered_posts_leave_the_hand(self):
         # The catalog already refuses a bool or out-of-range thread number;

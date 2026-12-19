@@ -48,6 +48,420 @@ PREMISE_MIN = 24
 #: Of a board's catalog, the liveliest threads a spark is drawn from.
 POOL = 40
 _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
+
+#: Charity, fundraising and gift aid
+#: identifiers, one table for the whole
+#: family instead of one pattern per
+#: spelling. scrub.py is frozen, and
+#: none of these shapes reaches its
+#: key-like screen: a Gift Aid claim, a
+#: charity annual return or a
+#: fundraising complaint number is a
+#: short run of letters, digits,
+#: hyphens and spaces, so the number a
+#: charity, a fundraiser or a donor
+#: asks for first, and the handle one
+#: claim, return or inquiry is filed
+#: under, left my hand whole. Each row
+#: is a name, its pattern and the check
+#: its value must pass; a labelled row
+#: keeps its label ("gift aid claim
+#: [key]") and takes only the value,
+#: because the label is the context a
+#: bare shape lacks: on its own a claim
+#: number is just a run of digits, so
+#: there is no bare row (a charity
+#: registration or registered charity
+#: number is the business family's, and
+#: a charity collection licence is the
+#: premises family's). A charity count,
+#: a donor count, a fundraising total
+#: and a Gift Aid rate are not
+#: identifiers and stay. A masked value
+#: ("****-****-5678") and a bracketed
+#: one ("(GA12345678)") are taken too,
+#: so the visible tail does not leave
+#: standing, and a query tail glued to
+#: a value, however long, goes with it,
+#: so no tail is left.
+
+def _is_charity_identifier(value: str) -> bool:
+    # A charity, fundraising or gift aid
+    # identifier carries a digit and is at
+    # least five characters of it (a
+    # masked tail counts its mask); a word
+    # after the label ("donor is
+    # pending"), a bare year, a date in
+    # either order and a clock are not
+    # one, and a URL or an address after a
+    # label is left for scrub to take
+    # whole.
+    head = re.split(r"[?&]", value, maxsplit=1)[0]
+    if "://" in head or "@" in head:
+        return False
+    if head.lower().startswith("www."):
+        # scrub takes a scheme URL
+        # whole but leaves a bare
+        # www. host, so I take that
+        # one here, query tail and
+        # all.
+        return True
+    core = head.strip("()[]")
+    compact = [ch for ch in head if ch.isalnum()]
+    masked = any(ch in "*\u2022" for ch in head)
+    return ((5 <= len(compact) <= 32
+             or (masked and 3 <= len(compact) <= 32))
+            and any(ch.isdigit() for ch in compact)
+            and not re.fullmatch(r"\d{4}[-./\u2013]\d{1,2}[-./\u2013]\d{1,2}", core)
+            and not re.fullmatch(
+                r"\d{1,2}[./\-\u2013]\d{1,2}[./\-\u2013]\d{2,4}", core)
+            and not re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", core))
+
+
+# A masked value names each of its
+# separator shapes outright -- one run
+# of mask, one separator, one run of
+# mask -- so a long run of stars or
+# blanks cannot backtrack through an
+# optional-separator group. A space-
+# grouped value is taken six groups
+# whole, never five with the sixth
+# left standing; a query tail may
+# carry a slash in its value and goes
+# with the identifier whole; and a
+# match may not stop before an en
+# dash and another digit group, so
+# the first two groups of an en-dash
+# date are never taken on their own.
+_CHARITY_VALUE = (r"((?i:www)\.[A-Za-z0-9][A-Za-z0-9./~-]{2,80}"
+              r"|[*•]{2,}(?:(?:-|[ \t\u00a0]+)[*•]{2,}){0,2}"
+              r"(?:-|[ \t\u00a0]+)[A-Za-z0-9]{3,}"
+              r"|[xX]{2,}(?:(?:-|[ \t\u00a0]+)[xX]{2,}){0,2}"
+              r"(?:-|[ \t\u00a0]+)[A-Za-z0-9]{3,}"
+              r"|[*•]{2,}[A-Za-z0-9]{3,}"
+              r"|\d{2,6}(?:[/\-\u2013]\d{2,6}){1,4}(?:[/\-\u2013][A-Za-z0-9]{2,6})?"
+              r"|\d{3,6}(?:[ \t\u00a0]+\d{3,6}){1,5}"
+              r"|(?:(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{2,6})"
+              r"(?:[ \t\u00a0]+(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{2,6}){1,5}"
+              r"|[\(\[][A-Za-z0-9][A-Za-z0-9:/.-]{3,30}[A-Za-z0-9][\)\]]"
+              r"|[A-Za-z]{2,6}(?:[ \t\u00a0]+(?=[A-Za-z0-9]*\d)"
+              r"(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{2,6}"
+              r"(?:[ \t\u00a0]+(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{2,6}){0,4}"
+              r"|(?:[ \t\u00a0]+\d{2,6}){2,5})"
+              r"|[A-Za-z0-9]{2,}(?:[-_/][A-Za-z0-9]{2,}){1,5}"
+              r"|[A-Za-z0-9][A-Za-z0-9:/.-]{2,30}[A-Za-z0-9])"
+              r"(?:[?&][A-Za-z0-9=&%._~+\-/]+)?"
+              r"(?![A-Za-z0-9:/@_?&=%-])(?!\.[A-Za-z0-9])"
+              r"(?!\u2013\d)")
+# One separator shape at a time, each
+# with a single run of spaces, so a
+# long blank after a label cannot
+# backtrack through nested repeats:
+# the word "is", a colon or equals
+# (with the quotes of a pasted JSON
+# pair), or plain spaces. A value may
+# also stand straight after an
+# explicit "#", which stays in the
+# label ("donor #12345678"); a bare
+# noun with no marker still needs its
+# separator, so "donor12345678" is
+# one word and stays.
+_CHARITY_SEP = (r'(?:(?<=#)'
+              r'|\s+(?i:is)\s+["\']?'
+              r'|["\']?\s*[:=]\s*["\']?'
+              r'|\s+["\']?)')
+# A possessive on the label is part of
+# the label, not of the value.
+_CHARITY_POSS = r"(?:['\u2019]s)?"
+# The number, id or reference word
+# after the name is what tells a donor
+# from a donor count, so every row
+# asks for one, or for the compound
+# that names the identifier itself.
+_CHARITY_SUFFIX = (
+    r"(?:(?:[ \t\u00a0_-]+)?(?i:number|no\.?|#|id|reference"
+    r"|ref\.?|code|registration)(?![a-z])){0,2}")
+_CHARITY_SUFFIX1 = _CHARITY_SUFFIX.replace("{0,2}", "{1,3}")
+_CHARITY_IDENTIFIERS = tuple(
+    (name, re.compile(pattern), check)
+    for name, pattern, check in (
+        # The separator may be a colon, an
+        # equals, the word "is", or the quotes
+        # of a pasted JSON pair, and the label
+        # may be spaced with any run of
+        # horizontal whitespace, hyphenated,
+        # underscored or camelCase. The
+        # lookahead refuses an "@", so an
+        # email after a label still leaves
+        # whole as "[address]" with its local
+        # part intact, and a spaced value's
+        # groups carry a digit, so the words
+        # after it stay. A named regulator,
+        # register or route first: the Charity
+        # Commission for England and Wales,
+        # the Charity Commission for Northern
+        # Ireland, the Office of the Scottish
+        # Charity Regulator, OSCR, CCNI, the
+        # Fundraising Regulator, the
+        # Fundraising Preference Service, the
+        # register of charities, a charity
+        # register, a Scottish charity
+        # register, a charitable incorporated
+        # organisation or organization, a
+        # Scottish charitable incorporated
+        # organisation or organization, the
+        # Gift Aid small donations scheme, a
+        # community amateur sports club, an
+        # exempt or excepted charity, and a
+        # charity tribunal. A charity
+        # registration or registered charity
+        # number is the business family's, and
+        # a charity collection licence is the
+        # premises family's, so neither is
+        # here.
+        ("named regulator, register or route",
+         r"\b((?:(?i:charity)"
+         r"(?:[ \t\u00a0_-]+)?(?i:commission)"
+         r"(?:[ \t\u00a0_-]+)?(?i:for)"
+         r"(?:[ \t\u00a0_-]+)?(?i:england)"
+         r"(?:[ \t\u00a0_-]+)?(?i:and)"
+         r"(?:[ \t\u00a0_-]+)?(?i:wales)"
+         r"|(?i:charity)"
+         r"(?:[ \t\u00a0_-]+)?(?i:commission)"
+         r"(?:[ \t\u00a0_-]+)?(?i:for)"
+         r"(?:[ \t\u00a0_-]+)?(?i:northern)"
+         r"(?:[ \t\u00a0_-]+)?(?i:ireland)"
+         r"|(?i:office)(?:[ \t\u00a0_-]+)?(?i:of)"
+         r"(?:[ \t\u00a0_-]+)?(?i:the)"
+         r"(?:[ \t\u00a0_-]+)?(?i:scottish)"
+         r"(?:[ \t\u00a0_-]+)?(?i:charity)"
+         r"(?:[ \t\u00a0_-]+)?(?i:regulator)"
+         r"|(?i:scottish)"
+         r"(?:[ \t\u00a0_-]+)?(?i:charitable)"
+         r"(?:[ \t\u00a0_-]+)?(?i:incorporated)"
+         r"(?:[ \t\u00a0_-]+)?(?i:organisation)"
+         r"|(?i:scottish)"
+         r"(?:[ \t\u00a0_-]+)?(?i:charitable)"
+         r"(?:[ \t\u00a0_-]+)?(?i:incorporated)"
+         r"(?:[ \t\u00a0_-]+)?(?i:organization)"
+         r"|(?i:charitable)"
+         r"(?:[ \t\u00a0_-]+)?(?i:incorporated)"
+         r"(?:[ \t\u00a0_-]+)?(?i:organisation)"
+         r"|(?i:charitable)"
+         r"(?:[ \t\u00a0_-]+)?(?i:incorporated)"
+         r"(?:[ \t\u00a0_-]+)?(?i:organization)"
+         r"|(?i:gift)(?:[ \t\u00a0_-]+)?(?i:aid)"
+         r"(?:[ \t\u00a0_-]+)?(?i:small)"
+         r"(?:[ \t\u00a0_-]+)?(?i:donations)"
+         r"(?:[ \t\u00a0_-]+)?(?i:scheme)"
+         r"|(?i:community)"
+         r"(?:[ \t\u00a0_-]+)?(?i:amateur)"
+         r"(?:[ \t\u00a0_-]+)?(?i:sports)"
+         r"(?:[ \t\u00a0_-]+)?(?i:club)"
+         r"|(?i:fundraising)"
+         r"(?:[ \t\u00a0_-]+)?(?i:preference)"
+         r"(?:[ \t\u00a0_-]+)?(?i:service)"
+         r"|(?i:scottish)"
+         r"(?:[ \t\u00a0_-]+)?(?i:charity)"
+         r"(?:[ \t\u00a0_-]+)?(?i:register)"
+         r"|(?i:register)(?:[ \t\u00a0_-]+)?(?i:of)"
+         r"(?:[ \t\u00a0_-]+)?(?i:charities)"
+         r"|(?i:fundraising)"
+         r"(?:[ \t\u00a0_-]+)?(?i:regulator)"
+         r"|(?i:charity)"
+         r"(?:[ \t\u00a0_-]+)?(?i:commission)"
+         r"|(?i:charity)"
+         r"(?:[ \t\u00a0_-]+)?(?i:register)"
+         r"|(?i:charity)"
+         r"(?:[ \t\u00a0_-]+)?(?i:tribunal)"
+         r"|(?i:exempt)(?:[ \t\u00a0_-]+)?(?i:charity)"
+         r"|(?i:excepted)"
+         r"(?:[ \t\u00a0_-]+)?(?i:charity)"
+         r"|(?i:oscr)"
+         r"|(?i:ccni)"
+         r")"
+         + _CHARITY_POSS + _CHARITY_SUFFIX
+         + _CHARITY_SEP + r")"
+         + _CHARITY_VALUE,
+         _is_charity_identifier),
+        # The compounds that name the
+        # identifier itself: a Gift Aid claim,
+        # declaration, repayment or audit; a
+        # fundraising agreement, appeal,
+        # campaign, complaint, investigation
+        # or registration; a charity annual
+        # return, annual accounts, audit,
+        # independent examination, serious
+        # incident, statutory inquiry,
+        # inquiry, merger, dissolution,
+        # winding up, governing document,
+        # appeal, campaign or fundraising
+        # entry; an independent examination; a
+        # serious incident report; a statutory
+        # inquiry; a charity trustee
+        # appointment, resignation,
+        # disqualification or entry; a donor
+        # declaration or agreement; an
+        # endowment fund, a permanent or
+        # expendable endowment; a legacy
+        # pledge; and a sponsorship agreement
+        # or appeal. A trustee in bankruptcy
+        # is the bankruptcy family's, and
+        # payroll giving is the employee
+        # family's, so neither is here.
+        ("charity, fundraising and gift aid entry",
+         r"\b((?:(?i:charity)"
+         r"(?:[ \t\u00a0_-]+)?(?i:trustee)"
+         r"(?:[ \t\u00a0_-]+)?(?i:disqualification)"
+         r"|(?i:charity)"
+         r"(?:[ \t\u00a0_-]+)?(?i:independent)"
+         r"(?:[ \t\u00a0_-]+)?(?i:examination)"
+         r"|(?i:charity)"
+         r"(?:[ \t\u00a0_-]+)?(?i:governing)"
+         r"(?:[ \t\u00a0_-]+)?(?i:document)"
+         r"|(?i:charity)(?:[ \t\u00a0_-]+)?(?i:serious)"
+         r"(?:[ \t\u00a0_-]+)?(?i:incident)"
+         r"|(?i:charity)(?:[ \t\u00a0_-]+)?(?i:annual)"
+         r"(?:[ \t\u00a0_-]+)?(?i:accounts)"
+         r"|(?i:charity)(?:[ \t\u00a0_-]+)?(?i:annual)"
+         r"(?:[ \t\u00a0_-]+)?(?i:return)"
+         r"|(?i:charity)"
+         r"(?:[ \t\u00a0_-]+)?(?i:statutory)"
+         r"(?:[ \t\u00a0_-]+)?(?i:inquiry)"
+         r"|(?i:serious)"
+         r"(?:[ \t\u00a0_-]+)?(?i:incident)"
+         r"(?:[ \t\u00a0_-]+)?(?i:report)"
+         r"|(?i:fundraising)"
+         r"(?:[ \t\u00a0_-]+)?(?i:investigation)"
+         r"|(?i:fundraising)"
+         r"(?:[ \t\u00a0_-]+)?(?i:registration)"
+         r"|(?i:charity)(?:[ \t\u00a0_-]+)?(?i:trustee)"
+         r"(?:[ \t\u00a0_-]+)?(?i:appointment)"
+         r"|(?i:charity)(?:[ \t\u00a0_-]+)?(?i:trustee)"
+         r"(?:[ \t\u00a0_-]+)?(?i:resignation)"
+         r"|(?i:fundraising)"
+         r"(?:[ \t\u00a0_-]+)?(?i:agreement)"
+         r"|(?i:fundraising)"
+         r"(?:[ \t\u00a0_-]+)?(?i:complaint)"
+         r"|(?i:fundraising)"
+         r"(?:[ \t\u00a0_-]+)?(?i:campaign)"
+         r"|(?i:sponsorship)"
+         r"(?:[ \t\u00a0_-]+)?(?i:agreement)"
+         r"|(?i:gift)(?:[ \t\u00a0_-]+)?(?i:aid)"
+         r"(?:[ \t\u00a0_-]+)?(?i:declaration)"
+         r"|(?i:permanent)"
+         r"(?:[ \t\u00a0_-]+)?(?i:endowment)"
+         r"|(?i:expendable)"
+         r"(?:[ \t\u00a0_-]+)?(?i:endowment)"
+         r"|(?i:charity)"
+         r"(?:[ \t\u00a0_-]+)?(?i:dissolution)"
+         r"|(?i:charity)(?:[ \t\u00a0_-]+)?(?i:winding)"
+         r"(?:[ \t\u00a0_-]+)?(?i:up)"
+         r"|(?i:independent)"
+         r"(?:[ \t\u00a0_-]+)?(?i:examination)"
+         r"|(?i:statutory)"
+         r"(?:[ \t\u00a0_-]+)?(?i:inquiry)"
+         r"|(?i:fundraising)"
+         r"(?:[ \t\u00a0_-]+)?(?i:appeal)"
+         r"|(?i:sponsorship)"
+         r"(?:[ \t\u00a0_-]+)?(?i:appeal)"
+         r"|(?i:donor)"
+         r"(?:[ \t\u00a0_-]+)?(?i:declaration)"
+         r"|(?i:gift)(?:[ \t\u00a0_-]+)?(?i:aid)"
+         r"(?:[ \t\u00a0_-]+)?(?i:repayment)"
+         r"|(?i:charity)"
+         r"(?:[ \t\u00a0_-]+)?(?i:fundraising)"
+         r"|(?i:charity)"
+         r"(?:[ \t\u00a0_-]+)?(?i:campaign)"
+         r"|(?i:charity)(?:[ \t\u00a0_-]+)?(?i:trustee)"
+         r"|(?i:endowment)(?:[ \t\u00a0_-]+)?(?i:fund)"
+         r"|(?i:donor)(?:[ \t\u00a0_-]+)?(?i:agreement)"
+         r"|(?i:gift)(?:[ \t\u00a0_-]+)?(?i:aid)"
+         r"(?:[ \t\u00a0_-]+)?(?i:claim)"
+         r"|(?i:gift)(?:[ \t\u00a0_-]+)?(?i:aid)"
+         r"(?:[ \t\u00a0_-]+)?(?i:audit)"
+         r"|(?i:charity)(?:[ \t\u00a0_-]+)?(?i:inquiry)"
+         r"|(?i:charity)(?:[ \t\u00a0_-]+)?(?i:merger)"
+         r"|(?i:charity)(?:[ \t\u00a0_-]+)?(?i:appeal)"
+         r"|(?i:charity)(?:[ \t\u00a0_-]+)?(?i:audit)"
+         r"|(?i:legacy)(?:[ \t\u00a0_-]+)?(?i:pledge)"
+         r")"
+         + _CHARITY_POSS + _CHARITY_SUFFIX
+         + _CHARITY_SEP + r")"
+         + _CHARITY_VALUE,
+         _is_charity_identifier),
+        # The bare nouns need their id or
+        # reference word: "my donor is
+        # 12345678" is a value, not a donor,
+        # and a donor count is not a donor
+        # reference, so this row asks for one:
+        # a fundraising, fundraiser, Gift Aid,
+        # donor, endowment, benefactor,
+        # sponsorship, philanthropy,
+        # charitable giving or regular giving
+        # id, number or reference. A bare
+        # charity number is the business
+        # family's, so it is not here.
+        ("charity, fundraising and gift aid identifier",
+         r"\b((?:(?i:charitable)"
+         r"(?:[ \t\u00a0_-]+)?(?i:giving)"
+         r"|(?i:regular)(?:[ \t\u00a0_-]+)?(?i:giving)"
+         r"|(?i:fundraising)"
+         r"|(?i:fundraiser)"
+         r"|(?i:gift)(?:[ \t\u00a0_-]+)?(?i:aid)"
+         r"|(?i:endowment)"
+         r"|(?i:benefactor)"
+         r"|(?i:sponsorship)"
+         r"|(?i:philanthropy)"
+         r"|(?i:donor)"
+         r")"
+         + _CHARITY_POSS + _CHARITY_SUFFIX1
+         + _CHARITY_SEP + r")"
+         + _CHARITY_VALUE,
+         _is_charity_identifier),
+    )
+)
+
+
+# The explicit marker at the end of a
+# label, once its separator is stripped:
+# a number after one is an identifier
+# even with a count's unit behind it.
+_CHARITY_MARKER = re.compile(
+    r"(?i)(?:number|reference|registration|code|ref\.?|no\.?|id|#)$")
+# A count's unit behind a bare number.
+_CHARITY_COUNT_UNIT = re.compile(
+    r"\s+(?i:donations?|donors?)\b")
+
+
+def _take_charity_identifiers(line: str) -> str:
+    """LINE with every charity, fundraising and gift aid identifier in
+    _CHARITY_IDENTIFIERS taken out, before scrub runs."""
+    for _name, pattern, check in _CHARITY_IDENTIFIERS:
+        def out(match: re.Match, check=check) -> str:
+            if not check(match.group(2)):
+                return match.group(0)
+            # A bare number with a count's
+            # unit behind it is a count, not
+            # an identifier, when my label
+            # carries no explicit marker:
+            # "fundraising appeal 12345
+            # donations" stays, while
+            # "fundraising appeal reference
+            # 12345 donations" is taken.
+            head = re.split(r"[?&]", match.group(2), maxsplit=1)[0]
+            label = re.sub(r"(?i)(?:\s+is)?[\s:=\"']*$", "",
+                           match.group(1))
+            if (re.fullmatch(r"[\d \t\u00a0]+", head)
+                    and _CHARITY_COUNT_UNIT.match(
+                        match.string[match.end():])
+                    and not _CHARITY_MARKER.search(label)):
+                return match.group(0)
+            return match.group(1) + "[key]"
+        line = pattern.sub(out, line)
+    return line
+
+
 #: A scheme-based URL, scrub's own shape with one widening: an
 #: email-shaped span running straight into the scheme delimiter
 #: ("x@janedoe.eth://example.com/...") is part of the URL span.
@@ -211,7 +625,6 @@ def _take_emails(line: str, scrub_shape: bool = False) -> str:
         pos = search = end
     pieces.append(line[pos:])
     return "".join(pieces)
-
 
 #: A MAC address: six hex pairs on one separator. scrub and _IPV6 both miss
 #: it (no "::", not eight groups), so a poster's hardware address left the
@@ -578,7 +991,8 @@ class _Text(html.parser.HTMLParser):
             self.parts.append(data)
 
 
-def _plain(value: Any, screening: bool = False) -> str:
+def _plain(value: Any, screening: bool = False,
+           charity: bool = True) -> str:
     if not isinstance(value, str):
         return ""
     parser = _Text()
@@ -586,7 +1000,8 @@ def _plain(value: Any, screening: bool = False) -> str:
     parser.close()
     text = _REPLY_LINK.sub("", "".join(parser.parts))
     # Whitespace is folded per line first (scrub folds it
-    # anyway), so a space-grouped key pasted with non-breaking
+    # anyway), so a space-grouped key or charity identifier
+    # pasted with non-breaking
     # spaces, tabs or repeated spaces still reads as one key.
     lines = []
     for line in text.split("\n"):
@@ -606,6 +1021,8 @@ def _plain(value: Any, screening: bool = False) -> str:
                          3 * len(line) + 10)
         else:
             line = _take_emails(_take_urls(line))
+            if charity:
+                line = _take_charity_identifiers(line)
             line = _take_licence_keys(line)
             line = _take_emails(line, scrub_shape=True)
             line = scrub(_LONG_TOKEN.sub("[redacted]", line),
@@ -629,8 +1046,9 @@ def plain(value: Any) -> str:
 def _screening_plain(value: Any) -> str:
     """The text a drop decision is made on, whole and
     unclipped: every pass plain() runs except the
-    licence-key table and the widened URL span, so taking
-    a key or an email-shaped URL prefix out of the text a
+    charity and licence-key tables and the widened URL
+    span, so taking a key, a charity identifier or an
+    email-shaped URL prefix out of the text a
     reader sees cannot also take out the only term that
     would have dropped the whole item, and masking cannot
     pull a term past a screening clip into the displayed
@@ -701,6 +1119,30 @@ def _age_hours(at: Any) -> float | None:
     return age if math.isfinite(age) else None
 
 
+def _premise(thread: Mapping[str, Any], screening: bool = False,
+             charity: bool = True) -> str:
+    if screening:
+        read = _screening_plain
+        subject = read(thread.get("sub"))
+        body = " / ".join(line for line in read(thread.get("com")).split("\n") if line)
+        return f"{subject}: {body}" if subject and body else subject or body
+    # I clip before my charity table runs, and I run it on the
+    # assembled subject and body: a label in the subject with
+    # its value at the start of the body is one identifier in
+    # the premise a reader sees, so I take it there, and
+    # masking a value near the start must not pull later
+    # source into the excerpt that the clip would have left
+    # out before masking. Every other redaction keeps its
+    # old place, before the clip.
+    subject = _plain(thread.get("sub"), charity=False)
+    body = " / ".join(
+        line for line in _plain(thread.get("com"), charity=False).split("\n")
+        if line)
+    text = f"{subject}: {body}" if subject and body else subject or body
+    clipped = _clip(text, PREMISE_CHARS)
+    return _take_charity_identifiers(clipped) if charity else clipped
+
+
 def premise(thread: Mapping[str, Any], screening: bool = False) -> str:
     """A thread's subject and its first post, on one line, clipped.
     The screening reading is unclipped and unredacted by the
@@ -708,11 +1150,7 @@ def premise(thread: Mapping[str, Any], screening: bool = False) -> str:
     the masked text can pull in source the clipped screening
     text never held, and a term inside a masked span must
     still drop the whole premise."""
-    read = _screening_plain if screening else plain
-    subject = read(thread.get("sub"))
-    body = " / ".join(line for line in read(thread.get("com")).split("\n") if line)
-    text = f"{subject}: {body}" if subject and body else subject or body
-    return text if screening else _clip(text, PREMISE_CHARS)
+    return _premise(thread, screening=screening)
 
 
 class Dropped:
@@ -736,7 +1174,11 @@ def _shape(board: str, thread: Mapping[str, Any], dropped: Dropped) -> Json | No
         dropped.general += 1
         return None
     text = premise(thread)
-    if len(text) < PREMISE_MIN:
+    # I judge the minimum on the premise before my charity
+    # table runs: masking an identifier shortens the text a
+    # reader sees, and that shortening alone must not drop a
+    # premise that was long enough before it.
+    if len(_premise(thread, charity=False)) < PREMISE_MIN:
         dropped.empty += 1
         return None
     if hateful(premise(thread, screening=True)):
@@ -789,8 +1231,27 @@ def thread(board: Any, no: Any, max_posts: int, api: RestApi | None = None) -> J
                     else resto != number or post_no == number)):
             continue
         seen.add(post_no)
-        text = _clip(plain(post.get("com")), _TEXT_CHARS)
-        subject = plain(post.get("sub"))
+        # As with a premise, I clip before my charity table
+        # runs, so masking cannot pull later source into the
+        # excerpt, and I run the table on the subject and the
+        # body together, so a label in the subject with its
+        # value at the start of the body is taken too. The
+        # subject keeps its own field: when the joined pass
+        # leaves the masked subject standing in front of the
+        # join, the rest is the body; otherwise I take each
+        # field on its own.
+        clipped = _clip(_plain(post.get("com"), charity=False),
+                        _TEXT_CHARS)
+        subject_before = _plain(post.get("sub"), charity=False)
+        subject = _take_charity_identifiers(subject_before)
+        if subject_before and clipped:
+            joined = _take_charity_identifiers(
+                f"{subject_before}: {clipped}")
+            text = (joined[len(subject) + 2:]
+                    if joined.startswith(subject + ": ")
+                    else _take_charity_identifiers(clipped))
+        else:
+            text = _take_charity_identifiers(clipped)
         if not text and not subject:
             dropped.empty += 1
             continue
