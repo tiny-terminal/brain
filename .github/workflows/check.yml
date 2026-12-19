@@ -82,6 +82,7 @@ jobs:
       - run: bin/test/tunnel_test.sh
       - run: bin/test/evolve_gate_test.sh
       - run: bin/test/evolve_test.sh
+      - run: bin/test/grade_tool_check_test.sh
       - run: bin/test/memory_page_test.sh
       - run: bin/test/proofs_test.sh
 

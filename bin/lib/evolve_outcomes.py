@@ -48,7 +48,9 @@ import datetime as dt
 import json
 import math
 import re
+import shlex
 import sqlite3
+import stat
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -86,6 +88,8 @@ KINDS = {
              "(posts that drew no reply, like, repost or quote) or answered (replies the account answered back), "
              "`source` a format (take, proof, studio, ...) or reply-own-thread / reply-their-thread; scored as a "
              "share, so posting more or less does not move it",
+    "tool": "a number one of my own tools reports: `home/tools/<name>/run*` prints JSON (run jailed through "
+            "`bin/box`) and the check reads one dotted field of it (bin/lib/cycle_check.py, the daily grades)",
 }
 FIELDS: dict[str, dict[str, bool]] = {  # field: required
     "act_failed": {"playbook": True, "contains": False},
@@ -97,6 +101,7 @@ FIELDS: dict[str, dict[str, bool]] = {  # field: required
     "hand_used": {"hand": True},
     "judged": {"surface": True, "kind_of": False, "contains": False},
     "reach": {"surface": True, "measure": True, "source": False},
+    "tool": {"cmd": True, "field": True, "target": True},
 }
 DIRECTIONS = ("fall", "rise", "zero")
 #: Plain words for a direction, read as the direction they name.
@@ -114,6 +119,74 @@ DIRECTION_WORDS = {
 #: back.
 DROPPABLE = ("note", "notes", "why", "reason", "description", "label", "name", "title", "days", "horizon",
              "horizon_days", "window", "window_days", "by_when")
+
+#: A tool check's command: only one of my own tools, run from the repo root
+#: with no shell (docs/evolve.md, "Outcomes"). The path is
+#: home/tools/<name>/run(.py|.sh)? and the rest is plain arguments: no shell
+#: metacharacters, no parent-directory escape, no absolute path. The path is
+#: resolved (a committed symlink at home/tools/<name>/run that points outside
+#: the tool's folder, at /bin/sh say, passes the regex but must not run), and
+#: the arguments are the box's plain words (bin/lib/box.py TOOL_ARG, at most
+#: MAX_ARGS): a check the box would refuse is refused here, at proposal time,
+#: instead of grading unmeasured.
+#: The same name restriction as bin/lib/box.py TOOL_NAME: a tool the box
+#: would refuse must not pass proposal validation either.
+_TOOL_CMD = re.compile(r"^home/tools/[a-z][a-z0-9-]{0,30}/run(\.py|\.sh)?$")
+_TOOL_META = frozenset(";|&$`<>\n\r")
+#: bin/lib/box.py's plain-word argument, and how many a tool takes.
+_TOOL_ARG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._=:,@-]{0,63}")
+_TOOL_MAX_ARGS = 8
+
+
+def tool_cmd_argv(cmd: Any, root: Path | None = None) -> list[str] | None:
+    """argv for a tool check's cmd, or None when it may not run. ROOT is the
+    checkout the path is resolved against (the candidate's tree at proposal
+    time, the live checkout at grade time); the entry must be a real file in
+    the tool's own folder, never a link out of it."""
+    if not isinstance(cmd, str) or not cmd.strip():
+        return None
+    if any(ch in cmd for ch in _TOOL_META):
+        return None
+    try:
+        parts = shlex.split(cmd)
+    except ValueError:
+        return None
+    if not parts or _TOOL_CMD.fullmatch(parts[0]) is None:
+        return None
+    if len(parts) - 1 > _TOOL_MAX_ARGS or not all(_TOOL_ARG.fullmatch(p) for p in parts[1:]):
+        return None
+    for part in parts[1:]:
+        if part == ".." or part.startswith("../") or "/../" in part or part.startswith("/"):
+            return None
+    root = root or Path(__file__).resolve().parents[2]
+    entry = root / parts[0]
+    if entry.is_symlink():
+        return None
+    folder = root / "home" / "tools" / parts[0].split("/")[2]
+    if folder.is_symlink():
+        # Resolving both paths would make the parent comparison below
+        # succeed for a linked folder, but the box refuses it outright
+        # (bin/lib/box.py entry), so the check would grade unmeasured.
+        return None
+    try:
+        resolved = entry.resolve(strict=True)
+    except OSError:
+        return None
+    folder = folder.resolve()
+    if not resolved.is_file() or resolved.parent != folder:
+        return None
+    # The box runs the first of run/run.py/run.sh in the folder, not the
+    # file the check names (bin/lib/box.py entry): the named entry must be
+    # the one the box would pick, or the grade would read a different
+    # tool's number.
+    for candidate in ("run", "run.py", "run.sh"):
+        try:
+            mode = (folder / candidate).lstat().st_mode
+        except OSError:
+            continue
+        if stat.S_ISREG(mode):
+            return parts if candidate == entry.name else None
+    return None
 VERDICTS = ("worked", "no-effect", "hurt", "no-data")
 #: What a candidate with no check, or not yet scored, shows.
 NO_CHECK, PENDING = "no-check", "pending"
@@ -132,6 +205,11 @@ MIN_LITERAL, MAX_LITERAL = 2, 80
 #: A horizon whose data cannot be read (or whose judge does not answer) is
 #: tried again every hour for this many days, then recorded as no-data.
 GRACE_DAYS = 2
+#: A failed tool read in the watch is tried again at most this often per
+#: entry (a tool that keeps timing out is not run on every pass for the
+#: whole grace period, each time taking its box lock and rewriting its
+#: inbox note).
+TOOL_READ_INTERVAL = 86400
 #: Samples of each side a judged check shows, and how much of each.
 JUDGE_SAMPLES = 6
 SAMPLE_CHARS = 280
@@ -249,6 +327,11 @@ def validate(check: Any, tree: Path, dropped: list[str] | None = None) -> Json:
         if name == "contains":
             out[name] = _literals(value)
             continue
+        if kind == "tool" and name == "target":
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise BadCheck("a tool check's `target` is a number")
+            out[name] = value
+            continue
         if not isinstance(value, str):
             raise BadCheck(f"the check's `{name}` is a string")
         out[name] = value.strip().lower() if name in _LOWER else value.strip()
@@ -257,6 +340,16 @@ def validate(check: Any, tree: Path, dropped: list[str] | None = None) -> Json:
         if direction is None:
             raise BadCheck(f"the check needs a direction: {', '.join(DIRECTIONS)}")
         out["direction"] = direction
+    if kind == "tool":
+        if out.get("direction") == "zero":
+            raise BadCheck("a tool check's direction is fall or rise, not zero")
+        if not all(re.fullmatch(r"[A-Za-z0-9_]+", seg) for seg in out["field"].split(".")):
+            raise BadCheck("a tool check's `field` is a dotted path like max_step or summary.max_step")
+        if tool_cmd_argv(out["cmd"], tree) is None:
+            raise BadCheck("a tool check's cmd runs home/tools/<name>/run(.py|.sh)? with plain arguments "
+                           "only, no shell metacharacters, and the entry is the one the box runs (the first "
+                           "of run/run.py/run.sh in the folder), a real file in the tool's own folder "
+                           "(never a link out of it)")
 
     book = out.get("playbook")
     if book is not None:
@@ -333,6 +426,7 @@ def describe(check: Any) -> str:
         "hand_used": lambda c: f"runs of playbooks that call hands/{c.get('hand')}",
         "judged": lambda c: f"what you sent on {c.get('surface')}" + (f" ({c['kind_of']})" if c.get("kind_of") else ""),
         "reach": _describe_reach,
+        "tool": lambda c: f"{c.get('cmd')} reads {c.get('field')}",
     }[kind](check)
     literals = check.get("contains")
     if literals:
@@ -403,6 +497,30 @@ def _epoch(value: Any) -> float | None:
         if when.tzinfo is None:
             when = when.replace(tzinfo=dt.timezone.utc)
         return when.timestamp()
+    return None
+
+
+def _tool_number(value: Any) -> float | None:
+    """A baseline/target as a number (stored as text), else None — the one
+    helper the daily grade and the hourly watch both read them with
+    (cycle_check used to carry its own copy, _float)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        try:
+            got = float(value)
+        except OverflowError:
+            # A huge integer (10**309) overflows float(): not a number,
+            # and it must not abort the grade or the watch pass that
+            # reads it — the same guard as cycle_check._finite_number.
+            return None
+        return got if math.isfinite(got) else None
+    if isinstance(value, str):
+        try:
+            got = float(value.strip())
+        except (ValueError, OverflowError):
+            return None
+        return got if math.isfinite(got) else None
     return None
 
 
@@ -858,6 +976,50 @@ def score(entry: Mapping[str, Any], days: int, entries: Mapping[str, Json], src:
         if answer is None:
             return {**out, "verdict": "no-data", "why": "the judge did not answer"} if late else None
         out.update(verdict=answer[0], why=answer[1], judged=True)
+        return out
+    if check.get("kind") == "tool":
+        # A tool check has no ledger count: grade the tool's current reading
+        # the way the daily grade does (bin/lib/cycle_check.py: the tool
+        # runs jailed through bin/box, the verdict from its target and
+        # baseline). Imported here, not at the top: cycle_check imports this
+        # module. An entry carries no baseline (the daily grade reads the
+        # issue's), so without one the verdict is worked or no-effect, never
+        # hurt; the daily grade is where a tool hurt is decided. The target
+        # comes from the check: validate requires it on a tool check (an
+        # evolve candidate has no goal to take one from), so a check
+        # without one is sent back at proposal time instead of never
+        # running here; the entry fallback below stays only for entries
+        # recorded before that change, and the daily grade still falls
+        # back to the issue's goal target for a check the issue itself
+        # names (docs/evolve.md, "Outcomes").
+        import cycle_check  # noqa: E402  (local: the import cycle)
+
+        target = _tool_number(check.get("target"))
+        if target is None:
+            target = _tool_number(entry.get("target"))
+        direction = check.get("direction")
+        if target is None or direction not in ("fall", "rise"):
+            return {**out, "verdict": "no-data",
+                    "why": "the tool check needs a numeric target and a fall or rise direction"} if late else None
+        last_read = _epoch(entry.get("tool_read_at"))
+        if last_read is not None and not late and 0 <= now - last_read < TOOL_READ_INTERVAL:
+            # Read at most once a day per entry, not on every pass: the
+            # tool was already tried within the day and failed, and
+            # trying again in an hour would only retake its box lock and
+            # rewrite its inbox note. A `late` read is the last attempt
+            # before no-data, so it is not throttled.
+            return None
+        value, why = cycle_check.grade_tool(check)
+        if value is None:
+            if late:
+                return {**out, "verdict": "no-data", "why": why}
+            # No outcome yet: remember when the read was tried, so the
+            # next pass within the day does not run the tool again
+            # (score_outcomes records tool_read_at on the entry).
+            return {**out, "tool_read_at": _iso(now), "why": why}
+        baseline = _tool_number(entry.get("baseline"))
+        out.update(verdict=cycle_check.tool_verdict(direction, value, baseline, target),
+                   value=value, baseline=baseline, target=target)
         return out
     if check.get("kind") == "reach":
         import evolve_reach  # a share, not a count: Fisher's exact test, not the Poisson one below
