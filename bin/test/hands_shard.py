@@ -42,6 +42,23 @@ COST = {
 DEFAULT_COST = 0.05
 
 
+def _bounded(low: int, high: int, what: str):
+    def parse(value: str) -> int:
+        # Plain digits only: int() also reads "1_0", "+5", " 5" and other
+        # scripts' digits, and past Python's digit limit it raises a
+        # ValueError argparse echoes whole. A value wider than `high`
+        # is out of range without ever being converted.
+        if not value.isascii() or not value.isdigit():
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        stripped = value.lstrip("0") or "0"
+        if len(stripped) > len(str(high)):
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        number = int(stripped)
+        if not low <= number <= high:
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        return number
+    return parse
+
 def flatten(suite: unittest.TestSuite):
     for item in suite:
         if isinstance(item, unittest.TestSuite):
@@ -86,8 +103,8 @@ def deal(groups: dict[str, list[unittest.TestCase]], shards: int) -> list[list[s
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--shards", type=int, required=True)
-    parser.add_argument("--shard", type=int, help="which one to run, from 1")
+    parser.add_argument("--shards", type=_bounded(1, 1000, "--shards"), required=True)
+    parser.add_argument("--shard", type=_bounded(1, 1000, "--shard"), help="which one to run, from 1")
     parser.add_argument("--list", action="store_true", help="print each shard's modules and test counts")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
