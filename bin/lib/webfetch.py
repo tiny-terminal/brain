@@ -212,9 +212,11 @@ def _read(resp: http.client.HTTPResponse) -> tuple[bytes, bool]:
 def _decode(data: bytes, charset: str | None) -> str:
     try:
         codec = codecs.lookup(charset or "utf-8").name
+        return data.decode(codec, "replace")
     except LookupError:
-        codec = "utf-8"
-    return data.decode(codec, "replace")
+        # An unknown charset, or one naming a bytes-to-bytes codec (rot13,
+        # base64, hex): neither is a text encoding, so read as utf-8.
+        return data.decode("utf-8", "replace")
 
 
 @contextlib.contextmanager
