@@ -3774,6 +3774,8 @@ the child prints is scrubbed of the key before it is stored or shown.
 
 ## `bounty`: bounties Teeny opens, judges and pays
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 | Verb | | Does |
 |---|---|---|
 | `open` | O | `{title, rules, prize_usdc, deadline, channels: [x, moltbook]}`. The prize is parsed in exact micro-dollars (at most 6 decimals; magnitudes at or above `10^31` and extreme negative exponents are refused under rule `prize`) and is capped separately at `WALLET_MAX_PER_TX_USD`, the deadline 1 hour to 60 days away. Returns the bounty with its tag, `bounty #N`, which every post about it carries. |

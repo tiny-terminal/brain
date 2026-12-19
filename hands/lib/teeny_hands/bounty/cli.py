@@ -26,6 +26,24 @@ from . import actions
 
 STATUSES = ("open", "picked", "claimed", "paid", "in_doubt")
 
+def _bounded(low: int, high: int, what: str):
+    def parse(value: str) -> int:
+        # Plain digits only: int() also reads "1_0", "+5", " 5" and other
+        # scripts' digits, and past Python's digit limit it raises a
+        # ValueError argparse echoes whole. A value wider than `high`
+        # is out of range without ever being converted.
+        if not value.isascii() or not value.isdigit():
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        stripped = value.lstrip("0") or "0"
+        if len(stripped) > len(str(high)):
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        number = int(stripped)
+        if not low <= number <= high:
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        return number
+
+    return parse
+
 
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="hands/bounty", description="Bounties Teeny opens, judges and pays.")
@@ -38,15 +56,15 @@ def parser() -> argparse.ArgumentParser:
 
     verb("open", lambda a, body: actions.open_bounty(body), "open a bounty (operator)", body=True)
     verb("list", lambda a, _: actions.listing(a.status), "the bounties").add_argument("--status", choices=STATUSES)
-    verb("get", lambda a, _: actions.get(a.id), "one bounty").add_argument("id", type=int, metavar="ID")
+    verb("get", lambda a, _: actions.get(a.id), "one bounty").add_argument("id", type=_bounded(1, 2**62, "ID"), metavar="ID")
     verb("announcements", lambda a, _: actions.announcements(), "what the playbooks owe a post for")
-    verb("entries", lambda a, _: actions.entries(a.id), "collect entries").add_argument("id", type=int, metavar="ID")
+    verb("entries", lambda a, _: actions.entries(a.id), "collect entries").add_argument("id", type=_bounded(1, 2**62, "ID"), metavar="ID")
     verb("pick", lambda a, body: actions.pick(body), "pick and announce the winner", body=True)
     verb("claim", lambda a, body: actions.claim(body), "the winner's address", body=True)
-    verb("pay", lambda a, _: actions.pay(a.id), "pay the prize").add_argument("id", type=int, metavar="ID")
+    verb("pay", lambda a, _: actions.pay(a.id), "pay the prize").add_argument("id", type=_bounded(1, 2**62, "ID"), metavar="ID")
     verb("pay-due", lambda a, _: actions.pay_due(), "collect, claim and pay what is due")
     link = verb("link", lambda a, _: actions.link(a.id, a.x, a.moltbook), "name the bounty's posts (operator)")
-    link.add_argument("id", type=int, metavar="ID")
+    link.add_argument("id", type=_bounded(1, 2**62, "ID"), metavar="ID")
     link.add_argument("--x")
     link.add_argument("--moltbook")
     return root
