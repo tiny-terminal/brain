@@ -55,6 +55,13 @@ def pick(beat: str, cands: list[str]) -> str | None:
     return max(usable, key=lambda c: len(want & words(c)))
 
 
+def beats_from_file(path: str) -> list[str]:
+    # utf-8-sig: a beats file saved with a BOM must not hand the embryo a
+    # first beat whose first character is the mark itself.
+    with open(path, encoding="utf-8-sig") as fh:
+        return [line.strip() for line in fh if line.strip()]
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("beats", nargs="*")
@@ -63,8 +70,7 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv)
     beats = list(args.beats)
     if args.beats_file:
-        with open(args.beats_file, encoding="utf-8") as fh:
-            beats += [line.strip() for line in fh if line.strip()]
+        beats += beats_from_file(args.beats_file)
     if not beats:
         ap.error("give the beats, one plain sentence each")
     model, tok = load()
