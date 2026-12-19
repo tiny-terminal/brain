@@ -183,6 +183,13 @@ def read_cli(cli: str, rel: str) -> str | None:
         raise SourceError(f"{rel}: the broker's answer is not UTF-8 text") from None
     except OSError as exc:
         raise SourceError(f"{rel}: {exc}") from None
+    if p.returncode != 0:
+        # The broker client exits 0 only for an ok answer (refused is 2,
+        # anything else 1), so a nonzero exit beside an ok answer is a
+        # torn, contradictory read: counting its receipts would publish
+        # counts the broker never vouched for. A refused or error answer
+        # already failed here; it now fails with the exit code named.
+        raise SourceError(f"{rel}: the broker exited {p.returncode}: {(p.stdout + p.stderr)[:200]}")
     try:
         got = _loads(p.stdout)
     except RecursionError:

@@ -418,6 +418,22 @@ class FailureTest(Base):
         code, out, _ = self.run_tool("days=1", read=lambda rel: oc.read_cli(str(cli), rel))
         self.assert_source_failed(code, out)
 
+    def test_a_broker_that_exits_nonzero_is_a_source_error(self):
+        # The broker client maps an ok status to exit 0 (refused 2, else
+        # 1), so an ok answer that exits nonzero is torn: read_cli used
+        # to count its receipts anyway and report source_ok.
+        cli = Path(self.tmp.name) / "teeny"
+        body = json.dumps({"status": "ok", "http": 200,
+                           "text": '{"seq": 4}', "truncated": False})
+        cli.write_text("#!/bin/sh\ncat <<'EOF'\n" + body + "\nEOF\nexit 9\n")
+        cli.chmod(cli.stat().st_mode | stat.S_IXUSR)
+        with self.assertRaises(oc.SourceError) as caught:
+            oc.read_cli(str(cli), "head.json")
+        self.assertIn("broker exited 9", str(caught.exception))
+        code, out, _ = self.run_tool("days=1", read=lambda rel: oc.read_cli(str(cli), rel))
+        self.assert_source_failed(code, out)
+        self.assertIn("broker exited 9", out["error"])
+
     def test_broker_fetch_answers(self):
         cli = Path(self.tmp.name) / "teeny"
 
