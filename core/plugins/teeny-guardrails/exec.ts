@@ -13,6 +13,35 @@ import { checkPath, expandHome, realish, type PathRules } from "./paths.js";
 import { parseCommand, shellQuote, type Segment, type Word } from "./shell.js";
 import type { AgentPolicy, GuardrailsPolicy, NativePolicy } from "./policy.js";
 
+
+/** True when any object in TEXT names a key twice (an escaped spelling counts). JSON.parse alone keeps the last value, so a document that names a field twice is ambiguous about which value was meant. */
+function hasDuplicateKeys(text: string): boolean {
+  const stack: Array<Set<string> | null> = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i] as string;
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      const token = text.slice(i, j + 1);
+      let k = j + 1;
+      while (k < text.length && /\s/.test(text[k] as string)) k += 1;
+      const top = stack[stack.length - 1];
+      if (top && text[k] === ":") {
+        let key: string;
+        try { key = JSON.parse(token) as string; } catch { return true; }
+        if (top.has(key)) return true;
+        top.add(key);
+      }
+      i = j + 1;
+    } else if (ch === "{") { stack.push(new Set()); i += 1; }
+    else if (ch === "[") { stack.push(null); i += 1; }
+    else if (ch === "}" || ch === "]") { stack.pop(); i += 1; }
+    else i += 1;
+  }
+  return false;
+}
+
 /** `acting` counts the calls to a native playbook's acting hand in the command. */
 export type ExecVerdict = { ok: true; command: string; cwd: string; acting: number; actingLast: boolean } | { ok: false; reason: string };
 
@@ -741,10 +770,13 @@ export function countReplies(command: string, cwd: string, readFile: (path: stri
         // read as text.
         let verb: string | undefined;
         try {
+          if (hasDuplicateKeys(a.text)) throw new Error("the body names a key twice");
           const j = JSON.parse(a.text) as unknown;
           if (typeof j === "object" && j !== null) verb = typeof (j as { do?: unknown }).do === "string" ? ((j as { do: string }).do) : "";
         } catch {
-          // not JSON
+          // Not JSON, or a body that names a key twice: the text read below counts a reply verb it mentions,
+          // and a duplicated `do` that mentions none is counted after the loop like an unreadable file.
+          if (hasDuplicateKeys(a.text)) verb = "\u0001duplicate";
         }
         for (const [name, channel] of Object.entries(REPLY_DO)) {
           if (verb !== undefined ? verb === name : new RegExp(`\\b${name}\\b`).test(a.text)) {
@@ -752,6 +784,12 @@ export function countReplies(command: string, cwd: string, readFile: (path: stri
             found = true;
           }
         }
+      }
+      // A duplicated body whose verbs are not reply verbs still cannot be told apart from one that is.
+      if (args.slice(1).some((a) => a.text !== "\u0001" && hasDuplicateKeys(a.text))) {
+        n.x++;
+        n.mail++;
+        continue;
       }
       if (found) continue;
       for (const path of seg.catReads) {
@@ -764,7 +802,9 @@ export function countReplies(command: string, cwd: string, readFile: (path: stri
           continue;
         }
         try {
-          const verb = String((JSON.parse(readFile(resolve(cwd, path))) as { do?: unknown }).do);
+          const text = readFile(resolve(cwd, path));
+          if (hasDuplicateKeys(text)) throw new Error("the body names a key twice");
+          const verb = String((JSON.parse(text) as { do?: unknown }).do);
           if (REPLY_DO[verb]) n[REPLY_DO[verb]]++;
         } catch {
           n.x++;
