@@ -48,6 +48,619 @@ PREMISE_MIN = 24
 #: Of a board's catalog, the liveliest threads a spark is drawn from.
 POOL = 40
 _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
+
+#: Forestry, timber and woodland
+#: identifiers, one table for the whole
+#: family instead of one pattern per
+#: spelling. scrub.py is frozen, and
+#: none of these shapes reaches its
+#: key-like screen: a felling licence,
+#: a woodland management plan or a
+#: Forestry Commission reference is a
+#: short run of letters, digits,
+#: hyphens and spaces, so the number a
+#: woodland owner, an agent or a
+#: forestry team asks for first, and
+#: the handle one licence, plan, grant
+#: or survey is filed under, left my
+#: hand whole. Each row is a name, its
+#: pattern and the check its value must
+#: pass; a labelled row keeps its label
+#: ("felling licence [key]") and takes
+#: only the value, because the label is
+#: the context a bare shape lacks: on
+#: its own a licence number is just a
+#: run of digits, so there is no bare
+#: row (a timber licence is the customs
+#: family's, woodland creation and
+#: countryside stewardship are the
+#: agriculture family's, and a tree
+#: preservation order is the building
+#: and planning family's). A tree
+#: count, a woodland area, a timber
+#: volume, a tree height, forest cover
+#: and canopy cover are not identifiers
+#: and stay. A masked value
+#: ("****-****-5678") and a bracketed
+#: one ("(FO12345678)") are taken too,
+#: so the visible tail does not leave
+#: standing, and a query tail glued to
+#: a value, however long, goes with it,
+#: so no tail is left.
+
+def _is_forestry_identifier(value: str) -> bool:
+    # A forestry, timber or woodland
+    # identifier carries a digit and is at
+    # least five characters of it (a
+    # masked tail counts its mask); a word
+    # after the label ("forest is
+    # pending"), a bare year, a date in
+    # either order and a clock are not
+    # one, and a URL or an address after a
+    # label is left for scrub to take
+    # whole.
+    # Either query delimiter ends the
+    # value being validated; the tail
+    # itself is replaced with the match.
+    head = re.split(r"[?&]", value, maxsplit=1)[0]
+    if "://" in head or "@" in head:
+        return False
+    if head.lower().startswith("www."):
+        # scrub takes a scheme URL
+        # whole but leaves a bare
+        # www. host, so I take that
+        # one here, query tail and
+        # all, as [url] like any
+        # other URL after a label.
+        return True
+    core = head.strip("()[]")
+    compact = [ch for ch in head if ch.isalnum()]
+    masked = any(ch in "*\u2022" for ch in head)
+    return ((5 <= len(compact) <= 32
+             or (masked and 3 <= len(compact) <= 32))
+            and any(ch.isdigit() for ch in compact)
+            and not re.fullmatch(r"\d{4}[-./]\d{1,2}[-./]\d{1,2}", core)
+            and not re.fullmatch(
+                r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}", core)
+            and not re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", core))
+
+
+# A masked value names each of its
+# separator shapes outright -- one run
+# of mask, one separator, one run of
+# mask -- so a long run of stars or
+# blanks cannot backtrack through an
+# optional-separator group.
+_FORESTRY_VALUE = (r"((?i:www)\.[A-Za-z0-9][A-Za-z0-9./~-]{2,80}"
+              r"|[*•]{2,}(?:[- ][*•]{2,}){0,2}"
+              r"[- ][A-Za-z0-9]{3,}"
+              r"|[xX]{2,}(?:[- ][xX]{2,}){0,2}"
+              r"[- ][A-Za-z0-9]{3,}"
+              r"|[*•]{2,}[A-Za-z0-9]{3,}"
+              r"|\d{2,6}(?:[/-]\d{2,6}){1,4}(?:[/-][A-Za-z0-9]{2,6})?"
+              r"|\d{3,6}(?: \d{3,6}){1,4}"
+              r"|(?:(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{2,6})"
+              r"(?: (?=[A-Za-z0-9]*\d)[A-Za-z0-9]{2,6}){1,15}"
+              r"|[\(\[][A-Za-z0-9][A-Za-z0-9:/.-]{3,30}[A-Za-z0-9][\)\]]"
+              r"|[A-Za-z]{2,6}(?: (?=[A-Za-z0-9]*\d)"
+              r"(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{2,6}"
+              r"(?: (?=[A-Za-z0-9]*\d)[A-Za-z0-9]{2,6}){0,4}"
+              r"|(?: \d{2,6}){2,5})"
+              r"|[A-Za-z0-9]{2,}(?:[-_/][A-Za-z0-9]{2,}){1,5}"
+              r"|[A-Za-z0-9][A-Za-z0-9:/.-]{2,30}[A-Za-z0-9])"
+              # The query tail is one
+              # possessive forward scan,
+              # however long, so its length
+              # cannot cancel the match; a
+              # lone "?" or "&" with no
+              # query body after it is
+              # punctuation and stays
+              # outside the replacement.
+              r"(?:[?&][A-Za-z0-9=&%._~+-]++)?"
+              r"(?![A-Za-z0-9:/@_=%-])"
+              r"(?![?&][A-Za-z0-9=&%._~+-])"
+              r"(?!\.[A-Za-z0-9])")
+# One separator shape at a time, each
+# with a single run of spaces, so a
+# long blank after a label cannot
+# backtrack through nested repeats:
+# the word "is", a colon or equals
+# (with the quotes of a pasted JSON
+# pair), or plain spaces.
+_FORESTRY_SEP = (r'(?:\s+(?i:is)\s+["\']?'
+              r'|["\']?\s*[:=]\s*["\']?'
+              r'|\s+["\']?)')
+# A possessive on the label is part of
+# the label, not of the value.
+_FORESTRY_POSS = r"(?:['\u2019]s)?"
+# The number, id or reference word
+# after the name is what tells a
+# forest from forest cover, so every
+# row asks for one, or for the
+# compound that names the identifier
+# itself.
+_FORESTRY_SUFFIX = (
+    r"(?:(?:[ \t\u00a0_-]+)?(?i:number|no\.?|#|id|reference"
+    r"|ref\.?|code|registration)(?![a-z])){0,2}")
+_FORESTRY_SUFFIX1 = _FORESTRY_SUFFIX.replace("{0,2}", "{1,3}")
+_FORESTRY_IDENTIFIERS = tuple(
+    (name, re.compile(pattern), check)
+    for name, pattern, check in (
+        # The separator may be a colon, an
+        # equals, the word "is", or the quotes
+        # of a pasted JSON pair, and the label
+        # may be spaced with any run of
+        # horizontal whitespace, hyphenated,
+        # underscored or camelCase. The
+        # lookahead refuses an "@", so an
+        # email after a label still leaves
+        # whole as "[address]" with its local
+        # part intact, and a spaced value's
+        # groups carry a digit, so the words
+        # after it stay. A named scheme,
+        # agency or route first: the Forestry
+        # Commission, Forestry England,
+        # Forestry and Land Scotland, Forest
+        # Research, the Woodland Carbon Code,
+        # the Woodland Carbon Guarantee, a
+        # woodland carbon unit or project, the
+        # UK Woodland Assurance Standard,
+        # UKWAS, the Forest Stewardship
+        # Council, FSC, the Programme for the
+        # Endorsement of Forest Certification,
+        # PEFC, the English Woodland Grant
+        # Scheme, a woodland grant or
+        # improvement scheme, the Tree Health
+        # Pilot, the Urban Tree Challenge
+        # Fund, the Local Authority Treescape
+        # Fund, the Tree Production Capital
+        # Grant, Trees for Climate, a
+        # community forest, the National
+        # Forest, and forest reproductive
+        # material. A timber licence is the
+        # customs family's, woodland creation
+        # and countryside stewardship are the
+        # agriculture family's, and a tree
+        # preservation order is the building
+        # and planning family's, so none is
+        # here.
+        ("named scheme, agency or route",
+         r"\b((?:(?i:programme)"
+         r"(?:[ \t\u00a0_-]+)?(?i:for)"
+         r"(?:[ \t\u00a0_-]+)?(?i:the)"
+         r"(?:[ \t\u00a0_-]+)?(?i:endorsement)"
+         r"(?:[ \t\u00a0_-]+)?(?i:of)"
+         r"(?:[ \t\u00a0_-]+)?(?i:forest)"
+         r"(?:[ \t\u00a0_-]+)?(?i:certification)"
+         r"|(?i:uk)(?:[ \t\u00a0_-]+)?(?i:woodland)"
+         r"(?:[ \t\u00a0_-]+)?(?i:assurance)"
+         r"(?:[ \t\u00a0_-]+)?(?i:standard)"
+         r"|(?i:local)(?:[ \t\u00a0_-]+)?(?i:authority)"
+         r"(?:[ \t\u00a0_-]+)?(?i:treescape)"
+         r"(?:[ \t\u00a0_-]+)?(?i:fund)"
+         r"|(?i:english)"
+         r"(?:[ \t\u00a0_-]+)?(?i:woodland)"
+         r"(?:[ \t\u00a0_-]+)?(?i:grant)"
+         r"(?:[ \t\u00a0_-]+)?(?i:scheme)"
+         r"|(?i:tree)(?:[ \t\u00a0_-]+)?(?i:production)"
+         r"(?:[ \t\u00a0_-]+)?(?i:capital)"
+         r"(?:[ \t\u00a0_-]+)?(?i:grant)"
+         r"|(?i:forest)"
+         r"(?:[ \t\u00a0_-]+)?(?i:reproductive)"
+         r"(?:[ \t\u00a0_-]+)?(?i:material)"
+         r"|(?i:woodland)(?:[ \t\u00a0_-]+)?(?i:carbon)"
+         r"(?:[ \t\u00a0_-]+)?(?i:verification)"
+         r"|(?i:woodland)"
+         r"(?:[ \t\u00a0_-]+)?(?i:improvement)"
+         r"(?:[ \t\u00a0_-]+)?(?i:scheme)"
+         r"|(?i:forestry)(?:[ \t\u00a0_-]+)?(?i:and)"
+         r"(?:[ \t\u00a0_-]+)?(?i:land)"
+         r"(?:[ \t\u00a0_-]+)?(?i:scotland)"
+         r"|(?i:forest)"
+         r"(?:[ \t\u00a0_-]+)?(?i:stewardship)"
+         r"(?:[ \t\u00a0_-]+)?(?i:council)"
+         r"|(?i:woodland)"
+         r"(?:[ \t\u00a0_-]+)?(?i:improvement)"
+         r"(?:[ \t\u00a0_-]+)?(?i:grant)"
+         r"|(?i:woodland)(?:[ \t\u00a0_-]+)?(?i:carbon)"
+         r"(?:[ \t\u00a0_-]+)?(?i:validation)"
+         r"|(?i:urban)(?:[ \t\u00a0_-]+)?(?i:tree)"
+         r"(?:[ \t\u00a0_-]+)?(?i:challenge)"
+         r"(?:[ \t\u00a0_-]+)?(?i:fund)"
+         r"|(?i:woodland)(?:[ \t\u00a0_-]+)?(?i:carbon)"
+         r"(?:[ \t\u00a0_-]+)?(?i:guarantee)"
+         r"|(?i:woodland)(?:[ \t\u00a0_-]+)?(?i:carbon)"
+         r"(?:[ \t\u00a0_-]+)?(?i:project)"
+         r"|(?i:woodland)(?:[ \t\u00a0_-]+)?(?i:grant)"
+         r"(?:[ \t\u00a0_-]+)?(?i:scheme)"
+         r"|(?i:woodland)(?:[ \t\u00a0_-]+)?(?i:carbon)"
+         r"(?:[ \t\u00a0_-]+)?(?i:code)"
+         r"|(?i:woodland)(?:[ \t\u00a0_-]+)?(?i:carbon)"
+         r"(?:[ \t\u00a0_-]+)?(?i:unit)"
+         r"|(?i:forestry)"
+         r"(?:[ \t\u00a0_-]+)?(?i:commission)"
+         r"|(?i:trees)(?:[ \t\u00a0_-]+)?(?i:for)"
+         r"(?:[ \t\u00a0_-]+)?(?i:climate)"
+         r"|(?i:tree)(?:[ \t\u00a0_-]+)?(?i:health)"
+         r"(?:[ \t\u00a0_-]+)?(?i:pilot)"
+         r"|(?i:forestry)"
+         r"(?:[ \t\u00a0_-]+)?(?i:england)"
+         r"|(?i:community)"
+         r"(?:[ \t\u00a0_-]+)?(?i:forest)"
+         r"|(?i:national)(?:[ \t\u00a0_-]+)?(?i:forest)"
+         r"|(?i:forest)(?:[ \t\u00a0_-]+)?(?i:research)"
+         r"|(?i:ukwas)"
+         r"|(?i:pefc)"
+         r"|(?i:fsc)"
+         r")"
+         + _FORESTRY_POSS + _FORESTRY_SUFFIX
+         + _FORESTRY_SEP + r")"
+         + _FORESTRY_VALUE,
+         _is_forestry_identifier),
+        # The compounds that name the
+        # identifier itself: a felling
+        # licence, license, permission or
+        # consent, a tree felling licence, a
+        # restocking notice or condition, a
+        # forestry enforcement notice, a
+        # woodland or forest management plan
+        # or agreement, a woodland improvement
+        # plan, a woodland condition
+        # assessment or survey, a forest
+        # inventory, the national forest
+        # inventory, a woodland or forest
+        # register, a woodland or forest
+        # compartment, a sub compartment, a
+        # coupe, a harvesting site, timber
+        # harvesting, extraction, sale, lot,
+        # merchant or buyer, a standing timber
+        # sale, a forest road or track,
+        # woodland access, a tree health
+        # assessment or survey, a tree
+        # condition survey, an arboricultural
+        # survey or report, a tree survey,
+        # inspection or risk assessment, a
+        # veteran, ancient or notable tree,
+        # ancient woodland, a tree register,
+        # forest or timber certification,
+        # forest chain of custody, timber
+        # legality or due diligence, the UK
+        # timber regulation, UKTR, a tree seed
+        # or nursery entry, woodland planting,
+        # a tree planting scheme or grant, a
+        # planting or restocking plan, a
+        # thinning licence or operation, a
+        # coppice rotation, a forestry
+        # licence, permit, consent, approval,
+        # application, grant, agent,
+        # contractor or business, a woodland
+        # grant application, agreement or
+        # claim, a woodland owner, occupier,
+        # agent or business, a forest owner,
+        # and a harvesting contractor. A
+        # timber licence is the customs
+        # family's, woodland creation,
+        # countryside stewardship, a
+        # stewardship agreement and hedgerow
+        # management are the agriculture
+        # family's, a tree preservation order
+        # and a tree removal permit are the
+        # building and planning family's, and
+        # a phytosanitary or plant health
+        # certificate is the customs family's,
+        # so none is here.
+        ("forestry, timber and woodland entry",
+         r"\b((?:(?i:woodland)"
+         r"(?:[ \t\u00a0_-]+)?(?i:condition)"
+         r"(?:[ \t\u00a0_-]+)?(?i:assessment)"
+         r"|(?i:woodland)"
+         r"(?:[ \t\u00a0_-]+)?(?i:management)"
+         r"(?:[ \t\u00a0_-]+)?(?i:agreement)"
+         r"|(?i:forestry)"
+         r"(?:[ \t\u00a0_-]+)?(?i:enforcement)"
+         r"(?:[ \t\u00a0_-]+)?(?i:notice)"
+         r"|(?i:forest)"
+         r"(?:[ \t\u00a0_-]+)?(?i:management)"
+         r"(?:[ \t\u00a0_-]+)?(?i:agreement)"
+         r"|(?i:woodland)(?:[ \t\u00a0_-]+)?(?i:grant)"
+         r"(?:[ \t\u00a0_-]+)?(?i:application)"
+         r"|(?i:national)(?:[ \t\u00a0_-]+)?(?i:forest)"
+         r"(?:[ \t\u00a0_-]+)?(?i:inventory)"
+         r"|(?i:woodland)"
+         r"(?:[ \t\u00a0_-]+)?(?i:improvement)"
+         r"(?:[ \t\u00a0_-]+)?(?i:plan)"
+         r"|(?i:woodland)"
+         r"(?:[ \t\u00a0_-]+)?(?i:management)"
+         r"(?:[ \t\u00a0_-]+)?(?i:plan)"
+         r"|(?i:woodland)(?:[ \t\u00a0_-]+)?(?i:grant)"
+         r"(?:[ \t\u00a0_-]+)?(?i:agreement)"
+         r"|(?i:forest)(?:[ \t\u00a0_-]+)?(?i:chain)"
+         r"(?:[ \t\u00a0_-]+)?(?i:of)"
+         r"(?:[ \t\u00a0_-]+)?(?i:custody)"
+         r"|(?i:forest)"
+         r"(?:[ \t\u00a0_-]+)?(?i:management)"
+         r"(?:[ \t\u00a0_-]+)?(?i:plan)"
+         r"|(?i:tree)(?:[ \t\u00a0_-]+)?(?i:health)"
+         r"(?:[ \t\u00a0_-]+)?(?i:assessment)"
+         r"|(?i:arboricultural)"
+         r"(?:[ \t\u00a0_-]+)?(?i:survey)"
+         r"|(?i:arboricultural)"
+         r"(?:[ \t\u00a0_-]+)?(?i:report)"
+         r"|(?i:tree)(?:[ \t\u00a0_-]+)?(?i:condition)"
+         r"(?:[ \t\u00a0_-]+)?(?i:survey)"
+         r"|(?i:harvesting)"
+         r"(?:[ \t\u00a0_-]+)?(?i:contractor)"
+         r"|(?i:tree)(?:[ \t\u00a0_-]+)?(?i:risk)"
+         r"(?:[ \t\u00a0_-]+)?(?i:assessment)"
+         r"|(?i:tree)(?:[ \t\u00a0_-]+)?(?i:felling)"
+         r"(?:[ \t\u00a0_-]+)?(?i:licence)"
+         r"|(?i:standing)(?:[ \t\u00a0_-]+)?(?i:timber)"
+         r"(?:[ \t\u00a0_-]+)?(?i:sale)"
+         r"|(?i:timber)(?:[ \t\u00a0_-]+)?(?i:due)"
+         r"(?:[ \t\u00a0_-]+)?(?i:diligence)"
+         r"|(?i:uk)(?:[ \t\u00a0_-]+)?(?i:timber)"
+         r"(?:[ \t\u00a0_-]+)?(?i:regulation)"
+         r"|(?i:tree)(?:[ \t\u00a0_-]+)?(?i:planting)"
+         r"(?:[ \t\u00a0_-]+)?(?i:scheme)"
+         r"|(?i:woodland)"
+         r"(?:[ \t\u00a0_-]+)?(?i:compartment)"
+         r"|(?i:restocking)"
+         r"(?:[ \t\u00a0_-]+)?(?i:condition)"
+         r"|(?i:woodland)(?:[ \t\u00a0_-]+)?(?i:grant)"
+         r"(?:[ \t\u00a0_-]+)?(?i:claim)"
+         r"|(?i:forest)"
+         r"(?:[ \t\u00a0_-]+)?(?i:certification)"
+         r"|(?i:timber)"
+         r"(?:[ \t\u00a0_-]+)?(?i:certification)"
+         r"|(?i:forestry)"
+         r"(?:[ \t\u00a0_-]+)?(?i:application)"
+         r"|(?i:tree)(?:[ \t\u00a0_-]+)?(?i:planting)"
+         r"(?:[ \t\u00a0_-]+)?(?i:grant)"
+         r"|(?i:forestry)"
+         r"(?:[ \t\u00a0_-]+)?(?i:contractor)"
+         r"|(?i:forest)"
+         r"(?:[ \t\u00a0_-]+)?(?i:compartment)"
+         r"|(?i:felling)"
+         r"(?:[ \t\u00a0_-]+)?(?i:permission)"
+         r"|(?i:thinning)"
+         r"(?:[ \t\u00a0_-]+)?(?i:operation)"
+         r"|(?i:tree)(?:[ \t\u00a0_-]+)?(?i:health)"
+         r"(?:[ \t\u00a0_-]+)?(?i:survey)"
+         r"|(?i:woodland)"
+         r"(?:[ \t\u00a0_-]+)?(?i:planting)"
+         r"|(?i:timber)"
+         r"(?:[ \t\u00a0_-]+)?(?i:harvesting)"
+         r"|(?i:timber)"
+         r"(?:[ \t\u00a0_-]+)?(?i:extraction)"
+         r"|(?i:woodland)"
+         r"(?:[ \t\u00a0_-]+)?(?i:register)"
+         r"|(?i:restocking)"
+         r"(?:[ \t\u00a0_-]+)?(?i:notice)"
+         r"|(?i:forestry)"
+         r"(?:[ \t\u00a0_-]+)?(?i:approval)"
+         r"|(?i:forestry)"
+         r"(?:[ \t\u00a0_-]+)?(?i:business)"
+         r"|(?i:woodland)"
+         r"(?:[ \t\u00a0_-]+)?(?i:occupier)"
+         r"|(?i:woodland)"
+         r"(?:[ \t\u00a0_-]+)?(?i:business)"
+         r"|(?i:forest)"
+         r"(?:[ \t\u00a0_-]+)?(?i:inventory)"
+         r"|(?i:thinning)"
+         r"(?:[ \t\u00a0_-]+)?(?i:licence)"
+         r"|(?i:coppice)"
+         r"(?:[ \t\u00a0_-]+)?(?i:rotation)"
+         r"|(?i:ancient)"
+         r"(?:[ \t\u00a0_-]+)?(?i:woodland)"
+         r"|(?i:forestry)"
+         r"(?:[ \t\u00a0_-]+)?(?i:licence)"
+         r"|(?i:forestry)"
+         r"(?:[ \t\u00a0_-]+)?(?i:consent)"
+         r"|(?i:forest)(?:[ \t\u00a0_-]+)?(?i:register)"
+         r"|(?i:felling)(?:[ \t\u00a0_-]+)?(?i:licence)"
+         r"|(?i:felling)(?:[ \t\u00a0_-]+)?(?i:license)"
+         r"|(?i:felling)(?:[ \t\u00a0_-]+)?(?i:consent)"
+         r"|(?i:restocking)(?:[ \t\u00a0_-]+)?(?i:plan)"
+         r"|(?i:harvesting)(?:[ \t\u00a0_-]+)?(?i:site)"
+         r"|(?i:sub)(?:[ \t\u00a0_-]+)?(?i:compartment)"
+         r"|(?i:woodland)(?:[ \t\u00a0_-]+)?(?i:survey)"
+         r"|(?i:woodland)(?:[ \t\u00a0_-]+)?(?i:access)"
+         r"|(?i:forestry)(?:[ \t\u00a0_-]+)?(?i:permit)"
+         r"|(?i:timber)(?:[ \t\u00a0_-]+)?(?i:merchant)"
+         r"|(?i:timber)(?:[ \t\u00a0_-]+)?(?i:legality)"
+         r"|(?i:tree)(?:[ \t\u00a0_-]+)?(?i:inspection)"
+         r"|(?i:forestry)(?:[ \t\u00a0_-]+)?(?i:grant)"
+         r"|(?i:forestry)(?:[ \t\u00a0_-]+)?(?i:agent)"
+         r"|(?i:woodland)(?:[ \t\u00a0_-]+)?(?i:owner)"
+         r"|(?i:woodland)(?:[ \t\u00a0_-]+)?(?i:agent)"
+         r"|(?i:planting)(?:[ \t\u00a0_-]+)?(?i:plan)"
+         r"|(?i:tree)(?:[ \t\u00a0_-]+)?(?i:register)"
+         r"|(?i:forest)(?:[ \t\u00a0_-]+)?(?i:owner)"
+         r"|(?i:veteran)(?:[ \t\u00a0_-]+)?(?i:tree)"
+         r"|(?i:notable)(?:[ \t\u00a0_-]+)?(?i:tree)"
+         r"|(?i:ancient)(?:[ \t\u00a0_-]+)?(?i:tree)"
+         r"|(?i:tree)(?:[ \t\u00a0_-]+)?(?i:nursery)"
+         r"|(?i:timber)(?:[ \t\u00a0_-]+)?(?i:buyer)"
+         r"|(?i:forest)(?:[ \t\u00a0_-]+)?(?i:track)"
+         r"|(?i:tree)(?:[ \t\u00a0_-]+)?(?i:survey)"
+         r"|(?i:timber)(?:[ \t\u00a0_-]+)?(?i:sale)"
+         r"|(?i:forest)(?:[ \t\u00a0_-]+)?(?i:road)"
+         r"|(?i:timber)(?:[ \t\u00a0_-]+)?(?i:lot)"
+         r"|(?i:tree)(?:[ \t\u00a0_-]+)?(?i:seed)"
+         r"|(?i:coupe)"
+         r"|(?i:uktr)"
+         r")"
+         + _FORESTRY_POSS + _FORESTRY_SUFFIX
+         + _FORESTRY_SEP + r")"
+         + _FORESTRY_VALUE,
+         _is_forestry_identifier),
+        # The bare names, only with their id,
+        # number, reference or code word:
+        # forestry, forest, woodland, timber,
+        # tree, trees, felling, restocking,
+        # thinning, coppice, arboriculture,
+        # arboricultural, sawmill, roundwood,
+        # sawlog, woodfuel, biomass,
+        # plantation, conifer, broadleaf,
+        # hardwood, softwood, woodland carbon
+        # and forest carbon. A tree count, a
+        # woodland area, a timber volume, a
+        # tree height, forest cover and canopy
+        # cover are not identifiers and stay.
+        ("bare forestry, timber or woodland",
+         r"\b((?:(?i:woodland)"
+         r"(?:[ \t\u00a0_-]+)?(?i:carbon)"
+         r"|(?i:arboricultural)"
+         r"|(?i:forest)(?:[ \t\u00a0_-]+)?(?i:carbon)"
+         r"|(?i:arboriculture)"
+         r"|(?i:restocking)"
+         r"|(?i:plantation)"
+         r"|(?i:broadleaf)"
+         r"|(?i:roundwood)"
+         r"|(?i:hardwood)"
+         r"|(?i:softwood)"
+         r"|(?i:woodland)"
+         r"|(?i:forestry)"
+         r"|(?i:thinning)"
+         r"|(?i:woodfuel)"
+         r"|(?i:sawmill)"
+         r"|(?i:biomass)"
+         r"|(?i:conifer)"
+         r"|(?i:coppice)"
+         r"|(?i:felling)"
+         r"|(?i:timber)"
+         r"|(?i:forest)"
+         r"|(?i:sawlog)"
+         r"|(?i:trees)"
+         r"|(?i:tree)"
+         r")"
+         + _FORESTRY_POSS + _FORESTRY_SUFFIX1
+         + _FORESTRY_SEP + r")"
+         + _FORESTRY_VALUE,
+         _is_forestry_identifier),
+    )
+)
+
+
+# A quantity after a compound label
+# ("timber sale 12000 m\u00b3", "tree
+# survey 12000 trees") is not an
+# identifier: an unqualified numeric
+# candidate -- no number, id or
+# reference word after the label --
+# followed by a unit or a counted
+# noun stays standing. An explicit
+# reference ("timber sale reference
+# 12000") is still taken out.
+_FORESTRY_UNIT = re.compile(
+    r"\s*(?:m\u00b3|m\u00b2|m3|m2"
+    r"|cubic\s+(?:metres?|meters?)"
+    r"|hectares?|acres?|trees?|saplings?"
+    r"|seedlings?|plants?|logs?|stems?"
+    r"|tonnes?|tons?|percent|metres?|meters?"
+    r"|foot|feet|ft|ha|kg|km|cm|mm|m|%)"
+    r"(?![A-Za-z])", re.IGNORECASE)
+_FORESTRY_EXPLICIT = re.compile(
+    r"(?i)(?:number|no\.?|#|id|reference|ref\.?"
+    r"|code|registration)$")
+
+
+def _forestry_quantity(label: str, value: str,
+                       following: str) -> bool:
+    """True when VALUE after LABEL is a quantity, not an
+    identifier: a plain number with no explicit reference
+    word in the label, followed by a unit or counted noun,
+    or carrying its unit glued on."""
+    tail = label.strip().strip("\"\'")
+    tail = re.sub(r"(?i)[\s:=]+is$", "", tail)
+    tail = tail.rstrip(" \t\u00a0_-:=\"'")
+    if _FORESTRY_EXPLICIT.search(tail):
+        return False
+    if re.fullmatch(r"\d+(?:\.\d+)?(?: \d+(?:\.\d+)?)*",
+                    value):
+        return bool(_FORESTRY_UNIT.match(following))
+    # A glued unit reads the same as its spaced form
+    # ("12000ft" like "12000 ft", "12000m" anywhere,
+    # not only at the end of the line); the full
+    # match is the trailing boundary, so a longer
+    # identifier tail still masks.
+    return bool(re.fullmatch(
+        r"\d+(?:\.\d+)?(?:m3|m2|ha|kg|km|cm|mm"
+        r"|metres?|meters?|foot|feet|ft|m)",
+        value, re.IGNORECASE))
+
+
+def _forestry_address(value: str) -> bool:
+    """True when VALUE is an address the existing rules
+    already name: a dotted-quad host, a hardware address
+    or an IPv6 literal. Those keep their [host] or
+    [address] placeholder instead of becoming [key]."""
+    core = value.strip("()[]")
+    return bool(
+        re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?",
+                     core)
+        or _MAC.fullmatch(core)
+        or _IPV6.fullmatch(core))
+
+
+def _take_forestry_identifiers(line: str) -> str:
+    """LINE with every forestry, timber and woodland identifier in
+    _FORESTRY_IDENTIFIERS taken out, before scrub runs. A bare
+    www. host after a label leaves as [url], an address after a
+    label is left for the address rules and their placeholders,
+    a quantity after a compound label stays, and a spaced
+    identifier run over the length limit is masked whole
+    instead of restoring its last groups; only trailing
+    prose or a year is given back. A query tail glued to the value goes
+    with it in every case."""
+    for _name, pattern, check in _FORESTRY_IDENTIFIERS:
+        def out(match: re.Match, check=check) -> str:
+            label, value = match.group(1), match.group(2)
+            if value.lower().startswith("www."):
+                return label + "[url]" if check(value) \
+                    else match.group(0)
+            if _forestry_address(value):
+                return label + value
+            if _forestry_quantity(
+                    label, value,
+                    match.string[match.end():]):
+                return label + value
+            if check(value):
+                return label + "[key]"
+            # An identifier-like run over the length
+            # limit is masked whole: trimming it to a
+            # valid prefix would restore its last
+            # identifier groups. Only genuine trailing
+            # prose or a year is given back first.
+            core, rest = value, ""
+            while " " in core:
+                head, _, tail = core.rpartition(" ")
+                if tail.isalpha() or re.fullmatch(
+                        r"(?:19|20)\d{2}", tail):
+                    rest = " " + tail + rest
+                    core = head
+                else:
+                    break
+            # Only the identifier head counts towards
+            # the limit: a query tail after "?" or "&"
+            # is replaced with a valid head, but its
+            # letters cannot push a date or a clock
+            # over the limit into [key].
+            head = re.split(r"[?&]", core, maxsplit=1)[0]
+            compact = [ch for ch in head if ch.isalnum()]
+            if len(compact) > 32 and any(
+                    ch.isdigit() for ch in compact):
+                return label + "[key]" + rest
+            rest = ""
+            while " " in value and not check(value):
+                cut = value.rfind(" ")
+                rest = value[cut:] + rest
+                value = value[:cut]
+            if value and check(value):
+                return label + "[key]" + rest
+            return match.group(0)
+        line = pattern.sub(out, line)
+    return line
 #: A scheme-based URL, scrub's own shape with one widening: an
 #: email-shaped span running straight into the scheme delimiter
 #: ("x@janedoe.eth://example.com/...") is part of the URL span.
@@ -371,7 +984,8 @@ _LICENCE_KEYS = (
 )
 
 
-def _take_licence_keys(line: str) -> str:
+def _take_licence_keys(line: str,
+                       rows: tuple | None = None) -> str:
     """LINE with every software licence key in it taken
     out, from the one table. I run it before scrub, so a
     grouped key leaves as [key] instead of leaking group
@@ -404,6 +1018,8 @@ def _take_licence_keys(line: str) -> str:
     inside that run does not restart the scan over the
     suffix the first match already covered."""
     for name, pattern, check in _LICENCE_KEYS:
+        if rows is not None and name not in rows:
+            continue
         pieces: list[str] = []
         pos = 0
         for match in pattern.finditer(line):
@@ -578,7 +1194,8 @@ class _Text(html.parser.HTMLParser):
             self.parts.append(data)
 
 
-def _plain(value: Any, screening: bool = False) -> str:
+def _plain(value: Any, screening: bool = False,
+           forestry: bool = True) -> str:
     if not isinstance(value, str):
         return ""
     parser = _Text()
@@ -606,7 +1223,23 @@ def _plain(value: Any, screening: bool = False) -> str:
                          3 * len(line) + 10)
         else:
             line = _take_emails(_take_urls(line))
-            line = _take_licence_keys(line)
+            # Complete labelled, key-first and
+            # redeem-it software-key spans keep
+            # priority, so forestry cannot split
+            # one at a scheme word inside it; the
+            # labelled forestry table then runs
+            # before the bare software-key shape,
+            # so a reference that also reads as a
+            # grouped key takes its glued query
+            # tail with it. URL and email masking
+            # stay ahead of both.
+            line = _take_licence_keys(
+                line, rows=("labelled", "key-first",
+                            "redeem-it"))
+            if forestry:
+                line = _take_forestry_identifiers(line)
+            line = _take_licence_keys(
+                line, rows=("bare-grouped",))
             line = _take_emails(line, scrub_shape=True)
             line = scrub(_LONG_TOKEN.sub("[redacted]", line),
                          10_000)
@@ -629,8 +1262,9 @@ def plain(value: Any) -> str:
 def _screening_plain(value: Any) -> str:
     """The text a drop decision is made on, whole and
     unclipped: every pass plain() runs except the
-    licence-key table and the widened URL span, so taking
-    a key or an email-shaped URL prefix out of the text a
+    licence-key and forestry tables and the widened URL
+    span, so taking a key, a forestry identifier or an
+    email-shaped URL prefix out of the text a
     reader sees cannot also take out the only term that
     would have dropped the whole item, and masking cannot
     pull a term past a screening clip into the displayed
@@ -701,14 +1335,24 @@ def _age_hours(at: Any) -> float | None:
     return age if math.isfinite(age) else None
 
 
-def premise(thread: Mapping[str, Any], screening: bool = False) -> str:
+def premise(thread: Mapping[str, Any], screening: bool = False,
+            forestry: bool = True) -> str:
     """A thread's subject and its first post, on one line, clipped.
     The screening reading is unclipped and unredacted by the
-    licence-key table: masking shortens the text, so a clip of
+    licence-key and forestry tables: masking shortens the
+    text, so a clip of
     the masked text can pull in source the clipped screening
     text never held, and a term inside a masked span must
-    still drop the whole premise."""
-    read = _screening_plain if screening else plain
+    still drop the whole premise. With forestry=False the
+    displayed reading is taken before the forestry table
+    runs, for measuring the premise masking would shorten."""
+    if screening:
+        read = _screening_plain
+    elif forestry:
+        read = plain
+    else:
+        def read(value: Any) -> str:
+            return _plain(value, forestry=False)
     subject = read(thread.get("sub"))
     body = " / ".join(line for line in read(thread.get("com")).split("\n") if line)
     text = f"{subject}: {body}" if subject and body else subject or body
@@ -736,7 +1380,16 @@ def _shape(board: str, thread: Mapping[str, Any], dropped: Dropped) -> Json | No
         dropped.general += 1
         return None
     text = premise(thread)
-    if len(text) < PREMISE_MIN:
+    # The minimum measures the premise
+    # before forestry masking shortens
+    # it: "felling licence FO12345678"
+    # displays as "felling licence
+    # [key]" and stays eligible, while
+    # the displayed text is the masked
+    # one and the hate check below
+    # still reads the screening text.
+    if len(text) < PREMISE_MIN and \
+            len(premise(thread, forestry=False)) < PREMISE_MIN:
         dropped.empty += 1
         return None
     if hateful(premise(thread, screening=True)):
@@ -795,7 +1448,8 @@ def thread(board: Any, no: Any, max_posts: int, api: RestApi | None = None) -> J
             dropped.empty += 1
             continue
         # The guard decides on the screening reading, whole
-        # and unredacted by the licence-key table, so a term
+        # and unredacted by the licence-key and forestry
+        # tables, so a term
         # inside a masked span still drops the post and a
         # term the masking pulled into the clip is decided
         # on too; only the displayed text is redacted.
