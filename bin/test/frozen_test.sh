@@ -239,9 +239,9 @@ PY
 
 # --- a list of paths, no git ---------------------------------------------------------
 code=0
-"$checker" --files brain/SOUL.md ./bin/act brain/../evals/judge.md >"$scratch/out" 2>"$scratch/err" || code=$?
+"$checker" --files brain/SOUL.md ./bin/act brain/../evals/judge.md x/../../secrets/teeny.env >"$scratch/out" 2>"$scratch/err" || code=$?
 check "--files refuses frozen paths" test "$code" = 1
-check "--files names them normalised" sh -c "grep -qF ' bin/act ' '$scratch/err' && grep -qF ' evals/judge.md ' '$scratch/err'"
+check "--files names them normalised" sh -c "grep -qF ' bin/act ' '$scratch/err' && grep -qF ' evals/judge.md ' '$scratch/err' && grep -qF ' secrets/teeny.env ' '$scratch/err'"
 check "--files passes allowed paths" "$checker" --files brain/SOUL.md hands/lib/teeny_hands/sparrow/x.py 2>/dev/null
 
 # --- it fails closed ----------------------------------------------------------------

@@ -158,8 +158,14 @@ def _regex(pattern: str) -> re.Pattern[str]:
 
 
 def normalise(path: str) -> str:
-    """A repository-relative POSIX path: `./bin/x` and `brain/../bin/x` are `bin/x`."""
-    path = posixpath.normpath(path.replace("\\", "/")).lstrip("/")
+    """A repository-relative POSIX path: `./bin/x` and `brain/../bin/x` are `bin/x`.
+
+    A path that climbs above the root and back in (`../bin/x`,
+    `x/../../secrets/teeny.env`) is clamped at the root, not left with a
+    leading `../` no pattern matches: the paths checked here are
+    repository-relative by contract, so the only reading that cannot
+    slip a frozen path past the patterns is the one inside the root."""
+    path = posixpath.normpath("/" + path.replace("\\", "/")).lstrip("/")
     return "" if path == "." else path
 
 
