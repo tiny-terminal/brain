@@ -180,6 +180,21 @@ def _field(spec: str, low: int, high: int, where: str) -> list[int]:
     return sorted(values)
 
 
+MONTH_NAMES = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+               "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
+WEEKDAY_NAMES = ("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")
+
+
+def _day_field(spec: str, low: int, high: int, names: tuple[str, ...], where: str) -> None:
+    """One day field (day of month, month, day of week) checked in range,
+    names read as their numbers: a field outside its range (a 99th day, a
+    13th month, an 8th weekday) names no day, so the job would be seeded
+    for a slot that never fires instead of refused here."""
+    for index, name in enumerate(names):
+        spec = re.sub(name, str(low + index), spec, flags=re.I)
+    _field(spec, low, high, where)
+
+
 def fire_minutes(expr: str, where: str) -> list[int]:
     """The minutes of a day the expression fires at (day fields ignored, so
     this is the most it can fire on any one day)."""
@@ -439,6 +454,10 @@ def _jobs(path: Path, default_tz: str, pinned: bool, brain: Path | None = None, 
         if len(expr.split()) != 5:
             raise PolicyError(f"{where}: schedule must be a five-field cron expression, got {expr!r}")
         minutes = fire_minutes(expr, where)
+        fields = expr.split()
+        _day_field(fields[2], 1, 31, (), where)
+        _day_field(fields[3], 1, 12, MONTH_NAMES, where)
+        _day_field(fields[4], 0, 7, WEEKDAY_NAMES, where)
         if min_gap(minutes) < MIN_GAP_MINUTES:
             raise PolicyError(f"{where}: {expr!r} fires more often than every {MIN_GAP_MINUTES} minutes")
         if "agent" in job or "prompt" in job:
