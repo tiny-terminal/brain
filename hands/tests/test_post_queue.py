@@ -11,6 +11,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -56,6 +57,23 @@ class PostQueueTest(unittest.TestCase):
         code, data = self.run_tool(*argv)
         self.assertEqual(code, 0, data)
         return data["entry"]
+
+    def test_an_empty_queue_flag_is_refused_not_the_default_queue(self):
+        # An empty --queue used to fall through to the default queue, so
+        # the post landed in a file nobody named. I refuse it instead.
+        fallback = str(Path(self.tmp.name) / "fallback.jsonl")
+        old = os.environ.get("POST_QUEUE_FILE")
+        os.environ["POST_QUEUE_FILE"] = fallback
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = post_queue.main(["--queue", "", "add", "notes/draft.md", "--now", T0])
+        finally:
+            if old is None:
+                os.environ.pop("POST_QUEUE_FILE", None)
+            else:
+                os.environ["POST_QUEUE_FILE"] = old
+        self.assertEqual(code, 1)
+        self.assertFalse(Path(fallback).exists())
 
     def test_a_new_entry_never_reuses_an_id_already_in_the_queue(self):
         # refused/sent act on the first entry with the id named, so a

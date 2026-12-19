@@ -626,6 +626,10 @@ def main(argv=None):
         return fail("give the time either positionally or with --since, not both")
     if command == "stats" and "days" in flags and ("since" in flags or args):
         return fail("give --since or --days, not both")
+    # An empty --queue names no file: falling back to the default queue
+    # would file the post in a queue nobody named.
+    if "queue" in flags and not flags["queue"]:
+        return fail("--queue needs a path")
     at = parse_time(flags["now"]) if "now" in flags else None
     if "now" in flags and at is None:
         return fail(f"bad --now time {flags['now']!r}")
