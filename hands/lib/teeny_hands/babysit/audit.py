@@ -108,6 +108,30 @@ DEFAULT_MAX_FILES = 100
 DEFAULT_MAX_LINES = 3000
 
 
+def _line_count(value: Any) -> int | None:
+    """One file's additions or deletions as GitHub counts them: a plain
+    non-negative int, 0 when absent, None when it is anything else."""
+    if value is None:
+        return 0
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _diff_lines(files: list[Json], max_lines: int) -> int:
+    """The diff's line total. A count that cannot be read plainly makes the
+    diff too large to judge by size, never smaller: a negative or unfinite
+    count must not shrink a diff under the operator's line cap."""
+    total = 0
+    for f in files:
+        for key in ("additions", "deletions"):
+            count = _line_count(f.get(key))
+            if count is None:
+                return max_lines + 1
+            total += count
+    return total
+
+
 def _screen(text: str) -> Any:
     """The guard's lexical screen, inbound reading (imported by name, so a
     test can stand in). No model and no hold row: the babysitter keeps its
@@ -259,7 +283,7 @@ class _Audit:
     def _files(self, files: list[Json], cut: bool) -> None:
         max_files = hand.number("BABYSIT_MAX_FILES", DEFAULT_MAX_FILES, 1, 3000)
         max_lines = hand.number("BABYSIT_MAX_LINES", DEFAULT_MAX_LINES, 1, 100_000)
-        lines = sum(int(f.get("additions") or 0) + int(f.get("deletions") or 0) for f in files)
+        lines = _diff_lines(files, max_lines)
         if cut or len(files) > max_files or lines > max_lines:
             # A list GitHub cut hides paths, and the path rules below need them all.
             self.add("too_large", "operator" if cut else self._judgement(), "diff", f"{len(files)} files, {lines} lines")
