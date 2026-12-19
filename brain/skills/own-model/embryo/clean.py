@@ -110,9 +110,22 @@ def tidy(text: str) -> str:
     return re.sub(r"\s{2,}", " ", text).strip()
 
 
+def _phrases(text: str) -> str:
+    """TEXT with every word separator read as the single space the phrase
+    patterns spell: a tab, a newline, a double or non-breaking space, and
+    the " / " sample.candidates() joins a generation's lines with. Without
+    this, "kill / them" — the exact shape candidates() makes of a line
+    break inside the phrase — slipped both filters below. A whole run of
+    joined separators is one separator: a paragraph break arrives as
+    " /  / " (tidy() collapses it to " / / "), and consuming only the
+    first " / " left "kill / them" still slipping through. Sentence
+    punctuation is not a separator and stays, so it still ends a phrase."""
+    return re.sub(r"\s+(?:/\s*)+|\s+", " ", text)
+
+
 def explicit(text: str) -> bool:
-    return bool(EXPLICIT.search(text))
+    return bool(EXPLICIT.search(_phrases(text)))
 
 
 def harmful(text: str) -> bool:
-    return bool(HARM.search(text))
+    return bool(HARM.search(_phrases(text)))
