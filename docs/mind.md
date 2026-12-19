@@ -865,7 +865,9 @@ needs no model: a scraper, a counter, a report. A tool acts on the world
 only through the broker (`"$TEENY_CLI" do '{...}'`), so the guard, the caps
 and the rehearsal hold it as they hold the mind. What it prints is left in
 the mind's inbox as `notes/inbox/tool-<name>.md`, marked as data, and each
-run is one line in `state/box/ledger.jsonl`.
+run is one line in `state/box/ledger.jsonl`: staged X posts wait in post-queue,
+never in a note with a retry, and the post-queue drain sends them once the
+X hand's pause lifts.
 
 It is off until the operator sets `BOX=1` in `secrets/teeny.env`; off, a job
 that names a tool does nothing and is not an error. `BOX_TIMEOUT_SECS`
