@@ -58,9 +58,9 @@ CREATE TABLE IF NOT EXISTS vps_topups (
 #: Orders that hold a slot under VPS_MAX_SERVERS.
 HOLDING = ("ordering", "ordered", "unfunded", "in_doubt")
 MONTH = 30 * 86400.0
-_PLAN = re.compile(r"^[a-z0-9][a-z0-9-]{0,60}$")
+_PLAN = re.compile(r"^[a-z0-9][a-z0-9-]{0,60}\Z")
 _REGION = re.compile(r"^[a-z]{3}$")
-_SERVER = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_SERVER = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
 _PUBKEY = re.compile(r"^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|ssh-rsa) [A-Za-z0-9+/=]{40,}( [^\s]{1,100})?$")
 _DEFAULT_OS = {"vultr": "Ubuntu 24.04 LTS x64", "eqvps": "Ubuntu 24.04"}
 _DEFAULT_REGION = "bom"

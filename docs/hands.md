@@ -3653,6 +3653,9 @@ hands/surplus sweep   # DRY_RUN=1 first to see the plan
 One hand, two providers, one ledger (`vps_orders`) and one set of caps.
 `--provider` picks one (default `VPS_PROVIDER`, else `vultr`).
 
+A server id or plan id ending in a newline is no id at all: it is refused,
+not read as the id before the newline.
+
 | Provider | API | Key | How it is paid |
 |---|---|---|---|
 | `vultr` | `VULTR_API_BASE`, default `https://api.vultr.com/v2` | `VULTR_API_KEY` | Hourly, against the account's credit. A person opens the account, funds it (card, PayPal, or crypto through BitPay) and makes the key; Vultr's key also needs this box's address on its access list. |
