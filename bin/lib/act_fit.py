@@ -40,29 +40,32 @@ def size(value: Any) -> int:
     return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
 
 
-def _lists(value: Any, path: tuple = ()):
+def _walk(value: Any):
+    """(path, node) for `value` and everything under it, parents first.
+
+    Iterative, not recursive: a hand's answer nested a few thousand deep is
+    still JSON the core would hold for size, and cutting it must not die of
+    RecursionError before it gets the chance.
+    """
+    stack = [((), value)]
+    while stack:
+        path, node = stack.pop()
+        yield path, node
+        if isinstance(node, list):
+            stack.extend((path + (i,), item) for i, item in reversed(list(enumerate(node))))
+        elif isinstance(node, dict):
+            stack.extend((path + (key,), item) for key, item in reversed(list(node.items())))
+
+
+def _lists(value: Any):
     """(path, list) for every non-empty list in `value`, at any depth."""
-    if isinstance(value, list):
-        if value:
-            yield path, value
-        for i, item in enumerate(value):
-            yield from _lists(item, path + (i,))
-    elif isinstance(value, dict):
-        for key, item in value.items():
-            yield from _lists(item, path + (key,))
+    return [(path, node) for path, node in _walk(value) if isinstance(node, list) and node]
 
 
-def _strings(value: Any, path: tuple = ()):
+def _strings(value: Any):
     """(path, string) for every string in `value` longer than the ellipsis."""
-    if isinstance(value, str):
-        if len(value) > len(ELLIPSIS):
-            yield path, value
-    elif isinstance(value, list):
-        for i, item in enumerate(value):
-            yield from _strings(item, path + (i,))
-    elif isinstance(value, dict):
-        for key, item in value.items():
-            yield from _strings(item, path + (key,))
+    return [(path, node) for path, node in _walk(value)
+            if isinstance(node, str) and len(node) > len(ELLIPSIS)]
 
 
 def _set(value: Any, path: tuple, new: Any) -> Any:
