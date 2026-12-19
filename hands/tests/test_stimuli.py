@@ -56,6 +56,24 @@ class InboxTest(Scratch):
         self.assertEqual(stimuli.close("x", " 111 "), 1)
         self.assertTrue(stimuli.again("x", " mention ", "111", {}))
 
+    def test_a_kind_with_a_colon_cannot_steal_another_events_id(self):
+        # The id is surface:kind:ref and a ref may carry colons, so
+        # ("a:b", "c") and ("a", "b:c") used to be one id: the second,
+        # different event was dropped as a duplicate of the first.
+        with self.assertRaises(hand.HandError):
+            stimuli.add("x", "a:b", "c", "first")
+        self.assertTrue(stimuli.add("x", "a", "b:c", "second, different event"))
+        self.assertFalse(stimuli.has("x", "a:b", "c"))
+        self.assertFalse(stimuli.again("x", "a:b", "c", {}))
+        # The same steal one field over: a colon in surface. add() holds
+        # surface to the SURFACES allowlist, but has()/again() did not, so
+        # ("x:a", "b", "c") read as the filed ("x", "a", "b:c").
+        with self.assertRaises(hand.HandError):
+            stimuli.add("x:a", "b", "c", "first")
+        self.assertFalse(stimuli.has("x:a", "b", "c"))
+        self.assertFalse(stimuli.again("x:a", "b", "c", {}))
+        self.assertEqual(stimuli.counts()["pending"], 1)
+
     def test_the_health_check_is_a_surface(self):
         self.assertTrue(stimuli.add("health", "alarm", "outage:1", "your model is not answering"))
 
