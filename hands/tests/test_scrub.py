@@ -31,6 +31,17 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_romanian_cnp_is_taken_out(self):
+        self.assertEqual(scrub('id 1900101123457 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 6050315700012 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 0900101123457 ok'), 'id 0900101123457 ok')
+        self.assertEqual(scrub('id 1901301123457 ok'), 'id 1901301123457 ok')
+        self.assertEqual(scrub('id 1900132123457 ok'), 'id 1900132123457 ok')
+        self.assertEqual(scrub('id 1900101493457 ok'), 'id 1900101493457 ok')
+        self.assertEqual(scrub('id 190010112345 ok'), 'id 190010112345 ok')
+        self.assertEqual(scrub('id 19001011234578 ok'), 'id 19001011234578 ok')
+        self.assertEqual(scrub('id 1900101 123457 ok'), 'id 1900101 123457 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
