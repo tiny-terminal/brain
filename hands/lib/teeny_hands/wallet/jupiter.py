@@ -27,6 +27,19 @@ from .. import hand
 
 QUOTE_URL = "https://api.jup.ag/swap/v1/quote"
 TIMEOUT_SECONDS = 20.0
+#: The most of an answer I read: a quote is a few kilobytes, so two
+#: megabytes is already far more than a real one.
+MAX_ANSWER_BYTES = 2 * 1024 * 1024
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    # A redirect would carry the x-api-key header to whatever host it
+    # names; the quote endpoint answers where it is asked, or not at all.
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirects)
 
 
 def quote_url() -> str:
@@ -57,11 +70,14 @@ def quote(input_mint: str, output_mint: str, amount_raw: int, slippage_bps: int)
     failure: str | None = None
     payload: Any = None
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-            payload = json.loads(response.read() or b"{}")
+        with _OPENER.open(request, timeout=TIMEOUT_SECONDS) as response:
+            body = response.read(MAX_ANSWER_BYTES + 1)
+            if len(body) > MAX_ANSWER_BYTES:
+                raise hand.HandError("Jupiter's quote answer was too large to read")
+            payload = json.loads(body or b"{}")
     except urllib.error.HTTPError as exc:
         failure = f"Jupiter's quote answered HTTP {exc.code}"
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+    except (urllib.error.URLError, OSError, ValueError, RecursionError) as exc:
         failure = f"could not reach Jupiter's quote ({type(getattr(exc, 'reason', exc)).__name__})"
     if failure is not None:
         raise hand.HandError(failure)
