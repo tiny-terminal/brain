@@ -11,6 +11,7 @@ the tool's own code and short message.
 from __future__ import annotations
 
 import json
+import math
 import urllib.parse
 from typing import Any, Mapping
 
@@ -65,6 +66,16 @@ def _payload(result: Mapping[str, Any]) -> Any:
     return {}
 
 
+def _retry_after(value: Any) -> float | None:
+    """The wait RentAHuman asked for, in seconds: a finite, non-negative
+    number, or no wait at all. Anything else it might send (a true, a
+    string, an endless or negative wait) is not a wait I can honour."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    wait = float(value)
+    return wait if math.isfinite(wait) and wait >= 0 else None
+
+
 def tool(name: str, arguments: Mapping[str, Any] | None = None, *, write: bool = False) -> Any:
     """One tool call; its JSON reply. A refusal is a ToolError. With `write`,
     a failure that may have changed something is an Uncertain."""
@@ -76,7 +87,7 @@ def tool(name: str, arguments: Mapping[str, Any] | None = None, *, write: bool =
         answer = client.call("POST", "/api/mcp", body=body, auth=False, headers={"x-api-key": key})
     except rest.RestError as exc:
         if exc.status == 429:
-            raise hand.Refused("RentAHuman says to slow down", retry_after=exc.retry_after) from None
+            raise hand.Refused("RentAHuman says to slow down", retry_after=_retry_after(exc.retry_after)) from None
         # 4xx at the transport is a refused request; anything else may have run.
         if write and (exc.status is None or exc.status >= 500):
             raise Uncertain(f"rentahuman {name}: {_clip(exc, key)}") from None
@@ -104,6 +115,6 @@ def tool(name: str, arguments: Mapping[str, Any] | None = None, *, write: bool =
         retry_safe = error.get("isRetrySafe")
         if code == "rate_limited":
             details = error.get("details") if isinstance(error.get("details"), Mapping) else {}
-            raise hand.Refused("RentAHuman says to slow down", retry_after=details.get("retryAfterSeconds"))
+            raise hand.Refused("RentAHuman says to slow down", retry_after=_retry_after(details.get("retryAfterSeconds")))
         raise ToolError(name, code, message, retry_safe if isinstance(retry_safe, bool) else None, error.get("details"))
     return payload

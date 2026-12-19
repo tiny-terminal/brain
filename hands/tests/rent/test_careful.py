@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import unittest
 
-from rent.support import GOOD, T0, Scratch, create_bounty
+from rent.support import GOOD, T0, Scratch, create_bounty, error
 from teeny_hands import hand, stimuli
 from teeny_hands.people import records
-from teeny_hands.rent import actions, settings
+from teeny_hands.rent import actions, api, settings
 
 DAY = 86400.0
 
@@ -207,3 +207,16 @@ class NamedPersonTest(Scratch):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SlowDownTest(Scratch):
+    def test_a_wait_that_is_not_a_wait_is_no_wait(self) -> None:
+        for bad in (True, "30", -5, float("inf"), float("nan"), {"seconds": 30}):
+            self.rah.on("probe", error("rate_limited", retryAfterSeconds=bad))
+            with self.assertRaises(hand.Refused) as caught:
+                api.tool("probe")
+            self.assertIsNone(caught.exception.detail.get("retry_after"), bad)
+        self.rah.on("probe", error("rate_limited", retryAfterSeconds=30))
+        with self.assertRaises(hand.Refused) as caught:
+            api.tool("probe")
+        self.assertEqual(caught.exception.detail.get("retry_after"), 30.0)
