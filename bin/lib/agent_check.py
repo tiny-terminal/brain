@@ -138,7 +138,10 @@ def check(path: Path) -> str:
         if not isinstance(doc.get(key), str) or not doc[key].strip():
             raise SystemExit(f"needs {key}")
     agent = doc["id"]
-    named = (doc.get("tools") or {}).get("named")
+    tools = doc.get("tools") or {}
+    if not isinstance(tools, dict):
+        raise SystemExit(f"the {agent} agent's tools must be a table ([tools] named = [...])")
+    named = tools.get("named")
     scheduled = doc.get("scheduled_actions", False)
     source = doc.get("system_prompt")
     if isinstance(source, dict) and "file" in source:
@@ -218,7 +221,8 @@ def check(path: Path) -> str:
         parent_file = path.parent / f"{parents[0]}.toml"
         try:
             with open(parent_file, "rb") as fh:
-                theirs = (tomllib.load(fh).get("tools") or {}).get("named")
+                parent_tools = tomllib.load(fh).get("tools") or {}
+                theirs = parent_tools.get("named") if isinstance(parent_tools, dict) else None
         except (OSError, tomllib.TOMLDecodeError):
             theirs = None
         if not isinstance(theirs, list):

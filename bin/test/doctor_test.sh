@@ -393,6 +393,9 @@ printf '{"at": "%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$root/state/cycles/la
 check "passes with both heartbeats fresh" doctor
 check "and names them ok" grep -q '^ok   cycle heartbeats: the daily run and the hourly check both ran on time' "$scratch/doctor.log"
 check "teeny-mentions must stay tool-less" bash -c "grep -q 'teeny-mentions' '$root/bin/lib/agent_check.py'"
+printf 'id = "x"\nwhen_to_use = "y"\ntools = "shell"\n' >"$scratch/bad-agent.toml"
+check "an agent whose tools are not a table is refused with the reason, not a traceback" bash -c \
+  "! python3 '$repo/bin/lib/agent_check.py' '$scratch/bad-agent.toml' 2>'$scratch/bad-agent.log' && grep -q 'tools must be a table' '$scratch/bad-agent.log' && ! grep -q Traceback '$scratch/bad-agent.log'"
 fresh; sed -i.bak 's/^named = \[\]/named = ["shell"]/' "$root/brain/agents/teeny-mail.toml"
 fails "fails a mail agent that was given a tool" "agent teeny-mail.toml"
 # A drafting agent's turn is one model call, but the harness pauses a session
