@@ -30,6 +30,14 @@ class CronFieldWithTooManyDigits(unittest.TestCase):
         with self.assertRaises(cron_policy.PolicyError):
             cron_policy.fire_minutes("0-" + "9" * 5000 + " 3 * * *", "cron")
 
+    def test_a_step_of_one_still_runs_to_the_end_of_the_field(self):
+        # Cron reads `5/1` as 5..59 (a step from five), not as minute five
+        # alone; reading it as one minute let `0/1 * * * *` pass the
+        # five-minute gap rule as an hourly job.
+        self.assertEqual(cron_policy.fire_minutes("5/1 3 * * *", "cron"), list(range(185, 240)))
+        every = cron_policy.fire_minutes("0/1 * * * *", "cron")
+        self.assertEqual((len(every), cron_policy.min_gap(every)), (1440, 1))
+
     def test_a_plain_field_still_reads(self):
         self.assertEqual(cron_policy.fire_minutes("5 3 * * *", "cron"), [185])
 
