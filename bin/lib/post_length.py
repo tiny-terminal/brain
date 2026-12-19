@@ -39,7 +39,11 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         texts = json.load(sys.stdin)
-    except json.JSONDecodeError as error:
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as error:
+        # A body that is not UTF-8, or nested past the parser's
+        # recursion, is not a JSON list of strings either: refuse it
+        # with the same exit 2 instead of a traceback bin/act cannot
+        # read as a refusal.
         print(f"not JSON: {error}", file=sys.stderr)
         return 2
     if not isinstance(texts, list) or not all(isinstance(t, str) for t in texts):

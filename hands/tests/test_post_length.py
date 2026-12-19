@@ -50,6 +50,16 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self.run_it('{"text": "hi"}').returncode, 2)
         self.assertEqual(self.run_it("not json").returncode, 2)
 
+    def test_refuses_a_body_that_is_not_utf8_or_is_nested_too_deeply(self):
+        # Bytes that are not UTF-8, and a body nested past the JSON
+        # parser's recursion, used to crash with a traceback instead
+        # of the exit 2 every other unreadable body gets.
+        for body in (b'["\xff"]', b"[" * 2000 + b"]" * 2000):
+            done = subprocess.run([sys.executable, str(SCRIPT), "x"], input=body,
+                                  capture_output=True, check=False)
+            self.assertEqual(done.returncode, 2, done.stderr)
+            self.assertEqual(done.stdout, b"")
+
 
 if __name__ == "__main__":
     unittest.main()
