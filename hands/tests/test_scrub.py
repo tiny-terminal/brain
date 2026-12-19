@@ -31,6 +31,12 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_a_ugandan_postal_code_is_taken_out(self):
+        self.assertEqual(scrub("addr UG-10000 ok"), "addr [address] ok")
+        self.assertEqual(scrub("addr UG\u201310000 ok"), "addr [address] ok")
+        for lookalike in ("10000", "ug-10000", "UG-1000", "UG-100000", "UG10000", "XUG-10000", "UG-10000A"):
+            self.assertEqual(scrub(f"addr {lookalike} ok"), f"addr {lookalike} ok")
+
 
 if __name__ == "__main__":
     unittest.main()
