@@ -12,6 +12,18 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("mail me at jane.doe@example.com please"),
                          "mail me at [address] please")
 
+    def test_a_dutch_postcode_is_taken_out(self):
+        self.assertEqual(scrub("write to 1011 AB, Amsterdam"),
+                         "write to [address], Amsterdam")
+        self.assertEqual(scrub("postcode 3011AP here"),
+                         "postcode [address] here")
+        # The capitals name it: a bare number, a lowercase pair, a
+        # leading zero and the never-issued SA/SD/SS pairs all stay.
+        self.assertEqual(scrub("room 1011 is free"), "room 1011 is free")
+        self.assertEqual(scrub("code 1011 ab here"), "code 1011 ab here")
+        self.assertEqual(scrub("code 0101 AB here"), "code 0101 AB here")
+        self.assertEqual(scrub("code 1234 SA here"), "code 1234 SA here")
+
     def test_an_ipv6_address_is_taken_out(self):
         self.assertEqual(scrub("my server is 2001:db8:85a3::8a2e:370:7334 ok"),
                          "my server is [host] ok")
