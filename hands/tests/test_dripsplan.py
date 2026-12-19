@@ -457,6 +457,26 @@ class DripsplanTest(unittest.TestCase):
                 got = config.validate(config.read(path), path)
                 self.assertEqual(got["weights"], [70, 30])
 
+    def test_a_yaml_document_marker_is_not_a_key(self):
+        # `---` opens a YAML document and `...` ends it; neither is part
+        # of the mapping. A config an editor or a template writes that
+        # way is the same config, not a line missing its colon.
+        for text in ("---\n" + GOOD,
+                     "--- # my splits\n" + GOOD,
+                     GOOD + "...\n",
+                     "---\n" + GOOD + "...\n# done\n"):
+            with self.subTest(text=text):
+                got = config.validate(config.read_text(text))
+                self.assertEqual(got["weights"], [70, 30])
+        # A second document is a second config, never silently dropped:
+        # a marker after the mapping, or anything after `...`, refuses.
+        for text in (GOOD + "---\nentries: [c/d]\nweights: [100]\n",
+                     GOOD + "...\nentries: [c/d]\nweights: [100]\n",
+                     "---\n---\n" + GOOD):
+            with self.subTest(text=text):
+                with self.assertRaises(config.ConfigError):
+                    config.read_text(text)
+
     def test_a_quoted_yaml_key_is_the_key_it_names(self):
         # YAML lets a mapping key be quoted, as JSON always does: the
         # quotes are spelling, not part of the name. Reading them as part

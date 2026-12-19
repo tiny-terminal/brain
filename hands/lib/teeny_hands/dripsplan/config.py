@@ -239,12 +239,30 @@ def _read_yaml(text):
     """
     doc, current = {}, None
     list_key, list_indent = None, None
+    seen, ended = False, False
     for lineno, raw in enumerate(text.splitlines(), start=1):
         line = _strip_comment(raw)
         if not line.strip():
             continue
         indent = len(line) - len(line.lstrip(" "))
         body = line.strip()
+        if ended:
+            raise ConfigError(
+                [f"line {lineno}: content after '...' ends the document"])
+        if indent == 0 and body in ("---", "..."):
+            # The document markers are not keys: `---` opens the one
+            # config this reader accepts and `...` ends it. A marker
+            # after the mapping starts a second document, which is a
+            # second config and is refused, never silently dropped.
+            if body == "...":
+                ended, current = True, None
+                continue
+            if seen:
+                raise ConfigError(
+                    [f"line {lineno}: a second document is not one config"])
+            seen = True
+            continue
+        seen = True
         if body.startswith("- "):
             if current is None:
                 raise ConfigError([f"line {lineno}: list item before any key"])
