@@ -152,6 +152,23 @@ from .surplus import Surplus, SurplusError
 
 Json = dict[str, Any]
 
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A keyframe detail naming `n` twice would book its cost to its last shot, and a remake detail naming a field twice would be acted on as its last value."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 EDIT_MODELS = "nano-banana-2-edit,seedream-v5-pro-edit,muse-image-edit"
 REMAKE_MODELS = ("venice-wan-3-0-image-to-video,wan-2-7-image-to-video,kling-v3-standard-image-to-video,"
                  "kling-v3-pro-image-to-video,veo3-1-fast-image-to-video")
@@ -485,7 +502,7 @@ def _runway(fmt: Format | None = None) -> None:
 
 def _detail(row) -> Json:
     try:
-        parsed = json.loads(row["detail"] or "{}")
+        parsed = _loads(row["detail"] or "{}")
     except ValueError:
         return {}
     return parsed if isinstance(parsed, dict) else {}
@@ -961,7 +978,7 @@ def _key_paid(conn, remake_id: int) -> dict[int, int]:
     for key in conn.execute("SELECT cost_micro, detail FROM media_assets WHERE kind = 'key' AND source_id = ?"
                             " AND status != 'failed'", (remake_id,)).fetchall():
         try:
-            n = (json.loads(key["detail"] or "{}") or {}).get("n")
+            n = (_loads(key["detail"] or "{}") or {}).get("n")
         except ValueError:
             n = None
         paid[n] = paid.get(n, 0) + key["cost_micro"]
