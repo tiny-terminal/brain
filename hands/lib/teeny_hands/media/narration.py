@@ -74,6 +74,17 @@ def joined(beats: list[Json]) -> str:
     return "\n\n".join(" ".join(tokens(b.get("narration"))) for b in beats if tokens(b.get("narration")))
 
 
+def _sfx_count(beat: Json) -> int:
+    sfx = beat.get("sfx")
+    if sfx is None:
+        return 0
+    if not isinstance(sfx, list):
+        # A lone effect named as a string is one effect, not one per
+        # character: len("boom") left 4.8 s of room for it.
+        raise hand.Refused(f"beat {beat.get('id')!r}: sfx is a list of effects", rule="clock")
+    return len(sfx)
+
+
 def _hold(beat: Json) -> float:
     hold = beat.get("hold", HOLD)
     if isinstance(hold, bool) or not isinstance(hold, (int, float)) or not HOLD_RANGE[0] <= hold <= HOLD_RANGE[1]:
@@ -138,10 +149,10 @@ def clock(beats: list[Json], words: list[Json], beat_max: float = BEAT_MAX) -> J
             begin, end = cuts[i]
             pieces.append({"beat": name, "from": round(begin, 3), "to": round(end, 3), "at": round(t, 3)})
             length = end - begin
-        room = len(beat.get("sfx") or []) * SFX_SECONDS if spans[i] else 0.0
+        room = _sfx_count(beat) * SFX_SECONDS if spans[i] else 0.0
         length += max(TAIL, room) if i == len(beats) - 1 else (max(BREATH, room) if spans[i] else 0.0)
         if spans[i] is None:
-            length = max(length, len(beat.get("sfx") or []) * SFX_SECONDS)
+            length = max(length, _sfx_count(beat) * SFX_SECONDS)
         if length > beat_max + 1e-9:
             raise hand.Refused(f"beat {name!r} runs {length:.1f} s, over the {beat_max:g} s a clip can be: "
                                "split it or say less", rule="clock", beat=name)

@@ -87,6 +87,13 @@ class ClockTest(unittest.TestCase):
         with self.assertRaises(hand.Refused):
             narration.clock([{"narration": "one"}], timed((1.0, 0.5)))
 
+    def test_sfx_named_as_one_string_is_not_one_effect_per_character(self):
+        # len("boom") left four effects' room (4.8 s) after the line
+        # for a single named effect; sfx is a list, as a beat's other
+        # shapes are checked.
+        with self.assertRaises(hand.Refused):
+            narration.clock([{"narration": "hi", "sfx": "boom"}], timed((0.0, 0.5)))
+
     def test_a_clip_is_bought_at_the_shortest_length_that_covers_its_beat(self):
         self.assertEqual(narration.buy({"t0": 2.0, "t1": 9.2}, [5, 10, 15]), 10)
         self.assertEqual(narration.buy({"t0": 0.0, "t1": 5.0}, [5, 10, 15]), 5)
