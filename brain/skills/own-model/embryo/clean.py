@@ -49,7 +49,9 @@ def first_line(text: str) -> str:
 def sentences(text: str, n: int) -> str:
     """The first N sentences of the first line."""
     parts = re.findall(r".+?(?:[.!?]+(?=\s|$)|$)", first_line(text))
-    return " ".join(p.strip() for p in parts[:n] if p.strip())
+    # A count below zero is no sentences, not slice's from-the-end
+    # indexing: parts[:-1] handed back all but the last sentence.
+    return " ".join(p.strip() for p in parts[:max(0, n)] if p.strip())
 
 
 def first_sentence(text: str) -> str:
