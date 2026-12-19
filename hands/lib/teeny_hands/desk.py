@@ -28,6 +28,7 @@ told twice.
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -136,11 +137,18 @@ def last_run(job: str, since: float) -> str | None:
         runs = store.runs()
     except store.Unavailable:
         return None
-    ended = [r for r in runs if str(r.get("job_id")) in ids and isinstance(r.get("started_ms"), (int, float))
-             and r["started_ms"] >= int(since * 1000) and r.get("finished_ms") is not None]
+    # A torn row is no run to read: a string seq compared against a
+    # number crashed this, a NaN seq stuck as newest, and an infinite
+    # or bool started_ms named a start no clock had. Only a plain
+    # finite start counts, and only a plain finite seq orders.
+    def plain(value: Any) -> bool:
+        return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
+
+    ended = [r for r in runs if str(r.get("job_id")) in ids and plain(r.get("started_ms"))
+             and r["started_ms"] >= since * 1000 and r.get("finished_ms") is not None]
     if not ended:
         return None
-    newest = max(ended, key=lambda r: r.get("seq") or 0)
+    newest = max(ended, key=lambda r: r["seq"] if plain(r.get("seq")) else 0)
     said = str(newest.get("output") or "").strip()
     return said or None
 
