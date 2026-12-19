@@ -281,7 +281,10 @@ def _cache_dir() -> Path:
 
 
 def _path(key: str) -> Path:
-    return _cache_dir() / (key.replace(":", "_") + ".json")
+    # "%" is outside the key alphabet (trend.top._KEY), so encoding ":" as
+    # "%3A" can never collide with a literal key: "a:b" and "a_b" are
+    # different slots and must not share one cache file.
+    return _cache_dir() / (key.replace(":", "%3A") + ".json")
 
 
 def _write(key: str, answer: Json) -> None:
@@ -307,13 +310,39 @@ def _write(key: str, answer: Json) -> None:
         old.unlink(missing_ok=True)
 
 
-def _read(path: Path) -> Json | None:
+def _read(path: Path, key: str | None = None) -> Json | None:
     try:
         kept = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    if key is not None and (not isinstance(kept, dict) or kept.get("key") != key):
+        return None
     ok = isinstance(kept, dict) and isinstance(kept.get("candidates"), list) and kept["candidates"]
     return kept if ok else None
+
+
+def _legacy_path(key: str) -> Path:
+    """Where the pre-%3A encoding kept KEY's chart: ":" written as "_"."""
+    return _cache_dir() / (key.replace(":", "_") + ".json")
+
+
+def _preserve_mismatched(path: Path, key: str) -> None:
+    """Move a legacy chart for another slot out of KEY's file before it is
+    overwritten, so a later read or resolve for that slot still finds it.
+    A chart whose own slot file already exists is left where it is."""
+    try:
+        kept = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(kept, dict):
+        return
+    kept_key = kept.get("key")
+    if not isinstance(kept_key, str) or kept_key == key or not kept.get("candidates"):
+        return
+    target = _path(kept_key)
+    if target != path and not target.is_file():
+        with contextlib.suppress(OSError):
+            os.replace(path, target)
 
 
 # --- the verb ---------------------------------------------------------------------------------
@@ -326,8 +355,16 @@ def top(slot: str | None, limit: int, fresh: bool = False, ingest: Any = None,
     seconds, views, age_hours, rank, provider}."""
     key = cache_key(slot)
     path = _path(key)
+    if not fresh:
+        legacy = _legacy_path(key)
+        if legacy != path and legacy.is_file():
+            kept = _read(legacy, key)
+            if kept is not None:
+                with contextlib.suppress(OSError):
+                    os.replace(legacy, path)
+                return {**_served(kept, limit), "cached": True}
     if not fresh and path.is_file():
-        kept = _read(path)
+        kept = _read(path, key)
         if kept is not None:
             return {**_served(kept, limit), "cached": True}
     api_key = hand.setting("YOUTUBE_API_KEY")
@@ -368,6 +405,8 @@ def top(slot: str | None, limit: int, fresh: bool = False, ingest: Any = None,
     answer: Json = {"key": key, "fetched_at": hand.now(), "candidates": _ranked(kept_raw)[:KEPT_CANDIDATES],
                     "unavailable": unavailable, "dropped_by_screen": dropped}
     if answer["candidates"]:
+        if path.is_file():
+            _preserve_mismatched(path, key)
         _write(key, answer)
     return {**_served(answer, limit), "cached": False}
 
