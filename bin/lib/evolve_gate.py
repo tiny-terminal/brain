@@ -735,7 +735,13 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
             continue
         interp, args = match.group(1), match.group(2)
         if interp.endswith(("sh", "bash")) or (
-                interp.endswith("env") and re.search(r"\b(sh|bash)\b", args)):
+                # env's -S also takes the shell as the next word
+                # (#!/usr/bin/env -S dash runs dash): dash/ash/ksh/mksh
+                # have no word boundary before their "sh" there, so the
+                # plain sh/bash word match skipped them whole.
+                interp.endswith("env") and re.search(
+                    r"\b(sh|bash)\b|(?:^|\s)-S\s+(?:[^/\s]+/)?(dash|ash|ksh|mksh)\b",
+                    args)):
             out.append(change.path)
     return out
 
