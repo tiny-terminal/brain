@@ -222,8 +222,11 @@ class PullsApi:
         got = self.gh.call("GET", f"{self._p(owner, name, 'contents')}/{quoted}", [("ref", ref)])
         if not isinstance(got, Mapping) or got.get("type") != "file" or got.get("encoding") != "base64":
             return None
+        content = got.get("content")
+        if not isinstance(content, str):
+            return None
         try:
-            data = base64.b64decode(got.get("content") or "")
+            data = base64.b64decode("".join(content.split()), validate=True)
         except (ValueError, TypeError):
             return None
         return data if got.get("size") in (None, len(data)) else None
