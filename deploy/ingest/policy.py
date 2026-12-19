@@ -120,14 +120,28 @@ def check_url(url: Any) -> dict[str, str]:
 
 
 def _proxy_args(proxy: Any) -> list[str]:
-    if isinstance(proxy, str) and _PROXY_URL.fullmatch(proxy.strip()):
+    if proxy_ok(proxy):
         return ["--proxy", proxy.strip()]
     return []
 
 
 def proxy_ok(proxy: Any) -> bool:
-    """Whether `proxy` is a proxy address yt-dlp may be given."""
-    return isinstance(proxy, str) and _PROXY_URL.fullmatch(proxy.strip()) is not None
+    """Whether `proxy` is a proxy address yt-dlp may be given: a scheme it
+    speaks, a host, and a port that is a port. A spelling with no host or a
+    port past 65535 is not one, however URL-shaped it looks: handed over, it
+    fails every fetch instead of being dropped at startup with a warning."""
+    if not isinstance(proxy, str) or not _PROXY_URL.fullmatch(proxy.strip()):
+        return False
+    try:
+        parts = urlsplit(proxy.strip())
+        port = parts.port
+    except ValueError:
+        return False
+    if not parts.hostname or parts.query or parts.fragment or parts.path not in ("", "/"):
+        return False
+    if "@" in parts.netloc and not parts.username:
+        return False
+    return port is None or 0 < port <= 65535
 
 
 def _common(proxy: Any) -> list[str]:

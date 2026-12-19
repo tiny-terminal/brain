@@ -194,8 +194,11 @@ class ArgvTest(unittest.TestCase):
 
     def test_a_proxy_is_valid_or_not(self):
         self.assertTrue(policy.proxy_ok("socks5h://u:p@10.0.0.1:1080"))
-        for bad in ("--exec=id", "file:///x", "http://h:1 --x", "", None, 5):
-            self.assertFalse(policy.proxy_ok(bad))
+        for bad in ("--exec=id", "file:///x", "http://h:1 --x", "", None, 5,
+                    "http://@", "http://:3128", "http://proxy.example:99999",
+                    "http://proxy.example:abc", "http://proxy.example:0",
+                    "http://proxy.example:3128/path?x=1"):
+            self.assertFalse(policy.proxy_ok(bad), bad)
 
 
 class RefusalTest(unittest.TestCase):
