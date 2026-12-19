@@ -459,6 +459,61 @@ class MediaTest(unittest.TestCase):
         self.assertEqual(out["asset"]["model"], "pixverse-c1-image-to-video")
         self.assertIn(("DELETE", "/v1/video/generations/job-longcat-distilled-image-to-video", None), self.api.calls)
 
+    def test_a_video_cost_that_is_not_a_cost_counts_at_the_cap_not_as_a_crash(self):
+        # Five videos are made below; the default daily limit of two would
+        # refuse the later ones before their unreadable-bill assertions.
+        self.env(MEDIA_VIDEO_MAX_PER_DAY=6)
+        # The estimate is read after the job is already made, and the bill
+        # after the clip is already written: a cost that is not a whole
+        # number of micros must not crash either read, strand the job, or
+        # hand budget back as a negative cost.
+        for bad in ("nan", "inf", "12.5", "-500000", "9" * 400, "", "   "):
+            self.assertIsNone(assets._micros(bad), bad)
+        for bad in (True, -1, 1.5, float("nan"), float("inf"), 10**400, None):
+            self.assertIsNone(assets._micros(bad), bad)
+        self.assertEqual(assets._micros(" 63000 "), 63000)
+        self.assertEqual(assets._micros(63000), 63000)
+        self.assertEqual(assets._micros("00000000000000063000"), 63000)
+        self.assertEqual(assets._micros("000"), 0)
+        # Overflow is over the cap, not unreadable.
+        self.assertTrue(assets._whole_over("9" * 400, 200000))
+        self.assertTrue(assets._whole_over(10**400, 200000))
+        self.assertTrue(assets._whole_over("000200001", 200000))
+        self.assertFalse(assets._whole_over("000200000", 200000))
+        self.assertFalse(assets._whole_over("nan", 200000))
+        self.assertFalse(assets._whole_over(-5, 200000))
+        # An overflowing quote cancels and the next model is tried, as a readable over-cap quote does.
+        self.api.quotes["longcat-distilled-image-to-video"] = "9" * 400
+        out = self.video()
+        self.assertEqual(out["asset"]["model"], "pixverse-c1-image-to-video")
+        self.assertIn(("DELETE", "/v1/video/generations/job-longcat-distilled-image-to-video", None), self.api.calls)
+        self.api.quotes.clear()
+        # An unreadable quote: the made job counts at the $0.20 cap until
+        # its readable bill lands.
+        self.api.quotes["longcat-distilled-image-to-video"] = "nan"
+        out = self.video()
+        self.assertEqual(out["asset"]["cost_usd"], 0.072)
+        self.assertFalse(out["asset"]["cost_estimated"])
+        # An unreadable bill: the clip is done on the quote that stood.
+        self.api.quotes.clear()
+        self.api.usage["job-longcat-distilled-image-to-video"] = "inf"
+        out = self.video()
+        self.assertEqual(out["asset"]["cost_usd"], 0.063)
+        self.assertTrue(out["asset"]["cost_estimated"])
+        # A blank bill is unreadable, not an actual cost of 0: the clip
+        # keeps the quote and stays marked estimated.
+        self.api.usage["job-longcat-distilled-image-to-video"] = ""
+        out = self.video()
+        self.assertEqual(out["asset"]["cost_usd"], 0.063)
+        self.assertTrue(out["asset"]["cost_estimated"])
+        # A blank quote holds at the cap, not at 0, until a readable bill
+        # lands; with an unreadable bill the cap is what stands.
+        self.api.quotes["longcat-distilled-image-to-video"] = ""
+        self.api.usage["job-longcat-distilled-image-to-video"] = "inf"
+        out = self.video()
+        self.assertEqual(out["asset"]["cost_usd"], 0.2)
+        self.assertTrue(out["asset"]["cost_estimated"])
+
     def test_a_failed_job_falls_to_the_next_model_and_costs_nothing(self):
         self.api.jobs["longcat-distilled-image-to-video"] = ["running", "failed"]
         out = self.video()

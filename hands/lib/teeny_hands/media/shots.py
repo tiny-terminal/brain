@@ -205,13 +205,7 @@ def at_least(floor: float, sold: list[int] | None) -> int | None:
 
 
 def _micros(value: Any) -> int | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value if value >= 0 else None
-    if isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():
-        return int(value.strip())
-    return None
+    return assets._micros(value)
 
 
 def _refusal(text: str) -> bool:
@@ -279,9 +273,17 @@ def submit(api: Surplus, conn, parent_id: int, shot: _Shot, aspect: str, plan: P
         charge = most if most is not None else estimate
         if plan.hold and estimate is not None:
             charge = min(charge, int(estimate * plan.hold)) if charge is not None else int(estimate * plan.hold)
-        if charge is not None and charge > cap:
+        # An overflowing whole-number ceiling or estimate is over the cap, not unreadable: the job is
+        # cancelled as it was before the exact reading, instead of kept at the estimate or the cap. A
+        # readable ceiling is judged by the charge it holds (a film's hold can fit under the cap even
+        # when the raw ceiling does not), so the raw-ceiling check applies only when it is unreadable.
+        over = ((most is None and assets._whole_over(job.get("max_cost_usdc"), cap))
+                or (charge is not None and charge > cap)
+                or (most is None and assets._whole_over(job.get("estimated_cost_usdc"), cap)))
+        if over:
             _cancel(api, job_id)
-            shot.tried.append(f"{model}: up to ${charge / 1e6:.3f} (quoted ${(estimate or 0) / 1e6:.3f}), over the "
+            amount = f"${charge / 1e6:.3f}" if charge is not None else "past what the ledger can hold"
+            shot.tried.append(f"{model}: up to {amount} (quoted ${(estimate or 0) / 1e6:.3f}), over the "
                               f"${cap / 1e6:.2f} a shot cap")
             continue
         shot.model, shot.job, shot.asked = model, job_id, seconds
