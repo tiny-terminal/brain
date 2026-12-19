@@ -243,6 +243,10 @@ code=0
 check "--files refuses frozen paths" test "$code" = 1
 check "--files names them normalised" sh -c "grep -qF ' bin/act ' '$scratch/err' && grep -qF ' evals/judge.md ' '$scratch/err'"
 check "--files passes allowed paths" "$checker" --files brain/SOUL.md hands/lib/teeny_hands/sparrow/x.py 2>/dev/null
+code=0
+"$checker" --files bin evals core deploy >"$scratch/out" 2>"$scratch/err" || code=$?
+check "--files refuses the directory a /** pattern names itself" test "$code" = 1
+check "--files names those directories" sh -c "grep -qF ' bin ' '$scratch/err' && grep -qF ' evals ' '$scratch/err' && grep -qF ' core ' '$scratch/err'"
 
 # --- it fails closed ----------------------------------------------------------------
 code=0

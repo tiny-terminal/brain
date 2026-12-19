@@ -132,6 +132,12 @@ def _regex(pattern: str) -> re.Pattern[str]:
     # of the same name (`hand/`): a package there is imported in place of the
     # module, so a new `hand/__init__.py` would run instead of the frozen file.
     pattern = pattern.strip("/")
+    # A trailing `/**` names the directory itself as well as everything
+    # under it, the way a trailing `/` does: `bin/**` freezes `bin`, not
+    # only `bin/act`. Without this the directory a pattern is about was
+    # the one path it let through.
+    while pattern.endswith("/**"):
+        pattern = pattern[:-3]
     module = pattern.endswith(".py")
     if module:
         pattern = pattern[:-3]
