@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_ismn_is_taken_out(self):
+        self.assertEqual(scrub('score 979-0-1234-5678-9 ok'), 'score [redacted] ok')
+        self.assertEqual(scrub('score 979-0-9876-5432-1 ok'), 'score [redacted] ok')
+        self.assertEqual(scrub('score 978-0-1234-5678-9 ok'), 'score 978-0-1234-5678-9 ok')
+        self.assertEqual(scrub('score 979-1-1234-5678-9 ok'), 'score 979-1-1234-5678-9 ok')
+        self.assertEqual(scrub('score 9790123456789 ok'), 'score 9790123456789 ok')
+        self.assertEqual(scrub('score 979-0-123-45678-9 ok'), 'score 979-0-123-45678-9 ok')
+        self.assertEqual(scrub('score 979-0-12345-678-9 ok'), 'score 979-0-12345-678-9 ok')
+        self.assertEqual(scrub('score 979-0-1234-5678-99 ok'), 'score 979-0-1234-5678-99 ok')
+        self.assertEqual(scrub('score A979-0-1234-5678-9 ok'), 'score A979-0-1234-5678-9 ok')
+        self.assertEqual(scrub('score 979-0-1234-5678-9A ok'), 'score 979-0-1234-5678-9A ok')
+        self.assertEqual(scrub('score 979/0/1234/5678/9 ok'), 'score 979/0/1234/5678/9 ok')
+        self.assertEqual(scrub('score 979-0-1234-5678 ok'), 'score 979-0-1234-5678 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
