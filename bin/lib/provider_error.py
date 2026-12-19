@@ -35,7 +35,10 @@ import sys
 #: (class, pattern), first match wins. Read against the core's error text,
 #: e.g. "model error: local-openai returned HTTP 402 (insufficient_allowance)".
 CLASSES = (
-    ("payment", r"\b402\b|insufficient[_ ](?:allowance|credits?|balance|funds|quota)|payment required"),
+    # Anthropic and OpenAI say no money with no 402 and no "insufficient":
+    # a credit balance too low, a quota already exceeded, a billing cap hit.
+    ("payment", r"\b402\b|insufficient[_ ](?:allowance|credits?|balance|funds|quota)|payment required"
+                r"|credit balance is too low|exceeded your current quota|billing hard limit"),
     ("auth", r"\b40[13]\b|invalid[_ ]api[_ ]key|api key not set|unauthori[sz]ed|forbidden|authentication failed"),
     ("rate_limit", r"\b429\b|rate[_ -]?limit|too many requests"),
     ("timeout", r"timed out|timeout|deadline exceeded"),

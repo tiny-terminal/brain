@@ -336,6 +336,10 @@ check "a 402 draft failure is recorded as the provider's, class payment" \
 check "and exits 0, so cron does not retry it at once" test "$status" = 0
 check "and spends nothing of the day" test ! -s "$scratch/state/act/chatty/$(date -u +%Y-%m-%d)"
 reset
+out="$(FAKE_ASK_ERROR='driver failed: model error: Your credit balance is too low to access the Anthropic API' run chatty)" && status=0 || status=$?
+check "a credit balance too low is class payment, and is not retried either" \
+  bash -c "[ '$status' = 0 ] && jq -e '.provider == \"payment\"' <<<'$(tail -n 1 \"$scratch/state/act/chatty/runs.jsonl\")' >/dev/null"
+reset
 out="$(FAKE_ASK_ERROR='driver failed: model error: local-openai returned HTTP 401 (invalid_api_key)' run chatty)" && status=0 || status=$?
 check "a refused key is class auth, and is not retried either" \
   bash -c "[ '$status' = 0 ] && jq -e '.provider == \"auth\"' <<<'$(tail -n 1 "$scratch/state/act/chatty/runs.jsonl")' >/dev/null"
