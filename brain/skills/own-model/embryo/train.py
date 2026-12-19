@@ -51,7 +51,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from clean import CHAT_PROMPTS, SYSTEM, explicit, harmful, keep, lr_at, with_system  # noqa: E402
+from clean import CHAT_PROMPTS, SYSTEM, explicit, harmful, keep, lr_at, row_weight, with_system  # noqa: E402
 
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
@@ -168,7 +168,7 @@ def fingerprint() -> str:
 FINGERPRINT = fingerprint()
 by_task, hold_by = {}, {}
 for r in chat_train:
-    w = math.sqrt(1 + int(r.get("likes") or 0)) * (2.0 if r.get("spicy") else 1.0)
+    w = row_weight(r.get("likes"), r.get("spicy"))
     by_task.setdefault(r["task"], []).append((encode(r), w))
 for r in chat_hold:
     hold_by.setdefault(r["task"], []).append(encode(r))

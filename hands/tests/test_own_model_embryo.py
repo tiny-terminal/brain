@@ -391,6 +391,18 @@ class Scripts(unittest.TestCase):
                        "chat template"):
             self.assertIn(needle, skill)
 
+    def test_a_torn_likes_count_weighs_like_no_likes_instead_of_crashing(self):
+        # sqrt(1 + likes) on a torn row: -2 is a math domain error and
+        # a count past float range overflows, so one bad row stopped
+        # the whole run before training. It weighs as no likes now.
+        self.assertEqual(clean.row_weight(-2), 1.0)
+        self.assertEqual(clean.row_weight(-1, spicy=True), 2.0)
+        self.assertEqual(clean.row_weight("many"), 1.0)
+        self.assertEqual(clean.row_weight(None), 1.0)
+        self.assertEqual(clean.row_weight(3), 2.0)
+        self.assertEqual(clean.row_weight(8, spicy=True), 6.0)
+        self.assertTrue(clean.row_weight(10**400) > 0)
+
     def test_the_lr_warms_up_then_decays_to_a_tenth(self):
         self.assertAlmostEqual(clean.lr_at(15, 100, 1e-4), 5e-5)
         self.assertAlmostEqual(clean.lr_at(30, 100, 1e-4), 1e-4)

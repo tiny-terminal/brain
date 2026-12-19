@@ -15,6 +15,7 @@
   (an emoji opener, ", a holder" said to nobody, dashes, hashtags).
 - `explicit(text)`, `harmful(text)`: lines that never train: past innuendo, or
   about real groups, health, violence or a minor.
+- `row_weight(likes, spicy)`: how often a chat row is drawn in stage 2.
 """
 
 from __future__ import annotations
@@ -54,6 +55,21 @@ def sentences(text: str, n: int) -> str:
 
 def first_sentence(text: str) -> str:
     return sentences(text, 1)
+
+
+def row_weight(likes: object, spicy: object = False) -> float:
+    """How often a chat row is drawn: sqrt(1 + likes), twice when spicy.
+
+    Likes are a count, so a torn row's negative or unreadable value is
+    no likes, never a crash: sqrt(1 + -2) is a math domain error, and
+    a count too large for a float overflows the same square root. The
+    cap keeps one row from outweighing the whole task by accident.
+    """
+    try:
+        count = int(likes or 0)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        count = 0
+    return math.sqrt(1 + min(max(count, 0), 10**12)) * (2.0 if spicy else 1.0)
 
 
 def lr_at(step: int, steps: int, peak: float, warmup: int = 30) -> float:
