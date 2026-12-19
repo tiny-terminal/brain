@@ -29,6 +29,7 @@ to the model as one escaped string. Python 3.11 standard library only.
 from __future__ import annotations
 
 import json
+import math
 import sys
 from typing import Any
 
@@ -152,12 +153,31 @@ def main(argv: list[str]) -> int:
         return 2
     share = int(argv[1])
     total = int(argv[2]) if len(argv) == 3 else None
-    inputs = json.load(sys.stdin)
+    def _not_json(name: str) -> None:
+        # Python's json accepts NaN/Infinity, which are not JSON: fitted
+        # and printed back, they reach the draft message as bare NaN /
+        # Infinity tokens the core's JSON reader cannot take. Refuse
+        # them here, as the answer reader already does.
+        raise ValueError(f"{name} is not JSON")
+    def _finite_float(text: str) -> float:
+        # A literal like 1e999 is valid JSON syntax but overflows to
+        # inf, which parse_constant never sees and json.dumps would
+        # print back as the bare token Infinity. Refuse it too.
+        value = float(text)
+        if not math.isfinite(value):
+            raise ValueError(f"{text} is not finite")
+        return value
+    try:
+        inputs = json.load(sys.stdin, parse_constant=_not_json,
+                           parse_float=_finite_float)
+    except ValueError as error:
+        print(f"act_fit.py: the inputs are not JSON: {error}", file=sys.stderr)
+        return 2
     if not isinstance(inputs, dict):
         print("act_fit.py: the inputs are not a JSON object", file=sys.stderr)
         return 2
     fitted, cut = fit(inputs, share, total)
-    print(json.dumps({"inputs": fitted, "cut": cut}, ensure_ascii=False, separators=(",", ":")))
+    print(json.dumps({"inputs": fitted, "cut": cut}, ensure_ascii=False, separators=(",", ":"), allow_nan=False))
     return 0
 
 

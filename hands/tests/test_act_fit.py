@@ -107,6 +107,16 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self.run_cli(["20000"], "[]").returncode, 2)
         self.assertEqual(self.run_cli([], "{}").returncode, 2)
 
+    def test_i_refuse_nan_and_infinity_instead_of_printing_them_back(self):
+        # NaN/Infinity are not JSON; printed back they reach the draft
+        # message as bare tokens the core cannot read.
+        for body in ('{"a": NaN}', '{"a": Infinity}', '{"a": -Infinity}',
+                     '{"a": [1, NaN]}', '{"a": 1e999}', '{"a": -1e999}',
+                     '{"a": [1, 2e308]}', "not json"):
+            done = self.run_cli(["20000"], body)
+            self.assertEqual(done.returncode, 2, body)
+            self.assertEqual(done.stdout, "", body)
+
 
 if __name__ == "__main__":
     unittest.main()
