@@ -110,6 +110,15 @@ class BoardTest(unittest.TestCase):
         ])
         self.assertEqual(out["lines"][-1], "Playbooks last 7d (runs/posts/skips): take 5/1/2 (1 not anchored), x-quote 2/0/1")
 
+    def test_an_unreadable_runs_file_passes_over_that_playbook_not_the_board(self):
+        self.act_runs("take", (T0 - DAY, {"ok": True, "playbook": "take", "actions": [
+            {"action": "post", "status": "done", "result": {"id": "1"}}], "left_today": 0}))
+        # A folder where the runs file should be: read_text raises OSError.
+        (self.root / "state" / "act" / "broken" / "runs.jsonl").mkdir(parents=True)
+        out = board.board()
+        self.assertEqual(out["playbooks"], [
+            {"playbook": "take", "runs": 1, "posts": 1, "skips": 0, "not_anchored": 0}])
+
     def test_no_runs_no_playbook_line(self):
         out = board.board()
         self.assertEqual(out["playbooks"], [])

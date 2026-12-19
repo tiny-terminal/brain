@@ -141,7 +141,11 @@ def playbooks(since: float) -> list[Json]:
     out = []
     for path in sorted((hand.state_dir() / "act").glob("*/runs.jsonl")):
         runs = posts = skips = not_anchored = 0
-        for line in path.read_text(errors="replace").splitlines():
+        try:
+            lines = path.read_text(errors="replace").splitlines()
+        except OSError:
+            continue  # one playbook's unreadable runs file is not the whole board
+        for line in lines:
             try:
                 record = json.loads(line)
             except ValueError:
