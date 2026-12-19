@@ -36,7 +36,12 @@ def split(body: Any) -> tuple[Any, dict[str, Any]]:
         fmt = fmt.strip().lower()
     experiment = body.get("experiment")
     if experiment is not None:
-        if isinstance(experiment, str) and experiment.strip().isdecimal():
+        # Plain digits only: isdecimal() also takes another script's
+        # decimal digits (Arabic-Indic, fullwidth), and int() reads
+        # those as the id they spell, so a tag I never wrote down
+        # named a lab experiment.
+        if isinstance(experiment, str) and experiment.strip().isascii() \
+                and experiment.strip().isdecimal():
             experiment = int(experiment.strip())
         if isinstance(experiment, bool) or not isinstance(experiment, int) or experiment < 1:
             raise hand.HandError('"experiment" is a lab experiment id (a positive whole number)')

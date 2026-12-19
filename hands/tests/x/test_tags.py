@@ -56,6 +56,17 @@ class TagsTest(Scratch):
             publish.post({"anchor": "hn:1", "text": "gm", "experiment": "²"})
         self.assertEqual(self.x.writes(), [])
 
+    def test_an_experiment_id_in_another_scripts_digits_is_an_error(self):
+        # isdecimal() and int() both read Arabic-Indic and fullwidth
+        # digits as the number they spell; I name an experiment only
+        # in plain digits, like the superscript case above.
+        for experiment in ("\u0661\u0662", "\uff11\uff12"):
+            with self.subTest(experiment=experiment), \
+                    self.assertRaises(hand.HandError):
+                publish.post({"anchor": "hn:1", "text": "gm",
+                              "experiment": experiment})
+        self.assertEqual(self.x.writes(), [])
+
     def test_an_old_ledger_gains_the_columns_and_keeps_its_rows(self):
         conn = hand.db()
         conn.executescript(
