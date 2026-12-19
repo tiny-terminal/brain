@@ -97,7 +97,9 @@ def main(argv: list[str]) -> int:
     try:
         days = int(argv[3]) if len(argv) == 4 else 1
         out = report(Path(argv[1]), Path(argv[2]), days)
-    except ValueError as e:
+    except (ValueError, OverflowError) as e:
+        # A day count past the calendar (1000000000) overflows the span's
+        # first date; that is a bad count, not a crash.
         print(f"lanes: {e}", file=sys.stderr)
         return 2
     print(json.dumps(out, indent=2))

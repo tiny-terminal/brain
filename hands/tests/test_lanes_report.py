@@ -110,6 +110,9 @@ class LanesReportTest(unittest.TestCase):
         self.assertIn("lanes", json.loads(proc.stdout))
         bad = subprocess.run([sys.executable, "-I", str(script), str(self.toml), str(self.ledger), "zero"], capture_output=True, text=True)
         self.assertEqual(bad.returncode, 2)
+        huge = subprocess.run([sys.executable, "-I", str(script), str(self.toml), str(self.ledger), "1000000000"], capture_output=True, text=True)
+        self.assertEqual(huge.returncode, 2, huge.stderr)
+        self.assertNotIn("Traceback", huge.stderr)
 
 
 if __name__ == "__main__":
