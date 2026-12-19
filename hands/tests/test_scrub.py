@@ -31,6 +31,14 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_spanish_dni_is_taken_out(self):
+        self.assertEqual(scrub('dni 12345678Z ok'), 'dni [redacted] ok')
+        self.assertEqual(scrub('dni 00000000T ok'), 'dni [redacted] ok')
+        self.assertEqual(scrub('dni 1234567Z ok'), 'dni 1234567Z ok')
+        self.assertEqual(scrub('dni 123456789Z ok'), 'dni 123456789Z ok')
+        self.assertEqual(scrub('dni 12345678z ok'), 'dni 12345678z ok')
+        self.assertEqual(scrub('dni 12345678 ok'), 'dni 12345678 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
