@@ -233,6 +233,14 @@ class FollowUpTest(Scratch):
         self.assertEqual(stimuli.drop_follow_up(id=f["id"]), [])  # already raised: nothing left to drop
         self.assertEqual(stimuli.drop_follow_up(id=999), [])
 
+    def test_a_follow_up_id_past_sqlites_range_drops_nothing(self):
+        waiting = stimuli.follow_up(T0 + 3600, "still waiting", ref="x:111")
+        # Past SQLite's INTEGER range an id names no follow-up: binding it
+        # raised OverflowError instead of dropping nothing, as 999 does.
+        self.assertEqual(stimuli.drop_follow_up(id=2**63), [])
+        self.assertEqual(stimuli.drop_follow_up(id=-(2**63) - 1), [])
+        self.assertEqual([f["id"] for f in stimuli.follow_ups()["follow_ups"]], [waiting["id"]])
+
     def test_answering_the_thing_a_follow_up_is_about_resolves_it(self):
         parked = stimuli.follow_up(T0 + 3600, "send the japanese reply", ref="x:111")
         stimuli.follow_up(T0 + 3600, "did ana ship?", ref="x:222")

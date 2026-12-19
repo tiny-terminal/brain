@@ -403,6 +403,11 @@ def drop_follow_up(id: int | None = None, ref: str | None = None) -> list[int]:
     The ids dropped; none when nothing by that id or ref is still waiting."""
     if id is None and not (isinstance(ref, str) and ref.strip()):
         raise hand.HandError("dropping a follow-up needs its id or ref")
+    if isinstance(id, int) and not -(2**63) <= id <= 2**63 - 1:
+        # Past SQLite's INTEGER range it names no follow-up; binding it
+        # would raise OverflowError instead of dropping nothing, the way
+        # an unknown id in range already does.
+        return []
     conn = db()
     with hand.transaction(conn):
         if id is not None:
