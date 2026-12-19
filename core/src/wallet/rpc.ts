@@ -43,6 +43,13 @@ export async function jsonRpc<T>(deps: Deps, url: string, method: string, params
   } catch {
     throw new Error(`rpc ${method}: the node sent something that is not JSON`);
   }
+  // A JSON null (or a bare array or string) parses, but it is not a
+  // JSON-RPC answer: reading .error off null would throw a TypeError
+  // naming neither the method nor the node, where every other bad
+  // answer is reported as the node's.
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new Error(`rpc ${method}: the node sent something that is not a JSON-RPC answer`);
+  }
   if (body.error) {
     const code = body.error.code;
     throw new Error(`rpc ${method}: the node reported an error${typeof code === "number" && Number.isSafeInteger(code) ? ` (code ${code})` : ""}`);

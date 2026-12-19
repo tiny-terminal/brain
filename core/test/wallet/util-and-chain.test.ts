@@ -6,7 +6,8 @@ import { describe, expect, it } from "vitest";
 import { privateKeyToAccount } from "viem/accounts";
 import { signAndBroadcast } from "../../src/wallet/evm-chain.js";
 import { SpendLedger } from "../../src/wallet/ledger.js";
-import type { EvmRpc } from "../../src/wallet/rpc.js";
+import { jsonRpc, type EvmRpc } from "../../src/wallet/rpc.js";
+import type { Deps } from "../../src/wallet/endpoints.js";
 import { readJsonFile, withFileLock, writeFileAtomic } from "../../src/wallet/util.js";
 
 const tmp = (): string => mkdtempSync(join(tmpdir(), "wallet-util-"));
@@ -127,5 +128,16 @@ describe("EVM sends from one account", () => {
     await Promise.all([1n, 2n, 3n].map((value) => signAndBroadcast(rpc, key, 8453, { to, value, data: "0x" })));
     expect(sender).toBeTruthy();
     expect(used).toEqual([0, 1, 2]);
+  });
+});
+
+describe("jsonRpc answers", () => {
+  it("reports a JSON null or bare array as not a JSON-RPC answer, not a TypeError", async () => {
+    for (const text of ["null", "[]", '"ok"', "3"]) {
+      const deps = { fetch: async () => new Response(text, { status: 200 }) } as unknown as Deps;
+      await expect(jsonRpc(deps, "https://node.test", "eth_blockNumber", [])).rejects.toThrow(
+        /rpc eth_blockNumber: the node sent something that is not a JSON-RPC answer/,
+      );
+    }
   });
 });
