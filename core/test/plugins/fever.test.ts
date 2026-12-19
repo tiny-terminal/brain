@@ -31,6 +31,10 @@ describe("the fever page", () => {
     utimesSync(p.file, old, old);
     expect(feverPage(p, "mind", (l) => lines.push(l))).toBeUndefined();
     expect(lines.at(-1)).toMatch(/72 hours old/);
+    const future = new Date(Date.now() + 73 * 3_600_000);
+    utimesSync(p.file, future, future);
+    expect(feverPage(p, "mind", (l) => lines.push(l))).toBeUndefined();
+    expect(lines.at(-1)).toMatch(/dated in the future/);
   });
 
   it("is in the generated policy for the mind and the beat, and a malformed one is refused", () => {

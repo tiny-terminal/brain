@@ -13,6 +13,14 @@ export function feverPage(
   try {
     const st = statSync(policy.file, { throwIfNoEntry: false });
     if (!st) return undefined;
+    if (st.mtimeMs > now + 60_000) {
+      // A page dated in the future (a clock set back, a restored file) is not
+      // fresh: its age stays negative until its date arrives, however far away
+      // that is, so it would never grow old enough to be left out. A minute of
+      // grace covers a page written while this turn was starting.
+      log(`teeny-guardrails: the fever page is dated in the future, left out for ${agentId}`);
+      return undefined;
+    }
     if (now - st.mtimeMs > policy.maxAgeHours * 3_600_000) {
       log(`teeny-guardrails: the fever page is over ${policy.maxAgeHours} hours old, left out for ${agentId}`);
       return undefined;
