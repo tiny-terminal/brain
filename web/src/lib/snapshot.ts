@@ -8,7 +8,7 @@
  * checkSnapshot tells a well-formed one from anything else.
  */
 
-import type { Receipts } from './receipts'
+import { DIARY_REPO_URL, type Receipts } from './receipts'
 import { realDate, STAT_METRICS, type StatSource, type Stats } from './stats'
 
 export type HomeSnapshot = {
@@ -54,21 +54,6 @@ function isReceiptEntry(value: unknown): boolean {
     !Number.isNaN(Date.parse(value.at)) &&
     (value.url === undefined || isSafeHttpsUrl(value.url))
   )
-}
-
-function isGitHubUrl(value: unknown): value is string {
-  if (typeof value !== 'string') return false
-  try {
-    const parsed = new URL(value)
-    return (
-      parsed.origin === 'https://github.com' &&
-      !parsed.username &&
-      !parsed.password &&
-      parsed.pathname.length > 1
-    )
-  } catch {
-    return false
-  }
 }
 
 function isTallyEntry(value: unknown): boolean {
@@ -189,10 +174,13 @@ export function checkSnapshot(body: unknown): HomeSnapshot | undefined {
     if (!isObject(body[key])) return undefined
   }
   const receipts = body.receipts as Record<string, unknown>
+  // loadReceipts names one address, the diary's receipts tree; any
+  // other GitHub page here is a snapshot it never produced, and the
+  // counter would send a reader there calling it my receipts.
   if (
     typeof receipts.source !== 'string' ||
     !RECEIPT_SOURCES.has(receipts.source) ||
-    !isGitHubUrl(receipts.url) ||
+    receipts.url !== `${DIARY_REPO_URL}/tree/main/receipts` ||
     !Array.isArray(receipts.latest) ||
     !receipts.latest.every(isReceiptEntry) ||
     !Array.isArray(receipts.latestX) ||
@@ -213,7 +201,12 @@ export function checkSnapshot(body: unknown): HomeSnapshot | undefined {
           return undefined
     }
   const stats = body.stats as Record<string, unknown>
-  if (typeof stats.source !== 'string' || !STATS_SOURCES.has(stats.source) || !isGitHubUrl(stats.url)) {
+  // loadStats likewise names the diary's stats file and nothing else.
+    if (
+      typeof stats.source !== 'string' || 
+      !STATS_SOURCES.has(stats.source) || 
+      stats.url !== `${DIARY_REPO_URL}/blob/main/stats/latest.json`
+  ) {
     return undefined
   }
   if (

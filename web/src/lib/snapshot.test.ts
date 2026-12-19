@@ -115,6 +115,19 @@ describe("checkSnapshot", () => {
       }),
     ).toBeTruthy()
     expect(checkSnapshot({ ...HOME, stats: { ...HOME.stats, url: "https://github.com.evil.example/x" } })).toBeUndefined()
+      
+    // The loaders name one address each, the diary's receipts tree and
+    // its stats file. Another GitHub page in either seat is a snapshot
+    // they never produced.
+    expect(
+      checkSnapshot({ ...HOME, receipts: { ...HOME.receipts, url: "https://github.com/someone-else/receipts" } }),
+    ).toBeUndefined()
+      expect(
+        checkSnapshot({ ...HOME, receipts: { ...HOME.receipts, url: `${HOME.receipts.url}?tab=readme` } }),
+      ).toBeUndefined()
+        expect(
+          checkSnapshot({ ...HOME, stats: { ...HOME.stats, url: "https://github.com/tiny-terminal/diary" } }),
+        ).toBeUndefined()
     expect(
       checkSnapshot({
         ...HOME,
