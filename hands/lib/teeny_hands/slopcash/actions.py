@@ -50,6 +50,24 @@ HINTS = {
 
 Json = dict[str, Any]
 
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. An edit naming `name` or `contribution` twice would send only its last value, silently dropping the first field the operator wrote."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 
 def _refused_by_slopcash(error: RestError) -> hand.HandError:
     code = client.error_code(error)
@@ -78,9 +96,9 @@ def _load(path: str) -> Json:
     except OSError as exc:
         raise hand.HandError(f"cannot read --file: {exc.strerror or type(exc).__name__}") from None
     try:
-        edit = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise hand.HandError(f"--file is not JSON: {exc.msg}") from None
+        edit = _loads(text)
+    except ValueError as exc:
+        raise hand.HandError(f"--file is not JSON: {getattr(exc, 'msg', exc)}") from None
     if not isinstance(edit, dict) or not edit:
         raise hand.HandError("--file must be a JSON object of the fields to change")
     return edit
