@@ -86,6 +86,17 @@ def valid_signature(secret: str, body: bytes, header: str | None) -> bool:
     return bool(header) and hmac.compare_digest(signature(secret, body), header)
 
 
+def _no_repeats(pairs: list[tuple[str, Any]]) -> Json:
+    """One object as written: a key named twice makes the delivery
+    unreadable, not a choice of its last value."""
+    out: Json = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate key {key!r}")
+        out[key] = value
+    return out
+
+
 def _is_retweet(text: str) -> bool:
     return text.startswith("RT @")
 
@@ -274,7 +285,7 @@ class Receiver:
             _log("refused a delivery with a bad signature")
             return 401, {"error": "bad signature"}
         try:
-            delivery = json.loads(body)
+            delivery = json.loads(body, object_pairs_hook=_no_repeats)
         except ValueError:
             return 400, {"error": "not JSON"}
         me_id = str(self.me["id"])

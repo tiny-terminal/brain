@@ -82,6 +82,24 @@ class WebhookTest(Scratch):
         self.assertEqual(self.receiver.handle("POST", "/webhooks/x", {}, body)[0], 401)
         self.assertEqual(self.queued(), {})
 
+    def test_a_delivery_that_names_a_key_twice_is_not_json_i_act_on(self):
+        # The signature covers the raw body, but a repeated key still
+        # leaves two readings of who wrote what: the first author_id
+        # here is the account itself (never queued), the last is
+        # somebody else. I refuse the delivery instead of acting on
+        # whichever value json.loads would keep.
+        body = (
+            b'{"data": {"event_type": "post.reply.create",'
+            b' "filter": {"user_id": "1000"},'
+            b' "payload": {"id": "601", "author_id": "1000",'
+            b' "author_id": "7", "text": "@tinyterminal_ welcome back",'
+            b' "conversation_id": "500", "in_reply_to_user_id": "1000"}}}'
+        )
+        status, answer = self.receiver.handle(
+            "POST", "/webhooks/x", {"x-twitter-webhooks-signature": signed(body)}, body)
+        self.assertEqual((status, answer), (400, {"error": "not JSON"}))
+        self.assertEqual(self.queued(), {})
+
     def test_a_reply_from_somebody_is_queued_as_a_mention(self):
         status, body = self.post(event("post.reply.create", "601", "7", "@tinyterminal_ welcome back"))
         self.assertEqual((status, body["queued"]), (200, 1))
