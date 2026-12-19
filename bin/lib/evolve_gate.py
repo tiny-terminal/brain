@@ -166,8 +166,11 @@ class Refusal:
 def _run(argv: list[str], *, env: dict | None = None, timeout: float,
          cwd: str | Path | None = None) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
-                              env=env, cwd=str(cwd) if cwd else None)
+        # A checker's answer can carry the candidate's own bytes (a path,
+        # a cron line): undecodable output is read with replacements, so
+        # the refusal is reported instead of the gate crashing on it.
+        return subprocess.run(argv, capture_output=True, text=True, errors="replace",
+                              timeout=timeout, env=env, cwd=str(cwd) if cwd else None)
     except subprocess.TimeoutExpired:
         raise GateError(f"{' '.join(argv[:2])}: timed out after {timeout:g} s")
     except OSError as exc:

@@ -761,6 +761,18 @@ code=0
 "$checker" >"$scratch/out" 2>"$scratch/err" || code=$?
 check "no arguments is a usage error" test "$code" = 2
 
+# A checker whose answer carries undecodable bytes (the candidate's own
+# path or cron line echoed back) is read with replacements, not a crash.
+check "undecodable checker output does not crash the gate" python3 - "$repo" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[1] + "/bin/lib")
+import evolve_gate
+proc = evolve_gate._run(
+    [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'bad \\xe9 byte')"],
+    timeout=30)
+assert "bad" in proc.stdout and "byte" in proc.stdout, proc.stdout
+PYEOF
+
 if [ "$failures" -gt 0 ]; then
   printf '%d failure(s)\n' "$failures" >&2
   exit 1
