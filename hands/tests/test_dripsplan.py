@@ -428,6 +428,23 @@ class DripsplanTest(unittest.TestCase):
         self.assertEqual(got["entries"], ["a/one", "c/two"])
         self.assertEqual(got["weights"], [70, 30])
 
+    def test_a_flow_list_may_wrap_onto_the_next_line(self):
+        # YAML flow collections may span lines: a long entries list
+        # wrapped by an editor is the same list, not a second line
+        # that fails to parse as a key. A comment on the wrapped line
+        # and a quoted ']' inside an entry are still read as before.
+        got = config.validate(config.read_text(
+            "entries: [a/one, # the first\n"
+            "  c/two]\n"
+            "weights: [50,\n"
+            "  50]\n"))
+        self.assertEqual(got["entries"], ["a/one", "c/two"])
+        self.assertEqual(got["weights"], [50, 50])
+        got = config.validate(config.read_text(
+            "note: see [draft\n"
+            "entries: [a/one]\nweights: [100]\n"))
+        self.assertEqual(got["note"], "see [draft")
+
     def test_a_list_item_after_a_top_level_key_is_refused(self):
         # `- c/two` belongs to no list once `note:` has begun a new key;
         # it must not be silently appended to `entries`.

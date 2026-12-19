@@ -3995,6 +3995,10 @@ Teeny's own hand (docs/roadmap.md, A13). Reads only; DRY_RUN does not apply.
 |---|---|---|
 | `events [--days N]` | R | The proof events of the last N days (1 to 14, default 1), newest first: `generation` (a generation merged into main, from `state/evolve/archive.jsonl`: `id` (the archive entry's id, which `story` cites as `evolve:<id>`), `gen`, `title`, `component`, `merged_by` "the loop" or "the operator", `pr_url`, and `chronicle`, the first 1,500 characters of `brain/narrative/chronicle/gen-<n>.md` when it exists), `merged_pr` (a pull request of Teeny's merged into a project it doesn't own, from `gh activity`), `bounty_paid` (from the `bounties` table). A source that can't be read is named in `unavailable` and on stderr; the others still answer. With no event the answer is only `{"events": []}`, so `brain/playbooks/episode.md`, which requires it, skips without a model turn. |
 
+## `dripsplan`
+
+Reads its drip plan config. `dripsplan validate <config>` checks the config file at that path and prints `ok: <total> lamports across <n> entries` when it is sound, or the refusal when it is not. `dripsplan emit <config>` prints the dry-run call plan for the same file as JSON (one `system.Transfer` instruction per entry, with its lamports, recipient and note) and sends nothing. A flow list value may wrap onto the next line: the following lines are joined to it until its brackets close, so a wrapped list is read as one value instead of refusing its second line.
+
 ## `story`: the story so far, and the studio's desk
 
 The running stories Teeny's posts come back to, and the desk whose newest

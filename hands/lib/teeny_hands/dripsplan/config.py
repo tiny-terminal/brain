@@ -231,6 +231,50 @@ def _split_key(body, lineno):
     return key.strip(), rest.strip()
 
 
+def _flow_open(line):
+    """How many `[` a flow list starting this line's value leaves open.
+
+    Only a value that starts with `[` is a flow list: a `[` inside a
+    plain scalar ("note: see [draft") is text, never a list to wrap.
+    A bracket inside a quoted entry is text too.
+    """
+    body = line.strip()
+    if body.startswith("- "):
+        value = body[2:].strip()
+    else:
+        try:
+            key, value = _split_key(body, 0)
+        # a text value is never a list, even one starting with "["
+        if key in _TEXT_KEYS:
+            return 0
+        except ConfigError:
+            return 0
+    if not value.startswith("["):
+        return 0
+    depth, quote, prev = 0, None, ""
+    i = 0
+    while i < len(value):
+        ch = value[i]
+        i += 1
+        if quote:
+            if quote == '"' and ch == "\\":
+                i += 1
+            elif ch == quote:
+                if quote == "'" and value[i:i + 1] == "'":
+                    i += 1
+                else:
+                    quote = None
+        elif ch in "\"'" and prev in "[,:":
+            quote = ch
+        elif ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        if ch not in " \t":
+            prev = ch
+    return max(depth, 0)
+
+
 def _read_yaml(text):
     """The subset of YAML this tool accepts: mappings, lists, scalars.
 
@@ -239,10 +283,23 @@ def _read_yaml(text):
     """
     doc, current = {}, None
     list_key, list_indent = None, None
-    for lineno, raw in enumerate(text.splitlines(), start=1):
+    physical = list(enumerate(text.splitlines(), start=1))
+    index = 0
+    while index < len(physical):
+        lineno, raw = physical[index]
+        index += 1
         line = _strip_comment(raw)
         if not line.strip():
             continue
+        # A flow list may wrap onto the next line ("entries: [a/one,"
+        # then "c/two]"): YAML reads it as the one list it is, so the
+        # continuation is joined before the line is judged. A list
+        # still open at the end of the file falls through and is
+        # refused as the scalar it reads as, as before.
+        while _flow_open(line) and index < len(physical):
+            _next_lineno, next_raw = physical[index]
+            index += 1
+            line = line + " " + _strip_comment(next_raw).strip()
         indent = len(line) - len(line.lstrip(" "))
         body = line.strip()
         if body.startswith("- "):
