@@ -200,6 +200,47 @@ class AdapterTest(StoreCase):
         self.assertEqual(cron_store.claim({"id": "j1"}, 1000, 2000), (None, False))
         self.assertEqual(cron_store.claim_now("j1", 1000, 2000), (None, False))
 
+    def test_a_stored_row_that_names_a_key_twice_is_no_row_not_its_last_value(self):
+        # A plain json load keeps the last duplicate: a job naming
+        # enabled twice (false, then true) read as live, and a run
+        # naming status twice (error, then ok) read as a success.
+        import sqlite3
+        db = self.root / "storage.db"
+        conn = sqlite3.connect(db)
+        conn.execute("create table docs (coll text, id text, created_ms integer, deleted integer, body text)")
+        conn.execute("insert into docs values ('cron.jobs', 'j1', 1, 0, ?)",
+                     ('{"name": "off", "enabled": false, "enabled": true}',))
+        conn.execute("insert into docs values ('cron.runs', 'r1', 1, 0, ?)",
+                     ('{"job_id": "j1", "status": "error", "status": "ok"}',))
+        conn.commit()
+        conn.close()
+        os.environ.update(TEENY_CRON_BACKEND="sqlite", TEENY_STORAGE=str(db))
+        self.assertEqual(cron_store.jobs(), [])
+        self.assertEqual(cron_store.runs(), [])
+
+    def test_a_lease_or_gateway_answer_that_names_a_key_twice_is_unavailable_or_no_lease(self):
+        # The lease path and the core-answer path changed with the stored
+        # rows: a lease naming its holder twice is no lease, and a core
+        # answer naming a key twice is Unavailable (the _call wrapper
+        # turns the ValueError into it), not its last value.
+        import sqlite3
+        db = self.root / "storage.db"
+        conn = sqlite3.connect(db)
+        conn.execute("create table docs (scope text default '', coll text, id text, created_ms integer default 0,"
+                     " updated_ms integer default 0, deleted integer default 0, body text)")
+        conn.execute("insert into docs (coll, id, updated_ms, deleted, body) values ('tsd.leases', 'cron/j1%2F1000', 1, 0, ?)",
+                     ('{"holder": "other", "holder": "me"}',))
+        conn.commit()
+        conn.close()
+        os.environ.update(TEENY_CRON_BACKEND="sqlite", TEENY_STORAGE=str(db))
+        self.assertEqual(cron_store.claim({"id": "j1"}, 1000, 2000), (None, False))
+        fake = self.root / "oh-dup"
+        fake.write_text("#!/bin/sh\nprintf '%s' '[{\"id\": \"j1\", \"enabled\": false, \"enabled\": true}]'\n")
+        fake.chmod(0o755)
+        os.environ.update(TEENY_CRON_BACKEND="core", TEENY_OH=str(fake))
+        with self.assertRaises(cron_store.Unavailable):
+            cron_store.jobs()
+
     def test_bin_crons_prints_the_table_and_a_jobs_runs(self):
         self.jobs = [shell_job("j1", "teeny.heartbeat", "bin/heartbeat", "*/5 * * * *", "UTC", next_run="2026-11-27T10:05"),
                      shell_job("j2", "teeny.off", "true", enabled=False)]

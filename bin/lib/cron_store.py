@@ -63,6 +63,20 @@ CLAIM_MAX_MS = 2 * 3600 * 1000
 CLAIM_SKEW_MS = 60 * 1000
 
 
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A job naming `enabled` twice (false, then true) would read as a live job its first value switched off."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 class Unavailable(Exception):
     """The store could not be read (no Gateway, no storage.db, a bad answer)."""
 
@@ -95,7 +109,7 @@ def _call(method: str, params: dict[str, Any], timeout: float = 120) -> Any:
                                   text=True, timeout=timeout)
             if done.returncode != 0:
                 raise Unavailable((done.stderr or done.stdout).strip()[-300:] or f"{method} failed")
-            return json.loads(done.stdout) if done.stdout.strip() else None
+            return _loads(done.stdout) if done.stdout.strip() else None
         code = Path(__file__).resolve().parents[2]
         if str(code / "hands" / "lib") not in sys.path:
             sys.path.insert(0, str(code / "hands" / "lib"))
@@ -183,7 +197,10 @@ def _sq_jobs(deleted_too: bool = False) -> list[Json]:
         raise Unavailable(str(error)) from error
     out = []
     for job_id, created_ms, text in rows:
-        body = json.loads(text)
+        try:
+            body = _loads(text)
+        except (ValueError, RecursionError):
+            continue
         if not isinstance(body, dict):
             continue
         enabled = body.get("enabled")
@@ -208,7 +225,10 @@ def _sq_runs() -> list[Json]:
         raise Unavailable(str(error)) from error
     out = []
     for _id, _created, text in rows:
-        body = json.loads(text)
+        try:
+            body = _loads(text)
+        except (ValueError, RecursionError):
+            continue
         if isinstance(body, dict):
             out.append({"job_id": body.get("job_id"), "status": body.get("status"), "started_ms": body.get("started_ms"),
                         "finished_ms": body.get("finished_ms"), "seq": body.get("seq"),
@@ -236,7 +256,7 @@ def _sq_lease(job_id: str, occurrence_ms: int) -> tuple[int, Json] | None:
     if row is None:
         return None
     try:
-        body = json.loads(row[1])
+        body = _loads(row[1])
     except (ValueError, RecursionError):
         return None
     return (int(row[0] or 0), body) if isinstance(body, dict) else None
