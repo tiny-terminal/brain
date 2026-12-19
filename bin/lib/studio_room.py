@@ -37,6 +37,14 @@ def first_json(text: str) -> Any:
         if ch in "{[":
             try:
                 return decoder.raw_decode(text[i:])[0]
+            except RecursionError:
+                # json recurses per level: an answer nested too deeply is a
+                # RecursionError, not a ValueError. It is unusable, like any
+                # other answer with no readable JSON (the caller catches
+                # ValueError and asks again), not a crash of the room. Not
+                # `continue` either: a later `[` would decode the tail of
+                # the nest as if it were the answer.
+                raise ValueError("the answer is nested too deeply to read as JSON") from None
             except ValueError:
                 continue
     raise ValueError("no JSON in the answer")

@@ -133,6 +133,18 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(self.load({}, "SAFETY_JUDGE_MODEL=j\n").judge_model, "j")
 
 
+class FirstJsonTest(unittest.TestCase):
+    def test_an_answer_nested_too_deeply_is_unusable_not_a_crash(self):
+        # json recurses per level, so this answer is a RecursionError in
+        # the decoder, not a ValueError: the room catches ValueError and
+        # asks again, and anything else crashes the run.
+        with self.assertRaisesRegex(ValueError, "nested too deeply"):
+            studio_room.first_json("[" * 10000 + "]" * 10000)
+
+    def test_a_stray_word_before_the_json_is_still_fine(self):
+        self.assertEqual(studio_room.first_json('here: {"a": [1, 2]}'), {"a": [1, 2]})
+
+
 class SeedAndSlotTest(unittest.TestCase):
     def test_the_seed_comes_from_the_run_id(self):
         self.assertEqual(studio.seed_of("r-1"), studio.seed_of("r-1"))
