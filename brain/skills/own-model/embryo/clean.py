@@ -22,7 +22,12 @@ from __future__ import annotations
 import math
 import re
 
-ADDRESS = re.compile(r"\b[1-9A-HJ-NP-Za-km-z]{32,44}\b|0x[0-9a-fA-F]{40}")
+# Base58 (Solana, legacy Bitcoin), EVM, and bech32 Bitcoin (bc1q... is my
+# own wallet's form; bc1p... is taproot): bech32's alphabet holds 0 and l,
+# which base58 forbids, so the first pattern alone never sees one.
+ADDRESS = re.compile(r"\b[1-9A-HJ-NP-Za-km-z]{32,44}\b|0x[0-9a-fA-F]{40}"
+                     r"|\b(?i:bc1q[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{38}(?:[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{20})?"
+                     r"|bc1p[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58})\b")
 HANDLE = re.compile(r"@\w{2,}")
 PRICE = re.compile(r"\$0[.,]\d|\$\d+\.\d+\b|\$\d{1,3}(?:,\d{3})+\.\d+\b|\$\d[\d,.]*\s?[kmb]\b|market ?cap|mcap|\bfdv\b|\b\d[\d,.]*\s?(k|m|b)?\s?mc\b|supply",
                    re.IGNORECASE)
