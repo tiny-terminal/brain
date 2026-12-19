@@ -103,6 +103,20 @@ class LanesReportTest(unittest.TestCase):
         top = {t["lane"]: t for t in out["top_threads"]}
         self.assertEqual(top["zero"]["days_over"], ["2026-11-28"])
 
+    def test_a_lane_named_twice_is_broken_not_the_last_caps(self):
+        # The plugin refuses a config that names a lane twice, so the
+        # report reads it as broken (no caps) instead of keeping only the
+        # second entry's caps and calling the spend under them.
+        self.toml.write_text(
+            '[[lane]]\nid = "locked"\ndaily_tokens = 100\nthread_daily_tokens = 10\n'
+            '[[lane]]\nid = "locked"\ndaily_tokens = 100000\nthread_daily_tokens = 100000\n')
+        self.day("2026-11-28", row("locked", "agent:x-reply:x:1", 5000))
+        out = lanes_report.report(self.toml, self.ledger, 1, today=TODAY)
+        locked = out["lanes"]["locked"]
+        self.assertEqual((locked["tokens"], locked["daily_cap"], locked["days_over"]),
+                         (5000, None, []))
+        self.assertIsNone(out["top_threads"][0]["daily_cap"])
+
     def test_the_cli_prints_json_and_refuses_a_bad_day_count(self):
         script = REPO / "bin" / "lib" / "lanes_report.py"
         proc = subprocess.run([sys.executable, "-I", str(script), str(self.toml), str(self.ledger), "2"], capture_output=True, text=True)
