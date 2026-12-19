@@ -195,6 +195,23 @@ class GatherTest(Fixture):
         self.assertEqual(q["issues:needs-operator"].refs, ["#9", "#10"])
         self.assertEqual(q["guard:outbound:links"].refs, ["1-3"])
 
+    def test_a_stamp_with_no_finite_time_is_no_stamp_not_a_crash(self):
+        # A torn ledger row can hold Infinity/NaN (SQLite REAL, or the text
+        # spellings); age() int()s the gap, so a non-finite oldest crashed
+        # the whole digest. It reads as no stamp; readable rows still count.
+        for bad in (float("inf"), float("-inf"), float("nan"), 10**309,
+                    "Infinity", "NaN", "1e999"):
+            self.assertIsNone(digest._when(bad), bad)
+        self.conn.execute(
+            "INSERT INTO browser_tasks (kind, goal, start_url, done_when, status, created_at, finished_at,"
+            " notes, text) VALUES ('signup', ?, 'https://example.com', ?, 'needs_human', ?, ?, ?, ?)",
+            (STRANGER, STRANGER, float("inf"), float("inf"), STRANGER, STRANGER))
+        self.conn.commit()
+        q = self.queues(gh=False)
+        self.assertEqual(q["tasks"].count, 3)
+        self.assertEqual(digest.age(T0 - q["tasks"].oldest), "4d 23h")
+        self.assertIn("Browser tasks", digest.render(list(q.values()), T0, "tiny-terminal/brain"))
+
     def test_without_github_the_github_queues_say_so_and_fresh_audits_still_count(self):
         q = self.queues(gh=False)
         self.assertEqual(q["issues:help wanted"].error, "GitHub was not read")
