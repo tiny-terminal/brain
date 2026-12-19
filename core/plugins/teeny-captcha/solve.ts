@@ -220,7 +220,11 @@ async function challengeRound(page: CaptchaPage, jev: Jev, eyes: Eyes, challenge
 
 /** Tries to get past the captcha on `page`; never more than `maxAttempts` image challenges or CHECKBOX_PRESSES presses. */
 export async function solveCaptcha(page: CaptchaPage, jev: Jev, maxAttempts = DEFAULT_ATTEMPTS): Promise<Outcome> {
-  const most = Math.min(Math.max(1, Math.floor(maxAttempts)), MAX_ATTEMPTS);
+  // A NaN bound is never reached (`attempts >= NaN` is always false), so an
+  // unfinite count must read as a plain one: past certain is the ceiling,
+  // anything else unfinite is the default.
+  const wanted = Number.isFinite(maxAttempts) ? Math.floor(maxAttempts) : maxAttempts > 0 ? MAX_ATTEMPTS : DEFAULT_ATTEMPTS;
+  const most = Math.min(Math.max(1, wanted), MAX_ATTEMPTS);
   const eyes: Eyes = async (rect) => {
     const s = await page.shoot(rect);
     if (!s) throw new Error("the page could not be photographed");
