@@ -24,11 +24,33 @@ from . import fund, search
 
 def _bounded(low: int, high: int, what: str):
     def parse(value: str) -> int:
-        number = int(value)
+        # Plain digits only: int() also reads "1_0", "+5", " 5" and other
+        # scripts' digits, and past Python's digit limit it raises a
+        # ValueError argparse echoes whole. A value wider than `high`
+        # is out of range without ever being converted.
+        if not value.isascii() or not value.isdigit():
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        stripped = value.lstrip("0") or "0"
+        if len(stripped) > len(str(high)):
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        number = int(stripped)
         if not low <= number <= high:
             raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
         return number
 
+    return parse
+
+
+def _plain(what: str):
+    """Plain digits only, range left to the handler: `--n 11` must keep
+    reaching search/crawl so it exits 2 with rule "n", as before. A value
+    too wide to convert reads as a plain out-of-range number instead of
+    being echoed whole by argparse."""
+    def parse(value: str) -> int:
+        if not value.isascii() or not value.isdigit():
+            raise argparse.ArgumentTypeError(f"{what} is plain digits")
+        stripped = value.lstrip("0") or "0"
+        return int(stripped) if len(stripped) <= 18 else 10**18
     return parse
 
 
@@ -48,14 +70,14 @@ def parser() -> argparse.ArgumentParser:
 
     s = verb("search", lambda a, _: search.search(a.query, a.n, a.type, a.contents), "web search through Exa, paid over x402")
     s.add_argument("query", metavar="QUERY")
-    s.add_argument("--n", type=int, default=5)
+    s.add_argument("--n", type=_plain("--n"), default=5)
     s.add_argument("--type", choices=search.TYPES, default="auto")
     s.add_argument("--contents", choices=search.CONTENTS, default="text")
     verb("contents", lambda a, _: search.contents(a.urls), "the text of up to ten pages, through Exa").add_argument(
         "urls", metavar="URL", nargs="+")
     c = verb("crawl", lambda a, _: search.crawl(a.query, a.n, a.scrape), "Firecrawl's x402 search (off by default)")
     c.add_argument("query", metavar="QUERY")
-    c.add_argument("--n", type=int, default=5)
+    c.add_argument("--n", type=_plain("--n"), default=5)
     c.add_argument("--scrape", action="store_true")
     return root
 

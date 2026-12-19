@@ -3374,6 +3374,8 @@ until `RUNWAY=1`: then nothing is measured and nothing is cut.
 
 ## `x402`: the x402 rail, kept funded and spent on web search
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 Two jobs on top of `hands/wallet`, both in-process and neither with a
 payment path or a key of its own. Code: `teeny_hands/x402/` (`settings.py`
 is shared with `bin/doctor`).
