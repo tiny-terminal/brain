@@ -1214,6 +1214,8 @@ all left out that day, since a short count would read as good news.
 
 ## `reddit`: Teeny on Reddit, through the browser operator
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 Reddit has no API open to Teeny: its public JSON answers 403 to the box
 (`listen/sources.py`), and an OAuth app now needs Reddit's approval. The
 browser operator already has what Reddit needs: a persistent profile
