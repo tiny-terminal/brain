@@ -149,6 +149,30 @@ class CreditTest(Scratch):
             self.read.status = 402
             self.refused()
 
+    def test_a_torn_pause_row_never_stops_a_call(self):
+        # SQLite keeps text in a REAL column: a torn row must read as a wait
+        # already over (probe, then rewrite it), not crash every call, and an
+        # infinite `until` must not pause the hand for ever.
+        conn = credit.open_db(credit.SCHEMA)
+        try:
+            conn.execute("INSERT INTO x_credit_pause (id, since, strikes, until, probe, probe_until) "
+                         "VALUES (1, 'then', 'many', 'soon', NULL, 'later')")
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertIsNone(credit.paused())
+        at, token = credit.enter()
+        self.assertEqual((at, bool(token)), (None, True))
+        self.assertEqual(credit.probed(token, 402), T0 + credit.FIRST_WAIT)
+        self.assertEqual((row()["strikes"], row()["until"]), (1, T0 + credit.FIRST_WAIT))
+        conn = credit.open_db(credit.SCHEMA)
+        try:
+            conn.execute("UPDATE x_credit_pause SET until = ?", (float("inf"),))
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertIsNone(credit.paused())
+
 
 class WritesTest(Replying):
     def pause(self):

@@ -23,6 +23,7 @@ pointless calls, and X still says no by itself.
 
 from __future__ import annotations
 
+import math
 import secrets
 import sqlite3
 import sys
@@ -62,9 +63,21 @@ def _row(conn: sqlite3.Connection) -> Any:
     return conn.execute("SELECT * FROM x_credit_pause WHERE id = 1").fetchone()
 
 
+def _stamp(value: Any, now: float) -> float:
+    """A stored time this code could have written, else 0: SQLite's REAL
+    affinity keeps a torn row's text (or an infinity) as it is, and no wait
+    here ends more than MAX_WAIT (plus a probe lease) after it was set."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    return float(value) if math.isfinite(value) and value <= now + MAX_WAIT + PROBE_LEASE else 0.0
+
+
 def _next_at(row: Any, now: float) -> float:
-    """When the next try is: the wait's end, or the end of the probe under way."""
-    return row["until"] if row["until"] > now else max(now, row["probe_until"])
+    """When the next try is: the wait's end, or the end of the probe under way.
+    A torn row reads as a wait already over, so the next caller probes and
+    `probed` rewrites the row, instead of every call crashing on it."""
+    until = _stamp(row["until"], now)
+    return until if until > now else max(now, _stamp(row["probe_until"], now))
 
 
 def paused() -> float | None:
@@ -138,7 +151,8 @@ def probed(token: str, status: int | None) -> float | None:
                 if status == 200:
                     conn.execute("DELETE FROM x_credit_pause WHERE id = 1")
                     return None
-                strikes = row["strikes"] + (status == 402)
+                held = row["strikes"]
+                strikes = (min(held, 100) if isinstance(held, int) and not isinstance(held, bool) and held > 0 else 0) + (status == 402)
                 until = now + (_wait(strikes) if status == 402 else FIRST_WAIT)
                 conn.execute("UPDATE x_credit_pause SET strikes = ?, until = ?, probe = NULL, probe_until = 0 WHERE id = 1",
                              (strikes, until))
