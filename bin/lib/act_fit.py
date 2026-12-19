@@ -93,6 +93,24 @@ def shrink(value: Any, excess: int) -> Any | None:
     return _set(value, path, longest[:keep] + ELLIPSIS)
 
 
+def _has_surrogate(value: Any) -> bool:
+    """A lone surrogate (a `\\ud800` escape with no pair) in any key or
+    string: json.loads keeps it, but it is not UTF-8 text, so sizing or
+    printing it raises UnicodeEncodeError instead of fitting the draft."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if any(0xD800 <= ord(ch) <= 0xDFFF for ch in item):
+                return True
+        elif isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+    return False
+
+
 def fit_one(value: Any, limit: int) -> tuple[Any, bool]:
     """`value` cut to at most `limit` bytes (or as near as it goes), and
     whether it was cut."""
@@ -155,6 +173,9 @@ def main(argv: list[str]) -> int:
     inputs = json.load(sys.stdin)
     if not isinstance(inputs, dict):
         print("act_fit.py: the inputs are not a JSON object", file=sys.stderr)
+        return 2
+    if _has_surrogate(inputs):
+        print("act_fit.py: the inputs carry a lone surrogate, which is not text JSON can write", file=sys.stderr)
         return 2
     fitted, cut = fit(inputs, share, total)
     print(json.dumps({"inputs": fitted, "cut": cut}, ensure_ascii=False, separators=(",", ":")))

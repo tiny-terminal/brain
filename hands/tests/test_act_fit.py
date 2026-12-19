@@ -107,6 +107,17 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self.run_cli(["20000"], "[]").returncode, 2)
         self.assertEqual(self.run_cli([], "{}").returncode, 2)
 
+    def test_refuses_a_lone_surrogate_instead_of_crashing_on_it(self):
+        # json.loads keeps a \ud800 escape as a lone surrogate; sizing it
+        # as UTF-8 raised UnicodeEncodeError, so one hand answer carrying
+        # it lost the whole draft turn instead of a clean refusal.
+        for body in ('{"a": "\\ud800"}', '{"\\ud800": "x"}', '{"a": ["ok", "\\udfff"]}'):
+            done = self.run_cli(["20000"], body)
+            self.assertEqual(done.returncode, 2, body)
+            self.assertIn("lone surrogate", done.stderr)
+        done = self.run_cli(["20000"], json.dumps({"a": "caf\u00e9"}))
+        self.assertEqual(done.returncode, 0, done.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
