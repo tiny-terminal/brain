@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import random
 import secrets
@@ -120,6 +121,24 @@ def _path() -> Path:
     return hand.state_dir() / "mind.json"
 
 
+def _number(value: Any, default: float) -> float:
+    """A finite number from my own state file, or the default: a torn or
+    hand-edited mind.json can hold a string, a list, or the NaN/Infinity
+    literals json.loads accepts, and float()/int() on those used to crash
+    the beat (or, for NaN energy, silently read as full)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    try:
+        number = float(value)
+    except OverflowError:  # an integer with hundreds of digits
+        return default
+    return number if math.isfinite(number) else default
+
+
+def _count(value: Any) -> int:
+    return max(0, int(_number(value, 0)))
+
+
 def load() -> Json:
     try:
         state = json.loads(_path().read_text())
@@ -130,11 +149,18 @@ def load() -> Json:
     today = local().strftime("%Y-%m-%d")
     if state.get("day") != today:
         state.update(day=today, actions_today=0)
-    state.setdefault("mood", "")
-    state.setdefault("obsession", "")
-    state.setdefault("actions_today", 0)
-    state.setdefault("energy", FULL_ENERGY)
-    state.setdefault("energy_at", hand.now())
+    for key in ("mood", "obsession"):
+        if not isinstance(state.get(key), str):
+            state[key] = ""
+    state["actions_today"] = _count(state.get("actions_today"))
+    state["energy"] = min(float(FULL_ENERGY), max(0.0, _number(state.get("energy"), FULL_ENERGY)))
+    state["energy_at"] = _number(state.get("energy_at"), hand.now())
+    for key in ("quiet_streak", "wander_turn"):
+        if key in state:
+            state[key] = _count(state[key])
+    for key in ("last_wander", "last_quiet_at", "last_action_at"):
+        if key in state:
+            state[key] = _number(state[key], 0)
     return state
 
 

@@ -162,6 +162,35 @@ class WanderTest(unittest.TestCase):
         self.assertEqual(state["mood"], "")
         self.assertNotIn("wander_turn", state)
 
+    def test_a_mind_state_with_unusable_numbers_reads_as_defaults_not_a_crash(self):
+        # A torn or hand-edited mind.json can hold strings, lists, and the
+        # NaN/Infinity literals json.loads accepts. float()/int() on those
+        # used to crash energy()/resting()/wander() (int(Infinity) is an
+        # OverflowError), and NaN energy silently read as full.
+        (hand.state_dir() / "mind.json").write_text(
+            '{"day": "2026-09-14", "mood": 7, "obsession": null,'
+            ' "actions_today": "many", "energy": NaN, "energy_at": Infinity,'
+            ' "quiet_streak": Infinity, "wander_turn": "next",'
+            ' "last_wander": "soon", "last_quiet_at": null, "last_action_at": []}'
+        )
+        state = rhythm.load()
+        self.assertEqual(state["mood"], "")
+        self.assertEqual(state["obsession"], "")
+        self.assertEqual(state["actions_today"], 0)
+        self.assertEqual(rhythm.energy(state), rhythm.FULL_ENERGY)
+        self.assertEqual(state["quiet_streak"], 0)
+        self.assertEqual(state["wander_turn"], 0)
+        self.assertEqual(state["last_wander"], 0)
+        self.assertFalse(rhythm.resting(state))
+        # Numbers the code itself wrote are kept as they are.
+        (hand.state_dir() / "mind.json").write_text(json.dumps(
+            {"day": "2026-09-14", "mood": "calm", "actions_today": 3, "energy": 55,
+             "energy_at": T0, "quiet_streak": 2, "wander_turn": 1, "last_wander": T0}))
+        state = rhythm.load()
+        self.assertEqual((state["mood"], state["actions_today"], state["quiet_streak"],
+                          state["wander_turn"]), ("calm", 3, 2, 1))
+        self.assertEqual(rhythm.energy(state), 55)
+
     def test_a_source_that_is_down_or_empty_falls_through_to_the_next(self):
         self.look(0)
         self.answers[("hn", "top")] = (1, {"ok": False, "error": "boom"})
