@@ -9,6 +9,7 @@ what Slopbot (`slopdotcash[bot]`) said about it in the issue comments."""
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Any, Mapping
 
 from .. import hand
@@ -37,6 +38,8 @@ BODY_CHARS = 4000
 FILE_PAGES = 3
 FOOTER = re.compile(r"made via @slopdotcash", re.IGNORECASE)
 _HEADLINE = re.compile(r"^\s*\*\*(.+?)\*\*\s*$", re.MULTILINE)
+_SHA = re.compile(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
+_MERGED_AT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:[0-5]\d)")
 
 Json = dict[str, Any]
 
@@ -61,7 +64,7 @@ def fetch(pid: str) -> Json:
         got = _get(f"/api/v1/projects/{quote(pid)}")
     except RestError as error:
         if error.status == 410:
-            raise hand.Refused("restricted", project=pid, message=_clip(error.body and error.body.get("message"), 300)) from None
+            raise hand.Refused("restricted", project=pid, message=_clip(error.body.get("message") if isinstance(error.body, Mapping) else None, 300)) from None
         if error.status == 404:
             raise hand.HandError(f"slop.cash answered 404: no project {pid}") from None
         raise
@@ -86,6 +89,33 @@ def _dig(value: Any, *keys: str) -> Any:
     for key in keys:
         value = value.get(key) if isinstance(value, Mapping) else None
     return value
+
+
+def _flag(value: Any) -> bool:
+    """A GitHub flag read exactly: only JSON true is true. `bool()` read a
+    flag sent as text ("false") or as a number as set, reporting a draft
+    or a merge GitHub never said."""
+    return value is True
+
+
+def _sha(value: Any) -> str | None:
+    """A commit sha read exactly, or None: 40 or 64 hex digits. Anything
+    else (a number, text with a slash in it) reached the answer and the
+    checks path as a head it is not."""
+    return value if isinstance(value, str) and _SHA.fullmatch(value) else None
+
+
+def _merged_at(value: Any) -> bool:
+    """A merge time read exactly: GitHub sends an ISO 8601 timestamp or
+    null. Any non-empty text ("false", garbage) read as merged reported a
+    merge that never happened."""
+    if not isinstance(value, str) or not _MERGED_AT.fullmatch(value):
+        return False
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return True
 
 
 def _steering(manifest: Mapping[str, Any], vetting: str | None) -> tuple[str | None, str]:
@@ -250,11 +280,11 @@ def _summary(repo: str, pr: Mapping[str, Any]) -> Json:
         "author": _dig(pr, "user", "login"),
         "url": pr.get("html_url"),
         "state": pr.get("state"),
-        "draft": bool(pr.get("draft")),
-        "merged": bool(pr.get("merged")) or pr.get("merged_at") is not None,
+        "draft": _flag(pr.get("draft")),
+        "merged": _flag(pr.get("merged")) or _merged_at(pr.get("merged_at")),
         "created_at": pr.get("created_at"),
         "updated_at": pr.get("updated_at"),
-        "head_sha": _dig(pr, "head", "sha"),
+        "head_sha": _sha(_dig(pr, "head", "sha")),
         "made_via_slopcash": bool(FOOTER.search(body)),
     }
 
