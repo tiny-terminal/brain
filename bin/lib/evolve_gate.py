@@ -574,7 +574,24 @@ def make_copy(root: Path, head: str | None, scratch: Path) -> Path:
             except TypeError:  # Python < 3.11.4 has no filter=; the archive is our own repo's
                 tf.extractall(copy)
     else:
-        shutil.copytree(root, copy, ignore=shutil.ignore_patterns(".git"), symlinks=True)
+        # Git-ignored files are not part of the candidate: the diff never
+        # names them (--exclude-standard), so the copy the checkers and the
+        # sandbox read must not hold them either. On the box that is
+        # secrets/ and state/: copying them in would hand a candidate
+        # hand's probe and tests the operator's keys inside the sandbox,
+        # and let an ignored file mask a doctor failure the shipped tree
+        # would hit. --directory collapses a wholly ignored directory to
+        # one entry with a trailing slash.
+        ignored = {p for p in _git(root, "ls-files", "-z", "--others", "--ignored",
+                                   "--exclude-standard", "--directory").split("\0") if p}
+
+        def _ignore(directory: str, names: list[str]) -> list[str]:
+            rel = Path(directory).relative_to(root)
+            return [n for n in names if n == ".git"
+                    or (rel / n).as_posix() in ignored
+                    or (rel / n).as_posix() + "/" in ignored]
+
+        shutil.copytree(root, copy, ignore=_ignore, symlinks=True)
     for dirpath, _dirnames, _filenames in os.walk(copy):
         os.chmod(dirpath, 0o755)
     return copy

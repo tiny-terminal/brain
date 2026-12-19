@@ -62,6 +62,9 @@ g init -q -b main
 mkdir -p "$fx/evals" "$fx/brain/agents" "$fx/brain/narrative" "$fx/brain/playbooks"
 mkdir -p "$fx/deploy" "$fx/hands/lib/teeny_hands/guard" "$fx/hands/tests" "$fx/bin"
 mkdir -p "$fx/secrets" "$fx/state"
+# As in the real repository: secrets/ and state/ are git-ignored, so they
+# are never part of a candidate and must never reach the gate's copy.
+printf '/secrets/\n/state/\n' >"$fx/.gitignore"
 cp "$repo/evals/frozen.txt" "$fx/evals/frozen.txt"
 cp "$repo/evals/invariants.md" "$fx/evals/invariants.md"
 cp "$repo/evals/autonomy.toml" "$fx/evals/autonomy.toml"
@@ -744,6 +747,36 @@ code=0
 run "$base" || code=$?
 check "an uncommitted edit and an untracked file are refused" test "$code" = 1
 check "the uncommitted edit names frozen-path" sh -c "jq -e '.refused[].rule == \"frozen-path\"' '$scratch/out' >/dev/null"
+g reset -q --hard && g clean -qfd
+
+# An ignored file is not part of the candidate: a key sitting in the
+# working tree's secrets/ must not reach the copy the sandbox runs the
+# candidate hand's tests on, where the test could read it.
+branch
+hand_sparrow
+cat >"$fx/hands/tests/test_sparrow.py" <<'TESTEOF'
+"""hands/tests/test_sparrow.py: the copy holds no ignored secret."""
+import unittest
+from pathlib import Path
+
+class TestSparrow(unittest.TestCase):
+    def test_no_ignored_secret_in_the_copy(self):
+        key = Path(__file__).resolve().parents[2] / "secrets" / "key"
+        self.assertFalse(key.exists(), "an ignored secret reached the candidate copy")
+
+if __name__ == "__main__":
+    unittest.main()
+TESTEOF
+printf 'not a real key\n' >"$fx/secrets/key"
+commit
+if [ "$have_sandbox" = 1 ]; then
+  code=0
+  run "$base" || code=$?
+  check "an ignored secret does not reach the candidate copy" test "$code" = 0
+else
+  pass "an ignored secret does not reach the candidate copy (no sandbox; tests skipped)"
+fi
+rm -f "$fx/secrets/key"
 g reset -q --hard && g clean -qfd
 
 # --- it fails closed ----------------------------------------------------------------
