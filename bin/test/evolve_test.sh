@@ -269,6 +269,17 @@ check "the fourth rule of an exhausted kind is rejected" test "$(jq -r '.candida
 check "naming the lesson" grep -qF "lesson \`prompt-rule/learning\` is exhausted" <<<"$(jq -r '.candidates[0].reason' <<<"$out")"
 check "and never calls hands/gh" bash -c "! grep -q '^gh ' '$FAKE_CALLS'"
 
+# A rename out of the words is not prompt-level: the patch header names both
+# sides, and _patch_paths must keep the destination, not only the source.
+mkdir -p "$root/state/evolve"
+printf 'diff --git a/brain/playbooks/x.md b/bin/lib/x.py\nrename from brain/playbooks/x.md\nrename to bin/lib/x.py\n' >"$root/state/evolve/rename.patch"
+check "a rename into code is not read as words only" python3 -c 'import sys
+sys.path.insert(0, sys.argv[1] + "/bin/lib")
+import evolve, evolve_route
+paths = evolve._patch_paths({"patch": "rename.patch"})
+assert paths == ["bin/lib/x.py", "brain/playbooks/x.md"], paths
+assert not evolve_route.words_only(paths)' "$repo"
+
 # --- the evolve jobs: evolve and its credit are Teeny's (brain/cron.toml), the watch pinned -------------------------------------------------------------------------------
 jobs="$(python3 "$repo/bin/lib/cron_policy.py" "$repo/brain/cron.toml" "$repo/evals/cron.pinned.toml")"
 check "evolve is scheduled after each dream, and detached" test "$(jq -r '.[] | select(.name == "teeny.evolve") | "\(.expr)|\(.tz)|\(.command)|\(.enabled)"' <<<"$jobs")" = "40 2,14 * * *|Asia/Kolkata|bin/evolve run --scheduled --detach|true"
