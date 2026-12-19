@@ -190,6 +190,15 @@ refuses "refuses a four-field schedule" $'[jobs.x]\nschedule = "* * * *"\ncomman
 refuses "refuses an unknown job key" $'[jobs.x]\nschedule = "*/5 * * * *"\ncommand = "bin/heartbeat"\nprompt = "post something"'
 refuses "refuses an uppercase name" $'[jobs.X]\nschedule = "*/5 * * * *"\ncommand = "bin/heartbeat"'
 refuses "refuses a non-boolean enabled" $'[jobs.x]\nschedule = "*/5 * * * *"\ncommand = "bin/heartbeat"\nenabled = "no"'
+reset
+printf '[jobs.heartbeat]\nschedule = "*/5 * * * *"\ncommand = "bin/heartbeat"\n' >"$toml"
+if "$seed" --file "$toml" --pinned "$scratch/no-pinned.toml" 2>"$scratch/stderr"; then
+  fail "refuses a pinned file that does not exist"
+elif [ "$(calls cron_add)" = 0 ] && grep -q 'no pinned jobs file' "$scratch/stderr"; then
+  pass "refuses a pinned file that does not exist, not seed without the pinned jobs"
+else
+  fail "refuses a pinned file that does not exist (still wrote, or said why not)"
+fi
 
 # --- the rules Teeny cannot edit: what a brain job runs, how often, how many ---
 refuses "refuses a job every minute" $'[jobs.x]\nschedule = "* * * * *"\ncommand = "bin/heartbeat"'

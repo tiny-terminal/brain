@@ -496,8 +496,12 @@ def _jobs(path: Path, default_tz: str, pinned: bool, brain: Path | None = None, 
 def load(cron_toml: Path, pinned_toml: Path | None, default_tz: str = "", strict: bool = False) -> list[dict]:
     default_tz = default_tz or "UTC"
     jobs = _jobs(cron_toml, default_tz, pinned=False, strict=strict)
+    if pinned_toml is not None and not pinned_toml.is_file():
+        # A named pinned file that is not there is not "no pinned jobs":
+        # seeding would reconcile the pinned jobs out of the core.
+        raise PolicyError(f"{pinned_toml}: no pinned jobs file")
     pinned = (_jobs(pinned_toml, default_tz, pinned=True, brain=cron_toml.parent, strict=strict)
-              if pinned_toml and pinned_toml.is_file() else [])
+              if pinned_toml else [])
     taken = {j["name"] for j in pinned} & {j["name"] for j in jobs}
     if taken:
         raise PolicyError(f"{cron_toml}: {', '.join(sorted(taken))} is pinned in {pinned_toml} and cannot be redefined")
