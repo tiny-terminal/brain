@@ -55,4 +55,18 @@ describe("the cost ledger", () => {
     expect(log.report(Number.NaN, 10_000).totals).toMatchObject({ calls: 1, cost_usd: 0.05 });
     expect(log.report(-5, 10_000).totals).toMatchObject({ calls: 1, cost_usd: 0.05 });
   });
+
+  it("reads a negative cost as no price, not as money back", () => {
+    // A failed call whose only charge is negative was not billed, and an
+    // answered one is unpriced: neither may lower what the ledger says I spent.
+    expect(chargeRow(charge({ status: 502, buyerCostMicro: -3_000 }))).toBeUndefined();
+    const row = chargeRow(charge({ buyerCostMicro: -12_000, promptTokens: -900, outputTokens: 100 }));
+    expect(row?.costUsd).toBeUndefined();
+    expect(row?.tokens).toBe(100);
+
+    const log = ledger();
+    log.record({ ts: 10_000, agent: "metered", costUsd: 0.05 });
+    log.record({ ts: 10_000, agent: "metered", costUsd: -0.05 });
+    expect(log.report(1, 10_000).totals).toMatchObject({ calls: 2, cost_usd: 0.05, unpriced_calls: 1 });
+  });
 });

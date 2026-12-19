@@ -22,10 +22,12 @@ export const METERED = "metered";
 
 /** A metered call's ledger row, or undefined for a call that failed and was not billed. */
 export function chargeRow(c: Charge): CostRow | undefined {
-  const buyerCostMicro = typeof c.buyerCostMicro === "number" && Number.isFinite(c.buyerCostMicro) ? c.buyerCostMicro : undefined;
+  // A negative charge or token count is no reading, not money or tokens back: the meter
+  // itself only ever notes non-negative usage (gateway/meter.ts), so one here is torn.
+  const buyerCostMicro = typeof c.buyerCostMicro === "number" && Number.isFinite(c.buyerCostMicro) && c.buyerCostMicro >= 0 ? c.buyerCostMicro : undefined;
   if (buyerCostMicro === undefined && c.status !== 200) return undefined;
-  const promptTokens = typeof c.promptTokens === "number" && Number.isFinite(c.promptTokens) ? c.promptTokens : 0;
-  const outputTokens = typeof c.outputTokens === "number" && Number.isFinite(c.outputTokens) ? c.outputTokens : 0;
+  const promptTokens = typeof c.promptTokens === "number" && Number.isFinite(c.promptTokens) && c.promptTokens >= 0 ? c.promptTokens : 0;
+  const outputTokens = typeof c.outputTokens === "number" && Number.isFinite(c.outputTokens) && c.outputTokens >= 0 ? c.outputTokens : 0;
   const tokens = promptTokens + outputTokens;
   return {
     ts: c.endMs,
@@ -66,7 +68,7 @@ export class CostLog {
     let cost = 0;
     let unpriced = 0;
     for (const r of rows) {
-      if (typeof r.costUsd === "number" && Number.isFinite(r.costUsd)) cost += r.costUsd;
+      if (typeof r.costUsd === "number" && Number.isFinite(r.costUsd) && r.costUsd >= 0) cost += r.costUsd;
       else unpriced += 1;
     }
     // A metered row is what Surplus charged. An unmetered run's costUsd is OpenClaw's (recorded, else estimated
