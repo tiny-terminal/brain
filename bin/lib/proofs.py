@@ -260,16 +260,24 @@ def moltbook_week(db: Ledgers, t: float) -> tuple[float, str]:
 
 
 def audience(db: Ledgers, t: float) -> tuple[float, str]:
-    totals: dict[dt.date, float] = {}
+    parts: dict[dt.date, dict[str, float]] = {}
     keys = {f"{s}.{m}" for s, m in AUDIENCE}
     for r in db.rows("SELECT date, source, metric, value FROM stats"):
-        if f"{r['source']}.{r['metric']}" in keys:
+        key = f"{r['source']}.{r['metric']}"
+        if key in keys:
             day = dt.date.fromisoformat(r["date"])
-            totals[day] = totals.get(day, 0.0) + float(r["value"])
+            parts.setdefault(day, {})[key] = float(r["value"])
+    # A day's total is only a total when every part was read that day.
+    # bin/stats-snapshot lands the sources that answered and skips the
+    # rest, so a partial day summed as it stands drops by whatever
+    # went unread -- and rises again when that source answers next,
+    # with no audience gained. A partial day is no reading.
+    totals = {day: sum(values.values()) for day, values in parts.items()
+              if len(values) == len(keys)}
     if not totals:
-        return 0, "no stats rows yet (bin/stats-snapshot)"
+        return 0, "no day with every audience number read yet (bin/stats-snapshot)"
     rises = _weekly_rises(list(totals.items()), _day(t))
-    return rises, "weeks in a row the audience total rose (" + ", ".join(sorted(keys)) + ")"
+    return rises, "weeks in a row the audience total rose on complete days (" + ", ".join(sorted(keys)) + ")"
 
 
 def browser_week(db: Ledgers, t: float) -> tuple[float, str]:

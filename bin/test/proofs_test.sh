@@ -104,10 +104,20 @@ conn.execute("INSERT INTO stimuli (id, surface, kind, ref, text, payload, at, st
              " VALUES ('h', 'health', 'recovered', 'outage:1', 'back', ?, ?, 'done', ?)", (json.dumps({"issue": 41}), T, T))
 
 # Stats: the audience total rises for the last 5 weeks, so 4+ (met).
+# Every audience number is read on those days; the partial snapshot
+# yesterday (one source answered, the rest skipped) is no reading,
+# not a one-day collapse of the total.
 for w in range(6):
     day = (dt.datetime.fromtimestamp(T, dt.timezone.utc).date() - dt.timedelta(days=7 * w)).isoformat()
     conn.execute("INSERT INTO stats (date, source, metric, value, at) VALUES (?, 'x', 'followers', ?, ?)", (day, 100 - w * 5, T))
     conn.execute("INSERT INTO stats (date, source, metric, value, at) VALUES (?, 'x', 'following', ?, ?)", (day, 900 + w * 50, T))
+    for source, metric in (("moltbook", "followers"), ("moltbook", "karma"),
+                           ("github", "followers"), ("github", "stars")):
+        conn.execute("INSERT INTO stats (date, source, metric, value, at) VALUES (?, ?, ?, 10, ?)",
+                     (day, source, metric, T))
+yesterday = (dt.datetime.fromtimestamp(T, dt.timezone.utc).date() - dt.timedelta(days=1)).isoformat()
+conn.execute("INSERT INTO stats (date, source, metric, value, at) VALUES (?, 'x', 'followers', 1, ?)",
+             (yesterday, T))
 
 # The wallet: a paid devnet payment only (none on mainnet).
 conn.execute("INSERT INTO wallet_payments (created_at, updated_at, cluster, asset, amount_raw, usd_micro, to_address, purpose, ref, status)"
