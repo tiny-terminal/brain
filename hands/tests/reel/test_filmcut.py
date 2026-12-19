@@ -163,6 +163,14 @@ class ArgvTest(unittest.TestCase):
         with self.assertRaises(filmcut.FilmError):
             filmcut.argv("ffmpeg", job, short, MEASURED, "/c/l.txt", [], "/f/f.ttf", "/c/cut.mp4")
 
+    def test_a_silent_film_is_normalised_dynamically_not_fed_its_infinite_measurement(self):
+        silent = {"input_i": "-inf", "input_tp": "-inf", "input_lra": "0.00",
+                  "input_thresh": "-70.00", "target_offset": "inf"}
+        got = filmcut.loudnorm(silent)
+        self.assertNotIn("measured_I", got)
+        self.assertNotIn("linear=true", got)
+        self.assertIn("loudnorm=I=-16.0", got)
+
     def test_the_measurement_is_read_from_loudnorms_last_json(self):
         stderr = "frame=1\n[Parsed_loudnorm_0 @ 0x1]\n" + json.dumps({**MEASURED, "output_i": "-16"}) + "\n"
         self.assertEqual(filmcut.read_loudness(stderr), MEASURED)

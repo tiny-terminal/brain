@@ -32,6 +32,7 @@ only `render` starts ffmpeg and ffprobe.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -250,6 +251,16 @@ def loudnorm(measured: dict[str, Any] | None) -> str:
     target = f"I={LOUDNESS['I']}:TP={LOUDNESS['TP']}:LRA={LOUDNESS['LRA']}"
     if measured is None:
         return f"loudnorm={target}:print_format=json"
+    try:
+        values = [float(measured[k]) for k in
+                  ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")]
+    except (KeyError, TypeError, ValueError):
+        values = []
+    if not values or not all(math.isfinite(v) for v in values):
+        # A silent film measures -inf integrated and an infinite offset,
+        # which loudnorm refuses as a measured value: normalise it in one
+        # dynamic pass instead of failing the render on its own silence.
+        return f"loudnorm={target}"
     return (f"loudnorm={target}:measured_I={measured['input_i']}:measured_TP={measured['input_tp']}:"
             f"measured_LRA={measured['input_lra']}:measured_thresh={measured['input_thresh']}:"
             f"offset={measured['target_offset']}:linear=true")
