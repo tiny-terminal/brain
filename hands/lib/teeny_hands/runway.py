@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import math
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -50,7 +51,8 @@ def tiers(path: Path | None = None) -> list[Json]:
     out = []
     for name, tier in (data.get("tiers") or {}).items():
         below = tier.get("below_days")
-        if isinstance(below, bool) or not isinstance(below, (int, float)) or below <= 0:
+        if (isinstance(below, bool) or not isinstance(below, (int, float)) or below <= 0
+                or (isinstance(below, float) and not math.isfinite(below))):
             raise hand.HandError(f"evals/runway.toml: tier {name} needs below_days above zero")
         media = tier.get("media", True)
         cands = tier.get("evolve_candidates")

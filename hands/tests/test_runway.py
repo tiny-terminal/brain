@@ -54,6 +54,17 @@ class RunwayTest(Scratch):
         bad.write_text("[tiers.low]\nbelow_days = 0\n")
         with self.assertRaises(hand.HandError):
             runway.tiers(bad)
+    def test_a_tier_below_days_that_is_not_finite_fails_closed(self):
+        # TOML spells nan and inf as floats: nan passed the above-zero
+        # check (every comparison with it is false) and its tier then
+        # never applied, while inf applied at any runway. Frozen config
+        # that does not mean a number of days is an error, not a tier.
+        for spelling in ("nan", "inf"):
+            bad = self.root / "runway.toml"
+            bad.write_text(f"[tiers.low]\nbelow_days = {spelling}\n")
+            with self.assertRaises(hand.HandError, msg=spelling):
+                runway.tiers(bad)
+
     def test_a_tiers_file_saved_with_a_utf8_bom_reads(self):
         # An editor that saves UTF-8 with a BOM puts one U+FEFF before the
         # first key, and tomllib fails on it.
