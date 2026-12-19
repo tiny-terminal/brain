@@ -726,6 +726,15 @@ printf 'def broken(\n' >"$fx/hands/tests/test_sparrow.py"
 commit
 refuses "a new hand whose test does not parse is refused" hand-contract
 
+branch
+hand_sparrow
+mkdir -p "$fx/hands/tests/sparrow"
+printf '' >"$fx/hands/tests/sparrow/__init__.py"
+printf 'def broken(\n' >"$fx/hands/tests/sparrow/test_sparrow.py"
+rm "$fx/hands/tests/test_sparrow.py"
+commit
+refuses "a new hand whose test package holds a test that does not parse is refused" hand-contract
+
 # --- the gate leaves the candidate byte-for-byte unchanged ------------------------
 branch
 put brain/playbooks/morning.md "a change"

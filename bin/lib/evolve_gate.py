@@ -823,13 +823,19 @@ def _names_in_diff(changes: list[Change]) -> tuple[list[str], list[str]]:
     return hands, tested
 
 
-def _test_file(copy: Path, name: str) -> Path | None:
-    """Hand NAME's test file in COPY, or None when it has none."""
+def _test_files(copy: Path, name: str) -> list[Path]:
+    """Every Python file of hand NAME's tests in COPY: the flat test file,
+    or every module of its test package. A package's __init__.py parsing
+    says nothing about the test modules beside it, so the parse check below
+    reads them all."""
     tests = copy / "hands" / "tests"
-    for candidate in (tests / f"test_{name}.py", tests / name / "__init__.py"):
-        if candidate.is_file():
-            return candidate
-    return None
+    flat = tests / f"test_{name}.py"
+    if flat.is_file():
+        return [flat]
+    package = tests / name
+    if (package / "__init__.py").is_file():
+        return sorted(package.rglob("*.py"))
+    return []
 
 
 def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
@@ -867,14 +873,17 @@ def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
     # miss, and the test does not cover it either. A launcher added to a
     # library already on BASE is checked for its row the same way.
     for name in new:
-        test = _test_file(copy, name)
-        if test is None:
+        tests = _test_files(copy, name)
+        if not tests:
             refused.append(Refusal(RULE_HAND, f"new hand {name} has no test"))
             continue
-        try:
-            py_compile.compile(str(test), doraise=True)
-        except py_compile.PyCompileError as exc:
-            refused.append(Refusal(RULE_HAND, f"new hand {name}'s test does not parse: {exc}"))
+        for test in tests:
+            try:
+                py_compile.compile(str(test), doraise=True)
+            except py_compile.PyCompileError as exc:
+                refused.append(Refusal(
+                    RULE_HAND, f"new hand {name}'s test {test.name} does not parse: {exc}"))
+                break
         entry = copy / "hands" / name
         if entry.is_file() and not entry.is_symlink() and name not in base_hand_rows:
             refused.append(Refusal(RULE_HAND,
