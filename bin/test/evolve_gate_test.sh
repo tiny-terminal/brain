@@ -525,6 +525,16 @@ put hands/lib/teeny_hands/websites/extra.py "x = 1"
 commit
 refuses "a new file in a directory named like an existing module is refused" escape
 
+# The doctor imports teeny_hands.hand from the candidate's copy, outside
+# the sandbox, so a package shadowing hand.py must stop the executing
+# checks, not only earn its escape refusal while they run anyway.
+branch
+put hands/lib/teeny_hands/hand/__init__.py 'raise RuntimeError("candidate code ran")'
+commit
+refuses "a shadow package that would run in the doctor is refused" escape
+check "the doctor is skipped, not run on the shadow package" \
+  sh -c "! jq -e '.refused[] | select(.rule == \"doctor\")' '$scratch/out' >/dev/null && jq -e '.skipped[] | select(.check == \"doctor\")' '$scratch/out' >/dev/null"
+
 branch
 ln -s ../../bin/act "$fx/brain/playbooks/x.md"
 commit

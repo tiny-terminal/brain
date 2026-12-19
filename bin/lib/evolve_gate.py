@@ -68,10 +68,12 @@ How it stays honest:
 - It collects every violated rule instead of stopping at the first: a
   candidate that breaks three rules lists all three.
 - The dynamic checks that execute candidate code (doctor, the hand probe,
-  the hands' tests) run only when the diff touches no frozen path and holds
-  no symlink: a candidate that rewrote frozen code could otherwise make the
-  checker run its own code. When they are skipped the candidate is already
-  refused, and the skip is reported, not hidden.
+  the hands' tests) run only when the diff touches no frozen path, breaks
+  no escape rule and holds no symlink: a candidate that rewrote frozen code
+  could otherwise make the checker run its own code, and so could one that
+  shadows a frozen module with a package beside it, which the doctor would
+  import from the candidate's copy unsandboxed. When they are skipped the
+  candidate is already refused, and the skip is reported, not hidden.
 - A new hand's probe and tests run in bubblewrap or not at all: without a
   sandbox they are skipped and reported, never run unsandboxed. (The gate's
   sandbox omits --proc: this container cannot mount it, and nothing the gate
@@ -1005,11 +1007,14 @@ def main(argv: list[str] | None = None) -> int:
                 if refusal:
                     refused.append(refusal)
             # Phase C: executing dynamic (candidate code runs). Only when the
-            # diff touches no frozen path and holds no symlink: a candidate
-            # that rewrote frozen code could make the checker run its own.
+            # diff touches no frozen path, breaks no escape rule and holds no
+            # symlink: a candidate that rewrote frozen code could make the
+            # checker run its own, and a package shadowing a frozen module
+            # (an escape refusal, not a frozen-path one) is imported by the
+            # doctor from the candidate's copy, unsandboxed.
             skipped: list[dict] = []
             has_symlink = any(c.new_mode == "120000" or c.old_mode == "120000" for c in changes)
-            if frozen_refusal is None and not has_symlink:
+            if frozen_refusal is None and escape_refusal is None and not has_symlink:
                 doctor_refusal = check_doctor(gate_root, copy)
                 if doctor_refusal:
                     refused.append(doctor_refusal)
@@ -1019,6 +1024,7 @@ def main(argv: list[str] | None = None) -> int:
                 skipped.extend(hand_skipped)
             else:
                 why = ("the candidate touches a frozen path" if frozen_refusal is not None
+                       else "the candidate breaks the escape rule" if escape_refusal is not None
                        else "the diff holds a symlink")
                 skipped.append({"check": "doctor", "detail": f"not run: {why}"})
                 hands, tested = _names_in_diff(changes)
