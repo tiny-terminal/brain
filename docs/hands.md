@@ -2428,6 +2428,8 @@ table was dropped. `build/mindclone.py` (the broker's `/repo` and `/pr`),
 
 ## `tasks`: the browser operator's queue
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 The browser operator (`brain/agents/operator.toml`, the pinned `operator`
 agent job, every 20 minutes) does one task at a time in OpenHuman's browser,
 on the open web: any public https page except the operator's

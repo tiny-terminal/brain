@@ -28,10 +28,37 @@ from . import queue
 
 
 def _limit(value: str) -> int:
-    number = int(value)
+    # Plain digits only: int() also reads "1_0", "+5", " 5" and other
+    # scripts' digits, and past Python's digit limit it raises a
+    # ValueError argparse echoes whole. A value wider than 500 is out
+    # of range without ever being converted.
+    if not value.isascii() or not value.isdigit():
+        raise argparse.ArgumentTypeError("--limit is 1..500")
+    stripped = value.lstrip("0") or "0"
+    if len(stripped) > 3:
+        raise argparse.ArgumentTypeError("--limit is 1..500")
+    number = int(stripped)
     if not 1 <= number <= 500:
         raise argparse.ArgumentTypeError("--limit is 1..500")
     return number
+
+def _bounded(low: int, high: int, what: str):
+    def parse(value: str) -> int:
+        # Plain digits only: int() also reads "1_0", "+5", " 5" and other
+        # scripts' digits, and past Python's digit limit it raises a
+        # ValueError argparse echoes whole. A value wider than `high`
+        # is out of range without ever being converted.
+        if not value.isascii() or not value.isdigit():
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        stripped = value.lstrip("0") or "0"
+        if len(stripped) > len(str(high)):
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        number = int(stripped)
+        if not low <= number <= high:
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        return number
+
+    return parse
 
 
 def parser() -> argparse.ArgumentParser:
@@ -51,7 +78,7 @@ def parser() -> argparse.ArgumentParser:
     verb("desk", lambda a, _: queue.desk(), "settle the operator's report and lay out its next task")
     resolving = verb("resolve", lambda a, _: queue.resolve(a.id, a.note, failed=a.failed),
                      "a needs_human task a person settled by hand")
-    resolving.add_argument("id", type=int)
+    resolving.add_argument("id", type=_bounded(1, 2**62, "ID"), metavar="ID")
     resolving.add_argument("--by-person", action="store_true", required=True,
                            help="a person did it (the only way a needs_human task is settled)")
     resolving.add_argument("--note", required=True, help="what the person did, in a sentence")
