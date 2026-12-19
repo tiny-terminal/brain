@@ -411,7 +411,10 @@ def outside(db: Ledgers, since: float, now: float) -> Json | None:
 
 def fit(value: Json, limit: int = MAX_OUTCOMES_BYTES) -> Json:
     """VALUE, its longest lists cut from the end until its JSON is LIMIT
-    bytes or less."""
+    bytes or less. A value no list cut can shrink (one long string, or a
+    mapping with too many entries, as a ledger row's raw status or source
+    can make) then loses its largest leaf mapping entries, so the limit holds
+    either way."""
 
     def size(v: Any) -> int:
         return len(json.dumps(v, ensure_ascii=False).encode("utf-8"))
@@ -425,12 +428,31 @@ def fit(value: Json, limit: int = MAX_OUTCOMES_BYTES) -> Json:
             for x in v.values():
                 yield from lists(x)
 
+    def entries(v: Any) -> Iterable[tuple[dict, Any]]:
+        if isinstance(v, dict):
+            for k, x in v.items():
+                if not (isinstance(x, (dict, list)) and x):
+                    yield v, k
+                yield from entries(x)
+        elif isinstance(v, list):
+            for x in v:
+                yield from entries(x)
+
     value = json.loads(json.dumps(value))
     while size(value) > limit:
         longest = max((l for l in lists(value) if l), key=size, default=None)
-        if longest is None:
+        if longest is not None:
+            longest.pop()
+            continue
+        leaf = [(size({k: d[k]}), d, k) for d, k in entries(value)]
+        if not leaf:
             break
-        longest.pop()
+        excess = size(value) - limit
+        for frag, d, k in sorted(leaf, key=lambda e: -e[0]):
+            if excess <= 0:
+                break
+            excess -= frag
+            del d[k]
     return value
 
 

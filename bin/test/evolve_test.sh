@@ -281,6 +281,16 @@ assert "evolve" in brain and "evolve-credit" in brain and "evolve-watch" not in 
 assert "evolve" not in pinned and "evolve-credit" not in pinned and "evolve-watch" in pinned' "$repo/brain/cron.toml" "$repo/evals/cron.pinned.toml"
 check "and the schedule passes seed-cron --check" env -u TEENY_ROOT "$repo/bin/seed-cron" --check --file "$repo/brain/cron.toml"
 
+check "outcomes fit their byte limit even when no list cut can shrink them" python3 -c 'import json, sys
+sys.path.insert(0, sys.argv[1] + "/bin/lib")
+import evolve_evidence as ev
+for value in ({"followers": {"x" * 20000: {"from": 1, "to": 2}}},
+              {"moltbook": {"comments": {"by_status": {str(i): i for i in range(5000)}}}},
+              {"x": {"posts": {"best": [{"text": "y" * 500} for _ in range(100)]}}}):
+    out = ev.fit(value)
+    assert len(json.dumps(out, ensure_ascii=False).encode()) <= ev.MAX_OUTCOMES_BYTES, out.keys()
+assert ev.fit({"a": [1, 2]}) == {"a": [1, 2]}' "$repo"
+
 if [ "$failures" -gt 0 ]; then
   printf '%d failure(s)\n' "$failures" >&2
   exit 1
