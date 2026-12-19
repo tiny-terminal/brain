@@ -76,9 +76,20 @@ def _usd_to_atomic(raw: str, what: str) -> int:
     return int(value * 1_000_000)
 
 
+def _no_repeats(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """object_pairs_hook: a repeated key makes the body unreadable instead
+    of silently keeping the last value (a second "items" or "error")."""
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"repeated key {key!r}")
+        out[key] = value
+    return out
+
+
 def _title(body: str) -> str | None:
     try:
-        parsed = json.loads(body)
+        parsed = json.loads(body, object_pairs_hook=_no_repeats)
     except (ValueError, TypeError):
         return None
     if not isinstance(parsed, Mapping):
@@ -324,7 +335,7 @@ class TwitrApi:
         if answer.get("truncated"):
             raise TwitrError("twitr's answer was too large to read; ask for fewer results", None)
         try:
-            parsed = json.loads(text or "{}")
+            parsed = json.loads(text or "{}", object_pairs_hook=_no_repeats)
         except ValueError:
             parsed = None
         if not isinstance(parsed, dict):

@@ -178,6 +178,19 @@ class ReadsTest(Twitr):
         self.assertEqual([p["id"] for p in page["posts"]], ["²", "12"])
         self.assertEqual(page["newestId"], "12")
 
+    def test_a_repeated_key_in_a_paid_answer_is_unreadable_not_the_last_value(self):
+        self.core.answers.append({"status": 200, "truncated": False, "payment": None,
+                                  "body": '{"items": [{"id": "9", "text": "first"}],'
+                                          ' "items": [{"id": "999", "text": "second"}]}'})
+        with self.assertRaisesRegex(twitr.TwitrError, "unreadable"):
+            twitr.client().get_post("9")
+
+    def test_a_repeated_error_key_reports_the_status_alone(self):
+        self.core.answers.append({"status": 500, "truncated": False, "payment": None,
+                                  "body": '{"error": "first", "error": "second"}'})
+        with self.assertRaisesRegex(twitr.TwitrError, r"^twitr answered 500$"):
+            twitr.client().get_post("9")
+
     def test_the_post_a_reply_answers_is_kept(self):
         post = twitr.to_post({"id_str": "5", "full_text": "t", "in_reply_to_status_id_str": "3"})
         self.assertEqual(post["inReplyToId"], "3")
