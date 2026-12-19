@@ -127,7 +127,8 @@ export function createCron(opts: CronOptions = {}): Cron {
     cron_runs: (params, ctx) =>
       wrap(ctx, async (c) => {
         const id = str(params, "job_id");
-        const explicit = typeof params.limit === "number" && params.limit > 0 ? Math.floor(params.limit) : undefined;
+        // A limit that is not finite (1e999 over JSON) is no limit, so the window still bounds the read; a finite one never passes the hard cap.
+        const explicit = typeof params.limit === "number" && Number.isFinite(params.limit) && params.limit > 0 ? Math.min(Math.floor(params.limit), RUNS_HARD_CAP) : undefined;
         const limit = explicit ?? RUNS_HARD_CAP;
         const cutoff = explicit === undefined ? (opts.now ?? Date.now)() - RUNS_WINDOW_MS : undefined;
         const out: Record<string, unknown>[] = [];

@@ -234,6 +234,10 @@ describe("cron_runs", () => {
     expect(all.length).toBeLessThan(4600);
     // an explicit limit is still honoured
     expect(await call("cron_runs", { limit: 10 })).toHaveLength(10);
+    // a limit that is not finite is no limit: the window still bounds the read
+    const unbounded = (await call("cron_runs", { limit: Number.POSITIVE_INFINITY })) as unknown[];
+    expect(unbounded.length).toBeGreaterThanOrEqual(4000);
+    expect(unbounded.length).toBeLessThan(4600);
   });
 
   it("a job's runs carry its id even when the entry omits it", async () => {
