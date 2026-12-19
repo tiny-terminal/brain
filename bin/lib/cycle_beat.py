@@ -22,6 +22,20 @@ CHECK = "cycle heartbeats"
 LIMITS = (("daily", True, 26), ("hourly", False, 2))
 
 
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A heartbeat naming `at` twice (stale, then fresh) would read as fresh and the doctor would never alarm."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 def state_dir() -> Path:
     root = Path(os.environ.get("TEENY_ROOT") or Path(__file__).resolve().parents[2])
     return Path(os.environ.get("TEENY_STATE") or root / "state")
@@ -63,7 +77,7 @@ def write(daily: bool, record: Mapping[str, Any]) -> None:
 
 def read_at(daily: bool) -> float | None:
     try:
-        return _epoch(json.loads(path(daily).read_text()).get("at"))
+        return _epoch(_loads(path(daily).read_text()).get("at"))
     except (OSError, ValueError, AttributeError):
         return None
 
