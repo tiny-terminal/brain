@@ -180,6 +180,17 @@ class ScanTest(Scratch):
             scan.scan(topics=["  "])
 
 
+    def test_a_count_that_is_not_a_count_does_not_sort_first_or_sink_the_scan(self):
+        # The HN sort read score/comments raw: infinite points sorted
+        # first, and a string num_comments raised TypeError after the
+        # ledger had already committed the scan.
+        weird = hit(81, "weird", points=float("inf"))
+        weird["num_comments"] = "many"
+        self.algolia({"AI agents": [weird, hit(80, "real", points=5)]})
+        heard = scan.scan()["heard"]["hn"]
+        self.assertEqual([i["title"] for i in heard], ["real", "weird"])
+
+
 class DigestTest(Scratch):
     def test_the_digest_reads_the_ledger_loudest_first_and_asks_no_source(self):
         self.sources()
@@ -207,6 +218,17 @@ class DigestTest(Scratch):
         self.addCleanup(conn.close)
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM listen_heard").fetchone()[0], 0)
 
+
+    def test_a_count_that_is_not_a_count_does_not_sink_the_scan(self):
+        # A source answering points: 1e999 parses as infinity, and a count
+        # past SQLite's INTEGER range cannot be bound; either used to raise
+        # out of record() and lose every item in the scan with it.
+        ledger.record([{"source": "hn", "ref": "1", "title": "a",
+                        "score": float("inf"), "comments": 1e30},
+                       {"source": "hn", "ref": "2", "title": "b", "score": 5}])
+        heard = {i["ref"]: i for i in ledger.digest(1, 5)["heard"]["hn"]}
+        self.assertEqual((heard["1"]["score"], heard["1"]["comments"]), (0, 2**63 - 1))
+        self.assertEqual(heard["2"]["score"], 5); self.assertNotIn("score", scan.brief({"title": "a", "score": float("inf")}))
 
     def test_a_sparse_rescan_does_not_erase_what_was_heard(self):
         # Heard first as about Teeny, then again under a topic only: the
