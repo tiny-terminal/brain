@@ -69,6 +69,20 @@ JAIL_FAILED = 97
 
 Json = dict[str, Any]
 
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A job printing `ok` twice (false, then true) would hand the playbook its last word as the input."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 # --- seccomp: an inet socket kills the process ---------------------------------------------------
 
 _PR_SET_SECCOMP = 22
@@ -190,7 +204,7 @@ def run(brain: Path, name: str, stdin: str, timeout: float = MAX_SECS) -> Json:
                 out["error"] = f"its output is over {MAX_STDOUT} characters"
             else:
                 try:
-                    out.update(ok=True, output=json.loads(proc.stdout))
+                    out.update(ok=True, output=_loads(proc.stdout))
                 except (ValueError, RecursionError):
                     # json recurses per level: an output nested too deeply
                     # is a RecursionError, not a ValueError, and it is
