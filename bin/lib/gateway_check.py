@@ -43,11 +43,20 @@ _LOOPBACK = ("localhost", "::1")
 
 
 def _safe_endpoint(url: str) -> bool:
-    """https anywhere, plain http only on this machine: the rule the core's assertSafeEndpoint holds."""
+    """https anywhere, plain http only on this machine: the rule the core's assertSafeEndpoint holds.
+
+    No credentials in the url itself, and a port that is a port: the config
+    file this reads must hold no secret value (the memory plugin's key stays
+    sealed), and `https://user:pass@host` put one there in plain sight while
+    the host check alone waved it through — the tracing exporter next door
+    already refuses credentials and a bad port for the same reason."""
     try:
         parts = urlsplit(url)
         host = (parts.hostname or "").lower()
+        parts.port  # noqa: B018 - raises on a bad port
     except ValueError:
+        return False
+    if parts.username or parts.password:
         return False
     if parts.scheme == "https":
         return bool(host)
