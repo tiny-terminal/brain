@@ -140,6 +140,14 @@ class AddTest(Scratch):
             with self.subTest(body=bad), self.assertRaises(hand.HandError):
                 queue.add(bad)
 
+    def test_a_kind_ending_in_a_newline_is_no_kind(self):
+        # "browse\n" is not BROWSE when the task settles, so it must not
+        # queue as a kind of its own; the plain kind still queues.
+        with self.assertRaises(hand.HandError):
+            self.add(kind="browse\n")
+        self.assertEqual(self.add(kind="browse")["status"], "pending")
+        self.assertEqual(queue.listing()["tasks"][0]["kind"], "browse")
+
     def test_a_full_queue_refuses(self):
         for _ in range(queue.MAX_PENDING):
             self.add()

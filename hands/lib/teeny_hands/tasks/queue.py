@@ -115,7 +115,10 @@ SCREENSHOT_ROOTS = ("state/media", "state/browser")
 #: Where the browser's own pictures land (bin/spine's
 #: TEENY_BROWSER_PICTURES, spine/src/browser_pictures.rs), relative to state/.
 CAPTURES = ("browser", "screenshots")
-_KIND = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+# \Z, not $: $ also matches before a trailing newline, so "browse\n" would
+# queue as a kind that never equals BROWSE (or SIGNUP, or a FINDINGS kind)
+# when the task settles.
+_KIND = re.compile(r"^[a-z][a-z0-9_-]{0,31}\Z")
 _TEXT_CHARS = 2000
 #: The words a task types exactly as given (a Reddit comment): the guard's
 #: long-form body limit.
