@@ -262,7 +262,12 @@ def _cached(folder: Path, rel: str, text: str) -> str | None:
     within APPROVAL_SECS."""
     path = folder / f"{_key(rel, text)}.txt"
     try:
-        if hand.now() - path.stat().st_mtime > APPROVAL_SECS:
+        age = hand.now() - path.stat().st_mtime
+        # An approval stamped in the future (the clock moved back after it
+        # was written) is not within its window either: without this it
+        # would hold until the future stamp plus APPROVAL_SECS, however
+        # far ahead that is, instead of being screened again.
+        if age < 0 or age > APPROVAL_SECS:
             return None
         return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):

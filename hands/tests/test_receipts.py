@@ -1136,6 +1136,18 @@ class SelfFilesTest(ReceiptsCase):
         (folder / f".{diary_self._key('self/models/b/README.md', 'x')}.txt.tmp").write_text("half")
         self.assertIsNone(diary_self._cached(folder, "self/models/b/README.md", "x"))
 
+    def test_a_waiting_approval_stamped_in_the_future_does_not_hold(self):
+        import diary_self  # noqa: PLC0415
+
+        folder = self.root / "state" / "diary-self" / "approved"
+        diary_self._cache(folder, "self/models/a/README.md", "text", "text as passed")
+        self.assertEqual(diary_self._cached(folder, "self/models/a/README.md", "text"), "text as passed")
+        # The clock moves back past the stamp: the approval is now dated
+        # in the future, so it must not hold until that future date plus
+        # APPROVAL_SECS; the piece is screened again instead.
+        os.environ["TEENY_NOW"] = str(float(os.environ["TEENY_NOW"]) - diary_self.APPROVAL_SECS - 1)
+        self.assertIsNone(diary_self._cached(folder, "self/models/a/README.md", "text"))
+
     def test_a_line_nested_too_deeply_reads_as_no_line_not_a_crash(self):
         import diary_self  # noqa: PLC0415
 
