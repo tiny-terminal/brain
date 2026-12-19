@@ -74,7 +74,7 @@ export function walletMethods(rt: Runtime): RpcMethods {
   methods.wallet_status = async (_params, ctx) => publicStatus(loadState(ctx));
 
   methods.wallet_generate_mnemonic = async (params) => {
-    const wordCount = typeof params.wordCount === "number" ? params.wordCount : Number(params.wordCount);
+    const wordCount = wordCountOf(params.wordCount);
     const problem = checkWordCount(wordCount);
     if (problem) throw fail(problem);
     const phrase = generatePhrase(wordCount);
@@ -428,6 +428,23 @@ async function signAndSendTransfer(rt: Runtime, ctx: CoreContext, quote: Transfe
   });
 }
 
+/** A mnemonic word count as written: a number, or plain digits. Number() alone reads "0x18" as 24, "1.2e1" as 12 and ["12"] as 12. */
+export function wordCountOf(value: unknown): number {
+  if (typeof value === "number") return value;
+  if (typeof value === "string" && /^[0-9]{1,2}$/.test(value)) return Number(value);
+  return Number.NaN;
+}
+
+/** A BTC address's balance from its chain/mempool stats: each figure a safe whole number of satoshis, never truncated or negative. */
+export function btcStatsBalance(body: { chain_stats?: Record<string, number>; mempool_stats?: Record<string, number> }): bigint {
+  const n = (v: number | undefined): bigint => {
+    if (v === undefined) return 0n;
+    if (!Number.isSafeInteger(v) || v < 0) throw new Error("btc api sent a figure that is not a whole number of satoshis");
+    return BigInt(v);
+  };
+  return n(body.chain_stats?.funded_txo_sum) - n(body.chain_stats?.spent_txo_sum) + n(body.mempool_stats?.funded_txo_sum) - n(body.mempool_stats?.spent_txo_sum);
+}
+
 async function btcBalance(rt: Runtime, ctx: CoreContext, address: string): Promise<bigint> {
   const response = await rt.deps.fetch(`${btcApiUrl(ctx.env)}/address/${encodeURIComponent(address)}`, {
     signal: AbortSignal.timeout(20_000),
@@ -435,6 +452,5 @@ async function btcBalance(rt: Runtime, ctx: CoreContext, address: string): Promi
   });
   if (!response.ok) throw new Error("btc api error");
   const body = (await response.json()) as { chain_stats?: Record<string, number>; mempool_stats?: Record<string, number> };
-  const n = (v: number | undefined): bigint => BigInt(Math.trunc(v ?? 0));
-  return n(body.chain_stats?.funded_txo_sum) - n(body.chain_stats?.spent_txo_sum) + n(body.mempool_stats?.funded_txo_sum) - n(body.mempool_stats?.spent_txo_sum);
+  return btcStatsBalance(body);
 }
