@@ -179,6 +179,15 @@ def embed_template(release: str, bundle: str) -> None:
 
 
 def main(run: str, bundle: str) -> None:
+    # The bundle is cleared before anything is copied into it, so naming
+    # the run (or its release folder) as the bundle would delete the run's
+    # own loss.csv (or the weights themselves) and then copy from the hole.
+    # realpath, so a symlink, a trailing slash or a "./" spelling of the
+    # same folder is refused too.
+    run_real = os.path.realpath(run)
+    if os.path.realpath(bundle) in (run_real, os.path.join(run_real, "release")):
+        sys.exit(f"the bundle cannot be the run or its release folder ({bundle}): "
+                 "clearing it would delete the run's own files; give me a separate bundle folder")
     for needed in ("run.json", "evals.json", "gen.json", "loss.csv", "release/model.safetensors"):
         if not os.path.exists(os.path.join(run, needed)):
             sys.exit(f"{run} has no {needed}: the run hasn't finished (run train.py again until it says done)")

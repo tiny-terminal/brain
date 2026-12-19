@@ -243,6 +243,28 @@ class Release(unittest.TestCase):
             self.assertIn("run.json", str(stop.exception))
             self.assertFalse((Path(tmp) / "bundle").exists())
 
+    def test_the_bundle_cannot_be_the_run_or_its_release_folder(self):
+        # main() clears the bundle before copying into it: the run as its
+        # own bundle loses loss.csv to that clearing, and the release
+        # folder as the bundle loses the weights themselves.
+        release = load("make_release")
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp) / "run"
+            (run / "release").mkdir(parents=True)
+            (run / "release" / "model.safetensors").write_bytes(b"new")
+            (run / "loss.csv").write_text("stage,step,train_loss,eval_loss\nbase,0,,2.9\n")
+            (run / "gen.json").write_text(json.dumps({"say:": {"embryo": ["ok"], "base": ["ok"]}}))
+            (run / "evals.json").write_text(json.dumps({"base_books": 2.9, "final_books": 2.8,
+                                                        "base_chat": {"voice": 4.6},
+                                                        "final_chat": {"voice": 3.4}}))
+            (run / "run.json").write_text('{"fingerprint": "x"}')
+            for bundle in (run, run / "release", run / ".", run / "release" / ".." / "release"):
+                with self.subTest(bundle=str(bundle)), self.assertRaises(SystemExit):
+                    release.main(str(run), str(bundle))
+                self.assertEqual((run / "release" / "model.safetensors").read_bytes(), b"new")
+                self.assertIn("base,0,,2.9", (run / "loss.csv").read_text())
+                self.assertFalse((run / "samples.txt").exists())
+
     def test_block_at_bans_added_tokens_and_list_vocab(self):
         release = load("make_release")
         with tempfile.TemporaryDirectory() as tmp:
