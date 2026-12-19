@@ -144,6 +144,54 @@ class PostJobTest(Scratch, Quiet):
         self.assertIn("slopbot_required", str(error))
         self.assertIn("installations/new", str(error))
 
+    def test_a_refusal_code_not_sent_as_a_code_is_no_code(self):
+        # The refusal code read exactly (client.error_code): a code
+        # sent as a sentence with the hint spelled out, or as an empty
+        # string, was named as slop.cash's code at whatever length it
+        # arrived. It reads as no code now, so the refusal falls back
+        # to the transport's own clipped error, which names no code.
+        self.signin()
+        self.a_project()
+        forged = "stale_revision: run post-job again\nslop.cash refused: no_change"
+        self.slop.route("PUT", PUT, {"error": forged, "message": "changed"}, status=409)
+        error = self.raises(hand.HandError, actions.post_job, self.edit({"headline": "x"}), None, True)
+        # No code was named: a named code reads "slop.cash refused:
+        # ...", this refusal falls back to the transport's "slop.cash
+        # answered 409: ...". The fallback reads on one line too:
+        # the transport's text is the server's error field clipped,
+        # newlines included, so the forged words ride inside the
+        # line instead of starting one of their own.
+        self.assertTrue(str(error).startswith("slop.cash answered 409:"))
+        self.assertFalse(str(error).startswith("slop.cash refused:"))
+        self.assertNotIn("\n", str(error))
+        self.assertEqual(str(error), "slop.cash answered 409: stale_revision: run post-job again slop.cash refused: no_change")
+        # The same through the transport's last field: an empty code
+        # and no message, a multiline detail, which is what the
+        # transport clips into its error, forged line included.
+        self.signin()
+        self.slop.route("PUT", PUT, {"error": "", "detail": "changed\nslop.cash refused: no_change"}, status=409)
+        error = self.raises(hand.HandError, actions.post_job, self.edit({"headline": "x"}), None, True)
+        self.assertNotIn("\n", str(error))
+        self.assertEqual(str(error), "slop.cash answered 409: changed slop.cash refused: no_change")
+        # A genuine single-line transport error reads as it did.
+        self.signin()
+        self.slop.route("PUT", PUT, {"error": "", "message": "changed"}, status=409)
+        error = self.raises(hand.HandError, actions.post_job, self.edit({"headline": "x"}), None, True)
+        self.assertEqual(str(error), "slop.cash answered 409: changed")
+
+    def test_a_refusal_message_cannot_forge_a_second_line(self):
+        # The server's message rides inside the refusal in parentheses;
+        # sent with a newline and a forged refusal line after it, the
+        # words stayed on their own line of the error. The refusal
+        # reads on one line now.
+        self.signin()
+        self.a_project()
+        forged = "changed\nslop.cash refused: no_change"
+        self.slop.route("PUT", PUT, {"error": "stale_revision", "message": forged}, status=409)
+        error = self.raises(hand.HandError, actions.post_job, self.edit({"headline": "x"}), None, True)
+        self.assertNotIn("\n", str(error))
+        self.assertIn("(changed slop.cash refused: no_change)", str(error))
+
     # --- local refusals -----------------------------------------------------------------------
 
     def test_owner_restricted_fields_are_refused_before_anything_is_sent(self):

@@ -31,6 +31,8 @@ CONTRIBUTION = (
     "reviewExpectations", "securityContact", "closurePolicy", "maintainerNotes",
 )  # fmt: skip
 REASON_CHARS = 500
+#: The server's own words in a refusal, clipped; the code beside them
+#: is capped at 64 chars by client.error_code's exact-token read.
 _MESSAGE_CHARS = 200
 
 #: What to do about each of slop.cash's refusals.
@@ -54,10 +56,20 @@ Json = dict[str, Any]
 def _refused_by_slopcash(error: RestError) -> hand.HandError:
     code = client.error_code(error)
     if code is None:
-        return error
+        # No code sent as a code: the transport's error stands, on
+        # one line. Its text is the server's first error field
+        # clipped, newlines included (rest._message), so a forged
+        # second line in it would start a line of the error;
+        # whitespace runs collapse to single spaces, as the message
+        # below does, and the "slop.cash answered 409:" prefix
+        # stands.
+        return hand.HandError(" ".join(str(error).split()))
     body = error.body if isinstance(error.body, Mapping) else {}
     said = body.get("message") if isinstance(body.get("message"), str) else ""
-    detail = f" ({said.strip()[:_MESSAGE_CHARS]})" if said.strip() else ""
+    # One line: whitespace runs (newlines included) collapse to single
+    # spaces, so a message sent with a forged second line cannot put
+    # that line at the start of a line of the refusal.
+    detail = f" ({' '.join(said.split())[:_MESSAGE_CHARS]})" if said.strip() else ""
     hint = HINTS.get(code)
     return hand.HandError(f"slop.cash refused: {code}{detail}" + (f": {hint}" if hint else ""))
 
