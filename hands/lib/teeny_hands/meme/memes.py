@@ -47,6 +47,24 @@ MAX_PANEL_TEXT = 90
 MODEL = "compositor"
 
 
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A meme detail naming its layout twice would be shown with its last layout."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 def _setting_cap() -> int:
     return hand.number("MEME_MAX_PER_DAY", 30, 0, 200)
 
@@ -264,7 +282,7 @@ def comic(body: Any) -> Json:
 def public(row) -> Json:
     out = assets._public(row)
     try:
-        out["detail"] = json.loads(row["detail"]) if row["detail"] else None
+        out["detail"] = _loads(row["detail"]) if row["detail"] else None
     except ValueError:
         out["detail"] = None
     return out

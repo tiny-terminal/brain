@@ -2301,6 +2301,8 @@ and fails when a field Teeny or its front sends is renamed or gone.
 
 ## `meme`: exact words on Teeny's pictures, comics, and reaction GIFs
 
+A meme detail that names a key twice is no detail, never its last value.
+
 A model misspells words it draws, so words go on pictures by code
 (`teeny_hands/meme/compose.py`, Pillow). The pictures come from
 `state/media/` (`image`'s stills, other memes) or `brain/assets/` (the ready
