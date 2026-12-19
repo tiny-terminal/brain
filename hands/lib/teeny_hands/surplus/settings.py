@@ -130,6 +130,8 @@ def _address(env: Mapping[str, str]) -> str:
         raise SettingsError("SURPLUS_ADDRESS is not set")
     if not _EVM.match(address):
         raise SettingsError("SURPLUS_ADDRESS is an EVM address, 0x and 40 hex digits")
+    if int(address, 16) == 0:
+        raise SettingsError("SURPLUS_ADDRESS is the zero address, which no wallet holds")
     return address
 
 
