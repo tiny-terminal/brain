@@ -17,6 +17,10 @@ from dataclasses import dataclass
 # whole path.
 _PATH_RULES: tuple[tuple[str, str], ...] = (
     (".env*", "an env file"),
+    # Named for its environment instead of starting with the dot:
+    # `prod.env` and `staging.env` hold the same secrets as `.env`.
+    # An example (`deploy/spine.env.example`) ends in neither and stays.
+    ("*.env", "an env file"),
     ("*.pem", "a PEM key"),
     ("id_*", "an SSH key"),
     ("*.key", "a key file"),
