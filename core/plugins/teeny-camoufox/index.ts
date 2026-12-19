@@ -80,7 +80,7 @@ export function parseConfig(raw: unknown): CamoufoxConfig {
     ...(str(c.proxyFile) ? { proxyFile: str(c.proxyFile) as string } : {}),
     ...(str(c.keychainFill) ? { keychainFill: str(c.keychainFill) as string } : {}),
     ...(str(c.picturesDir)?.startsWith("/") ? { picturesDir: str(c.picturesDir) as string } : {}),
-    picturesKeep: typeof c.picturesKeep === "number" && c.picturesKeep > 0 ? Math.floor(c.picturesKeep) : 24,
+    picturesKeep: typeof c.picturesKeep === "number" && Number.isInteger(c.picturesKeep) && c.picturesKeep > 0 ? c.picturesKeep : 24,
     ...(captcha ? { captcha } : {}),
   };
 }
