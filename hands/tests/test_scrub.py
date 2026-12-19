@@ -31,6 +31,18 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_brazilian_cpf_is_taken_out(self):
+        self.assertEqual(scrub('id 123.456.789-09 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 987.654.321-00 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 12.345.678-90 ok'), 'id 12.345.678-90 ok')
+        self.assertEqual(scrub('id 12345678909 ok'), 'id 12345678909 ok')
+        self.assertEqual(scrub('id 123.456.789-0 ok'), 'id 123.456.789-0 ok')
+        self.assertEqual(scrub('id 123.456.789-099 ok'), 'id 123.456.789-099 ok')
+        self.assertEqual(scrub('id 1123.456.789-09 ok'), 'id 1123.456.789-09 ok')
+        self.assertEqual(scrub('id 1.123.456.789-09 ok'), 'id [host]-09 ok')
+        self.assertEqual(scrub('id 123.456.789-09-1 ok'), 'id 123.456.789-09-1 ok')
+        self.assertEqual(scrub('id 123.456.78-09 ok'), 'id 123.456.78-09 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
