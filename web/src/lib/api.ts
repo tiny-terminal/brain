@@ -86,6 +86,39 @@ function hasDuplicateKeys(text: string): boolean {
   return false
 }
 
+export const MAX_ANSWER_BYTES = 10 * 1024 * 1024;
+
+// I read an answer only up to a bound instead of whole into memory: a
+// declared length past the bound is refused up front, and a streamed
+// answer is counted chunk by chunk and dropped past the bound.
+export async function readBoundedText(response: Response): Promise<string | undefined> {
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > MAX_ANSWER_BYTES) {
+    await response.body?.cancel().catch(() => undefined);
+    return undefined;
+  }
+  if (!response.body) {
+    const text = await response.text();
+    return new TextEncoder().encode(text).length > MAX_ANSWER_BYTES ? undefined : text;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let total = 0;
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_ANSWER_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      return undefined;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  text += decoder.decode();
+  return text;
+}
+
 export async function readApi<T>(
   path: string,
   options: { revalidate?: number; check?: (body: unknown) => boolean } = {},
@@ -100,7 +133,8 @@ export async function readApi<T>(
       signal: AbortSignal.timeout(5_000),
     })
     if (!response.ok) return undefined
-    const text = await response.text()
+    const text = await readBoundedText(response)
+    if (text === undefined) return undefined
     if (hasDuplicateKeys(text)) return undefined
     const body = JSON.parse(text) as unknown
     if (options.check && !options.check(body)) return undefined

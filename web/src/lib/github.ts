@@ -4,6 +4,8 @@
  * so "not there" and "GitHub did not answer" never look the same.
  */
 
+import { readBoundedText } from './api'
+
 export const BRANCH = 'main'
 
 export function githubHeaders(): Record<string, string> {
@@ -22,7 +24,9 @@ export async function readRaw(repo: string, path: string, revalidate: number): P
       signal: AbortSignal.timeout(6_000),
     })
     if (response.status === 404) return { status: 'missing' }
-    return response.ok ? { status: 'ok', text: await response.text() } : { status: 'unavailable' }
+    if (!response.ok) return { status: 'unavailable' }
+    const text = await readBoundedText(response)
+    return text === undefined ? { status: 'unavailable' } : { status: 'ok', text }
   } catch {
     return { status: 'unavailable' }
   }
@@ -54,7 +58,9 @@ export async function listTree(
     })
     if (response.status === 404) return { status: 'missing' }
     if (!response.ok) return { status: 'unavailable' }
-    const body = (await response.json()) as { tree?: unknown; truncated?: unknown } | null
+    const text = await readBoundedText(response)
+    if (text === undefined) return { status: 'unavailable' }
+    const body = JSON.parse(text) as { tree?: unknown; truncated?: unknown } | null
     // A truncated tree is only part of the listing: call it unavailable rather
     // than let the caller read the part it got as the whole directory.
     if (
