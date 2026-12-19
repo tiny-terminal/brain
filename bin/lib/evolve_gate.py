@@ -342,7 +342,10 @@ def _apply_numstat(changes: dict[str, Change], out: str) -> None:
         i += 1
         if not record:
             continue
-        parts = record.split("\t")
+        # Split only the two count fields off: a path may itself hold a tab,
+        # and splitting it too would drop the record and leave the change
+        # looking binary (added=None) below.
+        parts = record.split("\t", 2)
         if len(parts) != 3:
             continue
         added, removed, path = parts
