@@ -31,6 +31,14 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_french_nir_is_taken_out(self):
+        self.assertEqual(scrub('nir 1 85 12 75 123 456 88 ok'), 'nir [redacted] ok')
+        self.assertEqual(scrub('nir 2 90 01 75 123 456 05 ok'), 'nir [redacted] ok')
+        self.assertEqual(scrub('nir 3 85 12 75 123 456 88 ok'), 'nir 3 85 12 75 123 456 88 ok')
+        self.assertEqual(scrub('nir 1 85 13 75 123 456 88 ok'), 'nir 1 85 13 75 123 456 88 ok')
+        self.assertEqual(scrub('nir 185127512345688 ok'), 'nir 185127512345688 ok')
+        self.assertEqual(scrub('nir 1 85 12 75 123 456 ok'), 'nir 1 85 12 75 123 456 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
