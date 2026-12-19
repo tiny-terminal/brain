@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_cas_number_is_taken_out(self):
+        self.assertEqual(scrub('chem 12345-67-8 ok'), 'chem [redacted] ok')
+        self.assertEqual(scrub('chem 1234567-89-0 ok'), 'chem [redacted] ok')
+        self.assertEqual(scrub('chem 1-23-4 ok'), 'chem 1-23-4 ok')
+        self.assertEqual(scrub('chem 12345678-90-1 ok'), 'chem 12345678-90-1 ok')
+        self.assertEqual(scrub('chem 12345-6-7 ok'), 'chem 12345-6-7 ok')
+        self.assertEqual(scrub('chem 12345-678-9 ok'), 'chem 12345-678-9 ok')
+        self.assertEqual(scrub('chem 12345-67-89 ok'), 'chem 12345-67-89 ok')
+        self.assertEqual(scrub('chem A12345-67-8 ok'), 'chem A12345-67-8 ok')
+        self.assertEqual(scrub('chem 12345-67-8A ok'), 'chem 12345-67-8A ok')
+        self.assertEqual(scrub('chem 12345/67/8 ok'), 'chem 12345/67/8 ok')
+        self.assertEqual(scrub('chem 12345 67 8 ok'), 'chem 12345 67 8 ok')
+        self.assertEqual(scrub('chem 1234567 ok'), 'chem 1234567 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
