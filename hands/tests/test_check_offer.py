@@ -69,6 +69,154 @@ class CheckOfferTest(unittest.TestCase):
                 self.assertFalse(ok, fence)
                 self.assertTrue(any("Price" in m for m in missing), missing)
 
+    def test_a_section_inside_an_html_comment_is_not_the_required_section(self):
+        # "## Price" inside an HTML comment is not rendered, so it is
+        # not the required level-2 Price section (CommonMark section 4.6:
+        # Markdown inside an HTML block is not parsed).
+        for hidden in ("<!--\n## Price\n-->\n", "<!-- ## Price -->\n"):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace(
+                    "REMOVED", hidden), encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertFalse(ok, hidden)
+                self.assertTrue(any("Price" in m for m in missing), missing)
+
+    def test_a_section_inside_an_html_block_is_not_the_required_section(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "<div>\n## Price\n</div>\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok)
+            self.assertTrue(any("Price" in m for m in missing), missing)
+
+    def test_a_type1_html_block_ends_at_any_of_its_closing_tags(self):
+        # CommonMark section 4.6, type 1: a pre/script/style/textarea
+        # block ends at a line containing any complete closing tag for
+        # one of those four names, not only the opener's own.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "<pre>\n## Price\n</style>\n## Price\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertTrue(ok, missing)
+
+    def test_a_type1_html_block_does_not_end_at_a_longer_tag_name(self):
+        # "</prefix>" is not the complete closing tag "</pre>", so the
+        # heading after it is still inside the <pre> block.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "<pre>\n</prefix>\n## Price\n</pre>\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok)
+            self.assertTrue(any("Price" in m for m in missing), missing)
+
+    def test_a_complete_tag_with_a_quoted_greater_than_opens_an_html_block(self):
+        # A ">" inside a quoted attribute value does not end the tag,
+        # so the line is a complete tag and opens a type 7 HTML block.
+        for tag in ('<span title="a > b">', "<span title='a > b'>"):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace(
+                    "REMOVED", f"{tag}\n## Price\n"), encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertFalse(ok, tag)
+                self.assertTrue(any("Price" in m for m in missing), missing)
+
+    def test_a_malformed_tag_does_not_open_an_html_block(self):
+        # "<span bad=>" is not a complete tag (the attribute has no
+        # value), so it opens no HTML block and the heading counts.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "<span bad=>\n## Price\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertTrue(ok, missing)
+
+    def test_a_lowercase_declaration_opens_an_html_block(self):
+        # CommonMark section 4.6, type 4: a declaration begins with
+        # "<!" followed by a letter, upper or lower case, and ends at
+        # ">"; the heading before that ">" is inside the block.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "<!doctype\n## Price\n>\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok)
+            self.assertTrue(any("Price" in m for m in missing), missing)
+
+    def test_a_type1_html_block_does_not_end_at_a_spaced_closing_tag(self):
+        # CommonMark section 4.6, type 1 ends at a complete closing tag
+        # such as "</pre>"; "</pre >" is not that string, so the heading
+        # after it is still inside the <pre> block.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "<pre>\n</pre >\n## Price\n</pre>\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok)
+            self.assertTrue(any("Price" in m for m in missing), missing)
+
+    def test_a_processing_instruction_that_ends_on_its_opening_line_hides_nothing(self):
+        # "<?>" ends on its opening line: the "?>" terminator starts at
+        # index 1, so checking only the text from index 2 would leave
+        # the block open and hide the following section.
+        for snippet in ("<?>\n## Price\n", "- <?>\n  ## Price\n"):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace(
+                    "REMOVED", snippet), encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertTrue(ok, (snippet, missing))
+
+    def test_a_readme_link_inside_an_html_block_still_counts(self):
+        # A type 6 HTML block is rendered HTML: an <a> link inside a
+        # <div> is a real link in the output even though Markdown
+        # headings inside the same block do not count as sections.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "## Price\n"), encoding="utf-8")
+            readme.write_text(
+                '# README\n\n<div><a href="docs/offer.md">Offer</a></div>\n',
+                encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertTrue(ok, missing)
+
+    def test_a_readme_link_inside_an_html_comment_does_not_count(self):
+        # A comment renders nothing, so a link written inside one is
+        # not a link in the output.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "## Price\n"), encoding="utf-8")
+            readme.write_text(
+                '# README\n\n<!-- <a href="docs/offer.md">Offer</a> -->\n',
+                encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok)
+            self.assertTrue(any("docs/offer.md" in m for m in missing), missing)
+
+    def test_an_html_comment_before_a_section_does_not_hide_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "<!-- note -->\n## Price\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertTrue(ok, missing)
+
+    def test_a_heading_with_a_closing_sequence_is_the_required_section(self):
+        # CommonMark section 4.2: "## Price ##" is the level-2 Price
+        # heading; the closing hashes are not part of its text.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "## Price ##\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertTrue(ok, missing)
+
     def test_an_inline_backtick_span_does_not_open_a_code_block(self):
         # CommonMark 0.31.2 section 4.5: a backtick fence's info string
         # must not contain a backtick, so a line like ```example``` is
