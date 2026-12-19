@@ -9,7 +9,7 @@ export class DrainingRunner implements AgentRunner {
   private inflight = 0;
   private gate: Promise<void> | undefined;
   private open: (() => void) | undefined;
-  private idle: (() => void) | undefined;
+  private idle = new Set<() => void>();
 
   constructor(private readonly inner: AgentRunner) {}
 
@@ -24,7 +24,7 @@ export class DrainingRunner implements AgentRunner {
       return await this.inner.run(req);
     } finally {
       this.inflight -= 1;
-      if (this.inflight === 0) this.idle?.();
+      if (this.inflight === 0) for (const waiter of [...this.idle]) waiter();
     }
   }
 
@@ -33,15 +33,16 @@ export class DrainingRunner implements AgentRunner {
     if (!this.gate) this.gate = new Promise<void>((r) => (this.open = r));
     if (this.inflight === 0) return true;
     return new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => {
-        this.idle = undefined;
-        resolve(false);
-      }, maxMs);
-      this.idle = () => {
+      const waiter = () => {
         clearTimeout(timer);
-        this.idle = undefined;
+        this.idle.delete(waiter);
         resolve(true);
       };
+      const timer = setTimeout(() => {
+        this.idle.delete(waiter);
+        resolve(false);
+      }, maxMs);
+      this.idle.add(waiter);
     });
   }
 

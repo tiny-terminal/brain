@@ -42,6 +42,19 @@ describe("DrainingRunner", () => {
     expect((await held).text).toBe("done");
   });
 
+  it("answers every quiesce waiting on the same drain, not only the last one", async () => {
+    const { inner, releases } = controlled();
+    const d = new DrainingRunner(inner);
+    const first = d.run(req(1));
+    const q1 = d.quiesce(10_000);
+    const q2 = d.quiesce(10_000);
+    releases[0]!();
+    await first;
+    expect(await q1).toBe(true);
+    expect(await q2).toBe(true);
+    d.release();
+  });
+
   it("gives up waiting after the deadline and says so", async () => {
     const { inner, releases } = controlled();
     const d = new DrainingRunner(inner);
