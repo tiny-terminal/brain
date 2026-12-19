@@ -436,6 +436,22 @@ commit
 passes "a new hand whose row is already on main passes (its library is already on main too)"
 
 branch
+hand_sparrow wren
+rm "$fx/hands/tests/test_wren.py"
+cat >"$fx/hands/wren" <<'EOF'
+#!/bin/sh
+echo '{"ok": true}'
+echo '{"ok": true}'
+EOF
+chmod +x "$fx/hands/wren"
+commit
+if [ "$have_sandbox" = 1 ]; then
+  refuses "a launcher added to an existing library is probed for the contract" hand-contract
+else
+  passes "a launcher added to an existing library passes without a sandbox (probe skipped)"
+fi
+
+branch
 hand_sparrow guardian
 hand_sparrow xylophone
 commit

@@ -899,7 +899,10 @@ def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
                                   "is sent back, never shipped from here"})
         return refused, skipped
 
-    for name in new:
+    # A launcher added to a library that already exists on BASE is a new
+    # entry point all the same: probe it (and run its tests below), not
+    # only a wholly new hand's launcher.
+    for name in sorted(set(new) | set(new_launchers)):
         entry = copy / "hands" / name
         if not entry.is_file() or entry.is_symlink():
             continue  # a library-only hand: its unit tests cover it
@@ -927,7 +930,7 @@ def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
                                    f"new hand {name} did not print exactly one JSON object"))
             continue
 
-    for name in sorted(set(new) | set(tested)):
+    for name in sorted(set(new) | set(tested) | set(new_launchers)):
         args = _hand_test_args(copy, name)
         if args is None:
             continue
