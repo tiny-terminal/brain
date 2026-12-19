@@ -10,7 +10,8 @@ export const DEFAULT_AGENT = "teeny";
 
 function str(params: Record<string, unknown>, key: string, required = false): string | undefined {
   const v = params[key];
-  if (v === undefined || v === null || v === "") {
+  // A blank string names nothing, like an empty one: an optional field left blank is omitted, and a blank message is no message.
+  if (v === undefined || v === null || (typeof v === "string" && v.trim() === "")) {
     if (required) throw new RpcError(`${key} is required`, -32602);
     return undefined;
   }

@@ -56,6 +56,17 @@ describe("inference_agent_chat", () => {
     expect(t.runner.calls).toHaveLength(0);
   });
 
+  it("reads a blank parameter as none named, and a blank message as no message", async () => {
+    expect((await t.rpc("inference_agent_chat", { message: "   " })).error?.message).toMatch(/message is required/);
+    await t.rpc("inference_agent_chat", { message: "hi", agent_id: " ", thread_id: "\t", model_override: " ", cwd: " " });
+    await t.rpc("inference_agent_chat", { message: "hi", agent_id: "", thread_id: " " });
+    expect(t.runner.calls).toHaveLength(2);
+    expect(t.runner.calls[0]).toMatchObject({ agentId: "teeny" });
+    expect(t.runner.calls[0]).not.toHaveProperty("model");
+    expect(t.runner.calls[0]).not.toHaveProperty("cwd");
+    expect(t.runner.calls[0]?.sessionKey).not.toBe(t.runner.calls[1]?.sessionKey);
+  });
+
   it("answers a failed turn as an error that names why", async () => {
     t.runner.reply = () => {
       throw new AgentRunError("model timed out", "timeout");
