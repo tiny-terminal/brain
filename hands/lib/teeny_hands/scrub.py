@@ -15,6 +15,15 @@ _HOST = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 #: but every other scrub consumer (moltbook material, bin/health) left
 #: them standing.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: An ORCID iD is sixteen characters in
+#: four hyphenated groups, too short and
+#: too broken up for the key-like run,
+#: so a bare one stood whole (only the
+#: orcid.org URL form went, as a URL).
+#: The 0000/0009 prefix every issued iD
+#: carries keeps a generic 4x4 grouped
+#: number standing.
+_ORCID = re.compile(r"\b000[09]-\d{4}-\d{4}-\d{3}[\dX]\b")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
@@ -35,6 +44,7 @@ def scrub(text: str, max_chars: int = MAX_CHARS) -> str:
     line = " ".join(str(text).split())
     line = _URL.sub("[url]", line)
     line = _EMAIL.sub("[address]", line)
+    line = _ORCID.sub("[redacted]", line)
     line = _IPV6_QUAD.sub("[host]", line)
     line = _IPV6.sub("[host]", line)
     line = _HOST.sub("[host]", line)
