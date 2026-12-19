@@ -26,11 +26,15 @@ const MODEL_KEYS = ["default_model", "chat_provider", "reasoning_provider", "age
 function registryOf(p: Record<string, unknown>): ModelRegistryEntry[] {
   const reg = p.model_registry;
   if (!Array.isArray(reg)) throw new RpcError("model_registry must be an array", -32602);
+  const seen = new Set<string>();
   return reg.map((e, i) => {
     const o = e as Record<string, unknown>;
-    if (typeof o !== "object" || o === null || typeof o.id !== "string" || typeof o.provider !== "string" || typeof o.context_window !== "number") {
-      throw new RpcError(`model_registry[${i}] needs id, provider and context_window`, -32602);
+    if (typeof o !== "object" || o === null || typeof o.id !== "string" || !o.id.trim() || typeof o.provider !== "string" || !o.provider.trim()
+      || typeof o.context_window !== "number" || !Number.isInteger(o.context_window) || o.context_window < 1) {
+      throw new RpcError(`model_registry[${i}] needs a non-empty id and provider and a whole positive context_window`, -32602);
     }
+    if (seen.has(o.id)) throw new RpcError(`model_registry[${i}] names model ${o.id} twice`, -32602);
+    seen.add(o.id);
     return o as ModelRegistryEntry;
   });
 }
