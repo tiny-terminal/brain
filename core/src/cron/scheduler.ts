@@ -131,10 +131,26 @@ export function createCron(opts: CronOptions = {}): Cron {
         const limit = explicit ?? RUNS_HARD_CAP;
         const cutoff = explicit === undefined ? (opts.now ?? Date.now)() - RUNS_WINDOW_MS : undefined;
         const out: Record<string, unknown>[] = [];
-        for (let offset = 0; out.length < limit; offset += RUNS_PAGE) {
+        for (let offset = 0; out.length < limit;) {
           const want = Math.min(RUNS_PAGE, limit - out.length);
           const page = await c.runs(id, want, offset);
+          // Page by the rows the Gateway actually returned. Advancing by
+          // RUNS_PAGE when this page was shorter (the last page of an
+          // explicit limit) skipped every row between the page's end and
+          // the next RUNS_PAGE boundary whenever a returned run carried
+          // no job id of its own and no job_id was given, so it was read
+          // but not counted towards the limit.
+          offset += page.length;
           for (const r of page) {
+            // The window is the answer's edge, not just where paging
+            // stops: a page straddling the cutoff used to contribute its
+            // pre-window runs too, so the history evolve compares held
+            // runs older than the fifteen days it reads. A run with
+            // neither ts nor runAtMs cannot be shown inside the window,
+            // so with a cutoff it is outside it too; with an explicit
+            // limit there is no window and it answers as before.
+            const at = r.ts ?? r.runAtMs;
+            if (cutoff !== undefined && (at === undefined || at < cutoff)) continue;
             const jobId = r.jobId ?? id;
             if (jobId !== undefined) out.push(runView({ ...r, jobId }));
           }
