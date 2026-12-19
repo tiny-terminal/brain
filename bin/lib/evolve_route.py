@@ -365,9 +365,21 @@ def where_paths(text: str) -> list[str]:
 def names_fence(text: str) -> bool:
     """Whether TEXT (a proposer's `where`, free words) names a path in the
     fence itself (frozen.FENCE) or Moltbook's code, or names no path at
-    all: any of those is not sent to the mind as a frozen fix."""
+    all: any of those is not sent to the mind as a frozen fix. Free words
+    rarely carry the whole path, so a bare file name or the tail of a fence
+    path (`evolve.py`, `lib/evolve.py`, `governance.md`) names the fence
+    file it can only be read as: the unsafe reading is the one that sends
+    it to the mind."""
     paths = where_paths(text)
-    return not paths or any(frozen.fenced(p) or is_moltbook_code(p) for p in paths)
+    if not paths:
+        return True
+    for path in paths:
+        if frozen.fenced(path) or is_moltbook_code(path):
+            return True
+        name = frozen.normalise(path)
+        if any(entry.rstrip("/").endswith("/" + name) for entry in frozen.FENCE):
+            return True
+    return False
 
 
 def patterns(tree: Path) -> list[str]:

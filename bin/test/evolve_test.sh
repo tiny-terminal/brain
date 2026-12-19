@@ -281,6 +281,20 @@ assert "evolve" in brain and "evolve-credit" in brain and "evolve-watch" not in 
 assert "evolve" not in pinned and "evolve-credit" not in pinned and "evolve-watch" in pinned' "$repo/brain/cron.toml" "$repo/evals/cron.pinned.toml"
 check "and the schedule passes seed-cron --check" env -u TEENY_ROOT "$repo/bin/seed-cron" --check --file "$repo/brain/cron.toml"
 
+# A proposer's `where` in free words rarely carries a fence path whole:
+# a bare file name or a path tail still names the fence, so it is not sent
+# to the mind as a frozen fix. A playbook path names no fence.
+check "a bare fence file name in a proposer's where names the fence" python3 -c 'import sys
+sys.path.insert(0, sys.argv[1] + "/bin/lib")
+import evolve_route
+assert evolve_route.names_fence("fix evolve.py")
+assert evolve_route.names_fence("fix lib/evolve.py")
+assert evolve_route.names_fence("fix hand.py")
+assert evolve_route.names_fence("fix governance.md")
+assert evolve_route.names_fence("fix bin/lib/evolve.py")
+assert not evolve_route.names_fence("fix brain/playbooks/moltbook-follow.md")
+assert not evolve_route.names_fence("fix test_evolve.py")' "$repo"
+
 if [ "$failures" -gt 0 ]; then
   printf '%d failure(s)\n' "$failures" >&2
   exit 1
