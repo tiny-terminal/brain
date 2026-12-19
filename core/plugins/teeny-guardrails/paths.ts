@@ -52,7 +52,9 @@ export function realish(path: string, depth = 0): string {
   if (target !== undefined) return realish(target, depth + 1);
   const parent = dirname(path);
   if (parent === path) return path;
-  return join(realish(parent, depth + 1), basename(path));
+  // Climbing to an existing ancestor is not a link hop: a deep new path
+  // (more folders than the link limit, none of them made yet) is not a loop.
+  return join(realish(parent, depth), basename(path));
 }
 
 export function expandHome(raw: string, home: string): string {
