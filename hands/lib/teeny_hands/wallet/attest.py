@@ -71,7 +71,10 @@ def find_evidence(text):
             for m in re.finditer(pattern, text, re.IGNORECASE):
                 hits.append("glyph %r near %r" % (label, _context(text, m.start(), m.end())))
         for phrase in spec["phrases"]:
-            pattern = phrase if phrase.startswith("(?") else r"\b" + re.escape(phrase) + r"\b"
+            # A cue phrase split by a line break (or a doubled space) is
+            # still that phrase: the words may be any whitespace apart.
+            pattern = (phrase if phrase.startswith("(?")
+                       else r"\b" + r"\s+".join(map(re.escape, phrase.split())) + r"\b")
             for m in re.finditer(pattern, text, re.IGNORECASE):
                 hits.append("phrase %r near %r" % (phrase.replace("\\b", "").strip(),
                                                    _context(text, m.start(), m.end())))
