@@ -67,6 +67,13 @@ def _base() -> str:
     host = (parts.hostname or "").lower()
     if not host or (parts.scheme != "https" and not (parts.scheme == "http" and host in _LOCAL)):
         raise hand.HandError("CHAN_API_BASE must be https")
+    # The base is glued to the catalog/thread path, so a query or fragment
+    # on it would swallow that path (`...?k=1/x/catalog.json`) and fetch
+    # somewhere else entirely -- a bare `?` or `#` does the same, though
+    # urlsplit reports both as empty. Credentials in it would be sent to
+    # its host. The chart hand refuses the same shapes in its base.
+    if parts.username is not None or parts.password is not None or "?" in value or "#" in value:
+        raise hand.HandError("CHAN_API_BASE must be https")
     return value
 
 

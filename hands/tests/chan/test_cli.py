@@ -49,6 +49,17 @@ class CliTest(Scratch):
             "http://[::1",
             "http://127.0.0.1:notaport",
             "http://a.4cdn.org",
+            # A base is glued to the catalog/thread path, so a query or
+            # fragment on it swallows that path and fetches somewhere
+            # else entirely; credentials in it would be sent to the host.
+            "https://a.4cdn.org?k=1",
+            "https://a.4cdn.org?",
+            "https://a.4cdn.org#frag",
+            "https://a.4cdn.org#",
+            "https://user:pass@a.4cdn.org",
+            "https://user@a.4cdn.org",
+            "https://@a.4cdn.org",
+            "https://:@a.4cdn.org",
         ):
             self.configure(CHAN_API_BASE=bad)
             with self.subTest(bad=bad), self.assertRaises(hand.HandError):

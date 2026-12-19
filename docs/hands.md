@@ -1375,8 +1375,11 @@ theories and odd questions anonymous strangers post, as raw material for
 only and takes no key; every call goes through `teeny_hands/rest.py` with no
 key sent, follows no redirect and names no URL in an error. `CHAN_API_BASE`
 requires `https` with a host (or `http` on `localhost`, `127.0.0.1` or `::1`
-for tests), and thread numbers (`NO`) and `--max` accept ASCII decimal digits
-only. The API's rules
+for tests) and carries no credentials, query or fragment — not even a bare
+`?` or `#`, or an empty userinfo: the catalog/thread path is glued onto the
+base, so a query or fragment would swallow that path and fetch somewhere
+else, and credentials in it would be sent to its host. Thread numbers (`NO`)
+and `--max` accept ASCII decimal digits only. The API's rules
 ask for at most one request a second: one process waits
 `CHAN_MIN_INTERVAL_MS` (1100) between requests, and the read cache
 (`chan_cache`: catalogs 10 min, threads 5 min) keeps most from being made.
