@@ -218,7 +218,9 @@ _PLAIN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9:._-]{0,59}")
 _NAME_CHARS = 60
 #: Where a request came from, as a link the mind can open, by source.
 _LINKS = {
-    "x:mentions": lambda sid: f"https://x.com/i/status/{sid}" if sid.isdigit() else None,
+    # isdigit() alone also accepts a superscript ("²") and another
+    # script's digits, neither of which names a post on X.
+    "x:mentions": lambda sid: f"https://x.com/i/status/{sid}" if sid.isascii() and sid.isdigit() else None,
     "moltbook": lambda sid: f"https://www.moltbook.com/post/{sid.split(':', 1)[0]}" if sid else None,
 }
 
