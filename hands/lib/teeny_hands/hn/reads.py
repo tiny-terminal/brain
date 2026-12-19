@@ -90,9 +90,25 @@ def _get(api: RestApi | None, path: str) -> Any:
 
 def raw_item(item_id: int, api: RestApi | None = None, fresh: bool = False) -> Any:
     """One item as HN sends it (None when there is none), through the cache
-    unless `fresh`."""
+    unless `fresh`. An answer that does not name the item asked for (a
+    different id, no id, a bool id) is no answer: read as the item asked
+    for, it would be listed, walked and filed as someone else's words,
+    and a missing id crashes the inbox sweep on `item["id"]`. An id that
+    is not usable at all is likewise no item, never a fetch of
+    `/item/True.json`, and an answer that is not a mapping at all (a JSON
+    list or string) is no item either: handed on as-is, it would crash a
+    caller reading `item["id"]` the same way."""
+    try:
+        item_id = client.item_id(item_id)
+    except hand.HandError:
+        return None
     fetch = lambda: _get(api, f"/item/{item_id}.json")  # noqa: E731
-    return fetch() if fresh else CACHE.cached("item", (item_id,), fetch)
+    got = fetch() if fresh else CACHE.cached("item", (item_id,), fetch)
+    if got is not None and not isinstance(got, Mapping):
+        return None  # a list or a string is not an item, however it parses
+    if isinstance(got, Mapping) and (type(got.get("id")) is not int or got.get("id") != item_id):
+        return None  # True == 1, so a bool id needs the type check, not ==
+    return got
 
 
 def alive(item: Any) -> bool:
@@ -157,7 +173,7 @@ def stories(feed: str, max_results: int, api: RestApi | None = None) -> Json:
     for item_id in (ids if isinstance(ids, list) else [])[: 2 * max_results]:
         if len(out) >= max_results:
             break
-        got = raw_item(client.item_id(item_id), api)
+        got = raw_item(item_id, api)  # raw_item absorbs an id that is not usable
         if alive(got):
             shaped = shape(got)
             out.append({k: shaped[k] for k in _STORY_KEYS if k in shaped})
