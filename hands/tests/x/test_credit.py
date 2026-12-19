@@ -4,6 +4,7 @@ changes nothing it would have to undo."""
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 from unittest import mock
@@ -135,6 +136,622 @@ class CreditTest(Scratch):
         self.refused()
         credit.probed(token, 200)
         self.assertEqual(row()["strikes"], 1)
+
+    def pause_file(self) -> dict:
+        path = self.root / "state" / "home" / "work" / "x-pause.json"
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def test_a_402_is_mirrored_into_the_minds_pause_file(self):
+        # CodeRabbit on #1354: a 402 a reply hears while the post queue is
+        # empty records the pause in SQLite only, so the mind — which looks
+        # at work/x-pause.json — retries X during it. The hand mirrors the
+        # pause into that file, in the drain's shape.
+        self.assertEqual(self.refused().detail["wait_seconds"], 900.0)
+        stored = self.pause_file()
+        self.assertEqual(stored, {"paused": True, "next_try": T0 + 900,
+                                  "seen_at": T0, "rule": "x_paused", "source": "hand",
+                                  "credit_until": T0 + 900, "gap_until": None,
+                                  "hold_rule": None})
+
+    def test_a_doubled_wait_rewrites_the_mirror_and_a_good_probe_clears_it(self):
+        self.refused()
+        self.probe.status = 402
+        self.at(T0 + 15 * MINUTE)
+        self.assertEqual(self.refused().detail["wait_seconds"], 1800.0)
+        self.assertEqual(self.pause_file()["next_try"], T0 + 45 * MINUTE)
+        self.probe.status = 200
+        self.read.status, self.read.body = 200, {"data": {"id": "5"}}
+        self.at(T0 + 45 * MINUTE)
+        self.assertEqual(self.call()["data"]["id"], "5")
+        self.assertIsNone(row())
+        self.assertFalse(self.pause_file()["paused"])
+        self.assertIsNone(self.pause_file()["next_try"])
+
+    def test_a_good_probe_leaves_a_drain_written_gap_pause_alone(self):
+        self.refused()
+        path = self.root / "state" / "home" / "work" / "x-pause.json"
+        gap = {"paused": True, "next_try": T0 + 6 * 3600, "seen_at": T0,
+               "rule": "gap", "source": "refusal"}
+        path.write_text(json.dumps(gap, sort_keys=True) + "\n", encoding="utf-8")
+        self.read.status, self.read.body = 200, {"data": {"id": "5"}}
+        self.at(T0 + 15 * MINUTE)
+        self.assertEqual(self.call()["data"]["id"], "5")
+        self.assertIsNone(row())
+        stored = self.pause_file()
+        self.assertEqual(stored["rule"], "gap")
+        self.assertEqual(stored["next_try"], T0 + 6 * 3600)
+        self.assertEqual(stored["gap_until"], T0 + 6 * 3600)
+        self.assertIsNone(stored["credit_until"])
+        self.assertEqual(stored["source"], "refusal")
+
+    def test_a_402_during_a_gap_keeps_both_deadlines(self):
+        # CodeRabbit on #1354: a credit pause starting during an
+        # original-post gap used to replace the gap record, so the
+        # drain lost the gap's deadline and could call the broker as
+        # soon as credit recovered. The record now keeps both: credit
+        # governs until its deadline, then the gap governs staged
+        # posts until its own.
+        path = self.root / "state" / "home" / "work" / "x-pause.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(
+            {"paused": True, "next_try": T0 + 6 * 3600, "seen_at": T0,
+             "rule": "gap", "source": "refusal"}, sort_keys=True) + "\n",
+            encoding="utf-8")
+        self.refused()
+        stored = self.pause_file()
+        self.assertEqual(stored["rule"], "x_paused")
+        self.assertEqual(stored["credit_until"], T0 + 900)
+        self.assertEqual(stored["gap_until"], T0 + 6 * 3600)
+        self.assertEqual(stored["next_try"], T0 + 900)
+        self.read.status, self.read.body = 200, {"data": {"id": "5"}}
+        self.at(T0 + 15 * MINUTE)
+        self.assertEqual(self.call()["data"]["id"], "5")
+        stored = self.pause_file()
+        self.assertEqual(stored["rule"], "gap", "credit recovered; the gap still holds staged posts")
+        self.assertEqual(stored["next_try"], T0 + 6 * 3600)
+        self.assertIsNone(stored["credit_until"])
+
+    def test_a_deeply_nested_pause_file_does_not_abort_a_good_probe(self):
+        # CodeRabbit on #1354: json.loads raises RecursionError, not
+        # ValueError, on a pause file nested past the interpreter's
+        # limit. The mirror read used to let it escape probed(), rolling
+        # back the probe's delete. The unreadable file is left for the
+        # drain to quarantine; the probe still clears the DB pause.
+        self.refused()
+        path = self.root / "state" / "home" / "work" / "x-pause.json"
+        nested = "[" * 1500 + "]" * 1500
+        path.write_text(nested, encoding="utf-8")
+        self.read.status, self.read.body = 200, {"data": {"id": "5"}}
+        self.at(T0 + 15 * MINUTE)
+        self.assertEqual(self.call()["data"]["id"], "5")
+        self.assertIsNone(row())
+        self.assertEqual(path.read_text(encoding="utf-8"), nested,
+                         "the corrupt mirror is left for the drain to quarantine")
+
+    def test_publishing_reads_the_committed_row_not_a_stale_deadline(self):
+        # CodeRabbit on #1354: ran_out() used to publish the deadline it
+        # read inside its transaction, after releasing it — a probe that
+        # extended the pause in between could be overwritten by the
+        # older deadline. Publishing re-reads the committed row.
+        self.refused()
+        conn = credit.open_db(credit.SCHEMA)
+        try:
+            conn.execute("UPDATE x_credit_pause SET strikes = 2, until = ? WHERE id = 1",
+                         (T0 + 2700,))
+            conn.commit()
+        finally:
+            conn.close()
+        credit._publish_pause_file()
+        self.assertEqual(self.pause_file()["credit_until"], T0 + 2700)
+        conn = credit.open_db(credit.SCHEMA)
+        try:
+            conn.execute("DELETE FROM x_credit_pause WHERE id = 1")
+            conn.commit()
+        finally:
+            conn.close()
+        credit._publish_pause_file()
+        self.assertFalse(self.pause_file()["paused"])
+
+    def test_a_failed_commit_publishes_nothing(self):
+        # CodeRabbit on #1354: the mirror used to be replaced inside
+        # the probe transaction, so a COMMIT failure left the file
+        # cleared while the DB row remained. Publishing happens only
+        # after a successful commit.
+        self.refused()
+        before = self.pause_file()
+        self.at(T0 + 15 * MINUTE)
+        _at, token = credit.enter()
+        self.assertTrue(token)
+        import contextlib
+        import sqlite3
+
+        @contextlib.contextmanager
+        def failing_transaction(conn):
+            # The fake must transact like hand.transaction does: the
+            # connection runs with isolation_level=None, so a bare
+            # yield would let the probe's DELETE commit before the
+            # injected failure, and the test would pass over a deleted
+            # row. Begin, roll back, then fail the commit.
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield conn
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+            conn.execute("ROLLBACK")
+            raise sqlite3.Error("commit failed")
+
+        with mock.patch.object(hand, "transaction", failing_transaction):
+            credit.probed(token, 200)
+        kept = row()
+        self.assertIsNotNone(kept, "the failed commit leaves the pause row in SQLite")
+        self.assertEqual(kept["until"], T0 + 900)
+        self.assertEqual(self.pause_file(), before,
+                         "the mirror still says what the database says")
+
+    def test_a_good_probe_keeps_the_rule_on_a_deadline_free_gap_hold(self):
+        # CodeRabbit on #1354: a deadline-free {"paused": true,
+        # "rule": "gap"} record was republished by a successful probe
+        # with rule null, so the drain reported the hold as x_paused
+        # instead of gap. The rule the hold already carries stands.
+        self.refused()
+        path = self.root / "state" / "home" / "work" / "x-pause.json"
+        path.write_text(json.dumps(
+            {"paused": True, "rule": "gap", "source": "refusal"},
+            sort_keys=True) + "\n", encoding="utf-8")
+        self.read.status, self.read.body = 200, {"data": {"id": "5"}}
+        self.at(T0 + 15 * MINUTE)
+        self.assertEqual(self.call()["data"]["id"], "5")
+        stored = self.pause_file()
+        self.assertTrue(stored["paused"])
+        self.assertEqual(stored["rule"], "gap")
+        self.assertIsNone(stored["next_try"])
+
+    def test_a_402_over_a_deadline_free_gap_hold_keeps_the_hold(self):
+        # CodeRabbit on #1354: publishing a credit deadline over a
+        # deadline-free gap hold replaced it with a plain credit
+        # record, so the hold was gone once the credit deadline
+        # passed and the drain could dispatch what the hold blocks.
+        # The hold keeps its rule in hold_rule, apart from the
+        # governing credit deadline, and governs again after it.
+        path = self.root / "state" / "home" / "work" / "x-pause.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(
+            {"paused": True, "rule": "gap", "source": "refusal"},
+            sort_keys=True) + "\n", encoding="utf-8")
+        self.refused()
+        stored = self.pause_file()
+        self.assertEqual(stored["rule"], "x_paused", "credit governs while it stands")
+        self.assertEqual(stored["credit_until"], T0 + 900)
+        self.assertEqual(stored["hold_rule"], "gap")
+        self.read.status, self.read.body = 200, {"data": {"id": "5"}}
+        self.at(T0 + 15 * MINUTE)
+        self.assertEqual(self.call()["data"]["id"], "5")
+        stored = self.pause_file()
+        self.assertTrue(stored["paused"], "credit recovered; the gap hold still stands")
+        self.assertEqual(stored["rule"], "gap")
+        self.assertEqual(stored["hold_rule"], "gap")
+        self.assertIsNone(stored["next_try"])
+        self.assertIsNone(stored["credit_until"])
+
+    def test_a_padded_valid_pause_record_is_not_quarantined(self):
+        # CodeRabbit on #1354: the mirror read took only the first
+        # 4096 bytes, so a valid record padded past that prefix
+        # failed to decode, was set aside as corrupt, and lost its
+        # gap deadline. The complete record is read before it is
+        # judged, the way the drain reads it.
+        path = self.root / "state" / "home" / "work" / "x-pause.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        record = {"paused": True, "next_try": T0 + 6 * 3600, "seen_at": T0,
+                  "rule": "gap", "source": "refusal"}
+        path.write_text(" " * 4096 + json.dumps(record, sort_keys=True) + "\n",
+                        encoding="utf-8")
+        self.refused()
+        stored = self.pause_file()
+        self.assertEqual(stored["credit_until"], T0 + 900)
+        self.assertEqual(stored["gap_until"], T0 + 6 * 3600,
+                         "the padded record's gap deadline survives the publish")
+        self.assertFalse(path.with_name("x-pause.json.bad").exists(),
+                         "a valid record is not set aside")
+
+    def test_an_oversized_not_paused_record_cannot_hide_a_credit_pause(self):
+        # CodeRabbit on #1354: a valid record padded past the mirror's
+        # 4 MiB read limit made _publish_pause_file return without
+        # writing, so the drain read "not paused" while SQLite held
+        # the credit deadline. The mirror reads the oversized record
+        # whole and publishes the deadline over it.
+        path = self.root / "state" / "home" / "work" / "x-pause.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(" " * (4 * 1024 * 1024 + 1) + '{"paused": false}\n',
+                        encoding="utf-8")
+        self.refused()
+        stored = self.pause_file()
+        self.assertTrue(stored["paused"])
+        self.assertEqual(stored["rule"], "x_paused")
+        self.assertEqual(stored["credit_until"], T0 + 900,
+                         "the credit deadline is published over the oversized record")
+        self.assertFalse(path.with_name("x-pause.json.bad").exists(),
+                         "a valid oversized record is merged, not set aside")
+
+    def test_an_oversized_gap_hold_survives_a_credit_publish(self):
+        # CodeRabbit on #1354: publishing a credit deadline over an
+        # oversized record must keep the deadline-free gap hold the
+        # record carries, the way a record inside the read limit does.
+        path = self.root / "state" / "home" / "work" / "x-pause.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        record = {"paused": True, "next_try": None, "seen_at": T0,
+                  "rule": "gap", "source": "refusal"}
+        path.write_text(" " * (4 * 1024 * 1024 + 1)
+                        + json.dumps(record, sort_keys=True) + "\n",
+                        encoding="utf-8")
+        self.refused()
+        stored = self.pause_file()
+        self.assertEqual(stored["credit_until"], T0 + 900)
+        self.assertEqual(stored["hold_rule"], "gap",
+                         "the oversized record's gap hold survives the publish")
+        self.assertFalse(path.with_name("x-pause.json.bad").exists())
+
+    def test_an_oversized_pause_record_is_read_within_a_memory_budget(self):
+        # CodeRabbit on #1354: the oversized retry read the whole
+        # record into memory (chunks, joined bytes, decoded text), so
+        # a large sparse x-pause.json could raise MemoryError out of
+        # the publish and turn a 402 into an error instead of
+        # XPaused. The record is now scanned whole in bounded memory:
+        # a valid oversized gap hold still survives the publish, and
+        # the scan's peak stays far below the record's size.
+        import tracemalloc
+        path = self.root / "state" / "home" / "work" / "x-pause.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        record = {"paused": True, "next_try": None, "seen_at": T0,
+                  "rule": "gap", "source": "refusal"}
+        padding = 16 * 1024 * 1024
+        path.write_text(" " * padding + json.dumps(record, sort_keys=True) + "\n",
+                        encoding="utf-8")
+        tracemalloc.start()
+        try:
+            self.refused()
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, padding // 4,
+                        "the oversized record is scanned, not held whole")
+        stored = self.pause_file()
+        self.assertEqual(stored["credit_until"], T0 + 900)
+        self.assertEqual(stored["hold_rule"], "gap",
+                         "the oversized record's gap hold survives the publish")
+        self.assertFalse(path.with_name("x-pause.json.bad").exists())
+
+    def test_a_huge_sparse_pause_record_still_answers_xpaused(self):
+        # CodeRabbit on #1354: a sparse x-pause.json has a large
+        # apparent size and no record in it. The publish must judge
+        # it corrupt without allocating its apparent size, set it
+        # aside, publish the credit deadline, and still let the 402
+        # answer XPaused.
+        path = self.root / "state" / "home" / "work" / "x-pause.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "wb") as fh:
+            fh.truncate(64 * 1024 * 1024)
+        why = self.refused()
+        self.assertEqual(why.detail["next_at"], "2026-09-14T07:15:00Z")
+        stored = self.pause_file()
+        self.assertEqual(stored["credit_until"], T0 + 900,
+                         "the credit deadline is published over the sparse record")
+        self.assertTrue(path.with_name("x-pause.json.bad").exists(),
+                        "the sparse record is set aside as corrupt")
+
+    def test_an_oversized_record_is_judged_whole_not_by_its_prefix(self):
+        # CodeRabbit on #1354: bounded memory must not become
+        # prefix-based judgement. A record whose valid opening is
+        # followed, past the padding, by trailing garbage is corrupt
+        # as a whole: it is set aside and the credit deadline is
+        # published, instead of the prefix's gap hold being merged.
+        path = self.root / "state" / "home" / "work" / "x-pause.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        record = {"paused": True, "next_try": None, "seen_at": T0,
+                  "rule": "gap", "source": "refusal"}
+        path.write_text(" " * (8 * 1024 * 1024)
+                        + json.dumps(record, sort_keys=True) + " trailing\n",
+                        encoding="utf-8")
+        self.refused()
+        stored = self.pause_file()
+        self.assertEqual(stored["credit_until"], T0 + 900)
+        self.assertIsNone(stored["hold_rule"],
+                          "a record corrupt at its tail keeps no gap hold")
+        self.assertTrue(path.with_name("x-pause.json.bad").exists())
+
+    def test_setting_a_corrupt_mirror_aside_never_follows_a_work_link(self):
+        # CodeRabbit on #1354: the corrupt mirror was renamed by
+        # path, so a link swapped in for work/ after the corrupt
+        # read could carry the rename to a file outside the mind's
+        # home. The rename goes through the folder's descriptor.
+        outside = self.root / "outside"
+        outside.mkdir(parents=True)
+        (outside / "x-pause.json").write_text("{not json", encoding="utf-8")
+        work = self.root / "state" / "home" / "work"
+        work.parent.mkdir(parents=True, exist_ok=True)
+        if work.is_dir() and not work.is_symlink():
+            import shutil
+            shutil.rmtree(work)
+        os.symlink(outside, work)
+        credit._set_aside_pause_file()
+        self.assertTrue((outside / "x-pause.json").exists(),
+                        "the file outside the home is not renamed")
+        self.assertFalse((outside / "x-pause.json.bad").exists())
+
+    def test_an_active_credit_pause_replaces_a_corrupt_mirror(self):
+        # CodeRabbit on #1354: a 402 heard while x-pause.json held
+        # malformed JSON committed the pause but left the corrupt
+        # mirror; the next empty-queue drain set it aside and reported
+        # no pause for the rest of the wait. Publishing over a corrupt
+        # record sets it aside and writes the credit deadline.
+        self.refused()
+        path = self.root / "state" / "home" / "work" / "x-pause.json"
+        path.write_text("{not json", encoding="utf-8")
+        credit._publish_pause_file()
+        stored = self.pause_file()
+        self.assertTrue(stored["paused"])
+        self.assertEqual(stored["rule"], "x_paused")
+        self.assertEqual(stored["credit_until"], T0 + 900)
+        bad = path.with_name("x-pause.json.bad")
+        self.assertEqual(bad.read_text(encoding="utf-8"), "{not json")
+
+    def test_a_zero_padded_exponent_keeps_its_gap_deadline(self):
+        # CodeRabbit on #1354: `2000000000e` followed by 129 zeros is
+        # 2000000000.0 to json.loads (and to the drain), but the
+        # bounded scanner counted the exponent's leading zeros,
+        # read it as 1_000_000, and dropped the resulting infinity
+        # as an unusable deadline — the gap ended early once credit
+        # recovered. The exponent is valued by its significant
+        # digits, so padding changes nothing.
+        path = self.root / "state" / "home" / "work" / "x-pause.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        padded = "2000000000e" + "0" * 129
+        path.write_text(
+            '{"paused": true, "next_try": %s, "seen_at": %s, '
+            '"rule": "gap", "source": "refusal"}\n' % (padded, T0),
+            encoding="utf-8")
+        self.refused()
+        stored = self.pause_file()
+        self.assertEqual(stored["gap_until"], 2000000000.0,
+                         "the padded exponent reads as the deadline it names")
+        self.assertEqual(stored["credit_until"], T0 + 900)
+        self.assertFalse(path.with_name("x-pause.json.bad").exists(),
+                         "a valid record is not set aside")
+        scanned = credit._scan_pause_record(
+            [('{"paused": true, "gap_until": 2000000000e-'
+              + "0" * 129 + '9}').encode("utf-8")])
+        self.assertEqual(scanned["gap_until"], 2.0,
+                         "a padded negative exponent keeps its value too")
+
+    def test_publishing_reads_the_row_under_the_pause_lock(self):
+        # CodeRabbit on #1354: the publisher read the committed row
+        # before taking the pause lock, so a delayed clear could
+        # overwrite a newer 402's pause: it read the missing row,
+        # waited on the lock while the 402 committed and published,
+        # then wrote the clear state it saw first. The row is read
+        # under the lock, so the observation and its write are one
+        # step and the newer pause stands.
+        from teeny_hands import mind_home
+        self.refused()
+        conn = credit.open_db(credit.SCHEMA)
+        try:
+            conn.execute("DELETE FROM x_credit_pause WHERE id = 1")
+            conn.commit()
+        finally:
+            conn.close()
+        publisher = threading.Thread(target=credit._publish_pause_file)
+        with mind_home.locked(("work",), "x-pause.json"):
+            publisher.start()
+            publisher.join(0.3)
+            self.assertTrue(publisher.is_alive(),
+                            "the publisher waits for the pause lock")
+            conn = credit.open_db(credit.SCHEMA)
+            try:
+                conn.execute(
+                    "INSERT INTO x_credit_pause (id, since, strikes, until) "
+                    "VALUES (1, ?, 2, ?)", (T0, T0 + 3600))
+                conn.commit()
+            finally:
+                conn.close()
+        publisher.join(5)
+        self.assertFalse(publisher.is_alive())
+        stored = self.pause_file()
+        self.assertTrue(stored["paused"],
+                        "the newer 402's pause is not cleared by the delayed publisher")
+        self.assertEqual(stored["credit_until"], T0 + 3600)
+
+    def test_a_failed_replacement_write_leaves_the_corrupt_mirror_standing(self):
+        # CodeRabbit on #1354: the corrupt mirror was renamed aside
+        # before its replacement was written, so a failed write left
+        # no live pause file at all and pause-status reported
+        # paused:false while SQLite still held the pause. The
+        # corrupt bytes are now copied aside and the live name stays
+        # until the replacement is atomically renamed over it, so a
+        # failed write leaves the corrupt file standing to be
+        # reported as corruption.
+        from teeny_hands import mind_home
+        self.refused()
+        path = self.root / "state" / "home" / "work" / "x-pause.json"
+        path.write_text("{not json", encoding="utf-8")
+        real_write = mind_home.write
+
+        def fail_write(parts, name, text, mode=0o644):
+            if name == "x-pause.json":
+                raise mind_home.HomeError("could not write x-pause.json")
+            return real_write(parts, name, text, mode)
+
+        with mock.patch.object(mind_home, "write", fail_write):
+            credit._publish_pause_file()
+        self.assertEqual(path.read_text(encoding="utf-8"), "{not json",
+                         "the live name remains until a replacement is ready")
+        bad = path.with_name("x-pause.json.bad")
+        self.assertEqual(bad.read_text(encoding="utf-8"), "{not json",
+                         "the corrupt bytes are preserved aside")
+        credit._publish_pause_file()
+        stored = self.pause_file()
+        self.assertTrue(stored["paused"])
+        self.assertEqual(stored["credit_until"], T0 + 900)
+
+    def test_a_digit_run_split_across_chunks_keeps_its_deadline(self):
+        # CodeRabbit on #1354: a digit run past the number keep cap,
+        # split by a chunk boundary, still answered the prefix that
+        # fit as its exact text, so the token was valued from the
+        # truncated prefix. With the boundary after 100 exponent
+        # zeros, `200000000e` + 129 zeros + `1` scanned as
+        # 200000000 — a past deadline — instead of 2000000000, and
+        # the drain could call the broker once credit recovered. A
+        # run past the cap now answers no text, so the token is
+        # valued by magnitude from the whole run.
+        payload = (" " * 65387
+                   + '{"paused":true,"rule":"gap","next_try":200000000e'
+                   + "0" * 129 + "1}").encode("utf-8")
+        chunks = [payload[at:at + 65536]
+                  for at in range(0, len(payload), 65536)]
+        scanned = credit._scan_pause_record(chunks)
+        self.assertEqual(scanned["next_try"], 2000000000.0,
+                         "the split exponent keeps the deadline it names")
+
+    def test_a_large_exponent_cancelling_a_long_fraction_keeps_its_deadline(self):
+        # CodeRabbit on #1354: the exponent was clamped on its own
+        # at 1_000_000, so a large exponent cancelling a long
+        # fractional prefix read as underflow: `0.` + 9,999,990
+        # zeros + `2000000000e10000000` is the finite deadline
+        # 2000000000 to json.loads, but scanned as 0.0 and the gap
+        # ended at once. Overflow and underflow are now judged
+        # from the mantissa's scale and the exponent together.
+        token = "0." + "0" * 9999990 + "2000000000e10000000"
+        scanned = credit._scan_pause_record(
+            [('{"paused": true, "gap_until": %s}' % token).encode("utf-8")])
+        self.assertEqual(scanned["gap_until"], 2000000000.0,
+                         "the cancelling exponent keeps its deadline")
+        scanned = credit._scan_pause_record(
+            [('{"paused": true, "gap_until": %s}'
+              % ("0." + "0" * 9999990 + "2000000000e20000000")).encode("utf-8")])
+        self.assertEqual(scanned["gap_until"], float("inf"),
+                         "a combined magnitude past the range still overflows")
+        scanned = credit._scan_pause_record(
+            [b'{"paused": true, "gap_until": 2000000000e-10000000}'])
+        self.assertEqual(scanned["gap_until"], 0.0,
+                         "a combined magnitude past the range still underflows")
+
+    def test_fractional_zeros_keep_their_place_in_an_oversized_mantissa(self):
+        # CodeRabbit on #1354: the magnitude path concatenated the
+        # integer and fraction significant digits directly, dropping
+        # the fraction's leading zeros: `2.` + 129 zeros + `9e9`
+        # scanned as 2900000000.0 where json.loads reads
+        # 2000000000.0, so the drain would wait 900,000,000 seconds
+        # past the gap deadline the record names.
+        scanned = credit._scan_pause_record(
+            [('{"paused": true, "gap_until": %s}'
+              % ("2." + "0" * 129 + "9e9")).encode("utf-8")])
+        self.assertEqual(scanned["gap_until"], 2000000000.0,
+                         "the fractional zeros keep their place")
+        scanned = credit._scan_pause_record(
+            [b'{"paused": true, "gap_until": 2.0e9}'])
+        self.assertEqual(scanned["gap_until"], 2000000000.0,
+                         "an ordinary short mantissa is unchanged")
+
+    def test_archiving_a_sparse_corrupt_mirror_reads_its_data_not_its_holes(self):
+        # CodeRabbit on #1354: the set-aside copy read every
+        # apparent byte of a sparse mirror, holes included, while
+        # the pause lock was held — a 1 TiB sparse file meant
+        # millions of reads of zeros before the credit deadline
+        # could publish. The copy is hole-aware now, so the publish
+        # reads the mirror's data and seeks past its holes.
+        self.refused()
+        path = self.root / "state" / "home" / "work" / "x-pause.json"
+        apparent = 256 * 1024 * 1024
+        with open(path, "wb") as fh:
+            fh.write(b"{not json")
+            fh.truncate(apparent)
+        real_read = os.read
+        read_total = 0
+
+        def counting_read(fd, count):
+            nonlocal read_total
+            chunk = real_read(fd, count)
+            read_total += len(chunk)
+            return chunk
+
+        with mock.patch.object(os, "read", counting_read):
+            credit._publish_pause_file()
+        stored = self.pause_file()
+        self.assertEqual(stored["credit_until"], T0 + 900,
+                         "the credit deadline is published over the sparse record")
+        self.assertLess(read_total, apparent // 8,
+                        "the publish reads data, not the sparse holes")
+        bad = path.with_name("x-pause.json.bad")
+        if bad.exists():
+            self.assertEqual(bad.stat().st_size, apparent)
+            with open(bad, "rb") as fh:
+                self.assertEqual(fh.read(9), b"{not json")
+
+    def test_a_corrupt_mirror_past_the_backup_limit_is_left_unbacked_up(self):
+        # CodeRabbit on #1354: the set-aside copy's work was
+        # unbounded, so a huge corrupt mirror held the pause lock
+        # for as long as it took to read. The backup is best-effort
+        # and bounded now: past the limit it is logged and skipped,
+        # the live file stays until its replacement is ready, and
+        # the credit deadline still publishes.
+        self.refused()
+        path = self.root / "state" / "home" / "work" / "x-pause.json"
+        path.write_bytes(b"x" * (32 * 1024 * 1024))
+        credit._publish_pause_file()
+        stored = self.pause_file()
+        self.assertTrue(stored["paused"])
+        self.assertEqual(stored["credit_until"], T0 + 900,
+                         "publication goes on without the backup")
+        self.assertFalse(path.with_name("x-pause.json.bad").exists(),
+                         "a backup past its limit leaves no partial copy")
+
+    def test_the_broken_store_fallback_never_shortens_the_mirror(self):
+        # CodeRabbit on #1354: with SQLite unavailable, ran_out
+        # published its 15-minute fallback over a mirrored pause that
+        # ran longer, so the drain could call the broker before the
+        # longer pause ended. The fallback keeps the later deadline;
+        # a database-backed publish still clears it.
+        self.refused()
+        path = self.root / "state" / "home" / "work" / "x-pause.json"
+        longer = {"paused": True, "next_try": T0 + 3600, "seen_at": T0,
+                  "rule": "x_paused", "source": "hand",
+                  "credit_until": T0 + 3600, "gap_until": None}
+        path.write_text(json.dumps(longer, sort_keys=True) + "\n", encoding="utf-8")
+        credit._publish_pause_file(T0 + 900)
+        self.assertEqual(self.pause_file()["credit_until"], T0 + 3600)
+        shorter = dict(longer, next_try=T0 + 300, credit_until=T0 + 300)
+        path.write_text(json.dumps(shorter, sort_keys=True) + "\n", encoding="utf-8")
+        credit._publish_pause_file(T0 + 900)
+        self.assertEqual(self.pause_file()["credit_until"], T0 + 900)
+
+    def test_the_pause_lock_is_exclusive(self):
+        # The hand and the drain hold the same lock file for every
+        # read-check-write of x-pause.json, so a check and its write
+        # cannot interleave with the other writer's.
+        from teeny_hands import mind_home
+        entered = threading.Event()
+        release = threading.Event()
+        second_got_in = []
+
+        def hold():
+            with mind_home.locked(("work",), "x-pause.json"):
+                entered.set()
+                release.wait(5)
+
+        def contend():
+            with mind_home.locked(("work",), "x-pause.json"):
+                second_got_in.append(True)
+
+        holder = threading.Thread(target=hold)
+        holder.start()
+        self.assertTrue(entered.wait(5))
+        contender = threading.Thread(target=contend)
+        contender.start()
+        contender.join(0.3)
+        self.assertEqual(second_got_in, [], "the second writer waits for the lock")
+        release.set()
+        holder.join(5)
+        contender.join(5)
+        self.assertEqual(second_got_in, [True])
 
     def test_calls_already_under_way_neither_lengthen_nor_end_it(self):
         first = credit.ran_out()
