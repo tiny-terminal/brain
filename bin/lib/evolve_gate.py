@@ -734,8 +734,11 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
                 out.append(change.path)
             continue
         interp, args = match.group(1), match.group(2)
-        if interp.endswith(("sh", "bash")) or (
-                interp.endswith("env") and re.search(r"\b(sh|bash)\b", args)):
+        # ksh93 is the Korn shell by its versioned name: it ends in
+        # neither "sh" nor "bash", and after env the word is not sh or
+        # bash either, so both spellings used to skip shellcheck whole.
+        if interp.endswith(("sh", "bash", "ksh93")) or (
+                interp.endswith("env") and re.search(r"\b(sh|bash|ksh93)\b", args)):
             out.append(change.path)
     return out
 
