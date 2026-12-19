@@ -16,6 +16,7 @@ The rules:
 
 from __future__ import annotations
 
+import math
 import sqlite3
 import sys
 from typing import Any, Mapping
@@ -105,8 +106,12 @@ def guarded(fields: Mapping[str, str], kind: str, context: Mapping[str, Any]) ->
 
 def _rate_limited(error: RestError) -> hand.Refused:
     detail: dict[str, Any] = {"rule": "rate_limit"}
-    if error.retry_after is not None:
-        detail["wait_seconds"] = int(error.retry_after) + 1
+    # A wait the service names can be infinite (Retry-After: inf, or a
+    # retry_after_minutes that overflows): int() of it raised instead of
+    # refusing. A finite wait is capped at a day; a non-finite one is
+    # no wait at all, as when the service names none.
+    if error.retry_after is not None and math.isfinite(error.retry_after):
+        detail["wait_seconds"] = max(0, min(int(error.retry_after) + 1, 86_400))
     return hand.Refused("AgentMail says slow down (429); nothing was retried", **detail)
 
 
