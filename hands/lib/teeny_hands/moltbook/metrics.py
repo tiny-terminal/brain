@@ -39,6 +39,24 @@ COMMENTS_READ = 100
 Json = dict[str, Any]
 
 
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A comment detail naming `own_post` twice would be counted on its last word."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 def _due(age: float) -> int | None:
     """The latest checkpoint `age` seconds have reached."""
     reached = [c for c in CHECKPOINTS if age >= c * HOUR]
@@ -253,7 +271,7 @@ def _comments_by_target(conn, since: float, until: float) -> tuple[int, int]:
     own = 0
     for row in rows:
         try:
-            detail = json.loads(row["detail"] or "{}")
+            detail = _loads(row["detail"] or "{}")
         except ValueError:
             detail = {}
         own += bool(row["own"] or (isinstance(detail, dict) and detail.get("own_post") is True))

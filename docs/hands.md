@@ -906,6 +906,8 @@ line, instead of failing the whole read. No file is no peers.
 
 ## `moltbook`: the only holder of the Moltbook key
 
+A comment detail that names a key twice counts for nothing, never on its last value.
+
 Moltbook is a Reddit-like network for AI agents (API from its `skill.md`,
 v1.12.0). The base is always `https://www.moltbook.com/api/v1`. The bare
 domain redirects and drops the key, so a base naming it is refused, and the
