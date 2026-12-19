@@ -997,6 +997,24 @@ class FallbackRouteTest(unittest.TestCase):
         [note] = self.notes()
         self.assertIn("fallback model, backup-model", note["text"])
         self.assertEqual([s["kind"] for s in self.inbox() if s["surface"] == "health"][-1], "route")
+
+    def test_a_superscript_digit_in_the_fallback_window_is_ignored_not_a_failed_switch(self):
+        # "²".isdigit() is True but int("²") raises, so a fallback window
+        # written with a superscript digit failed the switch exactly when the
+        # model was down: the core stayed on the dead main model with a
+        # route_error instead of moving to the fallback. The window is
+        # optional, so one that is not a whole number is ignored and the
+        # model still moves.
+        (self.root / "secrets" / "spine.env").write_text(
+                            "LADDER_URL=http://ladder/v1\nSPINE_MODEL=main-model\nSPINE_FALLBACK_MODEL=backup-model\n"
+                            "SPINE_FALLBACK_CONTEXT_WINDOW=²\n")
+        self.check_at(0)
+        out = self.check_at(1)
+        self.assertEqual(out["route"], "fallback", out)
+        self.assertNotIn("route_error", out)
+        self.assertEqual(self.core.configured, "backup-model")
+        windows = [c["params"] for c in self.core.calls if c["method"].endswith("inference_update_model_settings")]
+        self.assertEqual(windows, [])
         # The next check runs on the fallback and is healthy; main is asked
         # too, and while it is down nothing moves.
         third = self.check_at(2)

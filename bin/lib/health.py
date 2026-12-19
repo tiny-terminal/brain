@@ -1216,7 +1216,11 @@ def use_model(model: str, window: str | None = None) -> None:
     provider = f"local-openai:{model}"
     hand.core("config_update_model_settings", {"default_model": model, **{p: provider for p in _PROVIDERS}},
               timeout=PROBE_TIMEOUT)
-    if window and window.isdigit() and int(window) > 0:
+    # isdigit() is True for superscripts ("²") but int() refuses them, so a
+    # window written with one failed the switch exactly when the model was
+    # down. The window is optional: one that is not a whole number is ignored
+    # and the model still moves.
+    if window and window.isdecimal() and int(window) > 0:
         # The write replaces the whole registry: written alone, the fallback's
         # entry would drop the main model's window and the studio's, and each
         # of them would be budgeted at 4,096 tokens and refused
