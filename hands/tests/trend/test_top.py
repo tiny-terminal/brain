@@ -167,6 +167,22 @@ class TopTest(Scratch):
         self.assertEqual(len(got["stories"][0]["posts"]), 2)
         self.assertEqual(got["dropped_by_screen"], 0)
 
+    def test_a_link_that_is_not_a_web_address_is_left_out(self):
+        # Digg's rows are strangers' data handed to a writer: a
+        # javascript:/data:/file: "link", or one carrying credentials,
+        # must not ride along as a link a reader could open.
+        for bad in ("javascript:alert(1)", "data:text/html,hi", "file:///etc/passwd",
+                    "https://user:secret@example.com/x", "//example.com/x", "/x"):
+            story = top.story_row({**row(1, "ai", 5), "url": bad})
+            self.assertNotIn("link", story, bad)
+            got = top.post_row({**post("Ana", "big news", n=3), "xUrl": bad, "url": bad})
+            self.assertNotIn("url", got, bad)
+        story = top.story_row({**row(1, "ai", 5), "url": "https://example.com/x"})
+        self.assertEqual(story["link"], "https://example.com/x")
+        got = top.post_row({**post("Ana", "big news", n=3), "xUrl": "javascript:alert(1)",
+                            "url": "https://x.com/u/status/3"})
+        self.assertEqual(got["url"], "https://x.com/u/status/3")
+
     def test_an_x_post_keeps_its_counts_for_the_studios_heat(self):
         got = top.post_row({**post("Ana", "big news", n=3), "likes": 120, "retweets": 30, "viewCount": 9000,
                             "reposts": True})

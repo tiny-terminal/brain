@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import urllib.parse
 from typing import Any
 
 from .. import hand
@@ -35,6 +36,25 @@ POST_CHARS = 400
 
 def _clean(value: Any, limit: int) -> str:
     return _SPACE.sub(" ", value).strip()[:limit] if isinstance(value, str) else ""
+
+
+def _link(value: Any) -> str:
+    """A link Digg named, when it is an ordinary web address: http or
+    https, a host, and no credentials riding in it. Anything else
+    (``javascript:``, ``data:``, a bare path) is no link, however Digg
+    labelled it: these rows are handed to a writer as strangers' data,
+    and a link it may quote must be one a reader can open."""
+    if not isinstance(value, str):
+        return ""
+    url = value.strip()[:200]
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        return ""
+    if parts.scheme not in ("http", "https") or not host or parts.username or parts.password:
+        return ""
+    return url
 
 
 def _screened(*texts: str) -> bool:
@@ -63,8 +83,8 @@ def story_row(row: Json) -> Json | None:
             out[name] = row[key]
     if isinstance(row.get("publishedAt"), str):
         out["published_at"] = row["publishedAt"][:40]
-    if isinstance(row.get("url"), str):
-        out["link"] = row["url"][:200]
+    if _link(row.get("url")):
+        out["link"] = _link(row.get("url"))
     return out
 
 
@@ -85,9 +105,9 @@ def post_row(row: Json) -> Json | None:
             out[name] = row[key]
     if isinstance(row.get("posted_at"), str):
         out["at"] = row["posted_at"][:40]
-    url = row.get("xUrl") or row.get("url")
-    if isinstance(url, str):
-        out["url"] = url[:200]
+    url = _link(row.get("xUrl")) or _link(row.get("url"))
+    if url:
+        out["url"] = url
     return out
 
 
@@ -243,6 +263,8 @@ def story(cluster: str, most: int) -> Json:
         cleaned = _clean(meta.get(key), limit)
         if cleaned:
             head[name] = cleaned
+    if "link" in head and not _link(head["link"]):
+        head.pop("link")
     if isinstance(meta.get("count"), int) and not isinstance(meta.get("count"), bool):
         head["sources"] = meta["count"]
     for name in ("title", "topic"):
