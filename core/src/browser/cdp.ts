@@ -17,6 +17,34 @@ export interface CdpTarget {
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 
+/** True when any object in TEXT names a key twice (an escaped spelling counts). JSON.parse alone keeps the last value, so an answer that names a field twice is ambiguous about which value was meant. */
+function hasDuplicateKeys(text: string): boolean {
+  const stack: Array<Set<string> | null> = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i] as string;
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      const token = text.slice(i, j + 1);
+      let k = j + 1;
+      while (k < text.length && /\s/.test(text[k] as string)) k += 1;
+      const top = stack[stack.length - 1];
+      if (top && text[k] === ":") {
+        let key: string;
+        try { key = JSON.parse(token) as string; } catch { return true; }
+        if (top.has(key)) return true;
+        top.add(key);
+      }
+      i = j + 1;
+    } else if (ch === "{") { stack.push(new Set()); i += 1; }
+    else if (ch === "[") { stack.push(null); i += 1; }
+    else if (ch === "}" || ch === "]") { stack.pop(); i += 1; }
+    else i += 1;
+  }
+  return false;
+}
+
 /** Only a loopback endpoint: the managed browser listens on 127.0.0.1, and nothing else may be driven from here. */
 export function loopbackOnly(raw: string): URL {
   const url = new URL(raw);
@@ -29,7 +57,9 @@ export async function listTargets(cdpUrl: string, fetchImpl: typeof fetch = fetc
   const base = loopbackOnly(cdpUrl);
   const res = await fetchImpl(new URL("/json/list", base), { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`the browser answered ${res.status} for its tab list`);
-  const doc = (await res.json()) as unknown;
+  const text = await res.text();
+  if (hasDuplicateKeys(text)) throw new Error("the browser's tab list names a key twice");
+  const doc = JSON.parse(text) as unknown;
   if (!Array.isArray(doc)) throw new Error("the browser's tab list is not a list");
   return doc
     .filter((t): t is CdpTarget => !!t && typeof t === "object" && typeof (t as CdpTarget).id === "string" && typeof (t as CdpTarget).url === "string")
@@ -207,7 +237,7 @@ export async function resolveTabRef(cdpUrl: string, ref: string | undefined, tab
     execFile(tabs.cmd, [...tabs.args, "browser", "--json", "--browser-profile", tabs.profile, "tabs"], { timeout: 10_000, maxBuffer: 1024 * 1024, env: process.env }, (err, stdout) => {
       if (err) return resolve(ref);
       try {
-        resolve(aliasTarget(JSON.parse(stdout), ref) ?? ref);
+        resolve(hasDuplicateKeys(stdout) ? ref : aliasTarget(JSON.parse(stdout), ref) ?? ref);
       } catch {
         resolve(ref);
       }
