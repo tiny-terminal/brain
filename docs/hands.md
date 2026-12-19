@@ -1985,6 +1985,8 @@ a `picked` request was retired on 2026-11-24: the mind ships things itself.
 
 ## `stimuli`: the one inbox Teeny's mind reads
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 Every surface writes what happened here, and `bin/tick` drains it into the
 `teeny:mind` thread (docs/architecture.md, 4a). Sources:
 
