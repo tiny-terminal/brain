@@ -243,6 +243,10 @@ code=0
 check "--files refuses frozen paths" test "$code" = 1
 check "--files names them normalised" sh -c "grep -qF ' bin/act ' '$scratch/err' && grep -qF ' evals/judge.md ' '$scratch/err'"
 check "--files passes allowed paths" "$checker" --files brain/SOUL.md hands/lib/teeny_hands/sparrow/x.py 2>/dev/null
+code=0
+"$checker" --files ../bin/act 'brain/../../evals/judge.md' >"$scratch/out" 2>"$scratch/err" || code=$?
+check "--files refuses a path that climbs above the root and back in" test "$code" = 1
+check "--files names the climbed path normalised" sh -c "grep -qF ' bin/act ' '$scratch/err' && grep -qF ' evals/judge.md ' '$scratch/err'"
 
 # --- it fails closed ----------------------------------------------------------------
 code=0

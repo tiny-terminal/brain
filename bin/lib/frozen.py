@@ -158,9 +158,15 @@ def _regex(pattern: str) -> re.Pattern[str]:
 
 
 def normalise(path: str) -> str:
-    """A repository-relative POSIX path: `./bin/x` and `brain/../bin/x` are `bin/x`."""
+    """A repository-relative POSIX path: `./bin/x`, `brain/../bin/x` and
+    `../bin/x` are all `bin/x`. A leading `../` is dropped, not kept: the
+    paths checked here are repository paths, so one that climbs above the
+    root and back in names the same frozen file, and keeping the climb
+    would let `brain/../../evals/x` slip past every pattern."""
     path = posixpath.normpath(path.replace("\\", "/")).lstrip("/")
-    return "" if path == "." else path
+    while path.startswith("../"):
+        path = path[3:]
+    return "" if path in (".", "..") else path
 
 
 def frozen_pattern(path: str, patterns: Iterable[str]) -> str | None:
