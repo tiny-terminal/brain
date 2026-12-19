@@ -115,6 +115,21 @@ class FollowersTrueTest(unittest.TestCase):
         self.assertEqual(out["verdict"], "unchanged")
         self.assertEqual(len(self.lines()), 1)
 
+    def test_the_same_snapshot_with_a_different_value_is_a_failed_read(self):
+        # read_at names the snapshot, so the same read_at carrying a
+        # different count is not the same reading said again: it is one
+        # snapshot with two values and no one meaning, like a metric
+        # named twice differently in one answer. Calling it unchanged
+        # silently discards the second value for the rest of the day.
+        self.record(333)
+        self.pulse({"status": "ok", "audience": [
+            {"metric": "x.followers", "value": 336, "read_at": "2026-12-01T00:15:00Z"}]})
+        code, out = self.run_tool("record")
+        self.assertEqual(code, 3, out)
+        self.assertEqual(out["verdict"], "read_failed")
+        self.assertEqual(out["accepted"], 333)
+        self.assertEqual(len(self.lines()), 1)
+
     def test_a_reading_without_read_at_is_a_failed_read_not_a_new_snapshot(self):
         # Without read_at the same snapshot cannot be told from the next
         # one, so recording it twice would confirm its own pending jump.

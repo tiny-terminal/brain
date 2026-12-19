@@ -19,7 +19,9 @@ Until a series has 5 accepted readings (first runs, or right after a
 confirmed change) every reading is accepted.
 
 The snapshot is taken once a day, so a run that finds the same reading as
-the last line (same `read_at`) appends nothing and says `unchanged`.
+the last line (same `read_at`, same count) appends nothing and says
+`unchanged`. The same `read_at` with a different count is one snapshot
+with two values, so it is a failed read and appends nothing either.
 
 The series lives at <state/home>/work/followers-true.jsonl, which my mind
 can read. In the box the path comes from $TEENY_CLI; anywhere else it is
@@ -281,6 +283,17 @@ def record():
             emit({"at": stamp(now()), "verdict": "read_failed", "error": str(exc), "accepted": last})
             return 3
         if rows and read_at and rows[-1].get("read_at") == read_at:
+            if raw != rows[-1]["raw"]:
+                # read_at names the snapshot: the same snapshot carrying a
+                # different count is not the same reading, and judging it
+                # as a new one could let one snapshot confirm its own
+                # pending jump. It is a failed read, like a metric named
+                # twice differently in one answer, not an unchanged one
+                # that silently discards the second value.
+                emit({"at": stamp(now()), "verdict": "read_failed",
+                      "error": f"snapshot {read_at} was {rows[-1]['raw']}, now says {raw}",
+                      "accepted": rows[-1]["accepted"]})
+                return 3
             emit({"at": stamp(now()), "raw": raw, "accepted": rows[-1]["accepted"], "verdict": "unchanged",
                   "read_at": read_at})
             return 0
