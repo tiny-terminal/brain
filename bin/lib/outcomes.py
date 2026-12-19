@@ -10,6 +10,7 @@ a dry run and a failed or refused send say "not sent", with the hand's reason.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Mapping
 
 #: Teeny's own bookkeeping: a refusal of one of these sent nothing to anybody.
@@ -35,7 +36,7 @@ def status(entry: Mapping[str, Any]) -> str:
     if said == "done":
         return "dry run, not sent" if result.get("dry_run") else "done"
     if said in ("refused", "error"):
-        reason = " ".join(str(result.get("refused") or result.get("error") or result.get("stderr") or "").split())
+        reason = " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", str(result.get("refused") or result.get("error") or result.get("stderr") or "")).split())
         said = said if entry.get("do") in INWARD else f"{said}, not sent"
         return f"{said} ({reason[:REASON_CHARS]})" if reason else said
     return said
