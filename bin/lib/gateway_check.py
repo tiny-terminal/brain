@@ -65,6 +65,24 @@ def _walk(doc, path: str):
     return node
 
 
+def _holds_secret(value) -> bool:
+    """Whether VALUE holds secret material itself, in whatever shape: a
+    non-empty string, a non-zero number, or a list or plain object holding
+    one. A SecretRef (an object with a `source`) holds none: it names where
+    to read the secret, and is walked instead."""
+    if isinstance(value, str):
+        return bool(value)
+    if isinstance(value, bool) or value is None:
+        return False
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, list):
+        return any(_holds_secret(item) for item in value)
+    if isinstance(value, dict):
+        return "source" not in value and any(_holds_secret(item) for item in value.values())
+    return False
+
+
 def _secret_keys(node, path="") -> list[str]:
     """Paths in a plugin's config whose key names a secret and whose value is not a SecretRef."""
     found = []
@@ -74,7 +92,7 @@ def _secret_keys(node, path="") -> list[str]:
             low = key.lower()
             # "budgetTokens"-style counts are not secrets: only a key that is, or ends in, a secret name.
             named = any(low == part or low.endswith(part) for part in _SECRET_KEY_PARTS) and not low.endswith("tokens")
-            if named and isinstance(value, str) and value:
+            if named and _holds_secret(value):
                 found.append(here)
             else:
                 found.extend(_secret_keys(value, here))
