@@ -277,7 +277,10 @@ def receipt(payment_id: int) -> Json:
         if row is None:
             raise hand.Refused(f"there is no payment {payment_id}", rule="unknown")
         out = _public(row)
-        if row["purpose"] == "bounty" and str(row["ref"]).isdigit():
+        # Plain bounded digits only: isdigit() is wider than int(), so a
+        # superscript ref raised in int() and a digit in another script
+        # read as a different bounty; neither names one here.
+        if row["purpose"] == "bounty" and re.fullmatch(r"[0-9]{1,18}", str(row["ref"] or "")):
             bounty = conn.execute("SELECT title FROM bounties WHERE id = ?", (int(row["ref"]),)).fetchone()
             if bounty is not None:
                 out["for"] = f"the prize for bounty #{row['ref']}: {bounty['title']}"

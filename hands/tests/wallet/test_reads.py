@@ -199,6 +199,20 @@ class ReadsTest(Scratch):
         with self.assertRaises(hand.Refused):
             reads.receipt(42)
 
+    def test_receipt_of_a_bounty_payment_whose_ref_is_not_plain_digits(self):
+        # isdigit() is wider than int(): a superscript ref ("²") passed it
+        # and then raised in int(), and a digit in another script ("١")
+        # read as bounty 1. Neither is a bounty id, so the receipt is
+        # answered without a bounty title, not a crash or a wrong one.
+        conn = store.db()
+        for ref in ("²", "١", "9" * 5000):
+            pid = store.insert_pending(conn, cluster="devnet", asset="USDC", amount_raw=1, usd_micro=10**8,
+                                       to_address=VENDOR, purpose="bounty", ref=ref)
+            conn.commit()
+            out = reads.receipt(pid)["receipt"]
+            self.assertNotIn("for", out, ref[:20])
+        conn.close()
+
     def test_store_never_counts_failed_or_refused(self):
         conn = store.db()
         for status in ("failed", "refused"):
