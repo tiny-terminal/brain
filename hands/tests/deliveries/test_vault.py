@@ -125,6 +125,15 @@ class SealTest(VaultTest):
         self.assertEqual(self.leaks(), [])
         self.assertEqual(os.stat(vault.path()).st_mode & 0o777, 0o600)
 
+    def test_a_vault_found_with_loose_permissions_is_tightened(self):
+        # A vault restored or copied in readable by everyone does not stay
+        # that way just because this code did not create it.
+        self.sealed()
+        os.chmod(vault.path(), 0o644)
+        conn = vault.db()
+        conn.close()
+        self.assertEqual(os.stat(vault.path()).st_mode & 0o777, 0o600)
+
     def test_an_address_too_long_is_refused_not_cut_short(self):
         number = vault.open_({"conversation_id": CID, "for": "a cake"})["delivery"]
         with self.assertRaises(hand.Refused) as got:

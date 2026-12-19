@@ -84,11 +84,25 @@ def path() -> Path:
 
 def db() -> sqlite3.Connection:
     target = path()
-    fresh = not target.exists()
+    try:
+        # Created private from the first byte, not made readable by the
+        # umask and tightened after sqlite has opened it.
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        # A vault that was restored or copied in with loose permissions is
+        # tightened too: the address in it is sealed, but who it is for,
+        # what it is and which conversation it came from are not. A dangling
+        # link has nothing to tighten yet; the connect below makes its
+        # target and the chmod after it covers that.
+        try:
+            os.chmod(target, 0o600)
+        except FileNotFoundError:
+            pass
+    else:
+        os.close(fd)
     conn = sqlite3.connect(target, timeout=30)
     conn.row_factory = sqlite3.Row
-    if fresh:
-        os.chmod(target, 0o600)
+    os.chmod(target, 0o600)
     # A wiped address is overwritten with zeros on disk, not just unlinked.
     conn.execute("PRAGMA secure_delete = ON")
     conn.executescript(SCHEMA)
