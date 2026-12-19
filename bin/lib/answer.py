@@ -45,12 +45,19 @@ def _refuse_control(value: Any, field: str = "") -> None:
 def _parse(text: str) -> Any:
     try:
         return json.JSONDecoder().raw_decode(text)[0]
+    except RecursionError:
+        raise ValueError("the answer is nested too deeply") from None
     except json.JSONDecodeError as strict:
         try:
             value, _ = json.JSONDecoder(strict=False).raw_decode(text)
-        except json.JSONDecodeError:
+        except RecursionError:
+            raise ValueError("the answer is nested too deeply") from None
+        except JSONDecodeError:
             raise strict from None
-    _refuse_control(value)
+    try:
+        _refuse_control(value)
+    except RecursionError:
+        raise ValueError("the answer is nested too deeply") from None
     return value
 
 
