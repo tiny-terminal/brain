@@ -53,6 +53,24 @@ CREATE TABLE IF NOT EXISTS x_oauth2 (
 """
 
 Json = dict[str, Any]
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A token answer naming `access_token` or `refresh_token` twice would be read on its last value, and a sealed token naming a key twice would open as its last pair."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 #: (url, form, basic auth) -> (status, parsed JSON). A test stands in.
 Post = Callable[[str, Mapping[str, str], str], "tuple[int, Json]"]
 
@@ -83,7 +101,10 @@ def _open(name: str, sealed: bytes) -> Json:
         plain = aead.decrypt(sealed[:12], sealed[12:], name.encode())
     except Exception:  # noqa: BLE001 - InvalidTag: another key, or tampered
         raise hand.HandError("the sealed X token would not open (X_DM_SEAL_KEY changed?): run hands/x dm-connect") from None
-    return json.loads(plain)
+    try:
+        return _loads(plain)
+    except ValueError:
+        raise hand.HandError("the sealed X token would not open (X_DM_SEAL_KEY changed?): run hands/x dm-connect") from None
 
 
 def _client() -> tuple[str, str]:
@@ -114,7 +135,7 @@ def _post(url: str, form: Mapping[str, str], authorization: str) -> tuple[int, J
         reason = type(getattr(exc, "reason", exc)).__name__
         raise hand.HandError(f"could not reach X for a token ({reason})") from None
     try:
-        parsed = json.loads(text or b"{}")
+        parsed = _loads(text or b"{}")
     except (ValueError, UnicodeDecodeError):
         parsed = {}
     return status, parsed if isinstance(parsed, dict) else {}
