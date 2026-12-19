@@ -206,7 +206,16 @@ def _sync_locked() -> Json:
 
 
 def sync() -> Json:
-    """Fetches, fast-forwards what may be fast-forwarded, records it."""
+    """Fetches, fast-forwards what may be fast-forwarded, records it.
+
+    Under DRY_RUN it does none of that, and says what it would sync: a
+    rehearsal (which bin/act forces on a playbook's inputs) must not clone
+    my repository, fetch it, move main, or park a teeny/* branch's
+    uncommitted work in a commit of its own.
+    """
+    if hand.dry_run():
+        return {"dry_run": True, "would_sync": repo(),
+                "note": "DRY_RUN: my clone was not fetched or moved"}
     with hand.lock("self-clone"):
         return _sync_locked()
 

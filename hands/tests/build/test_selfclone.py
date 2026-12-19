@@ -69,6 +69,18 @@ class SelfScratch(Scratch):
 
 
 class SyncTest(SelfScratch):
+    def test_a_dry_run_syncs_nothing(self):
+        # DRY_RUN=1 is what bin/act forces on a playbook's inputs, so a
+        # playbook naming `hands/build self-sync` as an input rehearses it:
+        # no clone is made, nothing is fetched or moved, no record written.
+        os.environ["DRY_RUN"] = "1"
+        out = selfclone.sync()
+        self.assertTrue(out["dry_run"])
+        self.assertEqual(out["would_sync"], "tiny-terminal/brain")
+        self.assertFalse(self.tree.exists())
+        self.assertFalse((self.root / "state" / "self" / "brain.git").exists())
+        self.assertFalse((self.root / "state" / "self" / "sync.json").exists())
+
     def test_the_first_sync_clones_origin_main(self):
         out = selfclone.sync()
         self.assertEqual(out["state"], "cloned")
