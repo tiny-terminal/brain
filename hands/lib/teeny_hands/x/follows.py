@@ -17,6 +17,7 @@ cannot undo a later unfollow.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any, Iterable, Mapping
 
@@ -40,6 +41,10 @@ CREATE TABLE IF NOT EXISTS x_follows (
     verified        INTEGER,
     updated_at      REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS x_follow_events (
+    event_key TEXT PRIMARY KEY,
+    at        REAL NOT NULL
+);
 """
 
 
@@ -47,15 +52,24 @@ def _db():
     return open_db(SCHEMA)
 
 
+#: An event's time as X sends it: a full UTC time ending in Z, fractional
+#: seconds when X writes them (the Activity API's `created_at`).
+_EVENT_STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z")
+
+
 def _epoch(stamp: Any) -> float | None:
-    """An ISO 8601 time (X's `created_at`) as seconds since the epoch."""
-    if not isinstance(stamp, str) or not stamp:
+    """An event's `created_at` as seconds since the epoch, read only in
+    the stamp X sends. Any other spelling - a bare date, a naive time, an
+    offset, a space or basic-format date - is not an event time X sent,
+    so it reads as none rather than as a moment it never named: an offset
+    respelling moves the instant by hours, and `event_at` is the ordering
+    every later event is judged against."""
+    if not isinstance(stamp, str) or not _EVENT_STAMP.fullmatch(stamp):
         return None
     try:
-        parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        return datetime.fromisoformat(stamp[:-1] + "+00:00").timestamp()
     except ValueError:
         return None
-    return parsed.timestamp() if parsed.tzinfo else None
 
 
 def _int(value: Any) -> int | None:
@@ -89,7 +103,20 @@ def from_delivery(delivery: Any, me_id: str) -> list[Json]:
     follower, followed = source.get("id"), target.get("id")
     if not follower or str(followed) != me_id or str(follower) == me_id:
         return []
-    event: Json = {"kind": data["event_type"], "userId": str(follower), "at": _epoch(data.get("created_at")) or hand.now()}
+    # An event dated ahead of its arrival is not a time X sent for it:
+    # the arrival stands in, so a future stamp cannot set `event_at`
+    # beyond every real event after it and freeze the row as following.
+    at = _epoch(data.get("created_at"))
+    if at is None or at > hand.now() + 300:
+        at = hand.now()
+    event: Json = {"kind": data["event_type"], "userId": str(follower), "at": at}
+    # The delivery's identity, kept beside the time it was given: an
+    # event whose stamp stood at its arrival would otherwise take a
+    # fresher arrival on every replay and outrank the events between.
+    uuid, stamp = data.get("event_uuid"), data.get("created_at")
+    if isinstance(uuid, str) and uuid or isinstance(stamp, str) and stamp:
+        event["key"] = "\n".join((uuid if isinstance(uuid, str) else "", data["event_type"],
+                                  stamp if isinstance(stamp, str) else ""))
     metrics = source.get("public_metrics") if isinstance(source.get("public_metrics"), Mapping) else {}
     for key, value in (
         ("username", source.get("username")),
@@ -112,6 +139,17 @@ def record(events: Iterable[Mapping[str, Any]]) -> dict[str, int]:
         for event in events:
             at = float(event["at"])
             following = event["kind"] == FOLLOW
+            if event.get("key") is not None:
+                # The same delivery again is the same event: it keeps
+                # the time of its first arrival, so a replay cannot
+                # outrank the events that followed it.
+                seen = conn.execute("SELECT at FROM x_follow_events WHERE event_key = ?",
+                                    (event["key"],)).fetchone()
+                if seen is not None:
+                    at = seen["at"]
+                else:
+                    conn.execute("INSERT INTO x_follow_events (event_key, at) VALUES (?, ?)",
+                                 (event["key"], at))
             row = conn.execute("SELECT event_at FROM x_follows WHERE user_id = ?", (event["userId"],)).fetchone()
             if row is not None and row["event_at"] >= at:
                 counts["stale"] += 1
