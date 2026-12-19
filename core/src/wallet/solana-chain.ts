@@ -26,9 +26,16 @@ export function isSolanaAddress(text: string): boolean {
   }
 }
 
+/** A lamport balance as written: a safe whole number, or plain digits within u64. BigInt() alone reads "0x10" as 16, "" as 0 and "-5" as a negative balance, and throws on 1.5. */
+export function lamportsOf(value: unknown): bigint {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return BigInt(value);
+  if (typeof value === "string" && /^[0-9]{1,20}$/.test(value) && BigInt(value) <= 0xffffffffffffffffn) return BigInt(value);
+  throw new Error("the node sent a balance that is not a whole number of lamports");
+}
+
 export async function solBalance(rpc: SolanaRpc, address: string): Promise<bigint> {
   const answer = await rpc.callExact<{ value: string | number }>("getBalance", [address, { commitment: "confirmed" }], ["value"]);
-  return BigInt(answer.value);
+  return lamportsOf(answer.value);
 }
 
 async function latestBlockhash(rpc: SolanaRpc): Promise<string> {
