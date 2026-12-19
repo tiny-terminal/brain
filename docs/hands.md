@@ -2024,6 +2024,11 @@ Every surface writes what happened here, and `bin/tick` drains it into the
 `TEENY_INBOX=core` sends mentions and mail back to the core's inbound queue
 instead, the old per-surface agents.
 
+A stored payload that cannot be read as written — not JSON, not an object,
+or naming a key twice — is shown as no payload (`{}`), never as its last
+value, and never stops the batch it rides in: the stimulus itself still
+arrives.
+
 | Verb | | Does |
 |---|---|---|
 | `add` | A | `{surface, kind, ref, text, who?, payload?}`. One event, once: unique on (surface, kind, ref). The text is capped at 4000 characters, and a `nudge` at 16000, because it carries its playbook's inputs. A `studio` event (the mind's `pitch_x`, an idea for the studio's desk) is `filed`, not `pending`: no batch ever takes it, so the mind never reads its own pitch back; `hands/story desk` shows it as one of its `ideas`. A `surface`, `kind` or `ref` that is not a string is refused, never filed under its repr. |

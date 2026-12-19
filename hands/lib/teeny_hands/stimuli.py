@@ -114,9 +114,30 @@ def _clip(text: str, limit: int = MAX_TEXT_CHARS) -> str:
     return text if len(text) <= limit else text[:limit].rstrip() + " [...cut]"
 
 
+def _no_repeats(pairs: list[tuple[str, Any]]) -> Json:
+    out: Json = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate key {key!r}")
+        out[key] = value
+    return out
+
+
+def _payload(raw: Any) -> Json:
+    """A stored payload as written, or no payload. One that is not JSON, is
+    not an object, or names a key twice has no one meaning to show the mind,
+    so it reads as {} -- and never stops the batch: `take` has already
+    marked its rows taken by the time it reads them back."""
+    try:
+        got = json.loads(raw or "{}", object_pairs_hook=_no_repeats)
+    except (ValueError, RecursionError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
 def _row(row) -> Json:
     out = {k: row[k] for k in ("id", "surface", "kind", "ref", "who", "text", "at")}
-    out["payload"] = json.loads(row["payload"] or "{}")
+    out["payload"] = _payload(row["payload"])
     return out
 
 

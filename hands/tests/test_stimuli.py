@@ -163,6 +163,30 @@ class InboxTest(Scratch):
         got = stimuli.take(max_items=1, max_chars=1000)["stimuli"][0]
         self.assertEqual(got["payload"], {"repo": "tiny-terminal/x", "number": 4})
 
+    def test_a_payload_that_cannot_be_read_as_written_is_no_payload(self):
+        # A stored payload naming a key twice used to reach the mind as its
+        # last value, and one that was not JSON at all stopped `take` after
+        # its batch was already marked taken. Both read as no payload now,
+        # and the stimulus itself still arrives.
+        cases = {
+            "1": '{"ref": "111", "ref": "999"}',
+            "2": '{"detail": {"ref": "111", "ref": "999"}}',
+            "3": "not json",
+            "4": '["ref", "111"]',
+            # Deeply nested and unterminated: the decoder can raise
+            # RecursionError, not ValueError, and that must not stop take.
+            "5": '{"detail":' + "[" * 2000 + "0" + "]" * 2000,
+        }
+        for ref in cases:
+            stimuli.add("x", "mention", ref, f"event {ref}", who="ana")
+        conn = stimuli.db()
+        with hand.transaction(conn):
+            for ref, payload in cases.items():
+                conn.execute("UPDATE stimuli SET payload = ? WHERE id = ?", (payload, f"x:mention:{ref}"))
+        batch = stimuli.take(max_items=10, max_chars=10_000)["stimuli"]
+        self.assertEqual([s["text"] for s in batch], [f"event {ref}" for ref in cases])
+        self.assertEqual([s["payload"] for s in batch], [{}, {}, {}, {}])
+
     def test_unknown_surfaces_are_refused(self):
         with self.assertRaises(hand.HandError):
             stimuli.add("myspace", "poke", "1", "hi")
