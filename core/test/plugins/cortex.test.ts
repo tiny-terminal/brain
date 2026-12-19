@@ -445,7 +445,7 @@ describe("the memory tools", () => {
 
 describe("screening", () => {
   it("blanks the secrets a turn could carry", () => {
-    for (const secret of ["sk-abcdefghijklmnopqrstuvwx", "ghp_abcdefghijklmnopqrstuvwxyz0123", "AKIAABCDEFGHIJKLMNOP", "{{keychain:x.com}}", "password: hunter2hunter2", "a".repeat(64), "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----"]) {
+    for (const secret of ["sk-abcdefghijklmnopqrstuvwx", "ghp_abcdefghijklmnopqrstuvwxyz0123", "AKIAABCDEFGHIJKLMNOP", "{{keychain:x.com}}", "password: hunter2hunter2", "a".repeat(64), "0x" + "a".repeat(64), "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----"]) {
       expect(redactSecrets(`before ${secret} after`), secret).toBe("before [redacted] after");
     }
     const phrase = "abandon ability able about above absent absorb abstract absurd abuse access accident";

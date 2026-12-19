@@ -19,7 +19,9 @@ const SECRETS: RegExp[] = [
   // A recovery phrase is many words: take up to 24 of them, not just the first.
   /\b(?:mnemonic|seed phrase|recovery phrase)\b\s*[:=]\s*[A-Za-z]{3,10}(?:[ \t]+[A-Za-z]{3,10}){0,23}/gi,
   /\b(?:api[_-]?key|secret|token|password|passwd)\b\s*[:=]\s*\S{6,}/gi,
-  /\b[0-9a-fA-F]{64}\b/g,
+  // A 64-hex secret with its 0x (an EVM private key as it is usually pasted):
+  // without the optional 0x this never matches it, since the x is a word character.
+  /\b(?:0x)?[0-9a-fA-F]{64}\b/g,
 ];
 
 /** Phrases that address a model rather than describe something: such a turn is not kept. */
