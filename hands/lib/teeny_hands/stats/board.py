@@ -149,11 +149,16 @@ def playbooks(since: float) -> list[Json]:
             at = _at(record.get("at")) if isinstance(record, dict) else None
             if at is None or at < since:
                 continue
+            actions = record.get("actions")
+            if actions is not None and not isinstance(actions, list):
+                # A line whose actions are not a list is an unreadable line,
+                # passed over like one that is not JSON, not a lost board.
+                continue
             runs += 1
             skipped = record.get("skipped")
             if isinstance(skipped, str) and skipped not in NOT_A_SKIP:
                 skips += 1
-            for action in record.get("actions") or []:
+            for action in actions or []:
                 if not isinstance(action, dict):
                     continue
                 if action.get("action") == "post" and action.get("status") == "done":

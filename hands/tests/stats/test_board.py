@@ -103,6 +103,10 @@ class BoardTest(unittest.TestCase):
                       (T0 - DAY, {"ok": True, "playbook": "x-quote", "skipped": "slot is empty", "why": "too soon"}),
                       (T0 - 2 * DAY, {"ok": True, "playbook": "x-quote", "skipped": "daily budget spent"}))
         (self.root / "state" / "act" / "x-quote" / "runs.jsonl").open("a").write("not json\n")
+        # A run whose actions are not a list is an unreadable line, passed
+        # over like the one that is not JSON, not a lost board.
+        self.act_runs("take", (T0 - DAY, {"ok": True, "playbook": "take", "actions": 5}))
+        self.act_runs("x-quote", (T0 - DAY, {"ok": True, "playbook": "x-quote", "actions": "post"}))
         out = board.board()
         self.assertEqual(out["playbooks"], [
             {"playbook": "take", "runs": 5, "posts": 1, "skips": 2, "not_anchored": 1},
