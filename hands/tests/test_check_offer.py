@@ -57,6 +57,24 @@ class CheckOfferTest(unittest.TestCase):
                 self.assertFalse(ok, renamed)
                 self.assertTrue(any("Price" in m for m in missing), missing)
 
+    def test_a_heading_with_a_closing_hash_run_is_the_required_section(self):
+        # "## Price ##" is an ATX heading with a closing sequence; the
+        # closing hashes are not part of my section name. Without the
+        # space before them, "## Price#" names a different section.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace("REMOVED", "## Price ##"),
+                            encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertTrue(ok, missing)
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace("REMOVED", "## Price#"),
+                            encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok)
+            self.assertTrue(any("Price" in m for m in missing), missing)
+
     def test_a_section_inside_a_code_block_is_not_the_required_section(self):
         # "## Price" inside a fenced code block is an example, not the
         # required level-2 Price section.

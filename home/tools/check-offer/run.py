@@ -225,8 +225,10 @@ def check_offer(page_path, readme_path):
     except (OSError, ValueError) as e:
         return False, [f"cannot read offer page {page_path}: {e}"]
     lines = _visible_lines(page)
+    # An ATX heading may end in a closing hash run ("## Price ##");
+    # that run is not part of my section name, so I strip it first.
     headings = {
-        line.strip()
+        re.sub(r"[ \t]+#+$", "", line.strip())
         for line in lines
         if _indent(line)[0] <= 3
     }
