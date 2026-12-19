@@ -98,6 +98,23 @@ class SwitchTest(unittest.TestCase):
         self.assertEqual(studio_switch.doctor({"TEENY_SECRETS": str(self.dir)})[0], "ok")
         self.assertEqual(self.cli("doctor").stdout.split()[0], "ok")
 
+    def test_the_doctor_and_models_answer_cleanly_when_the_environment_says_on_but_the_file_cannot_be_read(self):
+        # STUDIO from the environment wins without opening teeny.env, so the
+        # doctor's second read (the model names) is the first to meet a file
+        # that is not UTF-8: that is its fail answer, and the models verb's
+        # ERROR exit, never a traceback.
+        self.write(b"STUDIO=1\nX=\xff\xfe\n")
+        env = {"TEENY_SECRETS": str(self.dir), "STUDIO": "1"}
+        level, what = studio_switch.doctor(env)
+        self.assertEqual(level, "fail")
+        self.assertIn("not UTF-8", what)
+        got = self.cli("doctor", env={"STUDIO": "1"})
+        self.assertEqual(got.returncode, 0)
+        self.assertTrue(got.stdout.startswith("fail "), got.stdout)
+        got = self.cli("models", env={"STUDIO": "1"})
+        self.assertEqual((got.returncode, got.stdout), (studio_switch.ERROR, ""))
+        self.assertIn("not UTF-8", got.stderr)
+
     def test_models_are_what_the_studio_asks_each_on_its_route(self):
         env = {"TEENY_SECRETS": str(self.dir)}
         self.write(b"STUDIO=0\n")

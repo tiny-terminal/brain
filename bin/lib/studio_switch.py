@@ -144,8 +144,14 @@ def doctor(environ: Mapping[str, str] | None = None) -> tuple[str, str]:
     if not value:
         return "ok", f"off ({where}): the legacy playbooks and the mind's post_x post"
     path = secrets_file(environ)
-    writer = (environ.get("STUDIO_WRITER_MODEL") or _filed(path, "STUDIO_WRITER_MODEL") or "").strip()
-    judge = (_filed(path, "SAFETY_JUDGE_MODEL") or "").strip()
+    try:
+        # STUDIO may have come from the environment, so `read` never opened
+        # the file; this second read can still find it unreadable, and that
+        # is the same fail, not a crash out of the doctor check.
+        writer = (environ.get("STUDIO_WRITER_MODEL") or _filed(path, "STUDIO_WRITER_MODEL") or "").strip()
+        judge = (_filed(path, "SAFETY_JUDGE_MODEL") or "").strip()
+    except SwitchError as exc:
+        return "fail", str(exc)
     if judge == writer:
         return "warn", (f"on ({where}), but SAFETY_JUDGE_MODEL is the writer's model ({writer or 'both the core default'}):"
                         " every live slot stays empty until the judges run on another model")
@@ -173,15 +179,15 @@ def models(environ: Mapping[str, str] | None = None) -> list[tuple[str, str]]:
 def main(argv: list[str]) -> int:
     """0 yes, NO (3) no, ERROR (4) when STUDIO cannot be read, 2 a usage
     error. `on` also prints 1 or 0."""
-    if argv == ["doctor"]:
-        level, what = doctor()
-        print(f"{level} {what}")
-        return 0
-    if argv == ["models"]:
-        for route, model in models():
-            print(f"{route} {model}")
-        return 0
     try:
+        if argv == ["doctor"]:
+            level, what = doctor()
+            print(f"{level} {what}")
+            return 0
+        if argv == ["models"]:
+            for route, model in models():
+                print(f"{route} {model}")
+            return 0
         if argv[:1] == ["on"] and len(argv) == 1:
             value = on()
             print(1 if value else 0)
