@@ -1893,6 +1893,8 @@ due` as its required input) is its caller; its cron job ships off.
 
 ## `requests`: what people asked Teeny to build
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 This hand keeps one list of build requests from every channel
 (`build_requests`, recorded by `mail ingest`, `x requests` and `moltbook
 helpdesk`), and what Teeny decided about each. Each channel that records a
