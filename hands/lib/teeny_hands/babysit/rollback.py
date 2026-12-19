@@ -51,6 +51,7 @@ nothing else: no judgement, no issue, no hold.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import math
 import re
@@ -66,6 +67,14 @@ Json = dict[str, Any]
 
 ROLLBACK_WINDOW_MINUTES = 60
 ROLLBACK_BLOCK_HOURS = 24
+#: How far back the revert-issue sweep looks for a bad deploy
+#: whose operator notice was never sent. Wider than the 24-hour
+#: path hold: the hold expiring must not silently retire a
+#: notice the hand could not send (an unwritable ledger sends
+#: nothing), so an unnotified bad deploy stays eligible for
+#: the next sweep for a week; the hold and the revert pull
+#: request keep their own 24-hour window.
+REVERT_ISSUE_LOOKBACK_HOURS = 24 * 7
 DOCTOR = "doctor.json"
 DOCTOR_FAILURES = "doctor-failures.jsonl"
 #: The most paths an issue lists; a `deploy_bad` row keeps every one, for the hold.
@@ -239,7 +248,7 @@ def _paths(api: PullsApi, repo: str, numbers: list[int]) -> tuple[list[str], boo
 
 def _open_reverts(gh: Callable[[], PullsApi]) -> list[Json]:
     out = []
-    for bad in reversed(ledger.actions_since("deploy_bad", hand.now() - ROLLBACK_BLOCK_HOURS * 3600)):
+    for bad in reversed(ledger.actions_since("deploy_bad", hand.now() - REVERT_ISSUE_LOOKBACK_HOURS * 3600)):
         repo, number, sha = str(bad["repo"]), int(bad["number"]), bad["head_sha"]
         if any(ledger.acted(verb, repo, number, sha) for verb in ("deploy_revert", "deploy_revert_held")):
             continue
@@ -249,9 +258,25 @@ def _open_reverts(gh: Callable[[], PullsApi]) -> list[Json]:
 
 def _open_revert(gh: Callable[[], PullsApi], bad: Json) -> Json:
     repo, number, sha = str(bad["repo"]), int(bad["number"]), bad["head_sha"]
+    # One identity for the deploy's revert issue, kept
+    # while its create is unresolved: changing it
+    # would let a fresh identity post a second notice
+    # beside one GitHub accepted but never confirmed,
+    # and the own-repository create path reconciles
+    # only the identity it is given. The hand checks
+    # GitHub's whole listing under this identity each
+    # sweep, so a create that landed is found; one
+    # still unresolved after repeated sweeps is
+    # reported for the operator below, never refiled
+    # under a new name.
+    uncertain = [a for a in ledger.actions_since(
+        "deploy_revert_uncertain", hand.now() - REVERT_ISSUE_LOOKBACK_HOURS * 3600)
+        if a["repo"] == repo and int(a["number"]) == number and a["head_sha"] == sha]
+    op = hashlib.sha256(f"{repo}\n{number}\n{sha}".encode()).hexdigest()[:32]
     try:
-        opened = gh_actions.open_issue({"repo": repo, "title": title(number), "body": body(bad)}, gh().gh,
-                                       judge=False)
+        opened = gh_actions.open_issue({"repo": repo, "title": title(number), "body": body(bad),
+                                        "op": op},
+                                       gh().gh, judge=False)
     except hand.Refused as refused:
         if "hold_id" in refused.detail and not refused.detail.get("judge_failed"):
             # The guard's verdict on these fixed words: asking again only adds a hold.
@@ -260,6 +285,25 @@ def _open_revert(gh: Callable[[], PullsApi], bad: Json) -> Json:
         return {"number": None, "refused": refused.reason}
     except hand.HandError as exc:
         return {"number": None, "error": str(exc)[:300]}
+    if opened.get("open_uncertain"):
+        # GitHub may have accepted it: record no revert
+        # yet, so the next sweep retries under the same
+        # identity and reconciles instead of filing a
+        # second revert issue. The uncertain attempt is
+        # ledgered so a later sweep can tell a wedged
+        # identity from a fresh one (above).
+        ledger.record_action("deploy_revert_uncertain", repo, number, sha, op=op)
+        if len(uncertain) >= 2:
+            return {"number": None, "error": "whether GitHub accepted the revert issue is still unknown after "
+                                             "repeated reconciliation; it needs the operator's review, and no "
+                                             "second notice was filed under a new identity"}
+        return {"number": None, "error": "whether GitHub accepted the revert issue is unknown; "
+                                         "the next sweep reconciles it"}
+    if opened.get("open_not_sent"):
+        # Nothing was sent (the hand could not record
+        # its intent): record no revert, so the next
+        # sweep still owes this issue.
+        return {"number": None, "error": "the revert issue was not sent: the hand could not record its intent"}
     ledger.record_action("deploy_revert", repo, number, sha, issue=opened.get("number"), url=opened.get("html_url"))
     return {"number": opened.get("number"), "html_url": opened.get("html_url")}
 
@@ -385,14 +429,28 @@ def body(bad: Json) -> str:
     if detail.get("fallback"):
         lines.append("- bin/spine could not boot it and fell back to last-good (state/spine-fallback.json)")
     paths = detail.get("paths") or []
+    hold_until = float(bad.get("at") or 0) + ROLLBACK_BLOCK_HOURS * 3600
+    hold_stamp = dt.datetime.fromtimestamp(hold_until, dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    hold_expired = bool(hold_until and hand.now() >= hold_until)
     if detail.get("paths_cut"):
-        lines.append("- the list of changed files was cut short, so the hold is on every self-merge, not on paths")
+        lines.append("- the list of changed files was cut short, so the hold "
+                     + ("was on every self-merge, not on paths, and has already expired"
+                        if hold_expired else "is on every self-merge, not on paths"))
     listed = ", ".join(f"`{p}`" for p in paths[:LISTED_PATHS]) or "none read"
     more = f" and {len(paths) - LISTED_PATHS} more" if len(paths) > LISTED_PATHS else ""
+    scope = "every self-merge" if detail.get("paths_cut") else "any pull request touching those paths"
+    if hold_expired:
+        hold_line = (f"- the {ROLLBACK_BLOCK_HOURS}-hour self-merge hold on {scope} "
+                     f"(`recently_rolled_back`) already expired at {hold_stamp}; the revert above is still owed")
+    elif hold_until:
+        hold_line = (f"- self-merge is held until {hold_stamp} on {scope} "
+                     "(`recently_rolled_back`: it needs the operator's approval)")
+    else:
+        hold_line = (f"- self-merge is held for {ROLLBACK_BLOCK_HOURS} hours on {scope} "
+                     "(`recently_rolled_back`: it needs the operator's approval)")
     lines += [f"- what the merge changed: {listed}{more}", "", "## What to do", "",
               f"- revert merge commit `{sha}` on main in a pull request, or fix it forward",
-              f"- self-merge is held for {ROLLBACK_BLOCK_HOURS} hours on any pull request touching those paths "
-              "(`recently_rolled_back`: it needs the operator's approval)",
+              hold_line,
               "- the babysitter restarts and rolls back nothing itself; while state/spine-fallback.json is there "
               "the box runs last-good and no deploy runs. Clear it once main is good again.",
               "", "_automated by hands/babysit (BABYSIT_SELF_MERGE_ALL)._"]

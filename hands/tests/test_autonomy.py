@@ -406,3 +406,48 @@ class ModelChangeTest(Scratch):
         self.assertTrue(title.startswith("Model changed: rerun the fence tests"))
         self.assertEqual(autonomy.open_issue(self.root, self.secrets, gh)["why"], "nothing pending")
         self.assertEqual(gh.open_issue.call_count, 1)
+
+    def test_a_draft_prepared_during_the_send_survives_it(self):
+        # A model change lands while the first draft's
+        # send is in flight and prepares a newer draft:
+        # the opened draft leaves, the newer one stays
+        # pending for the next run instead of being
+        # unlinked (or overwritten) with the first.
+        autonomy.record_models(self.root, self.secrets, at=1795000000)
+        self.change_model("model-b")
+        self.env("teeny.env", LADDER_ISSUES="1", DRY_RUN="0", GITHUB_TOKEN="x")
+        hand._ENV_CACHE = None
+        folder = self.secrets / "autonomy"
+        newer = {"key": "mind:model-c@1795003600", "title": "Model changed: rerun the fence tests (mind)",
+                 "body": "newer", "at": "2026-12-03T01:00:00Z"}
+
+        def send_and_prepare(owner, name, title, body):
+            with autonomy._pending_lock(folder):
+                autonomy._write_pending(folder, newer, indent=2)
+            return {"number": 7, "html_url": "https://github.com/tiny-terminal/brain/issues/7"}
+
+        gh = mock.Mock()
+        gh.open_issue.side_effect = send_and_prepare
+        out = autonomy.open_issue(self.root, self.secrets, gh)
+        self.assertEqual((out["opened"], out["number"]), (True, 7))
+        standing = json.loads((folder / "issue-pending.json").read_text())
+        self.assertEqual(standing["key"], newer["key"])
+
+    def test_a_create_the_hand_did_not_send_stays_pending(self):
+        # The hand could not record its create (the
+        # claim transaction rolled back), so it sent
+        # nothing and answered open_not_sent: the request
+        # is not recorded as opened and not deleted, so
+        # the next run retries it.
+        autonomy.record_models(self.root, self.secrets, at=1795000000)
+        self.change_model("model-b")
+        self.env("teeny.env", LADDER_ISSUES="1", DRY_RUN="0", GITHUB_TOKEN="<redacted>")
+        hand._ENV_CACHE = None
+        gh = mock.Mock()
+        with mock.patch("teeny_hands.gh.actions._claim_create_send", return_value=("ledger_unavailable", {})):
+            out = autonomy.open_issue(self.root, self.secrets, gh)
+        self.assertFalse(out["opened"])
+        self.assertIn("stays pending", out["why"])
+        gh.open_issue.assert_not_called()
+        self.assertTrue((self.secrets / "autonomy" / "issue-pending.json").exists())
+        self.assertFalse((self.secrets / "autonomy" / "issues.jsonl").exists())

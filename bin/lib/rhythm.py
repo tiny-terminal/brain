@@ -168,6 +168,81 @@ def spent(actions: int) -> None:
     save(state)
 
 
+def spent_once(keys: list[str], keep: Any = ()) -> None:
+    """spent(), once per beat identity: a published intent
+    whose outcome is finalized again on recovery (its
+    checkpoint outlived the beat that charged it) spends
+    no second energy, and one whose beat stopped before
+    charging still charges when recovery reports it.
+    `keep` names the charge keys whose terminal records
+    still stand in the queue: those keys are never
+    evicted by the history cap while their record can
+    still replay, so a replay after 2,000 newer charges
+    cannot spend the same action twice. A key leaves
+    the protected set only once its record is durably
+    retired, and the cap prunes it from then on."""
+    keys = [k for k in keys if isinstance(k, str) and k]
+    keep_keys = {k for k in keep if isinstance(k, str) and k} if keep else set()
+    if not keys and not keep_keys:
+        return
+    state = load()
+    charged = state.get("charged_beats")
+    charged = [k for k in charged if isinstance(k, str)] if isinstance(charged, list) else []
+    fresh = list(dict.fromkeys(k for k in keys if k not in charged))
+    combined = charged + fresh
+    # Charges a beat could not record ride as owed
+    # keys until a charge lands them: a key this
+    # call charges (or finds already charged) leaves
+    # the owed set in the same save, so a retried
+    # owed key spends exactly once.
+    owed = [k for k in state.get("owed_charges") or [] if isinstance(k, str)]
+    remaining_owed = [k for k in owed if k not in set(combined)]
+    if not fresh:
+        if remaining_owed != owed:
+            state["owed_charges"] = remaining_owed
+            save(state)
+        return
+    state["owed_charges"] = remaining_owed
+    protected = [k for k in combined if k in keep_keys]
+    rest = [k for k in combined if k not in keep_keys]
+    room = max(0, 2000 - len(protected))
+    # This call's fresh keys are the charge being
+    # recorded: evicting them at a full protected cap
+    # would let the beat-level charge spend them
+    # again. Only older unprotected keys make room;
+    # the fresh keys always survive their own call.
+    fresh_set = set(fresh)
+    older = [k for k in rest if k not in fresh_set]
+    state["charged_beats"] = protected + (older[-room:] if room else []) + [k for k in rest if k in fresh_set]
+    actions = len(fresh)
+    state["actions_today"] = int(state.get("actions_today", 0)) + actions
+    state["last_action_at"] = hand.now()
+    state.update(energy=max(0.0, _level(state) - ACTION_COST * actions), energy_at=hand.now(), quiet_streak=0)
+    save(state)
+
+
+def owe_charges(keys: list[str]) -> None:
+    """Charges a beat could not record, kept by key so
+    the next beat's charge retries them: a fresh
+    action with no terminal record (a like, say)
+    would otherwise spend nothing and say nothing,
+    its key known only to the beat that failed to
+    charge it. spent_once's per-key dedupe keeps a
+    retried key from spending twice."""
+    keys = [k for k in keys if isinstance(k, str) and k]
+    if not keys:
+        return
+    state = load()
+    owed = [k for k in state.get("owed_charges") or [] if isinstance(k, str)]
+    state["owed_charges"] = list(dict.fromkeys(owed + keys))
+    save(state)
+
+
+def owed_charges() -> list[str]:
+    state = load()
+    return [k for k in state.get("owed_charges") or [] if isinstance(k, str) and k]
+
+
 def stirred() -> None:
     """Something came in: the next quiet moment comes at once again."""
     state = load()

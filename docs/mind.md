@@ -660,6 +660,38 @@ deploy it also opens the revert itself: a pull request `teeny/revert-N-<sha>`
 that puts back the tree the box ran before. That pull request touches the
 held paths, so it waits for the operator like any other change to them.
 
+A rollback that puts an older tick back in charge repairs the deferred
+queue before that tick's first beat: the current reader's load runs once
+over `deferred.json` and `deferred-fenced.json` (the fenced terminal
+records merge their plain twins away by admission identity, and the
+merged queue is saved), or, where that reader cannot run, every held
+item of any verb — `post_x`, `reply_x`, or any other — whose admission
+identity carries a terminal record in `deferred-fenced.json` is refused
+by hand, whatever its age: an expired `reply_x` is a terminal refusal
+like any other, and its plain twin would publish under an older
+dispatcher just as a `post_x` twin would. A plain undecided create —
+an `open_issue` item with no terminal record anywhere — is fenced or
+refused by hand the same way before the older dispatcher runs: it is
+not a held item with a terminal twin, but its hold can expire under
+the older tick, which would then publish a create the current tick
+never decided, against the pre-send rule. Where the manual fence
+cannot prove every plain create already fenced, the older dispatcher
+stays stopped until the automatic repair can run. A refused plain twin still
+inside its hold is already decided, and refusing only items older than
+their hold would leave it dispatchable. If the fenced file cannot be
+read, every held item is refused, or the older dispatcher stays stopped
+until the repair can run. The older reader dispatches plain items
+without the terminal-record merge and checks a held item's age only
+after a held outcome, so an item the current tick already refused — its
+terminal record fenced, its plain copy left by a stop between the two
+queue writes — would otherwise publish under the older tick as if never
+decided. The repair is enforced, not merely documented: the last-good
+fallback (`bin/lib/last_good.py`, which `bin/spine` runs before booting
+the older checkout) runs this merge as a required step before it may
+report success, and when the merge cannot run — a queue file unreadable,
+the merged queue unwritable — the fallback fails and the older tick
+stays stopped instead of booting over an unrepaired queue.
+
 ## Its diary
 
 `state/home/diary/` is a copy of my diary, `tiny-terminal/diary`
@@ -901,6 +933,77 @@ pushes or pays holds a key, and code that holds a key can leak it or skip
 the guard wherever it runs. Those change only by a pull request a person
 merges, until the keys sit behind something that enforces the guard for
 them.
+
+One tool asks a person for the fixes only a person can make:
+`outage-asks` runs hourly (`bin/box outage-asks`), reads what pulse
+says landed, and writes `work/outage-asks.json` — three lanes, each
+`down`, `up` or `unknown` with its evidence and the issue it opened.
+The x lane is down when nothing landed on X for 24 hours and an
+`x_paused` or 402 refusal stands (silence alone is not this tool's
+ask); receipts when the receipts job has no ok run and at least two
+error runs in 24 hours; moltbook when no post or comment landed for
+48 hours while the read side still moves. A down lane gets exactly
+one open `Needs a person: ...` issue naming the one action asked —
+top up the X API credits, find the key the receipts match (see
+#1046), run `hands/moltbook unlock` — searched for first among my
+own open issues through the broker's GitHub read verb (the compact
+creator listing, read whole) so no duplicate opens. A lane whose
+evidence pulse could not read whole is `unknown`, never recovered
+on missing evidence. Two consecutive
+clean runs count as recovery (the pause flaps) — a run whose
+pulse cannot be read breaks the count like any unknown run, so
+clean, unreadable, clean is not recovery; the tool records
+`recovered_at` and closes no ask a person is meant to act on
+(only its own duplicate beyond the oldest open ask, when two
+writers raced to create one). That cleanup is owed
+independently of lane health: the cleanup debt is recorded
+in the state file before the create is sent, and later runs
+retry it even after the lane recovers — and on a run whose
+pulse cannot be read, which judges nothing and opens
+nothing — until a complete
+listing proves at most one ask stands; the pending refund
+is judged against every standing ask and saved before any
+duplicate closes, so a create that committed and lost its
+reply is never charged as a failure for standing second;
+the survivor is
+re-verified open at close time — the close names it to the
+GitHub hand, which reads it back before and after closing
+and commenting and undoes the close (the duplicate reopens)
+when the survivor closed in between — so a person closing
+the oldest ask in between leaves the newer ask standing,
+and a listing proving no ask stands records no survivor. An ask still open after
+recovery is re-adopted by the next outage rather than replaced — a
+person closes the old ask for a fresh one. While a lane is down the
+tool re-checks that its ask is still open: closing it earns one
+fresh ask, and a second close in the same outage is read as the
+person acknowledging it, so no more asks open until recovery. A
+close never refills the failed-open budget — it belongs to the
+outage — so a lane whose three attempts are spent when its ask
+closes stops opening instead. The
+three-attempt cap on failed opens caps writes only: an
+`ask_failed` lane still re-reads the open listing, so a create
+that committed while its answer was lost is adopted. Opens are
+write-ahead: the state file records the attempt (and the one
+replacement) before GitHub is asked to create, so a run
+interrupted after the create still adopts the ask with its
+counters spent. A create the broker definitively refuses
+counts at once and is never refunded by a later adoption;
+an adopted ask refunds a pending create only when its title
+carries that create's own nonce (checkpointed with the
+attempt), so another writer's ask inside the pending window
+is adopted without refunding a create it did not come from;
+an adopted ask whose title carries the pending create's
+own nonce refunds it on the lower time bound alone — the
+nonce proves provenance, so the ask may have been created
+after the pending window and still refund; the window's
+upper bound governs only legacy checkpoints without a
+nonce, so another writer's ask cannot spend the budget
+back. After the window, the hand's ledger may also refund
+a create it proves was never sent, or settle one it
+proves opened. When pulse itself cannot be read, the work copy
+says `unknown` rather than leaving a stale `up` standing. The tool
+publishes only when its verified login owns the destination
+repository; another installation's status is never sent here.
 
 ## Who talks to it
 

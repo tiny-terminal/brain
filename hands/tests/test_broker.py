@@ -169,7 +169,7 @@ class BrokerCase(unittest.TestCase):
         self.url = url_file.read_text().strip()
         self.token = (self.home / ".broker-token").read_text().strip()
 
-    def post(self, path, body=None, token=None, raw=None, auth=None):
+    def post(self, path, body=None, token=None, raw=None, auth=None, tool=None):
         data = raw if raw is not None else json.dumps({} if body is None else body).encode()
         req = urllib.request.Request(self.url + path, data=data, method="POST",
                                      headers={"Content-Type": "application/json"})
@@ -177,6 +177,8 @@ class BrokerCase(unittest.TestCase):
             req.add_header("Authorization", auth)
         else:
             req.add_header("Authorization", f"Bearer {self.token if token is None else token}")
+        if tool is not None:
+            req.add_header("X-Teeny-Tool", tool)
         try:
             with DIRECT.open(req, timeout=30) as resp:
                 return resp.status, json.loads(resp.read())
@@ -410,6 +412,21 @@ class DoTest(BrokerCase):
         self.assertIn("spent", out["reason"])
         self.assertEqual(self.caps(), {"open_issue": 1})
         self.assertEqual([c["hand"] for c in self.hand_calls()], ["gh"])
+
+    def test_a_present_invalid_op_is_refused_before_its_hand(self):
+        # An explicit null (or any non-hex) op names no
+        # create the broker can reconcile: it must be
+        # refused before dispatch, not sent identity-less
+        # to fail later as a retry under "None".
+        self.start(MIND_ISSUES_PER_DAY="2")
+        for bad in (None, 7, "not hex!"):
+            intent = {"do": "open_issue", "repo": "tiny-terminal/brain",
+                      "title": "t", "text": "b", "op": bad}
+            code, out = self.post("/do", intent)
+            self.assertEqual((code, out["status"]), (403, "refused"), out)
+            self.assertIn('"op" is the hex identity', out["reason"])
+        self.assertEqual(self.hand_calls(), [])
+        self.assertEqual(self.caps(), {})
 
     def test_a_hands_refusal_and_error_keep_their_exit_codes(self):
         self.start(env={"FAKE_EXIT_X": "2", "FAKE_EXIT_TELEGRAM": "1"})
@@ -1117,8 +1134,12 @@ class PulseTest(BrokerCase):
         self.assertIn("teeny.tick", json.dumps(answer["outcomes"]))
 
     def at(self, seconds_ago):
+        # Pulse stamps keep millisecond precision, so
+        # the times it answers carry .000Z; ledger
+        # rows written with them parse the same.
         import datetime
-        return datetime.datetime.fromtimestamp(T0 - seconds_ago, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return datetime.datetime.fromtimestamp(
+            T0 - seconds_ago, datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
     def ledger_of(self, name, rows):
         path = self.root / "state" / name / "runs.jsonl"
@@ -1256,11 +1277,11 @@ class PulseTest(BrokerCase):
         self.start()
         _, answer = self.post("/pulse")
         self.assertEqual(answer["audience"], [
-            {"metric": "x.followers", "value": 334, "read_at": "2026-09-14T05:00:00Z",
+            {"metric": "x.followers", "value": 334, "read_at": "2026-09-14T05:00:00.000Z",
              "day_before": 330, "change_1d": 4, "week_before": 300, "change_7d": 34},
-            {"metric": "moltbook.karma", "value": 19.5, "read_at": "2026-09-14T05:00:00Z",
+            {"metric": "moltbook.karma", "value": 19.5, "read_at": "2026-09-14T05:00:00.000Z",
              "day_before": None, "change_1d": None, "week_before": None, "change_7d": None},
-            {"metric": "github.stars", "value": 9, "read_at": "2026-09-14T05:00:00Z",
+            {"metric": "github.stars", "value": 9, "read_at": "2026-09-14T05:00:00.000Z",
              "day_before": 7, "change_1d": 2, "week_before": None, "change_7d": None},
         ])
         self.assertNotIn("audience_unread", answer)
@@ -1307,7 +1328,7 @@ class PulseTest(BrokerCase):
         self.start()
         _, answer = self.post("/pulse")
         self.assertEqual(answer["audience"], [
-            {"metric": "x.followers", "value": 334, "read_at": "2026-09-14T05:00:00Z",
+            {"metric": "x.followers", "value": 334, "read_at": "2026-09-14T05:00:00.000Z",
              "day_before": None, "change_1d": None, "week_before": 300, "change_7d": 34},
         ])
         self.assertNotIn("STRANGER", json.dumps(answer["audience"]))

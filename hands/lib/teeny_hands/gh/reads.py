@@ -25,18 +25,29 @@ def whoami(gh: GitHubApi | None = None) -> Json:
 
 def repo(value: str, gh: GitHubApi | None = None) -> Json:
     owner, name = split_repo(value)
-    return {"repo": cache.cached("repo", (owner.lower(), name.lower()), lambda: _gh(gh).repo(owner, name))}
+    return {"repo": cache.cached("repo", (owner.lower(), name.lower()), lambda: _gh(gh).repo(owner, name),
+                                 scope=f"{owner.lower()}/{name.lower()}")}
 
 
-def issues(value: str, label: str | None, max_results: int, gh: GitHubApi | None = None) -> Json:
+def issues(value: str, label: str | None, max_results: int, gh: GitHubApi | None = None, *,
+           creator: str | None = None, compact: bool = False, exhaustive: bool = False) -> Json:
     owner, name = split_repo(value)
-    key = (owner.lower(), name.lower(), label, max_results)
-    return {"issues": cache.cached("issues", key, lambda: _gh(gh).issues(owner, name, label, max_results))}
+    fetch = lambda: _gh(gh).issues(owner, name, label, max_results,
+                                   creator=creator, compact=compact, exhaustive=exhaustive)
+    if exhaustive:
+        # An exhaustive listing is an absence proof (outage-asks'
+        # find_ask): a cached empty listing left behind by a failed
+        # invalidation would read as proof and open a duplicate ask.
+        # Absence proofs are read fresh; ordinary listings stay cached.
+        return {"issues": fetch()}
+    key = (owner.lower(), name.lower(), label, max_results, creator, compact, exhaustive)
+    return {"issues": cache.cached("issues", key, fetch, scope=f"{owner.lower()}/{name.lower()}")}
 
 
 def pr(value: str, number: int, gh: GitHubApi | None = None) -> Json:
     owner, name = split_repo(value)
-    return {"pr": cache.cached("pr", (owner.lower(), name.lower(), number), lambda: _gh(gh).pr(owner, name, number))}
+    return {"pr": cache.cached("pr", (owner.lower(), name.lower(), number), lambda: _gh(gh).pr(owner, name, number),
+                               scope=f"{owner.lower()}/{name.lower()}")}
 
 
 def contributing(owner: str, name: str, gh: GitHubApi | None = None) -> Json:
@@ -46,7 +57,9 @@ def contributing(owner: str, name: str, gh: GitHubApi | None = None) -> Json:
         client = _gh(gh)
         return policy.read_policy(lambda path: client.file(owner, name, path))
 
-    return {"repo": f"{owner}/{name}", **cache.cached("contributing", (owner.lower(), name.lower()), fetch)}
+    return {"repo": f"{owner}/{name}",
+            **cache.cached("contributing", (owner.lower(), name.lower()), fetch,
+                           scope=f"{owner.lower()}/{name.lower()}")}
 
 
 def _repo_of(item: Json) -> str | None:

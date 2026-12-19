@@ -20,7 +20,10 @@ Under DRY_RUN it answers with the issue it would open and records nothing.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import re
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any, Mapping
@@ -39,6 +42,16 @@ CREATE TABLE IF NOT EXISTS fence_proposals (
     fence   TEXT NOT NULL,
     repo    TEXT NOT NULL,
     number  INTEGER
+);
+CREATE TABLE IF NOT EXISTS fence_proposal_pending (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    at      REAL NOT NULL,
+    fence   TEXT NOT NULL,
+    repo    TEXT NOT NULL,
+    title   TEXT NOT NULL,
+    body    TEXT NOT NULL,
+    op      TEXT NOT NULL,
+    fingerprint TEXT
 );
 """
 
@@ -134,9 +147,51 @@ def build(fields: Mapping[str, str]) -> dict[str, str]:
     return {"title": f"fence-proposal: {fields['title']}", "body": "\n".join(lines)}
 
 
+def _fingerprint(fields: Mapping[str, str]) -> str:
+    """The proposer's cleaned words, fingerprinted: a
+    pending retry matches only when every immutable
+    field matches, while the ladder's own numbers in
+    the built body (report-only, read fresh on every
+    build) stay outside the comparison."""
+    named = json.dumps({name: fields[name] for name in FIELDS}, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(named.encode()).hexdigest()
+
+
+def _ensure_fingerprint(conn) -> None:
+    # The check and the migration run inside the
+    # proposal lock (propose calls this there), so two
+    # concurrent proposals cannot both read a missing
+    # column and both ALTER; the duplicate-column
+    # tolerance covers a writer outside that lock (a
+    # hand run by hand beside the pinned job) landing
+    # the same migration between the check and ours.
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(fence_proposal_pending)")}
+    if cols and "fingerprint" not in cols:
+        try:
+            conn.execute("ALTER TABLE fence_proposal_pending ADD COLUMN fingerprint TEXT")
+        except sqlite3.OperationalError as exc:
+            if "duplicate column" not in str(exc).lower():
+                raise
+
+
 def _recent(conn) -> int:
     since = hand.now() - PROPOSAL_DAYS * 86400
     return conn.execute("SELECT COUNT(*) FROM fence_proposals WHERE at >= ?", (since,)).fetchone()[0]
+
+
+def _confirmed_rejection(op: str, repo: str) -> bool:
+    """Whether the hand ledger proves this operation
+    did not publish: its outcome is `failed` (GitHub
+    rejected the POST) or `not_sent`. An uncertain or
+    unreadable outcome proves nothing and keeps the
+    reservation."""
+    from ..gh import actions  # noqa: PLC0415
+
+    try:
+        outcome = actions.create_outcome({"repo": repo, "nonce": op})
+    except Exception:  # noqa: BLE001 - an unreadable ledger keeps the reservation
+        return False
+    return isinstance(outcome, dict) and outcome.get("outcome") in ("failed", "not_sent")
 
 
 def propose(_args: Any, body: Any, gh: Any = None) -> Mapping[str, Any]:
@@ -154,15 +209,204 @@ def propose(_args: Any, body: Any, gh: Any = None) -> Mapping[str, Any]:
     with hand.lock("fence-proposal", timeout=30):
         conn = hand.open_db(_SCHEMA)
         try:
-            if _recent(conn):
-                raise hand.Refused(f"one fence proposal in {PROPOSAL_DAYS} days", rule="weekly")
-            got = actions.open_issue({"repo": repo, **issue}, gh)
-            if got.get("dry_run"):
-                return {"dry_run": True, "would_open_issue": repo, "label": LABEL, "fence": fields["fence"],
-                        "title": got["title"], "body": got["body"]}
-            with hand.transaction(conn):
-                conn.execute("INSERT INTO fence_proposals (at, fence, repo, number) VALUES (?, ?, ?, ?)",
-                             (hand.now(), fields["fence"], repo, got.get("number")))
+            # Inside the lock, before any pending row is
+            # read: the fingerprint migration is part of
+            # proposal processing, and serializing it
+            # here means one proposal migrates and the
+            # next reads the column standing.
+            _ensure_fingerprint(conn)
+            # The weekly slot is reserved before a
+            # proposal create is sent, not after it
+            # answers: a create GitHub accepted whose
+            # reply was lost leaves a pending row under
+            # its identity, and the next proposal —
+            # even different words — reconciles that
+            # row before it may be admitted, so the
+            # one-in-seven-days rule holds while the
+            # first create is unresolved.
+            pending = conn.execute(
+                "SELECT id, at, fence, repo, title, body, op, fingerprint FROM fence_proposal_pending "
+                "ORDER BY id ASC LIMIT 1").fetchone()
+            if pending is not None:
+                pid, pat, pfence, prepo, ptitle, pbody, pop, pfingerprint = pending
+                try:
+                    client.split_repo(prepo)
+                except Exception:
+                    # A reservation saved under a repository
+                    # the hand rejects before sending (a bare
+                    # `brain`, say) could never have reached
+                    # GitHub: retire it here instead of
+                    # replaying the invalid slug forever, and
+                    # let this proposal reserve afresh under
+                    # the corrected setting below. A valid
+                    # repository's uncertain create keeps
+                    # its reservation.
+                    with hand.transaction(conn):
+                        conn.execute("DELETE FROM fence_proposal_pending WHERE id = ?", (pid,))
+                    pending = None
+            if pending is not None:
+                pid, pat, pfence, prepo, ptitle, pbody, pop, pfingerprint = pending
+                # The same proposal retrying — every
+                # immutable cleaned field matching the
+                # reservation's fingerprint — sends its
+                # freshly built body under the pending
+                # identity (the ladder's numbers in it
+                # refresh freely); a different proposal,
+                # even under the same title, reconciles
+                # the pending one exactly as stored and
+                # is never answered with its success. A
+                # reservation from before fingerprints
+                # matches on the fence and title it kept.
+                same = prepo == repo and (
+                    pfingerprint == _fingerprint(fields) if pfingerprint
+                    else pfence == fields["fence"] and ptitle == issue["title"])
+                send_body = issue["body"] if same else pbody
+                try:
+                    got = actions.open_issue({"repo": prepo, "title": ptitle, "body": send_body, "op": pop}, gh)
+                except Exception:
+                    # A confirmed rejection (the hand
+                    # ledgered open-issue-failed) proves
+                    # the pending proposal never
+                    # published: release the reservation
+                    # so corrected words can go, instead
+                    # of replaying the rejected text
+                    # forever. An uncertain outcome
+                    # keeps it reserved. A rehearsal
+                    # releases nothing: deleting the row
+                    # would change stored state during a
+                    # preview, so the preview's own error
+                    # is the answer and a live retry does
+                    # the cleanup.
+                    if not hand.dry_run() and _confirmed_rejection(pop, prepo):
+                        with hand.transaction(conn):
+                            conn.execute("DELETE FROM fence_proposal_pending WHERE id = ?", (pid,))
+                        raise hand.HandError(
+                            "GitHub rejected the pending fence proposal; its weekly slot is "
+                            "released, so a corrected proposal may go") from None
+                    raise
+                if got.get("dry_run"):
+                    return {"dry_run": True, "would_open_issue": prepo, "label": LABEL, "fence": pfence,
+                            "title": got["title"], "body": got["body"]}
+                if got.get("open_uncertain") or got.get("open_not_sent"):
+                    raise hand.HandError("whether GitHub accepted the pending fence proposal is still "
+                                         "unknown; the weekly slot stays reserved until it reconciles")
+                with hand.transaction(conn):
+                    # The weekly slot is stamped when the
+                    # proposal is confirmed, never at the
+                    # reservation: a process that stopped
+                    # after reserving and reconciles eight
+                    # days later creates the issue then,
+                    # and the next proposal's week runs
+                    # from that creation, not from the
+                    # stale reservation.
+                    conn.execute("INSERT INTO fence_proposals (at, fence, repo, number) VALUES (?, ?, ?, ?)",
+                                 (hand.now(), pfence, prepo, got.get("number")))
+                    conn.execute("DELETE FROM fence_proposal_pending WHERE id = ?", (pid,))
+                if not same:
+                    # The recovered proposal is the one
+                    # that stands: run its best-effort
+                    # label step before refusing the new
+                    # one, or no later run ever labels it
+                    # (each meets the weekly refusal
+                    # first).
+                    if got.get("number"):
+                        owner, name = client.split_repo(prepo)
+                        try:
+                            api = gh or client.GitHubApi.from_settings()
+                            api.call("POST", f"/repos/{owner}/{name}/issues/{int(got['number'])}/labels",
+                                     body={"labels": [LABEL]})
+                        except Exception:  # noqa: BLE001 - the issue is open either way
+                            pass
+                    raise hand.Refused(f"one fence proposal in {PROPOSAL_DAYS} days", rule="weekly")
+                fields = {**fields, "fence": pfence}
+                repo = prepo
+            if pending is None:
+                # The repository is validated before any
+                # pending row is inserted: a slug the hand
+                # would reject before sending must never
+                # become a reservation every retry replays.
+                try:
+                    client.split_repo(repo)
+                except Exception:
+                    raise hand.HandError(
+                        f"LADDER_ISSUE_REPO {repo!r} is not OWNER/REPO; no proposal was reserved") from None
+                if _recent(conn):
+                    raise hand.Refused(f"one fence proposal in {PROPOSAL_DAYS} days", rule="weekly")
+                # One identity per proposal occasion: the
+                # recorded-proposal count names this round, so
+                # a retry before anything is recorded
+                # reconciles under the same identity, while
+                # next week's proposal of the same words is a
+                # new create. The identity is the proposer's
+                # own words alone: the ladder's numbers in the
+                # body are read fresh on every build, and
+                # evidence moving between an uncertain create
+                # and its retry (0/5 to 1/5) must not rename
+                # the operation and file the proposal twice.
+                occasion = conn.execute("SELECT COUNT(*) FROM fence_proposals").fetchone()[0]
+                op = hashlib.sha256(
+                    f"{repo}\n{fields['fence']}\n{occasion}\n{fields['title']}\n"
+                    f"{fields['ask']}\n{fields['evidence']}\n{fields['would_do']}\n"
+                    f"{fields['risk']}".encode()).hexdigest()[:32]
+                if not hand.dry_run():
+                    with hand.transaction(conn):
+                        conn.execute(
+                            "INSERT INTO fence_proposal_pending (at, fence, repo, title, body, op, fingerprint) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            (hand.now(), fields["fence"], repo, issue["title"], issue["body"], op,
+                             _fingerprint(fields)))
+                try:
+                    got = actions.open_issue({"repo": repo, **issue, "op": op}, gh)
+                except hand.Refused:
+                    # Refused before any POST: the
+                    # reservation is released, so a
+                    # corrected proposal may go. (A
+                    # rehearsal reserved nothing, so
+                    # there is nothing to release.)
+                    if not hand.dry_run():
+                        with hand.transaction(conn):
+                            conn.execute("DELETE FROM fence_proposal_pending WHERE op = ?", (op,))
+                    raise
+                except Exception:
+                    # As on the replay path: a confirmed
+                    # rejection releases the reservation
+                    # this call just made; anything the
+                    # ledger cannot prove unpublished
+                    # keeps it. A rehearsal releases
+                    # nothing.
+                    if not hand.dry_run() and _confirmed_rejection(op, repo):
+                        with hand.transaction(conn):
+                            conn.execute("DELETE FROM fence_proposal_pending WHERE op = ?", (op,))
+                        raise hand.HandError(
+                            "GitHub rejected the fence proposal; its weekly slot is released, "
+                            "so a corrected proposal may go") from None
+                    raise
+                if got.get("dry_run"):
+                    return {"dry_run": True, "would_open_issue": repo, "label": LABEL, "fence": fields["fence"],
+                            "title": got["title"], "body": got["body"]}
+                if got.get("open_uncertain"):
+                    # GitHub may have accepted it: the
+                    # pending row stands and reserves the
+                    # weekly slot; a retry reconciles it
+                    # under the same identity instead of
+                    # filing a second proposal.
+                    raise hand.HandError("whether GitHub accepted the fence proposal is unknown; "
+                                         "its weekly slot is reserved, try again to reconcile it")
+                if got.get("open_not_sent"):
+                    # Nothing was sent and no earlier
+                    # attempt stands under this identity
+                    # (the hand could not record its
+                    # intent): release the reservation, so
+                    # the weekly cap is not spent on an
+                    # issue that never opened.
+                    with hand.transaction(conn):
+                        conn.execute("DELETE FROM fence_proposal_pending WHERE op = ?", (op,))
+                    raise hand.HandError("the fence proposal was not sent: the hand could not record its intent; "
+                                         "nothing was recorded, try again")
+                with hand.transaction(conn):
+                    conn.execute("INSERT INTO fence_proposals (at, fence, repo, number) VALUES (?, ?, ?, ?)",
+                                 (hand.now(), fields["fence"], repo, got.get("number")))
+                    conn.execute("DELETE FROM fence_proposal_pending WHERE op = ?", (op,))
         finally:
             conn.close()
     labelled = False

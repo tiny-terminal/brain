@@ -219,12 +219,189 @@ class GitHubApi:
             raise
         return to_repo(got)
 
-    def issues(self, owner: str, name: str, label: str | None, max_results: int) -> list[Json]:
-        query = [("state", "open"), ("per_page", str(max_results))]
-        if label:
-            query.append(("labels", label))
-        got = self.call("GET", self._path("repos", owner, name, "issues"), query)
-        return [to_issue(item) for item in (got if isinstance(got, list) else []) if "pull_request" not in item]
+    def issues(self, owner: str, name: str, label: str | None, max_results: int, *,
+               creator: str | None = None, compact: bool = False, exhaustive: bool = False) -> list[Json]:
+        """Open issues, newest first, pull requests left out.
+
+        `max_results` is the most issues returned, as it always was:
+        pages are fetched only until that many issues are in hand or
+        a short raw page ends the listing (GitHub mixes pull requests
+        into this endpoint, so completeness is judged on the raw
+        page, before filtering). An ordinary read's cost is bounded
+        too: it stops after three raw pages, returning the issues
+        found so far — enough to top `max_results` up across pages
+        diluted by pull requests in any realistic listing, without
+        letting a pull-request-heavy repository turn one listing
+        into ten upstream requests. A short ordinary answer proves
+        nothing about later issues; completeness is `exhaustive`'s
+        contract. `exhaustive` lifts the cap for a caller that must
+        see every open issue — `max_results` then neither caps
+        the answer nor sizes its pages (each page is the fixed
+        100 GraphQL allows, so a small `--max` cannot shrink
+        the ten-page budget below a listing's real length),
+        and a listing still unfinished after ten pages is an
+        error, never a partial answer that could be mistaken for
+        the whole. `creator` asks GitHub for one author's issues
+        only. `compact` returns just number, title, user and
+        created_at — the index a search needs, small enough for the
+        broker's budget where full bodies are not.
+
+        A page that is not a list, or holds an entry that is not an
+        object, is malformed: it raises instead of quietly dropping
+        the entry, so no caller can read a broken listing as proof
+        that an issue is absent.
+
+        An exhaustive listing is read by GraphQL cursor in
+        creation order (see `_issues_exhaustive`): numbered
+        offset pages can skip a continuously open issue when
+        another issue changes state between page reads, and two
+        identical offset passes can skip it the same way twice,
+        so offsets cannot prove absence. A cursor anchors on
+        the last row read, so other rows opening or closing
+        cannot shift an unread row past the reader. The listing
+        is still read twice and the passes must agree on every
+        row's number, title, user and created_at: a title edited
+        between passes moves no row, yet it changes what the
+        listing proves just the same. A listing that moved
+        raises instead of answering, so no caller reads it as
+        proof of absence.
+
+        The two passes cost two reads of every page, so the
+        caller's deadline must budget for the doubled read:
+        the outage tool, the caller that proves absence this
+        way, waits 240 seconds for its listing (the broker
+        allows the hand 300), which covers a two-page listing
+        at many seconds a page with room to spare. What the
+        budget never buys is a weaker proof: a partial or
+        moved listing still proves nothing, at any deadline."""
+        if exhaustive:
+            return self._issues_exhaustive(owner, name, label, 100, creator, compact)
+        page_size = min(max_results, 100)
+
+        def read_once() -> tuple[list[Json], list[Any]]:
+            out: list[Json] = []
+            raw: list[Any] = []
+            for page in range(1, 4):
+                query = [("state", "open"), ("per_page", str(page_size)), ("page", str(page))]
+                if label:
+                    query.append(("labels", label))
+                if creator:
+                    query.append(("creator", creator))
+                got = self.call("GET", self._path("repos", owner, name, "issues"), query)
+                if not isinstance(got, list):
+                    raise GitHubError("GitHub's issue listing was not a list")
+                for item in got:
+                    if not isinstance(item, Mapping):
+                        raise GitHubError("GitHub's issue listing held a malformed entry")
+                    index = to_issue_compact(item)
+                    raw.append((index["number"], index["title"], index["user"],
+                                index["created_at"], "pull_request" in item))
+                    if "pull_request" not in item:
+                        out.append(index if compact else to_issue(item))
+                if len(got) < page_size:
+                    return out[:max_results], raw
+                if len(out) >= max_results:
+                    return out[:max_results], raw
+            return out[:max_results], raw
+
+        out, _raw = read_once()
+        return out
+
+    def _issues_exhaustive(self, owner: str, name: str, label: str | None,
+                           page_size: int, creator: str | None, compact: bool) -> list[Json]:
+        """Every open issue, read by GraphQL cursor in creation
+        order and returned newest first. Offset pages can skip
+        a continuously open issue when another issue changes
+        state between page reads — and two identical offset
+        passes can skip it the same way twice. A cursor anchors
+        on the last row read, so other rows opening or closing
+        cannot shift an unread row past the reader. The listing
+        is still read twice and the passes must agree on every
+        row's number, title, user and created_at: a title edited
+        between passes changes what the listing proves without
+        moving any row. A listing that moved raises instead of
+        answering. One move stays invisible: an older issue
+        reopening behind the cursor, after both passes passed
+        its creation position, is returned by neither pass and
+        the passes still agree — so agreement proves absence
+        only up to that reopening gap, never absence at the
+        moment the listing completes."""
+        query = (
+            "query($owner:String!,$name:String!,$n:Int!,$cursor:String,$creator:String,$labels:[String!]){"
+            " repository(owner:$owner,name:$name){"
+            " issues(first:$n, after:$cursor, states:[OPEN],"
+            " orderBy:{field:CREATED_AT,direction:ASC},"
+            " filterBy:{createdBy:$creator, labels:$labels}){"
+            " nodes{ number title createdAt updatedAt closedAt state url body"
+            " author{login} labels(first:20){nodes{name}} comments{totalCount} }"
+            " pageInfo{hasNextPage endCursor} } } }"
+        )
+
+        def read_once() -> tuple[list[Json], list[Any]]:
+            out: list[Json] = []
+            raw: list[Any] = []
+            cursor: str | None = None
+            for _page in range(10):
+                data = self.graphql(query, {"owner": owner, "name": name, "n": page_size,
+                                            "cursor": cursor, "creator": creator,
+                                            "labels": [label] if label else None})
+                repository = data.get("repository")
+                connection = repository.get("issues") if isinstance(repository, Mapping) else None
+                if not isinstance(connection, Mapping):
+                    raise GitHubError("GitHub's issue listing could not be read whole")
+                nodes = connection.get("nodes")
+                page_info = connection.get("pageInfo")
+                if not isinstance(nodes, list) or not isinstance(page_info, Mapping):
+                    raise GitHubError("GitHub's issue listing was malformed")
+                for node in nodes:
+                    if not isinstance(node, Mapping):
+                        raise GitHubError("GitHub's issue listing held a malformed entry")
+                    author = node.get("author")
+                    labels = node.get("labels")
+                    comments = node.get("comments")
+                    item = {
+                        "number": node.get("number"),
+                        "state": str(node.get("state") or "").lower(),
+                        "title": node.get("title"),
+                        "user": {"login": author.get("login")} if isinstance(author, Mapping) else None,
+                        "labels": [{"name": entry.get("name")} for entry in
+                                   (labels.get("nodes") if isinstance(labels, Mapping) else []) or []
+                                   if isinstance(entry, Mapping)],
+                        "comments": comments.get("totalCount") if isinstance(comments, Mapping) else None,
+                        "created_at": node.get("createdAt"),
+                        "updated_at": node.get("updatedAt"),
+                        "closed_at": node.get("closedAt"),
+                        "html_url": node.get("url"),
+                        "body": node.get("body"),
+                    }
+                    index = to_issue_compact(item)
+                    raw.append((index["number"], index["title"], index["user"], index["created_at"]))
+                    out.append(index if compact else to_issue(item))
+                if not page_info.get("hasNextPage"):
+                    return out, raw
+                cursor = page_info.get("endCursor")
+                if not isinstance(cursor, str) or not cursor:
+                    raise GitHubError("GitHub's issue listing was malformed")
+            raise GitHubError("the open-issue listing is too long to read whole")
+
+        out, raw = read_once()
+        _again, raw_again = read_once()
+        if raw_again != raw:
+            raise GitHubError("the open-issue listing changed while it was being read")
+        return list(reversed(out))
+
+    def issue(self, owner: str, name: str, number: int) -> Json | None:
+        """One issue by number, closed or open; None when GitHub
+        has no such issue. The state rides along: a caller that
+        must not act unless another issue still stands reads it
+        here, at the moment of acting."""
+        try:
+            got = self.call("GET", self._path("repos", owner, name, "issues", str(number)))
+        except GitHubError as error:
+            if error.status == 404:
+                return None
+            raise
+        return to_issue(got)
 
     def pr(self, owner: str, name: str, number: int) -> Json | None:
         try:
@@ -376,12 +553,33 @@ class GitHubApi:
         got = self.call("PATCH", self._path("repos", owner, name, "issues", str(number)), body=dict(fields))
         return {"number": got.get("number"), "html_url": got.get("html_url")}
 
+    def reopen_issue(self, owner: str, name: str, number: int) -> Json:
+        got = self.call(
+            "PATCH", self._path("repos", owner, name, "issues", str(number)),
+            body={"state": "open"},
+        )
+        # The whole issue, as `issue` reads it: the
+        # caller verifies the reopened issue still
+        # reads as the ask it was authorized to
+        # restore, and the PATCH reply is the freshest
+        # witness of its title when a re-read still
+        # shows the closure.
+        return to_issue(got)
+
     def close_issue(self, owner: str, name: str, number: int) -> Json:
         got = self.call(
             "PATCH", self._path("repos", owner, name, "issues", str(number)),
             body={"state": "closed", "state_reason": "completed"},
         )
-        return {"number": got.get("number"), "state": got.get("state"), "html_url": got.get("html_url")}
+        # The whole issue, as `reopen_issue` returns
+        # it: the caller verifies the closed issue
+        # still reads as the ask it was authorized
+        # to close, and the PATCH reply is the
+        # freshest witness of its title — a retitle
+        # a later read shows cannot be dated to
+        # before the PATCH the way the reply's own
+        # title can.
+        return to_issue(got)
 
 
 # --- shapes ----------------------------------------------------------------------------------
@@ -422,13 +620,28 @@ def to_repo(got: Any) -> Json:
 def to_issue(got: Mapping[str, Any]) -> Json:
     return {
         "number": got.get("number"),
+        "state": got.get("state"),
         "title": got.get("title"),
         "user": _login(got.get("user")),
-        "labels": [label.get("name") for label in got.get("labels") or [] if isinstance(label, Mapping)],
+        "labels": [label.get("name") for label in (got.get("labels") if isinstance(got.get("labels"), list) else []) if isinstance(label, Mapping)],
         "comments": got.get("comments"),
         "created_at": got.get("created_at"),
+        "updated_at": got.get("updated_at"),
+        "closed_at": got.get("closed_at"),
+        "closed_by": _login(got.get("closed_by")),
         "html_url": got.get("html_url"),
         "body": _clip(got.get("body")),
+    }
+
+
+def to_issue_compact(got: Mapping[str, Any]) -> Json:
+    """The index fields of an issue — what a title search needs, and
+    nothing a budget must clip or cut: no body, no labels."""
+    return {
+        "number": got.get("number"),
+        "title": got.get("title"),
+        "user": _login(got.get("user")),
+        "created_at": got.get("created_at"),
     }
 
 

@@ -169,6 +169,33 @@ class RevertTest(RollbackScratch):
         # it went through the guard, like every issue hands/gh opens
         self.assertEqual(len(self.guard.calls), 1)
 
+    def test_an_issue_the_hand_did_not_send_is_tried_again_next_run(self):
+        # The hand could not record its intent and sent
+        # nothing: no revert is recorded, so the next
+        # sweep still owes the issue.
+        self.bad()
+        with mock.patch("teeny_hands.gh.actions._record_intent", return_value=False):
+            out = rollback.check()
+        self.assertIn("not sent", out["reverts"][0]["error"])
+        self.assertEqual(self.rows("deploy_revert"), [])
+        self.at(25 * 60)
+        self.assertEqual(rollback.check()["reverts"][0]["number"], 99)
+        self.assertEqual(len(self.rows("deploy_revert")), 1)
+
+    def test_an_unsent_revert_issue_is_still_sent_after_the_hold_expires(self):
+        # The hand could not send for longer than the
+        # 24-hour path hold: restoring it afterwards still
+        # sends the operator's notice, because an
+        # unnotified bad deploy stays eligible for the
+        # revert sweep past the hold's window.
+        self.bad()
+        with mock.patch("teeny_hands.gh.actions._record_intent", return_value=False):
+            rollback.check()
+        self.assertEqual(self.rows("deploy_revert"), [])
+        self.at(rollback.ROLLBACK_BLOCK_HOURS * 3600 + 600)
+        self.assertEqual(rollback.check()["reverts"][0]["number"], 99)
+        self.assertEqual(len(self.rows("deploy_revert")), 1)
+
     def test_an_issue_that_did_not_open_is_tried_again_next_run(self):
         self.gh.route("POST", f"/repos/{REPO}/issues", {"message": "boom"}, status=502)
         self.bad()
@@ -176,9 +203,38 @@ class RevertTest(RollbackScratch):
         self.assertIn("error", out["reverts"][0])
         self.assertEqual(len(self.rows("deploy_bad")), 1)
         self.gh.route("POST", f"/repos/{REPO}/issues", {"number": 99, "html_url": "https://github.com/i/99"})
+        # The 502 left the first create uncertain: the
+        # retry reconciles under the same identity, and
+        # an empty listing does not prove the POST
+        # failed (it may have landed and been deleted),
+        # so the hand stays uncertain and sends nothing.
+        self.gh.route("GET", f"/repos/{REPO}/issues", [])
         self.at(25 * 60)
-        self.assertEqual(rollback.check()["reverts"][0]["number"], 99)
+        self.assertIn("error", rollback.check()["reverts"][0])
+        self.assertEqual(len(self.rows("deploy_revert")), 0)
+        # The identity never changes while the create
+        # is unresolved: a fresh identity could post a
+        # second notice beside the one the 502 may
+        # have accepted. When the listing can see the
+        # landed issue (its body carries the
+        # operation mark), the same identity
+        # reconciles it — no second POST ever goes out.
+        import hashlib
+
+        op = hashlib.sha256(f"{REPO}\n7\n{MERGE}".encode()).hexdigest()[:32]
+        # The listing returns the issue as posted:
+        # the hand's title-bound marker accepts an
+        # unbound listing row only when its title
+        # matches the original create's title.
+        posted = self.gh.requests("POST", f"/repos/{REPO}/issues")[0].json()
+        self.gh.route("GET", f"/repos/{REPO}/issues",
+                      [{"number": 99, "html_url": "https://github.com/i/99",
+                        "title": posted["title"], "body": posted["body"],
+                        "created_at": iso(T0)}])
         self.at(45 * 60)
+        self.assertEqual(rollback.check()["reverts"][0]["number"], 99)
+        self.assertEqual(len(self.gh.requests("POST", f"/repos/{REPO}/issues")), 1)
+        self.at(65 * 60)
         rollback.check()
         self.assertEqual(len(self.rows("deploy_revert")), 1)
         self.assertEqual(len(self.rows("deploy_bad")), 1)
@@ -259,6 +315,26 @@ class FailClosedTest(RollbackScratch):
         self.assertIn("recently_rolled_back", self.rules(self.candidate("docs/anything.md")))
         self.at(rollback.ROLLBACK_BLOCK_HOURS * 3600 + 600)
         self.assertNotIn("recently_rolled_back", self.rules(self.candidate("docs/anything.md")))
+
+    def test_an_expired_cut_listing_hold_is_not_reported_as_standing(self):
+        # The notice for a cut listing says the hold
+        # is on every self-merge; once the hold has
+        # expired, the same notice must say so instead
+        # of reporting a standing hold.
+        self.deployed()
+        self.doctor(60, "cron.toml")
+        self.at(5 * 60)
+        with mock.patch.object(PullsApi, "files", return_value=([], True)):
+            rollback.check()
+        (bad,) = self.rows("deploy_bad")
+        self.assertTrue(bad["detail"]["paths_cut"])
+        bad = {**bad, "at": hand.now()}
+        self.assertIn("the hold is on every self-merge", rollback.body(bad))
+        self.at(rollback.ROLLBACK_BLOCK_HOURS * 3600 + 600)
+        text = rollback.body(bad)
+        self.assertIn("already expired", text)
+        self.assertNotIn("the hold is on every self-merge", text)
+        self.assertIn("revert merge commit", text)
 
     def test_a_judgement_that_failed_holds_every_self_merge_until_it_completes(self):
         self.deployed()

@@ -74,23 +74,39 @@ X_COUNTERS = ("likes", "reposts", "quotes", "impressions")
 
 
 class Ledgers:
-    """state/hands.db, read-only; a missing file, table or column reads as empty."""
+    """state/hands.db, read-only; a missing file, table or column reads as empty.
+
+    A store that exists but cannot be read (a malformed database, an I/O
+    error) is not empty evidence: the error's class name is kept in
+    `errors`, and `outcomes` passes it on as `evidence_errors`, so a
+    reader that certifies recovery from these sections can tell "nothing
+    recorded" from "could not look". Only class names travel — never a
+    path, a query or a row."""
 
     def __init__(self, path: Path):
         self.conn = None
+        self.errors: list[str] = []
+        if path.exists() and not path.is_file():
+            # The store exists but is not a database
+            # file (a directory, say): unavailable
+            # evidence, not an empty store.
+            self.errors.append("IsADirectoryError" if path.is_dir() else "NotAFileError")
         if path.is_file():
             try:
                 self.conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
                 self.conn.row_factory = sqlite3.Row
-            except sqlite3.Error:
+            except sqlite3.Error as exc:
                 self.conn = None
+                self.errors.append(type(exc).__name__)
 
     def rows(self, sql: str, params: Iterable[Any] = ()) -> list[sqlite3.Row]:
         if self.conn is None:
             return []
         try:
             return self.conn.execute(sql, tuple(params)).fetchall()
-        except sqlite3.Error:
+        except sqlite3.Error as exc:
+            if "no such table" not in str(exc) and "no such column" not in str(exc):
+                self.errors.append(type(exc).__name__)
             return []
 
     def close(self) -> None:
@@ -170,7 +186,14 @@ def x_outcomes(db: Ledgers, since: float, now: float) -> Json | None:
     def strip(rows: list[Json]) -> list[Json]:
         return [{k: v for k, v in r.items() if k != "settled"} for r in rows[:MAX_EXAMPLES]]
 
+    # The newest landing in the window, dated from the ledgers: the
+    # example rows exclude unsettled and unengaged posts, so they
+    # cannot date it. Both queries order newest first, so the heads
+    # hold it whatever the row caps cut from the tail.
+    landed_at = max([p["created_at"] for p in posts[:1]] + [r["created_at"] for r in replies[:1]])
     return {
+        "last_landed_at": dt.datetime.fromtimestamp(landed_at, dt.timezone.utc).isoformat(
+            timespec="microseconds").replace("+00:00", "Z"),
         "posts": {"made": len(rated), "drew_people": len(drew), "drew_replies": sum(1 for r in rated if r["replies"]),
                   "drew_nobody": len(nobody),
                   "best": strip(drew), "drew_nobody_examples": strip(nobody)},
@@ -197,12 +220,59 @@ def _latest_metrics(db: Ledgers, kind: str) -> dict[str, sqlite3.Row]:
     return {r["target_id"]: r for r in rows}
 
 
+#: Statuses Moltbook accepted (teeny_hands.moltbook.rules ACCEPTED).
+MOLTBOOK_ACCEPTED = ("posted", "verified")
+
+
 def moltbook_outcomes(db: Ledgers, since: float) -> Json | None:
+    # One read snapshot for the display rows and the
+    # aggregates: read apart, an accepted post
+    # committing between the queries could make the
+    # count positive beside an empty display, and
+    # the empty-section guard below would discard
+    # the landing it just counted.
+    if db.conn is not None:
+        try:
+            db.conn.execute("BEGIN")
+        except sqlite3.Error:
+            pass
+    try:
+        return _moltbook_outcomes_snapshot(db, since)
+    finally:
+        if db.conn is not None:
+            try:
+                db.conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+
+
+def _moltbook_outcomes_snapshot(db: Ledgers, since: float) -> Json | None:
     posts = db.rows("SELECT post_id, submolt, title, status, at FROM moltbook_posts WHERE at >= ? ORDER BY at DESC "
                     "LIMIT 20", (since,))
-    comments = db.rows("SELECT comment_id, status FROM moltbook_comments WHERE at >= ?", (since,))
-    if not posts and not comments:
+    comments = db.rows("SELECT comment_id, status, at FROM moltbook_comments WHERE at >= ?", (since,))
+    # Full-window aggregates: the shown rows are only the newest
+    # eight posts, so an accepted landing can hide behind newer
+    # unaccepted ones. My own upvotes and follows land in
+    # moltbook_actions; they are read-side life, not write landings.
+    landed_posts = db.rows("SELECT count(*) AS n FROM moltbook_posts WHERE at >= ? AND status IN ('posted', 'verified')",
+                           (since,))
+    # The writer stores upvotes as upvote-post / upvote-comment
+    # (hands/lib/teeny_hands/moltbook/actions.py `_simple`); a bare
+    # 'upvote' verb never lands in this ledger.
+    own = db.rows("SELECT count(*) AS n FROM moltbook_actions WHERE at >= ? "
+                  "AND verb IN ('upvote-post', 'upvote-comment', 'follow')",
+                  (since,))
+    own_actions = own[0]["n"] if own else 0
+    landed_n = landed_posts[0]["n"] if landed_posts else 0
+    if not posts and not comments and not own_actions and not landed_n:
         return None
+    landed_at = max([p["at"] for p in posts if p["status"] in MOLTBOOK_ACCEPTED]
+                    + [c["at"] for c in comments if c["status"] in MOLTBOOK_ACCEPTED], default=None)
+    if landed_posts and landed_posts[0]["n"] > len([p for p in posts if p["status"] in MOLTBOOK_ACCEPTED]):
+        newest = db.rows("SELECT max(at) AS at FROM moltbook_posts WHERE at >= ? AND status IN ('posted', 'verified')",
+                         (since,))
+        if newest and newest[0]["at"] is not None:
+            landed_at = max(landed_at or 0, newest[0]["at"])
     post_metrics, comment_metrics = _latest_metrics(db, "post"), _latest_metrics(db, "comment")
     shown = []
     for p in posts:
@@ -225,6 +295,11 @@ def moltbook_outcomes(db: Ledgers, since: float) -> Json | None:
     for c in comments:
         statuses[str(c["status"])] = statuses.get(str(c["status"]), 0) + 1
     return {"posts": shown[:8],
+            "landed_posts": landed_posts[0]["n"] if landed_posts else 0,
+            "last_landed_at": (dt.datetime.fromtimestamp(landed_at, dt.timezone.utc).isoformat(
+                                   timespec="microseconds").replace("+00:00", "Z")
+                               if landed_at is not None else None),
+            "own_actions": own_actions,
             "comments": {"made": len(comments), "drew_a_reply": replied, "upvoted_only": upvoted,
                          "drew_nothing": nothing, "not_measured_yet": unmeasured, "by_status": statuses}}
 
@@ -453,4 +528,25 @@ def outcomes(db_path: Path, since: float, now: float, cron_failures: Mapping[str
     missing = [k for k, v in sections.items() if not v]
     if missing:
         out["nothing_recorded"] = missing
+    if db.errors:
+        # The error field's space is reserved before
+        # trimming, and the complete result is fitted
+        # again with the field protected: adding it
+        # after a full-budget fit would exceed the
+        # size budget the assertion covers. A
+        # section above may be missing or short
+        # because its ledger could not be read, not
+        # because nothing happened, so the signal
+        # survives even when display examples go.
+        errors = sorted(set(db.errors))
+        reserve = len(json.dumps({"evidence_errors": errors}, ensure_ascii=False).encode("utf-8")) + 2
+        fitted = fit(out, max(0, MAX_OUTCOMES_BYTES - reserve))
+        fitted["evidence_errors"] = errors
+        while len(json.dumps(fitted, ensure_ascii=False).encode("utf-8")) > MAX_OUTCOMES_BYTES:
+            trimmed = fit({k: v for k, v in fitted.items() if k != "evidence_errors"},
+                          max(0, MAX_OUTCOMES_BYTES - reserve))
+            if trimmed == {k: v for k, v in fitted.items() if k != "evidence_errors"}:
+                break
+            fitted = {**trimmed, "evidence_errors": errors}
+        return fitted
     return fit(out)

@@ -62,6 +62,7 @@ import json
 import os
 import re
 import resource
+import secrets
 import signal
 import stat
 import subprocess
@@ -196,9 +197,39 @@ def code_folders() -> list[Path]:
 def broker_port() -> int | None:
     """The one TCP port a tool may connect to: the broker's, as
     secrets/teeny.env sets it (bin/lib/broker.py, port). Never read from
-    state/home/.broker-url, which the mind can write. None when it is 0 (an
-    ephemeral port, for tests of the broker): then no TCP at all."""
-    return hand.number("BROKER_PORT", DEFAULT_BROKER_PORT, 0, 65535) or None
+    state/home/.broker-url, which the mind can write. When it is 0 the
+    broker bound an ephemeral port and recorded it in state/broker-port
+    (broker-written, outside the mind's grants): that record names the
+    destination, so boxed calls keep working on an ephemeral port. No
+    record, no TCP.
+
+    The record alone never authorizes the port: the
+    broker holds state/broker-port.lock flocked for
+    its whole serve, and a record whose lock this
+    call can take names a broker that is gone —
+    its port may by now belong to any local process,
+    and boxed calls carry credentials. Fail closed:
+    only a lock held by a live broker lets the
+    recorded port through."""
+    configured = hand.number("BROKER_PORT", DEFAULT_BROKER_PORT, 0, 65535)
+    if configured:
+        return configured
+    try:
+        recorded = int((hand.state_dir() / "broker-port").read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+    if not 1 <= recorded <= 65535:
+        return None
+    try:
+        with open(hand.state_dir() / "broker-port.lock", "a+") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return recorded  # a live broker holds it
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            return None  # nobody holds it: the record is stale
+    except OSError:
+        return None
 
 
 def network_closed() -> bool:
@@ -252,6 +283,34 @@ def _descendants() -> list[int]:
     return out
 
 
+def _starttime(pid: int) -> str:
+    """A process's start time from /proc, so a
+    pid alone never proves the same process."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        return stat.rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return ""
+
+
+def _revoke_tool_token(tokens: Path, name: str, tool_token: str) -> None:
+    """End this run's broker principal: remove
+    the registry entry only while it still
+    holds this run's token, so a successor's
+    entry is never taken away under it. The
+    broker also refuses an entry whose box
+    process is gone, so a box killed before
+    this cleanup cannot leave a live principal
+    behind either."""
+    if not tool_token:
+        return
+    try:
+        if (tokens / name).read_text().splitlines()[:1] == [tool_token]:
+            (tokens / name).unlink()
+    except OSError:
+        pass
+
+
 def _reap_all(proc: subprocess.Popen) -> None:
     """Kills the tool and whatever it started, wherever that went, and waits
     for all of it. Nothing of a run outlives the run."""
@@ -300,6 +359,19 @@ class _Tail(threading.Thread):
         return self.tail.decode("utf-8", "replace")
 
 
+def _write_all(fd: int, data: bytes) -> None:
+    """Writes DATA whole or raises: one `os.write`
+    may write part of its input, and a staged file
+    replaced over a short write would publish a
+    truncated registry entry or client."""
+    view = memoryview(data)
+    while view:
+        written = os.write(fd, view)
+        if written <= 0:
+            raise OSError("short write")
+        view = view[written:]
+
+
 def run(name: str, args: list[str]) -> tuple[int, Json]:
     if not enabled():
         return 0, {"ok": False, "skipped": "BOX is not 1 in secrets/teeny.env"}
@@ -336,8 +408,6 @@ def run(name: str, args: list[str]) -> tuple[int, Json]:
         return 1, {"ok": False, "error": f"{exc}: nothing was run"}
     port = broker_port()
     ports = (() if port is None else (port,)) if closed else None
-    env = {"PATH": PATH, "HOME": str(folder), "TMPDIR": str(folder / "tmp"), "LANG": "C.UTF-8",
-           "TEENY_BOX": name, "TEENY_CLI": str(home / "bin" / "teeny"), "TEENY_TOOL_DIR": str(path.parent)}
     limit = hand.number("BOX_TIMEOUT_SECS", DEFAULT_TIMEOUT_SECS, 1, MAX_TIMEOUT_SECS)
     locks = hand.state_dir() / "locks"
     locks.mkdir(parents=True, exist_ok=True)
@@ -345,11 +415,105 @@ def run(name: str, args: list[str]) -> tuple[int, Json]:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            # A skipped invocation changes nothing: the
+            # principal registry below is written only
+            # by the invocation that owns this lock, so
+            # an overlapping launch cannot replace the
+            # running tool's identity under it.
             return 0, {"ok": False, "skipped": f"{name} is already running"}
+        # This run's own broker principal: a token
+        # minted here, registered where only the
+        # broker reads it (state/ is outside every
+        # tool's and the mind's grants), and carried
+        # in the tool's environment alone. The shared
+        # bearer <redacted> a caller may use the broker;
+        # this token proves which tool is calling, so
+        # the broker can bind a recovery to the job
+        # that checkpointed its close instead of
+        # trusting the name a caller asserts. A
+        # registry that cannot be written costs the
+        # run its principal, never the run itself:
+        # the tool proceeds without a token, its
+        # ordinary bearer-authorized calls work as
+        # before — still to the protected broker
+        # destination the client checks for every
+        # boxed call — and a recovery-bearing call
+        # is refused by the client before anything
+        # is sent, for want of the principal it
+        # must name: fail-closed where the
+        # authority matters, independent where
+        # it does not.
+        tool_token = secrets.token_urlsafe(32)
+        tokens = hand.state_dir() / "box" / "tool-tokens"
+        try:
+            tokens.mkdir(parents=True, exist_ok=True)
+            registered = tokens / f".{name}-{os.getpid()}.tmp"
+            fd = os.open(registered, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                os.fchmod(fd, 0o600)
+                # The entry names this box process
+                # beside the token, so the broker
+                # can tell a live run from an entry
+                # a killed box never revoked.
+                _write_all(fd, f"{tool_token}\n{os.getpid()} {_starttime(os.getpid())}\n".encode())
+            finally:
+                os.close(fd)
+            registered.replace(tokens / name)
+        except OSError:
+            tool_token = None
+        # The client the tool runs is installed here,
+        # fresh from the checkout, into the tool's
+        # own folder — never the copy in
+        # state/home/bin/, which the mind can write:
+        # a substituted client there would receive
+        # this run's token (and, from a recovery
+        # tool, its nonce) the moment the tool
+        # called it. The tool's folder is writable
+        # by this tool alone, and the copy is
+        # replaced under the lock before every run.
+        client = folder / "bin" / "teeny"
+        try:
+            client.parent.mkdir(parents=True, exist_ok=True)
+            staged = client.with_name(f".teeny-{os.getpid()}.tmp")
+            fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o755)
+            try:
+                os.fchmod(fd, 0o755)
+                _write_all(fd, (LIB / "broker_client.py").read_bytes())
+            finally:
+                os.close(fd)
+            staged.replace(client)
+        except OSError as exc:
+            # A launch that never ran must not leave
+            # its principal behind: the registry
+            # entry dies with the run it was minted
+            # for, here and after the child exits.
+            _revoke_tool_token(tokens, name, tool_token)
+            return 1, {"ok": False, "error": f"broker client: {type(exc).__name__}: nothing was run"}
+        started = time.monotonic()
+        env = {"PATH": PATH, "HOME": str(folder), "TMPDIR": str(folder / "tmp"), "LANG": "C.UTF-8",
+               "TEENY_BOX": name, "TEENY_CLI": str(client), "TEENY_TOOL_DIR": str(path.parent),
+               "TEENY_WORK": str(shared), "TEENY_BROKER_HOME": str(home),
+               # The wall clock this run will be stopped
+               # at, so the tool derives its own save
+               # deadline from the real limit instead of
+               # a local guess (the value is clamped the
+               # same way here as in the tool).
+               "BOX_TIMEOUT_SECS": str(limit),
+               # The same deadline as a monotonic
+               # instant (one host clock): the tool
+               # starts later than the box, so a
+               # duration alone would let its own
+               # deadline overrun the box's stop.
+               "BOX_DEADLINE_MONOTONIC": repr(started + limit),
+               **({"TEENY_BOX_TOKEN": tool_token} if tool_token else {}),
+               # The one destination a tool-authenticated
+               # request may go to, derived here from
+               # secrets/teeny.env (broker_port), never
+               # from state/home/.broker-url.
+               **({"TEENY_BROKER_URL": f"http://127.0.0.1:{port}"} if port else {})}
         # An orphan of the tool is handed to this process, so it can be found.
         ctypes.CDLL(None).prctl(_PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
         old = {sig: signal.signal(sig, _stop) for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
-        started = time.monotonic()
         code: int | str | None = "stopped"
         read_end, write_end = os.pipe()
         tail = _Tail(read_end)
@@ -362,7 +526,7 @@ def run(name: str, args: list[str]) -> tuple[int, Json]:
             write_end = -1
             tail.start()
             try:
-                code = proc.wait(timeout=limit)
+                code = proc.wait(timeout=max(0.0, started + limit - time.monotonic()))
             except subprocess.TimeoutExpired:
                 code = None
         except Stopped:
@@ -375,6 +539,12 @@ def run(name: str, args: list[str]) -> tuple[int, Json]:
                 os.close(write_end)
             if proc is not None:
                 _reap_all(proc)
+            # Nothing of the run is left: its
+            # principal ends here, while the lock
+            # is still held, so no caller can
+            # authenticate as this tool on a
+            # token the run no longer owns.
+            _revoke_tool_token(tokens, name, tool_token)
             if tail.is_alive():
                 tail.join(timeout=5)
             elif proc is None:

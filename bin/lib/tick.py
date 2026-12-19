@@ -116,6 +116,7 @@ not learn.
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import datetime as dt
 import fcntl
 import hashlib
@@ -140,7 +141,7 @@ sys.path.insert(0, str(CODE / "hands" / "lib"))
 
 from teeny_hands import beat_asks, hand, stimuli  # noqa: E402
 from teeny_hands import requests as build_requests  # noqa: E402
-from teeny_hands.guard.style import post_length  # noqa: E402
+from teeny_hands.guard.style import apply_house_style, post_length  # noqa: E402
 from teeny_hands.wallet import chains  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -741,6 +742,85 @@ def _caps_today(day: str | None = None) -> dict[str, int]:
     return {k: int(v) for k, v in counts.items() if isinstance(v, int)} if isinstance(counts, dict) else {}
 
 
+def _caps_state(day: str) -> tuple[dict[str, int], dict[str, str]]:
+    """(today's counts, the durable per-operation charges) from the caps
+    file: a charge recorded under an operation identity survives the
+    day rollover that resets the counts (kept one extra day, past any
+    deferred replay's hold), so a replay can prove its admission was
+    charged instead of trusting a queue flag written before the
+    charge landed."""
+    try:
+        saved = json.loads(_caps_path().read_text())
+    except (OSError, ValueError):
+        saved = {}
+    if not isinstance(saved, dict):
+        return {}, {}
+    counts = saved.get("counts") if saved.get("day") == day else {}
+    counts = {k: int(v) for k, v in counts.items() if isinstance(v, int)} if isinstance(counts, dict) else {}
+    charged = saved.get("charged")
+    charged = {str(k): str(v) for k, v in charged.items() if isinstance(v, str)} if isinstance(charged, dict) else {}
+    keep_from = (dt.date.fromisoformat(day) - dt.timedelta(days=1)).isoformat()
+    return counts, {op: d for op, d in charged.items() if d >= keep_from}
+
+
+def _write_caps(day: str, counts: dict[str, int], charged: dict[str, str]) -> None:
+    path = _caps_path()
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".caps.", suffix=".new")
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(json.dumps({"day": day, "counts": counts, "charged": charged}) + "\n")
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def _admission_charged(op: str) -> bool:
+    """Whether a durable charge stands under operation OP (today or
+    the day before, past a deferred hold crossing midnight)."""
+    day = dt.datetime.fromtimestamp(hand.now(), dt.timezone.utc).strftime("%Y-%m-%d")
+    return op in _caps_state(day)[1]
+
+
+def _admission_charged_today(op: str) -> bool:
+    day = dt.datetime.fromtimestamp(hand.now(), dt.timezone.utc).strftime("%Y-%m-%d")
+    return _caps_state(day)[1].get(op) == day
+
+
+def _charge_admission(do: str, op: str, *, today_only: bool = False) -> bool:
+    """Charges DO's daily allowance under operation OP, durably and
+    atomically with the count: the charge record and the incremented
+    count land in one caps-file replace under the caps lock, so no
+    interruption can leave an admission that reads as paid without
+    the slot spent. True when this call spent the slot; False when
+    OP already stands charged (with TODAY_ONLY, only a charge dated
+    today counts as standing, so a retry that can send a new POST
+    after yesterday's rejection is charged today). Refuses
+    (ValueError) when the day is spent, as _count_capped does."""
+    if hand.dry_run():
+        # A rehearsal spends nothing of the day: it
+        # must not create the durable charge a live
+        # admission would, or the previewed create
+        # would keep the slot spent for a send that
+        # never happened. An existing charge stands
+        # (this returns without touching it), and the
+        # create stays queued for the next live beat.
+        return False
+    key = _cap_key(do)
+    limit = mind_cap(do) if do in MIND_CAPS else None
+    with _caps_lock():
+        day = dt.datetime.fromtimestamp(hand.now(), dt.timezone.utc).strftime("%Y-%m-%d")
+        counts, charged = _caps_state(day)
+        if op in charged and (not today_only or charged[op] == day):
+            return False
+        if limit is not None and counts.get(key, 0) >= limit:
+            raise ValueError(f"today's {limit} {CAP_LABELS.get(key, key)} intent(s) are spent (UTC day)")
+        counts[key] = counts.get(key, 0) + 1
+        charged[op] = day
+        _write_caps(day, counts, charged)
+    return True
+
+
 def _cap_key(do: str) -> str:
     return CAP_SHARED.get(do, do)
 
@@ -769,19 +849,20 @@ def _count_capped(do: str, limit: int | None = None) -> None:
         limit = mind_cap(do)
     with _caps_lock():
         day = dt.datetime.fromtimestamp(hand.now(), dt.timezone.utc).strftime("%Y-%m-%d")
-        counts = _caps_today(day)
+        counts, charged = _caps_state(day)
         if limit is not None and counts.get(key, 0) >= limit:
             raise ValueError(f"today's {limit} {CAP_LABELS.get(key, key)} intent(s) are spent (UTC day)")
         counts[key] = counts.get(key, 0) + 1
-        path = _caps_path()
-        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".caps.", suffix=".new")
-        try:
-            with os.fdopen(fd, "w") as fh:
-                fh.write(json.dumps({"day": day, "counts": counts}) + "\n")
-            os.replace(tmp, path)
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
+        _write_caps(day, counts, charged)
+
+
+#: True while `resume` replays a deferred intent whose daily
+#: allowance was already charged when it was first admitted:
+#: the replay is the same intent, so the spent-count check and
+#: the charge do not run again for it. The off switch (a cap
+#: of 0) still refuses it: switching an intent off stops its
+#: held work too, never just its fresh admissions.
+_counted_replay: contextvars.ContextVar[bool] = contextvars.ContextVar("tick_counted_replay", default=False)
 
 
 def _within_cap(do: str) -> None:
@@ -789,6 +870,8 @@ def _within_cap(do: str) -> None:
     name = MIND_CAPS[do][0]
     if cap == 0:
         raise ValueError(f"{do} is off ({name} in secrets/teeny.env)")
+    if _counted_replay.get():
+        return
     key = _cap_key(do)
     used = _caps_today().get(key, 0)
     if used >= cap:
@@ -842,7 +925,20 @@ def _hand_to_mind(intent: Mapping[str, Any], tick: str) -> Json:
 
 def _open_issue(i):
     _within_cap("open_issue")
-    return "gh", ["open-issue"], {"repo": _id(i, "repo"), "title": _text(i, "title"), "body": _text(i)}
+    body = {"repo": _id(i, "repo"), "title": _text(i, "title"), "body": _text(i)}
+    op = i.get("op")
+    if op is not None:
+        # A caller retrying a create whose answer was
+        # lost names the operation it is retrying: the
+        # identity reaches the hand, whose ledger
+        # reconciles it instead of filing a second
+        # issue. The beat's own sends overwrite it with
+        # their stable per-intent identity.
+        if not isinstance(op, str) or not re.fullmatch(r"[0-9a-f]{8,64}", op):
+            raise ValueError('"op" is the hex identity of one create operation: '
+                             "retry a lost create under the op its first answer named")
+        body["op"] = op
+    return "gh", ["open-issue"], body
 
 
 def _queue_task(i):
@@ -2200,15 +2296,32 @@ def _rewrite(do: str, intent: Mapping[str, Any], length: int, limit: int, deadli
     return {**intent, "text": text}, log
 
 
-def _send(do: str, name: str, argv: list[str], body: Any, deadline: float) -> tuple[int, Json, Json | None]:
+def _send(do: str, name: str, argv: list[str], body: Any, deadline: float,
+          charge: bool = True, env: Mapping[str, str] | None = None) -> tuple[int, Json, Json | None]:
     """The hand call, and once more after a short pacing wait when the beat
     has the time. The third value says how it was held back (None when it
     was not): its `rule` (the pacing's, or JUDGE_OUTAGE), and `deferred` when
     it is still held and should wait for the next beat. A judge outage is
-    never retried in the same beat: the judge has just spent its own asks."""
-    if do in MIND_CAPS:
+    never retried in the same beat: the judge has just spent its own asks.
+    CHARGE is False when this call replays an intent the daily allowance
+    already counted (a deferred replay, a same-beat rewrite): one admitted
+    intent is charged once, however often its send is retried."""
+    if charge and do in MIND_CAPS:
         _count_capped(do)
-    code, out = _run_hand(name, argv, body)
+    code, out = _run_hand(name, argv, body, **({"env": env} if env is not None else {}))
+    result = out.get("result") if isinstance(out.get("result"), dict) else out
+    if do == "open_issue" and code == 0 and result.get("open_not_sent"):
+        # The hand sent nothing (its ledger could not
+        # record the create's intent): held for the next
+        # beat, never landed as done.
+        return code, out, {"rule": "open_not_sent", "deferred": True}
+    if do == "open_issue" and code == 0 and result.get("open_uncertain"):
+        # The hand cannot tell whether GitHub accepted
+        # the create: held under the same operation
+        # identity, so the next beat reconciles it
+        # against the ledger instead of reporting it
+        # failed (or filing it again under a new name).
+        return code, out, {"rule": "open_uncertain", "deferred": True}
     if do in RETRIED and _judge_failed(code, out):
         return code, out, {"rule": JUDGE_OUTAGE, "deferred": True}
     wait = _paced_wait(do, code, out)
@@ -2221,7 +2334,7 @@ def _send(do: str, name: str, argv: list[str], body: Any, deadline: float) -> tu
         return code, out, {**paced, "deferred": True}
     time.sleep(pause)
     paced["waited"] = round(pause, 3)
-    code, out = _run_hand(name, argv, body)
+    code, out = _run_hand(name, argv, body, **({"env": env} if env is not None else {}))
     if do in RETRIED and _judge_failed(code, out):
         paced.update(rule=JUDGE_OUTAGE, deferred=True)
     elif _paced_wait(do, code, out) is not None:
@@ -2233,33 +2346,426 @@ def _deferred_path() -> Path:
     return hand.state_dir() / "tick" / "deferred.json"
 
 
-def _load_deferred() -> list[Json]:
+def _fenced_path() -> Path:
+    return hand.state_dir() / "tick" / "deferred-fenced.json"
+
+
+def _fenced_create(item: Mapping[str, Any]) -> bool:
+    """A queued issue create. Every create is fenced
+    from the merge-base reader, not only one whose
+    outcome is unresolved: that reader rebuilds a
+    plain create from the shared queue without the
+    operation identity and checks the hold's age
+    only after dispatch, so a plain create still
+    queued when its hold expires — one that survived
+    a handoff unsent — would be published stale by
+    a rollback, and restoring this reader afterwards
+    could not unpublish it. Fenced, the record stands
+    in a file of its own, under a `do` that reader
+    refuses, so a version handoff can neither
+    publish it late, publish it a second time, nor
+    discard it — the older reader clears
+    `deferred.json` before dispatch and drops the
+    verbs it does not know, so a create kept there
+    would also lose its pending recovery on
+    rollback. This reader translates it back and
+    reconciles it first, as it always did; a create
+    the rollback could not send simply waits in the
+    fenced file until this reader runs again, and
+    meets the send-expiry refusal then if its hold
+    has passed."""
+    return item.get("do") == "open_issue"
+
+
+class QueueUnreadable(Exception):
+    """A queue file exists but cannot be read as the
+    queue it is. Distinct from a missing file (an
+    empty queue): overwriting an unreadable file
+    with a partial snapshot would drop whatever it
+    held, so every path that meets one stops and
+    leaves both files exactly as they stand."""
+
+
+def _read_queue(path: Path) -> list[Json]:
     try:
-        items = json.loads(_deferred_path().read_text())
-    except (OSError, ValueError):
+        text = path.read_text()
+    except FileNotFoundError:
         return []
-    return [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+    except UnicodeDecodeError as exc:
+        # Bytes that are not text are as unreadable
+        # as bytes that are not JSON: the beat must
+        # report the queue error and leave the file
+        # standing, not die on the decode.
+        raise QueueUnreadable(f"{path.name}: not UTF-8 text") from exc
+    except OSError as exc:
+        raise QueueUnreadable(f"{path.name}: {type(exc).__name__}") from exc
+    try:
+        items = json.loads(text)
+    except ValueError as exc:
+        raise QueueUnreadable(f"{path.name}: not JSON") from exc
+    if not isinstance(items, list):
+        raise QueueUnreadable(f"{path.name}: not a list")
+    return [i for i in items if isinstance(i, dict)]
 
 
-def _save_deferred(items: list[Json]) -> None:
-    path = _deferred_path()
+def _queue_key(item: Mapping[str, Any]) -> str:
+    return json.dumps(item, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _op_key(item: Mapping[str, Any]) -> str | None:
+    op = item.get("op")
+    return op if isinstance(op, str) and re.fullmatch(r"[0-9a-f]{8,64}", op) else None
+
+
+def _create_key(item: Mapping[str, Any]) -> str:
+    """A create's identity apart from the stamps that
+    say where it lives: the fenced copy and the shared
+    copy of one create differ only in `do` and
+    `fenced`, so the key drops both."""
+    return _queue_key({k: v for k, v in item.items() if k not in ("do", "fenced")})
+
+
+def _admitting_key(item: Mapping[str, Any]) -> str:
+    """A create's admitting identity apart from every
+    stamp a checkpoint adds after admission: the
+    operation identity itself and the outcome stamps
+    (`may_have_published`, `rule`, `counted`) a
+    pre-send or timeout checkpoint writes beside it.
+    Two admissions differ in the beat, slot or words
+    they carry, so those stay in the key; one
+    admission's copies — the op-bearing fenced
+    checkpoint and the op-less shared copy a stop
+    between the queue replacements leaves behind —
+    name the same key."""
+    return _queue_key({k: v for k, v in item.items()
+                       if k not in ("do", "fenced", "op", "may_have_published",
+                                    "rule", "counted")})
+
+
+def _load_deferred() -> list[Json]:
+    fenced: list[Json] = []
+    fenced_ops: set[str] = set()
+    fenced_create_keys: set[str] = set()
+    fenced_admitting_keys: set[str] = set()
+    fenced_terminal_admissions: set[str] = set()
+    seen: set[str] = set()
+    for raw in _read_queue(_fenced_path()):
+        item = {**raw, "do": "open_issue", "fenced": True} \
+            if raw.get("do") == "open_issue_fenced" else {**raw, "fenced": True}
+        op = _op_key(item)
+        if op is not None:
+            if op in fenced_ops:
+                continue
+            fenced_ops.add(op)
+        elif _queue_key(item) in seen:
+            continue
+        seen.add(_queue_key(item))
+        if item.get("do") == "open_issue":
+            fenced_create_keys.add(_create_key(item))
+            fenced_admitting_keys.add(_admitting_key(item))
+        if isinstance(item.get("terminal"), dict):
+            # A decided record's admission identity:
+            # the beat and slot that admitted the
+            # intent. Its plain twin in the shared
+            # file — left by a stop between the
+            # fenced write and the shared rewrite —
+            # carries the same identity and no
+            # terminal, and merges into this record
+            # below instead of dispatching beside it.
+            fenced_terminal_admissions.add(
+                f"{item.get('tick')}:{item.get('n', 0)}")
+        fenced.append(item)
+    queued: list[Json] = []
+    for item in _read_queue(_deferred_path()):
+        op = _op_key(item)
+        if op is None and item.get("do") == "open_issue" \
+                and (_create_key(item) in fenced_create_keys
+                     or _admitting_key(item) in fenced_admitting_keys
+                     or _issue_op(item.get("tick"), item.get("n", 0),
+                                  item.get("intent") or {}) in fenced_ops):
+            # A create with no operation identity whose
+            # fenced copy already stands: the shared
+            # copy is the stale half of a stop between
+            # the fenced write and the shared rewrite.
+            # The copies merge by the create's admitting
+            # identity — the operation its beat, slot
+            # and words derive, or those same fields
+            # apart from the stamps the checkpoint
+            # added — because the checkpoint that
+            # assigned the identity is exactly what the
+            # stop interrupted: keyed on the identity
+            # itself, the op-bearing fenced copy and
+            # this op-less one would both reload and
+            # replay the create in the same beat. The
+            # fenced checkpoint wins.
+            continue
+        if op is not None and op in fenced_ops:
+            # The fenced copy of this operation is the
+            # checkpoint; the shared copy is stale — a
+            # stop between the writes below left it
+            # behind. Copies merge by operation
+            # identity, never by serialized fields, so
+            # the stale copy cannot replay the create
+            # a second time beside its fenced twin.
+            continue
+        if isinstance(item.get("terminal"), dict) and _queue_key(item) in seen:
+            # The fenced twin of this decided record
+            # already stands (a stop between the
+            # fenced write and the shared rewrite):
+            # the shared copy is stale and must not
+            # replay beside it.
+            continue
+        if f"{item.get('tick')}:{item.get('n', 0)}" in fenced_terminal_admissions:
+            # The plain twin of a fenced terminal
+            # record: the stop landed after the
+            # terminal copy was written and before
+            # the shared file was replaced, so this
+            # copy still carries neither an operation
+            # key nor a terminal result. The copies
+            # merge by their admission identity —
+            # the original beat and slot — and the
+            # terminal record stands: recovery
+            # finalizes its decision instead of
+            # dispatching the same intent again
+            # under a later guard decision (an
+            # expired or refused post must never
+            # publish beside its own refusal).
+            continue
+        if item.get("do") == "open_issue_fenced":
+            # A fenced record an older build of this
+            # reader left in the shared queue: it joins
+            # the fenced records (once) and the next
+            # save moves it out of the older reader's
+            # reach.
+            back = {**item, "do": "open_issue", "fenced": True}
+            if op is not None:
+                fenced_ops.add(op)
+                fenced.append(back)
+            elif _queue_key(back) not in seen:
+                seen.add(_queue_key(back))
+                fenced.append(back)
+        else:
+            queued.append(item)
+    return [*fenced, *queued]
+
+
+def _write_queue(path: Path, items: list[Json]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(items, ensure_ascii=False) + "\n")
     os.replace(tmp, path)
 
 
+def _resides_fenced(item: Mapping[str, Any]) -> bool:
+    """Where a record lives, apart from what its
+    outcome says: once a create has entered the
+    fenced file it stays there until it leaves the
+    queue for good. A reconciliation that proves
+    it unsent (`open_not_sent`) settles the outcome;
+    it does not move the record back to the shared
+    file, because that move is the one a stop
+    between the two replacements turns into a lost
+    request."""
+    return _fenced_create(item) or (
+        item.get("do") == "open_issue" and item.get("fenced") is True) or (
+        # A decided outcome lives fenced whatever
+        # its verb: the merge-base reader ignores
+        # the terminal record and would dispatch
+        # the work again — a refused reply could
+        # publish under a later allow — so the
+        # record waits where only this reader
+        # finalizes it.
+        isinstance(item.get("terminal"), dict))
+
+
+def _save_deferred(items: list[Json]) -> None:
+    stamped = [{**i, "fenced": True} if _fenced_create(i) else i for i in items]
+    fenced = [{**i, "do": "open_issue_fenced"} if i.get("do") == "open_issue" else i
+              for i in stamped if _resides_fenced(i)]
+    queued = [i for i in stamped if not _resides_fenced(i)]
+    # Ownership moves between two independently
+    # replaced files, so the writes are ordered to
+    # make every stop recoverable: a record is
+    # never in neither file, and this reader never
+    # meets two operations where one was queued.
+    # Entering records land in the fenced file
+    # first (a stop leaves both copies; the load
+    # merges them by operation identity and the
+    # fenced checkpoint wins, and a plain copy an
+    # older reader sends meanwhile carries the
+    # same admitted title the hand's create-outcome
+    # adopts, so it reconciles instead of
+    # publishing twice). Leaving records — settled
+    # for good — stay fenced through the shared
+    # write and leave last, so a stop never
+    # resurrects one as a plain record.
+    new_ops = {op for i in fenced if (op := _op_key(i)) is not None}
+    # A departing terminal record leaves last like
+    # an op-bearing one, key or no key: while it
+    # stands fenced it suppresses its plain twin
+    # by admission identity, and dropping it from
+    # the fenced file before the shared rewrite
+    # removes that twin would resurrect work
+    # already decided. It stays through the
+    # shared write and leaves in the final fenced
+    # write below.
+    leaving = [i for i in _read_queue(_fenced_path())
+               if ((op := _op_key(i)) is not None and op not in new_ops
+                   and all(_op_key(q) != op for q in queued))
+               or (isinstance(i.get("terminal"), dict)
+                   and _queue_key(i) not in {_queue_key(f) for f in fenced})]
+    if leaving:
+        _write_queue(_fenced_path(), [*fenced, *leaving])
+        _write_queue(_deferred_path(), queued)
+    _write_queue(_fenced_path(), fenced)
+    if not leaving:
+        _write_queue(_deferred_path(), queued)
+
+
 def _defer(item: Json) -> None:
     _save_deferred([*_load_deferred(), item])
+
+
+def _terminal_record(entry: Mapping[str, Any]) -> Json:
+    """The decided outcome of one intent, as the queue
+    carries it: persisted on the item before the
+    outcome is reported, so a beat that stops between
+    the report and the item leaving the queue leaves
+    recovery a decision to finalize — never a dispatch
+    to repeat. A retained dispatch checkpoint alone
+    does not reproduce the reported outcome: a guard
+    refusal reported one beat could, dispatched again
+    the next, publish the issue while the inbox still
+    holds the refusal under the same `tick:n`
+    identity (`stimuli.add` keeps the first)."""
+    return {k: entry[k] for k in
+            ("status", "result", "paced", "rewrite", "rewritten", "resolved", "pitched", "note", "learned",
+             "charge_key")
+            if k in entry}
+
+
+def _issue_op(tick: Any, n: Any, intent: Mapping[str, Any]) -> str:
+    """One admitted issue create's stable operation identity,
+    derived from the beat and slot that admitted it and the
+    words it carries: the same queued create names the same
+    identity on its first send and on every replay, while a
+    later beat deciding the same words again is a new
+    admission with a new identity. The gh hand reads it as
+    the create's idempotency key, so a replay whose first
+    POST landed is answered from its ledger, never
+    published twice."""
+    named = json.dumps({"tick": str(tick), "n": n, "repo": intent.get("repo"),
+                        "title": intent.get("title"), "text": intent.get("text")},
+                       ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(named.encode()).hexdigest()[:32]
+
+
+def _admitted_title(title: Any) -> str | None:
+    """The title the gh hand's guard admits for a requested one: the
+    house style the guard applies to a GitHub title (256 units,
+    handles kept), so a replay compares the words the hand would
+    publish, not the raw request it may rewrite."""
+    if not isinstance(title, str):
+        return None
+    return apply_house_style(title, max_length=256, strip_handles=False).text
+
+
+def _reconciled_create(op: str, repo: Any, title: Any = None) -> Json | None:
+    """What the gh hand's ledger already proves about the
+    queued create OP, asked before a replay sends anything:
+    the landed issue's answer when the create already
+    opened, {"uncertain": True} when an intent stands with
+    no completion — the POST may have landed, so the
+    replay must still go to the hand (which reconciles
+    against GitHub before any second POST) and no refusal
+    may call it unsent — and None when the replay must
+    still go to the hand with nothing proven either way
+    (no record, a refused or rejected attempt). A lookup
+    that cannot be read answers {"unreadable": True},
+    never a settled result: it proves nothing about the
+    create, so a caller holding an earlier admission for
+    this identity keeps its read-only reconciliation
+    eligibility instead of the lookup's failure reading
+    as proof the create settled unsent."""
+    try:
+        admitted = _admitted_title(title) if isinstance(title, str) else None
+        code, out = _run_hand("gh", ["create-outcome"],
+                              {"repo": repo, "nonce": op,
+                               **({"title": admitted} if admitted else {})})
+    except (OSError, subprocess.SubprocessError):
+        # The lookup itself could not be read (a timeout,
+        # a spawn failure): that proves nothing about the
+        # create, so the replay proceeds and the hand's
+        # own deduplication by this identity guards the
+        # send — dropping the queued create here would
+        # lose work the ledger may already hold.
+        return {"unreadable": True}
+    result = out.get("result") if isinstance(out.get("result"), dict) else out
+    if code == 0 and result.get("outcome") == "uncertain":
+        return {"uncertain": True}
+    if code == 0 and result.get("outcome") in ("not_sent", "failed"):
+        # The ledger proves this attempt published
+        # nothing (refused unsent, or GitHub rejected
+        # it): a queued uncertainty recorded earlier is
+        # settled by this proof, and only by it — an
+        # unreadable lookup or no record proves neither
+        # way and leaves the queued state standing.
+        # `failed` rides along: a rejected POST already
+        # reached GitHub, so a dispatch that can send
+        # another one is a new send for the day's cap,
+        # unlike a refusal that sent nothing.
+        return {"unsent": True, "failed": result.get("outcome") == "failed"}
+    if code != 0:
+        # The hand answered with a failure instead of an
+        # outcome (its ledger unreadable, say): as with a
+        # lookup that could not run at all, nothing about
+        # the create is proven either way.
+        return {"unreadable": True}
+    if result.get("outcome") != "opened":
+        return None
+    # The recorded title is the admitted one the hand
+    # published, already house-styled once: the request
+    # is styled once and compared against it as
+    # recorded, never styled a second time (a second
+    # pass rewrites some admitted titles again).
+    if isinstance(title, str) and result.get("title") is not None and \
+            str(result.get("title")).strip() != (_admitted_title(title) or "").strip():
+        # The identity landed, but for different words:
+        # reporting it as this request's issue would
+        # tell the caller its revised create exists
+        # when it does not. The replay is refused as a
+        # mismatch; the landed issue stands as itself.
+        return {"mismatch": True, "landed_title": result.get("title")}
+    return {"status": "ok", "result": {"opened_issue": repo, "number": result.get("number"),
+                                       "html_url": result.get("html_url"), "already_opened": True}}
 
 
 def _landed(entry: Json, do: str, intent: Mapping[str, Any], code: int, out: Json,
             parked: list[str], set_now: list[int]) -> None:
     """Writes a hand's answer into the intent's entry and tells the surface's
     queue; an answer that went out resolves its waiting follow-ups."""
-    entry["status"] = "done" if code == 0 else "refused" if code == 2 else "error"
+    landed_result = out.get("result") if isinstance(out.get("result"), dict) else out
+    if do == "open_issue" and code == 0 and landed_result.get("open_uncertain"):
+        # The hand cannot tell whether GitHub accepted
+        # the create. However this answer reaches the
+        # completion path — a replay whose hold expired
+        # while the send was in flight, a held create
+        # displaced by another — expiry stops further
+        # sends; it never converts uncertainty into a
+        # confirmed success. The create is refused as
+        # unresolved (never marked replied, never
+        # resolving follow-ups), and its identity stays
+        # in the hand's ledger for reconciliation.
+        entry["status"] = "refused"
+        entry["result"] = {**out, "uncertain": True,
+                           "refused": out.get("refused") or (
+                               "whether GitHub accepted it is still unknown: the issue may "
+                               "already have been published, so it was not sent again")}
+        return
+    not_sent = do == "open_issue" and code == 0 and bool(landed_result.get("open_not_sent"))
+    entry["status"] = "error" if not_sent else "done" if code == 0 else "refused" if code == 2 else "error"
     entry["result"] = out
-    if code == 0 and not out.get("dry_run"):
+    if code == 0 and not not_sent and not out.get("dry_run"):
         _mark(do, intent, "replied")
         if do == "reply_x":
             learned = _learn_x_regular(intent)
@@ -2271,7 +2777,7 @@ def _landed(entry: Json, do: str, intent: Mapping[str, Any], code: int, out: Jso
             resolved = stimuli.resolve(refs, keep=set_now)
             if resolved:
                 entry["resolved"] = resolved
-    elif code == 0:
+    elif code == 0 and not not_sent:
         _mark(do, intent, "drafted")
     elif code == 2:
         _mark(do, intent, "refused")
@@ -2280,33 +2786,283 @@ def _landed(entry: Json, do: str, intent: Mapping[str, Any], code: int, out: Jso
 def resume(deadline: float) -> list[Json]:
     """Sends what the last beat deferred, first and as the mind decided it,
     without asking again: the outcome reaches the mind in this beat's batch.
-    The list is cleared before anything is sent (a beat that dies halfway
-    never sends it twice; the hands' ledgers refuse a second answer anyway).
-    One still held is kept for the next beat, until DEFERRED_MAX_AGE_SECS,
-    and then goes back to the mind as refused. Once the beat is past its
+    The queue is rewritten after each item, never cleared up front: an item
+    leaves it only once its outcome — sent, refused, or kept for the next
+    beat — is persisted, so a beat that dies halfway drops nothing (a replay
+    of an item whose send may have landed is safe: the hands' ledgers refuse
+    a second answer, and a queued issue create carries its stable operation
+    identity — persisted in the queue before it is sent — so its replay is
+    reconciled against the gh hand's ledger, and against GitHub itself when
+    the ledger is uncertain, before anything is sent again). An item
+    held past its age limit (DEFERRED_MAX_AGE_SECS, or X_PAUSE_MAX_AGE_SECS
+    for a credit pause) is refused before anything is sent, never published
+    late; an issue create also carries that limit to the hand as `not_after`,
+    so a send queued past it is refused unsent there too. A replay of an
+    intent the daily allowance already counted (`counted`) is neither
+    re-checked against the cap nor charged again. Once the beat is past its
     budget (TEENY_TICK_BUDGET_SECS) the rest are kept unsent for the next."""
     items = _load_deferred()
     if not items:
         return []
-    _save_deferred([])
     results: list[Json] = []
-    for item in items:
+    kept: list[Json] = []
+    for index, item in enumerate(items):
         do, intent = item.get("do"), item.get("intent") or {}
-        entry: Json = {"do": do}
+        entry: Json = {"do": do, "charge_key": f"{item.get('tick')}:{item.get('n', 0)}"}
+        # A create already queued as uncertain keeps
+        # that state until reconciliation proves an
+        # outcome: a lookup that cannot be read proves
+        # nothing, so the expiry and off-switch refusals
+        # below must not re-report it as unsent.
+        create_uncertain = bool(item.get("may_have_published")) or item.get("rule") == "open_uncertain"
+        create_rejected = False
+        settled_unsent = False
         try:
+            terminal = item.get("terminal")
+            if isinstance(terminal, dict) and terminal.get("status") in ("done", "refused", "error"):
+                # The outcome was decided and persisted
+                # before it was reported: finalize it
+                # without dispatching anything again.
+                # Reporting it again is safe — the inbox
+                # keeps the first report under this
+                # `tick:n` identity — so whether or not
+                # the earlier report landed, the mind
+                # hears this outcome exactly once and
+                # the create is never sent twice.
+                entry.update(terminal)
+                entry["intent"] = dict(intent)
+                results.append(entry)
+                _report(str(item.get("tick")), item.get("n", 0), entry)
+                if not _charge_entry(entry):
+                    # The charge failed: keep the terminal
+                    # record in `kept`, or a later item's
+                    # save overwrites the queue without it
+                    # and the charge retries against a
+                    # record that no longer stands.
+                    kept.append(item)
+                    continue  # the terminal record stands; the next beat charges it
+                try:
+                    _save_deferred([*items[index + 1:], *kept])
+                except (OSError, QueueUnreadable):
+                    # The decided outcome is already
+                    # appended and reported exactly
+                    # once; a cleanup failure leaves
+                    # the terminal record standing for
+                    # the next beat to finalize again,
+                    # never a dispatch failure that
+                    # rewrites or repeats this entry.
+                    pass
+                continue
             if time.monotonic() >= deadline:
                 # Out of time (a judge that times out takes up to two minutes an
                 # ask): nothing more is sent this beat; the next one sends it.
                 entry.update(status="deferred", result={"kept": "the beat ran out of time"})
-                _defer(item)
+                kept.append(item)
                 entry["intent"] = dict(intent)
                 results.append(entry)
+                try:
+                    _save_deferred([*items[index + 1:], *kept])
+                except (OSError, QueueUnreadable):
+                    pass  # as above: the entry stands once; the queue is re-read next beat
                 continue
+            if do == "open_issue":
+                # Reconciliation is read-only, so it runs
+                # before the send-expiry checks below: the
+                # hold's deadline stops new writes, never
+                # the discovery of what already landed. A
+                # create confirmed landed is reported as
+                # opened even after the hold expires; one
+                # not confirmed meets the expiry refusal.
+                # The identity is persisted in the queue
+                # before anything is sent, and the outcome
+                # is reported before the item leaves the
+                # queue, so a beat that stops between the
+                # two reports the same outcome again
+                # instead of losing it.
+                op = item.get("op") if isinstance(item.get("op"), str) and \
+                    re.fullmatch(r"[0-9a-f]{8,64}", item.get("op")) else \
+                    _issue_op(item.get("tick"), item.get("n", 0), intent)
+                if item.get("op") != op or (create_uncertain and not item.get("may_have_published")):
+                    # The pre-send checkpoint carries the
+                    # publication uncertainty beside the
+                    # identity: an interruption during the
+                    # replay must not leave an earlier
+                    # open_not_sent rule standing as proof
+                    # the original POST never landed.
+                    item = {**item, "op": op,
+                            **({"may_have_published": True} if create_uncertain else {})}
+                    _save_deferred([item, *items[index + 1:], *kept])
+                try:
+                    repo = _id(intent, "repo")
+                except ValueError:
+                    repo = intent.get("repo")
+                landed = _reconciled_create(op, repo, intent.get("title"))
+                if landed is not None and landed.get("unreadable"):
+                    # The lookup could not be read: it
+                    # settles nothing, so the replay
+                    # proceeds to the hand (whose own
+                    # deduplication guards the send) with
+                    # its queued uncertainty exactly as
+                    # it stood.
+                    landed = None
+                if landed is not None and landed.get("uncertain"):
+                    # An intent with no completion: the
+                    # create may already be published. The
+                    # replay still goes to the hand, which
+                    # reconciles it before any second POST;
+                    # but if the hold below refuses it, the
+                    # refusal must keep the uncertainty
+                    # visible instead of calling it unsent.
+                    create_uncertain = True
+                    landed = None
+                if landed is not None and landed.get("mismatch"):
+                    raise ValueError("the issue this create's identity already opened carries a "
+                                     "different title, so this replay was not sent as written")
+                if landed is not None and landed.get("unsent"):
+                    # The ledger proves the earlier attempt
+                    # published nothing: the queued
+                    # uncertainty is settled, and the hold
+                    # checks below may refuse it as unsent.
+                    # A rejection (`failed`) rides along: a
+                    # new send after it spends today's
+                    # allowance, never yesterday's charge.
+                    create_uncertain = False
+                    settled_unsent = True
+                    create_rejected = bool(landed.get("failed"))
+                    landed = None
+                if landed is not None:
+                    entry["paced"] = {"resumed": True, "deferred_at": item.get("deferred_at"),
+                                      "held_by": item.get("rule") or PACED.get(do),
+                                      "reconciled": True}
+                    _landed(entry, do, intent, 0, landed, [], [])
+                    entry["intent"] = dict(intent)
+                    results.append(entry)
+                    # A confirmed opening is a decided
+                    # outcome like any other: persist it
+                    # as the item's terminal record
+                    # before reporting, so a stop before
+                    # removal leaves recovery the
+                    # confirmation to finalize instead
+                    # of a lookup that may come back
+                    # unreadable and contradict it.
+                    try:
+                        _save_deferred([{**item, "terminal": _terminal_record(entry)},
+                                        *items[index + 1:], *kept])
+                    except (OSError, QueueUnreadable) as exc:
+                        entry.update(status="error",
+                                     result={"error": f"the deferred queue cannot be read ({exc}); "
+                                                      "the confirmed opening was not reported and its "
+                                                      "checkpoint stands for the next beat"})
+                        _report(str(item.get("tick")), item.get("n", 0), entry,
+                                identity=f"{item.get('tick')}:{item.get('n', 0)}:queue")
+                        # Stop the replay pass: the save
+                        # may have committed the terminal
+                        # record to the fenced file before
+                        # failing, and a later item's save
+                        # could overwrite that decision
+                        # with this older item. The queue
+                        # on disk — checkpoint and any
+                        # committed terminal record —
+                        # stands for the next beat.
+                        break
+                    _report(str(item.get("tick")), item.get("n", 0), entry)
+                    if not _charge_entry(entry):
+                        # As above: the just-saved terminal
+                        # record rides in `kept`, so a later
+                        # item's save cannot drop it before
+                        # the charge retries.
+                        kept.append({**item, "terminal": _terminal_record(entry)})
+                        continue  # the terminal record stands; the next beat charges it
+                    try:
+                        _save_deferred([*items[index + 1:], *kept])
+                    except (OSError, QueueUnreadable):
+                        pass  # the terminal record stands; the next beat finalizes it
+                    continue
+            if do == "open_issue" and not hand.dry_run() and (
+                    item.get("preview_only")
+                    or (item.get("rule") == "dispatching"
+                        and not item.get("may_have_published") and not item.get("counted"))):
+                # A first rehearsal's checkpoint (or a
+                # pre-marker one: a live dispatch
+                # checkpoint always carries its
+                # publication uncertainty) is no live
+                # request: reconciliation above already
+                # reported anything the ledger proved
+                # landed, and nothing here may charge
+                # or dispatch the previewed draft live.
+                # A create queued live before its
+                # rehearsal carries neither mark and
+                # stays retryable below.
+                raise ValueError("previewed only in a rehearsal: no live request was made, "
+                                 "so the issue was not sent")
             if _paused_since(item) is not None and hand.now() - _paused_since(item) >= X_PAUSE_MAX_AGE_SECS:
                 # Held for X's credits longer than that and the beat was not there to send it (it was stopped): the thread
                 # has moved on, so it goes back to the mind as refused instead of going out late as written.
                 raise ValueError("held more than a day because X's API credits had run out: too old to send as it was written")
-            name, argv, body = ROUTES[do](intent)
+            deferred_at = float(item.get("deferred_at") or 0)
+            keep_limit = X_PAUSE_MAX_AGE_SECS if item.get("rule") == X_PAUSED else DEFERRED_MAX_AGE_SECS
+            if hand.now() - deferred_at >= keep_limit:
+                # The hold has run out: refused before the hand is
+                # called, so an old decision is never published
+                # after the hour it was held for. The refusal
+                # names what held it, as the hand's own answer
+                # used to.
+                held_by = item.get("rule") or PACED.get(do)
+                if create_uncertain:
+                    # Expiry stops new writes; it does not
+                    # turn an unknown outcome into a
+                    # refusal that reads as unsent. The
+                    # item leaves the queue unresolved, and
+                    # the report says the issue may already
+                    # be published.
+                    raise ValueError("held an hour and whether GitHub accepted it is still unknown: "
+                                     "the issue may already have been published, so it was not sent again")
+                if held_by == JUDGE_OUTAGE:
+                    raise ValueError("held an hour: the content guard's judge could not be reached "
+                                     "(a model outage, not your words), so it was not sent")
+                if held_by == "open_not_sent":
+                    raise ValueError("held an hour: the hand could not record its intent, "
+                                     "so the issue was not sent")
+                raise ValueError(f"{held_by or 'held'}: held {keep_limit // 60} minutes without going out; "
+                                 "too old to send as it was written")
+            counted = bool(item.get("counted"))
+            if do == "open_issue":
+                # The replay exemption stands only on a
+                # durable charge under this operation: a
+                # queue flag written before the charge
+                # landed (a beat stopped between the
+                # checkpoint and the count) proves
+                # nothing, so the charge is made below,
+                # before the send, instead of skipped.
+                # A retry that can send a new POST — after
+                # a rejection, or while the earlier create
+                # is still uncertain (its hand reconciles
+                # read-only first, but may then POST) —
+                # stands only on a charge dated today. A
+                # rejection an earlier beat proved (its
+                # rehearsal checkpoint persisted
+                # `charge_required` beside the settled
+                # rule) keeps that requirement when this
+                # beat's lookup cannot be read: yesterday's
+                # charge never authorizes the new send.
+                charge_required = create_rejected or bool(item.get("charge_required"))
+                counted = (_admission_charged_today(op) if (charge_required or create_uncertain)
+                           else _admission_charged(op))
+            # An uncertain replay passes the route's cap
+            # check so read-only reconciliation can run
+            # at a spent cap; the charge below decides
+            # whether it may POST.
+            token = _counted_replay.set(counted or create_uncertain)
+            try:
+                name, argv, body = ROUTES[do](intent)
+            finally:
+                _counted_replay.reset(token)
+            if do == "open_issue":
+                # The hand enforces the same deadline at send
+                # time: a create that reaches it past the hold
+                # is refused unsent instead of publishing late.
+                body = {**body, "op": op, "not_after": dt.datetime.fromtimestamp(
+                    deferred_at + DEFERRED_MAX_AGE_SECS, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
             if item.get("media_ids"):  # made and uploaded before it was deferred
                 body = {**body, "media_ids": item["media_ids"]}
             held_now = None
@@ -2325,26 +3081,368 @@ def resume(deadline: float) -> list[Json]:
                         if made:
                             body = {**body, "media_ids": made}
                             item = {**item, "media_ids": made}
-            code, out, paced = held_now or _send(do, name, argv, body, deadline)
+            if do != "open_issue" and held_now is None:
+                # Only a route that can establish its
+                # original write's outcome may be replayed
+                # after an interruption, and an issue
+                # create is the one queued route carrying
+                # an operation identity for that. Dispatch
+                # consumes every other item: a beat that
+                # dies inside the send cannot publish the
+                # same post twice on the next beat. A held
+                # outcome below re-queues it, since a hold
+                # sent nothing.
+                _save_deferred([*items[index + 1:], *kept])
+            if do == "open_issue" and held_now is None and time.monotonic() >= deadline:
+                # The create lookup above is read-only
+                # and may outlast the beat: a confirmed
+                # opening already returned, so what
+                # remains is an unconfirmed create.
+                # Charging or dispatching it now would
+                # let the hand subprocess run minutes
+                # past the beat budget (its not_after
+                # bounds the issue's hold, not the
+                # beat), so the item stays queued for
+                # the next beat.
+                entry.update(status="deferred", result={"kept": "the beat ran out of time"})
+                if settled_unsent:
+                    # The lookup just proved the earlier
+                    # attempt unsent (a rejection rides
+                    # as charge_required): persist that
+                    # verdict on the kept item, or a
+                    # later beat whose lookup cannot be
+                    # read resurrects the old
+                    # open_uncertain rule and tells the
+                    # mind the issue may already have
+                    # been published. No dispatch
+                    # starts here, so no new
+                    # publication uncertainty is set.
+                    item = {**item, "rule": "open_not_sent"}
+                    item.pop("may_have_published", None)
+                    if charge_required:
+                        item["charge_required"] = True
+                kept.append(item)
+                entry["intent"] = dict(intent)
+                results.append(entry)
+                try:
+                    _save_deferred([*items[index + 1:], *kept])
+                except (OSError, QueueUnreadable):
+                    pass  # the entry stands once; the queue is re-read next beat
+                continue
+            if do == "open_issue" and held_now is None:
+                # Before every create retry sends, its
+                # charge is durable under the operation
+                # and the checkpoint carries the
+                # publication uncertainty: a beat that
+                # stops inside the send leaves an item
+                # whose expiry can never call the create
+                # unsent on an unreadable lookup, and
+                # whose replay exemption a recorded
+                # charge, not a flag, proves.
+                if not counted and not hand.dry_run():
+                    try:
+                        _charge_admission(do, op, today_only=charge_required or create_uncertain)
+                    except ValueError:
+                        if not create_uncertain:
+                            raise
+                        # Today's allowance is spent: the
+                        # retry may still reconcile
+                        # read-only (confirm an opening the
+                        # ledger missed) but may not POST.
+                        body = {**body, "reconcile_only": True}
+                    counted = True
+                # A rehearsal preview must not create a
+                # durable charge (above) nor claim one:
+                # the checkpoint keeps `counted` only
+                # where a charge already stands, and the
+                # preview branch below keeps the item
+                # queued for the next live beat. Nor may
+                # a rehearsal checkpoint a new
+                # publication uncertainty: only a call
+                # that can send a live POST earns
+                # `may_have_published` before dispatch.
+                # Uncertainty from an earlier live
+                # attempt rides through the rehearsal
+                # unchanged; a known-unsent create gains
+                # none, so a beat that stops after this
+                # checkpoint never leaves expiry telling
+                # the mind to hunt for an issue a
+                # rehearsal could not have posted.
+                item = {**item, "op": op,
+                        **({"counted": True} if counted else {})}
+                if settled_unsent:
+                    # The ledger settled the earlier
+                    # attempt as unsent this beat: that
+                    # settled state is what the
+                    # checkpoint persists — the rule
+                    # beside the flag, since resume()
+                    # reads either as uncertainty — so
+                    # a beat stopped here, or a preview
+                    # completed here, never resurrects
+                    # the uncertainty the ledger just
+                    # retired. A live dispatch is the
+                    # one exception to the flag: this
+                    # attempt may publish, so an
+                    # interruption inside it must not
+                    # leave the settled rule standing
+                    # as proof nothing was sent.
+                    item["rule"] = "open_not_sent"
+                    if hand.dry_run():
+                        item.pop("may_have_published", None)
+                    else:
+                        item["may_have_published"] = True
+                elif not hand.dry_run() or create_uncertain or item.get("may_have_published"):
+                    item["may_have_published"] = True
+                else:
+                    item.pop("may_have_published", None)
+                if charge_required:
+                    # The ledger proved this create's
+                    # earlier POST reached GitHub and was
+                    # rejected: the settled checkpoint
+                    # above retires the publication
+                    # uncertainty, never the current-day
+                    # charge requirement. It persists
+                    # beside the rule, independently of
+                    # `may_have_published`, so a later
+                    # live beat whose lookup cannot be
+                    # read still spends today's admission
+                    # (or meets today's spent cap) instead
+                    # of dispatching on yesterday's charge.
+                    item["charge_required"] = True
+                _save_deferred([item, *items[index + 1:], *kept])
+            code, out, paced = held_now or _send(do, name, argv, body, deadline,
+                                                 charge=False if do == "open_issue" else not counted,
+                                                 env=READ_ENV if hand.dry_run() and do == "open_issue" else None)
             entry["paced"] = {**(paced or {}), "resumed": True, "deferred_at": item.get("deferred_at"),
                               "held_by": item.get("rule") or PACED.get(do)}
             held = bool(paced and paced.get("deferred"))
             keep = X_PAUSE_MAX_AGE_SECS if held and paced["rule"] == X_PAUSED else DEFERRED_MAX_AGE_SECS
-            if held and hand.now() - float(item.get("deferred_at") or 0) < keep:
+            if held and hand.now() - deferred_at < keep:
                 entry.update(status="deferred", result=out)
                 since = _paused_since(item) if paced["rule"] != X_PAUSED else (_paused_since(item) or hand.now())
-                _defer({**item, "rule": paced["rule"], **({"paused_at": since} if since is not None else {})})
+                kept.append({**item, "rule": paced["rule"],
+                             **({"counted": True} if held_now is None and do in MIND_CAPS else {}),
+                             **({"paused_at": since} if since is not None else {}),
+                             # A retry that sent nothing does
+                             # not settle the original POST:
+                             # the uncertainty rides beside
+                             # the new deferral reason until
+                             # the ledger proves an outcome.
+                             **({"may_have_published": True}
+                                if create_uncertain or paced["rule"] == "open_uncertain" else {})})
             else:
                 entry["paced"].pop("deferred", None)
-                _landed(entry, do, intent, code, out, [], [])
+                final = out.get("result") if isinstance(out.get("result"), dict) else out
+                preview = code == 0 and (bool(final.get("dry_run"))
+                                         or any(str(k).startswith("would_") for k in final))
+                if do == "open_issue" and preview:
+                    # A rehearsal previewed this retry and
+                    # sent nothing live: it settles no
+                    # queued live create — not an uncertain
+                    # one (whose ledger lookup may still
+                    # confirm the original opening) and not
+                    # a known-unsent one either (a preview
+                    # is not the send its queue entry
+                    # waits for, and `_landed` would drop
+                    # it as done). Every unexpired queued
+                    # create stays queued under its
+                    # identity for the next live beat; the
+                    # expiry check above already refused
+                    # any send past the hold, rehearsal or
+                    # not. Uncertainty rides only where it
+                    # already stood: a create proven unsent
+                    # gains none from being previewed.
+                    entry.update(status="deferred",
+                                 result={**({"open_uncertain": True} if create_uncertain
+                                            else {"open_not_sent": True}),
+                                         "dry_run": True,
+                                         "kept": "a rehearsal preview settles no live create"})
+                    kept_item = {**item, "op": op,
+                                 **({"counted": True} if counted else {})}
+                    if create_uncertain:
+                        kept_item["may_have_published"] = True
+                    else:
+                        # The pre-send checkpoint marked the
+                        # item speculatively; the preview
+                        # proves nothing published, and a
+                        # create already proven unsent gains
+                        # no uncertainty from being previewed.
+                        kept_item.pop("may_have_published", None)
+                    kept.append(kept_item)
+                else:
+                    if do == "open_issue" and create_uncertain and code == 0:
+                        # The final retry sent nothing (its
+                        # ledger was unavailable) after the
+                        # hold expired: expiry stops another
+                        # send, but the earlier POST may still
+                        # have landed, so the terminal result
+                        # carries that uncertainty unless the
+                        # ledger settled it above.
+                        if final.get("open_not_sent") and not final.get("open_uncertain"):
+                            merged = {**final, "open_uncertain": True}
+                            out = {**out, "result": merged} if isinstance(out.get("result"), dict) else merged
+                    elif do == "open_issue" and create_uncertain and code != 0:
+                        # The guard refused this retry (the
+                        # hand's exit 2), or the hand failed
+                        # outright: the retry was not sent,
+                        # but the earlier POST may still have
+                        # landed, and a refusal of the retry
+                        # settles nothing about it. The
+                        # refusal's reason stands and the
+                        # uncertainty rides beside it; only
+                        # the create ledger settling the
+                        # original operation (above) clears
+                        # it.
+                        if not final.get("open_uncertain") and not isinstance(final.get("number"), int):
+                            merged = {**final, "open_uncertain": True, "uncertain": True}
+                            out = {**out, "result": merged} if isinstance(out.get("result"), dict) else merged
+                    if do == "open_issue" and code == 0:
+                        # The hand reconciled this replay
+                        # read-only (today's cap spent, or
+                        # its ledger held the create) and
+                        # found the issue the earlier POST
+                        # opened: nothing was sent this
+                        # beat, exactly as when the
+                        # initial lookup found it, and the
+                        # report says so instead of
+                        # claiming the issue went out at
+                        # this beat's start. A newly
+                        # opened issue carries no such
+                        # mark and stays distinct.
+                        landed_result = out.get("result") if isinstance(out.get("result"), dict) else out
+                        if landed_result.get("already_opened"):
+                            entry["paced"] = {**entry["paced"], "reconciled": True}
+                    _landed(entry, do, intent, code, out, [], [])
+        except QueueUnreadable as exc:
+            # A queue read failed after replay started
+            # (a pre-send save): stop the pass and
+            # return what already completed, with the
+            # failure as its own diagnostic. Replacing
+            # the whole pass with "nothing deferred
+            # was sent" would erase outcomes that
+            # already landed; that message stands only
+            # for the initial load in _beat, before
+            # any item runs. The current item was not
+            # dispatched past its failed save and
+            # stays queued on disk.
+            results.append({"do": "deferred_queue", "status": "error", "intent": {},
+                            "result": {"error": f"the deferred queue cannot be read ({exc}); "
+                                                 "replay stopped, completed outcomes stand and "
+                                                 "the queue was left unchanged"}})
+            break
         except (KeyError, ValueError) as exc:
-            entry.update(status="refused", result={"refused": str(exc)})
+            entry.update(status="refused",
+                         result={"refused": str(exc), **({"uncertain": True} if create_uncertain else {})})
+        except subprocess.TimeoutExpired as exc:
+            if do == "open_issue":
+                # The hand timed out after launch: GitHub
+                # may have accepted the POST, so the item
+                # stays queued under the same identity
+                # for reconciliation instead of dropping
+                # as an ordinary error.
+                # The returned result carries the same
+                # live-or-already-uncertain condition as
+                # the queued item below: a rehearsal's
+                # timeout of a create the ledger proved
+                # unsent published nothing, and calling
+                # it uncertain would tell the mind the
+                # opposite of what the queue recorded.
+                entry.update(status="deferred",
+                             result={**({"open_uncertain": True}
+                                        if not hand.dry_run() or create_uncertain
+                                        else {"open_not_sent": True}),
+                                     "error": str(exc)[:300]})
+                kept.append({**item, "op": item.get("op") or _issue_op(item.get("tick"), item.get("n", 0), intent),
+                             # A rehearsal sends nothing:
+                             # the hand answers a preview
+                             # before any POST, so a
+                             # DRY_RUN timeout of a create
+                             # the ledger proved unsent
+                             # published nothing and must
+                             # not acquire the uncertainty
+                             # that makes expiry refuse it
+                             # as possibly published. An
+                             # uncertainty that already
+                             # stands from a live attempt
+                             # is kept exactly as it stood.
+                             **({"rule": "dispatching"} if item.get("preview_only") else
+                                {"rule": "open_uncertain", "may_have_published": True}
+                                if not hand.dry_run() or create_uncertain else {}),
+                             **({"counted": True} if do in MIND_CAPS and not item.get("preview_only") else {})})
+            else:
+                entry.update(status="error", result={"error": str(exc)[:300]})
         except (OSError, subprocess.SubprocessError, hand.HandError) as exc:
-            entry.update(status="error", result={"error": str(exc)[:300]})
+            if do == "open_issue" and create_uncertain:
+                # The dispatch itself failed (the hand
+                # could not even be spawned): that proves
+                # nothing about the earlier POST that may
+                # have landed, so the uncertain operation
+                # stays queued for reconciliation and the
+                # result carries the uncertainty, exactly
+                # as the exit-code failure path above
+                # preserves it. Dropping it as a plain
+                # error would remove the operation and
+                # leave the inbox no warning that the
+                # issue may already be published.
+                entry.update(status="deferred",
+                             result={"open_uncertain": True, "uncertain": True,
+                                     "error": str(exc)[:300]})
+                kept.append({**item, "op": item.get("op") or _issue_op(item.get("tick"), item.get("n", 0), intent),
+                             **({"rule": "dispatching"} if item.get("preview_only") else
+                                {"rule": "open_uncertain", "may_have_published": True}),
+                             **({"counted": True} if do in MIND_CAPS and not item.get("preview_only") else {})})
+            else:
+                entry.update(status="error", result={"error": str(exc)[:300]})
         entry["intent"] = dict(intent)
         results.append(entry)
+        # This item's outcome is decided. Persist it on
+        # the item, report it, and only then let the
+        # item leave the durable queue (kept items ride
+        # along): a beat that stops between the report
+        # and the save leaves recovery the persisted
+        # decision to finalize — reported again under
+        # the same identity, a duplicate the inbox
+        # absorbs — never a dispatch repeated over an
+        # outcome the mind already heard.
         if entry["status"] != "deferred":
+            try:
+                _save_deferred([{**item, "terminal": _terminal_record(entry)},
+                                *items[index + 1:], *kept])
+            except (OSError, QueueUnreadable) as exc:
+                # The decision is not durable, so it
+                # is not reported: publishing it now
+                # could let a later beat dispatch
+                # over an outcome the mind already
+                # heard. The queue error is reported
+                # instead — under its own identity,
+                # never the intent's `tick:n` — and
+                # the checkpoint stands.
+                entry.update(status="error",
+                             result={"error": f"the deferred queue cannot be read ({exc}); "
+                                              "the outcome was not reported and its checkpoint "
+                                              "stands for the next beat"})
+                _report(str(item.get("tick")), item.get("n", 0), entry,
+                        identity=f"{item.get('tick')}:{item.get('n', 0)}:queue")
+                # Stop the replay pass, as in the
+                # reconciled branch above: a partial
+                # save may already have committed
+                # this terminal record, and requeueing
+                # a dispatched non-issue intent would
+                # dispatch it again. The queue on
+                # disk stands for the next beat.
+                break
             _report(str(item.get("tick")), item.get("n", 0), entry)
+            if not _charge_entry(entry):
+                # Accounting failed after the report:
+                # the terminal record rides in kept so
+                # the removal save below cannot drop
+                # the only record the charge can be
+                # retried from.
+                kept.append({**item, "terminal": _terminal_record(entry)})
+        try:
+            _save_deferred([*items[index + 1:], *kept])
+        except (OSError, QueueUnreadable):
+            pass  # a persisted terminal record (or the kept item) stands for the next beat
     return results
 
 
@@ -2362,6 +3460,7 @@ def carry_out(intents: list[Json], tick: str, batch: list[Mapping[str, Any]] = (
         do = intent.get("do")
         entry: Json = {"do": do}
         body = None
+        checkpoint_op: str | None = None
         try:
             if do == "skip":
                 entry["status"] = "skipped"
@@ -2396,6 +3495,12 @@ def carry_out(intents: list[Json], tick: str, batch: list[Mapping[str, Any]] = (
                     entry.update(status="refused", result={"refused": _no_comments(comments), "rule": "daily_cap"})
                 else:
                     name, argv, body = ROUTES[do](intent)
+                    if do == "open_issue":
+                        # The create names its stable identity
+                        # from its first send, so the deferred
+                        # item below (and every replay of it)
+                        # carries the same one.
+                        body = {**body, "op": _issue_op(tick, n, intent)}
                     acted += 1
                     if name == "stimuli" and do in ("post_x", "pitch_x"):
                         # A pitch for the studio (STUDIO=1): filed, nothing
@@ -2423,7 +3528,64 @@ def carry_out(intents: list[Json], tick: str, batch: list[Mapping[str, Any]] = (
                                 media_later, media_ids = True, []
                             elif media_ids:
                                 body = {**body, "media_ids": media_ids}
-                    code, out, paced = held_now or _send(do, name, argv, body, deadline)
+                    if do == "open_issue" and held_now is None:
+                        # The create is persisted before its
+                        # first dispatch, under the identity
+                        # it will carry: a hand that times
+                        # out after launch (GitHub may have
+                        # accepted the POST) leaves queued
+                        # work that reconciles the same
+                        # identity next beat, never an
+                        # ordinary error with nothing to
+                        # reconcile. The checkpoint stands
+                        # until its replacement queue state
+                        # or its reported outcome is durable
+                        # (below), and it claims `counted`
+                        # only after the admission charge is
+                        # durable under the identity: a beat
+                        # stopped between the checkpoint and
+                        # the charge replays uncharged and
+                        # is charged then, never exempted
+                        # on a flag alone.
+                        checkpoint_op = body["op"]
+                        # Only a live dispatch can have
+                        # published: a rehearsal's first
+                        # checkpoint carries the identity
+                        # without claiming a possible live
+                        # send a rehearsal cannot make.
+                        _defer({"tick": tick, "n": n, "do": do, "intent": dict(intent),
+                                "deferred_at": hand.now(), "op": checkpoint_op,
+                                "rule": "dispatching",
+                                # A first rehearsal is
+                                # preview-only: its checkpoint
+                                # reconciles a stop inside the
+                                # preview, but it is no live
+                                # obligation a later live beat
+                                # may dispatch.
+                                **({"preview_only": True} if hand.dry_run()
+                                   else {"may_have_published": True})})
+                        # A rehearsal creates no durable
+                        # charge and claims none: the
+                        # checkpoint stays uncounted, so
+                        # the next live beat charges the
+                        # create when it actually sends.
+                        if not hand.dry_run():
+                            _charge_admission(do, checkpoint_op)
+                            _save_deferred([{**i, "counted": True}
+                                            if i.get("tick") == tick and i.get("n") == n
+                                            and i.get("op") == checkpoint_op else i
+                                            for i in _load_deferred()])
+                    # The rehearsal decision is captured
+                    # here, where the admission charge
+                    # was skipped, and carried into the
+                    # child hand: DRY_RUN flipping to
+                    # live before the hand starts must
+                    # not turn this preview into an
+                    # uncharged live create.
+                    code, out, paced = held_now or _send(do, name, argv, body, deadline,
+                                                         charge=do != "open_issue",
+                                                         env=READ_ENV if hand.dry_run() and do == "open_issue" else None)
+                    counted = held_now is None and do in MIND_CAPS
                     over = _too_long(code, out) if do in REWRITTEN else None
                     if over:
                         # One rewrite, same beat, same intent (not another
@@ -2435,7 +3597,7 @@ def carry_out(intents: list[Json], tick: str, batch: list[Mapping[str, Any]] = (
                             name, argv, body = ROUTES[do](intent)
                             if media_ids:
                                 body = {**body, "media_ids": media_ids}
-                            code, out, paced = _send(do, name, argv, body, deadline)
+                            code, out, paced = _send(do, name, argv, body, deadline, charge=False)
                     if paced:
                         entry["paced"] = paced
                     if paced and paced.get("deferred") and do in HELD_ONE and any(
@@ -2446,22 +3608,114 @@ def carry_out(intents: list[Json], tick: str, batch: list[Mapping[str, Any]] = (
                     elif paced and paced.get("deferred"):
                         # Still held, but decided: the next beat sends it
                         # first (resume), so nothing is reported or marked yet.
+                        # The deferred item replaces the dispatch
+                        # checkpoint in one queue write, so the
+                        # create is never ownerless between the
+                        # two; a retry that sent nothing keeps
+                        # the uncertainty the checkpoint carried.
                         entry.update(status="deferred", result=out)
-                        _defer({"tick": tick, "n": n, "do": do, "intent": dict(intent), "deferred_at": hand.now(),
-                                "rule": paced["rule"], "wait_seconds": paced.get("wait_seconds"),
-                                **({"paused_at": hand.now()} if paced["rule"] == X_PAUSED else {}),
-                                **({"media_ids": media_ids} if media_ids else {}),
-                                **({"media_later": True} if media_later else {})})
+                        deferred_item = {"tick": tick, "n": n, "do": do, "intent": dict(intent),
+                                         "deferred_at": hand.now(),
+                                         **({"op": _issue_op(tick, n, intent)} if do == "open_issue" else {}),
+                                         **({"may_have_published": True}
+                                            if paced["rule"] == "open_uncertain" else {}),
+                                         **({"preview_only": True}
+                                            if checkpoint_op and hand.dry_run() else {}),
+                                         # The dispatch checkpoint lived
+                                         # in the fenced file; its
+                                         # replacement stays there too,
+                                         # whatever outcome it carries,
+                                         # so no stop between the two
+                                         # queue writes can drop it.
+                                         **({"fenced": True} if checkpoint_op else {}),
+                                         "rule": paced["rule"], "wait_seconds": paced.get("wait_seconds"),
+                                         **({"counted": True} if counted else {}),
+                                         **({"paused_at": hand.now()} if paced["rule"] == X_PAUSED else {}),
+                                         **({"media_ids": media_ids} if media_ids else {}),
+                                         **({"media_later": True} if media_later else {})}
+                        try:
+                            if checkpoint_op:
+                                queue = _load_deferred()
+                                replaced = False
+                                for pos, queued in enumerate(queue):
+                                    if queued.get("tick") == tick and queued.get("n") == n \
+                                            and queued.get("op") == checkpoint_op:
+                                        queue[pos] = deferred_item
+                                        replaced = True
+                                        break
+                                _save_deferred(queue if replaced else [*queue, deferred_item])
+                            else:
+                                _defer(deferred_item)
+                        except (OSError, QueueUnreadable) as exc:
+                            # The queue write failed after
+                            # dispatch: the outcome (an
+                            # uncertain create above all)
+                            # is not a dispatch error. A
+                            # failed replacement leaves
+                            # the original checkpoint on
+                            # disk and the deferred result
+                            # stands; a failed first
+                            # insertion retains nothing
+                            # unless the item reached disk
+                            # anyway, and only a retained
+                            # item may be called deferred.
+                            # Either way the write failure
+                            # is reported under the queue
+                            # diagnostic identity — never
+                            # as this intent's terminal
+                            # error, which a later save
+                            # would finalize and drop the
+                            # operation.
+                            retained = bool(checkpoint_op)
+                            if not retained:
+                                try:
+                                    retained = any(i.get("tick") == tick and i.get("n") == n
+                                                   and i.get("do") == do
+                                                   for i in _load_deferred())
+                                except (OSError, QueueUnreadable):
+                                    retained = False
+                            if retained:
+                                detail = ("the outcome's checkpoint stands for "
+                                          "the next beat")
+                            else:
+                                entry.update(status="error",
+                                             result={"error": "the deferred queue could not keep "
+                                                              "this outcome; it was not retained "
+                                                              "for the next beat"})
+                                detail = "the outcome was not kept for the next beat"
+                            _report(tick, n,
+                                    {"do": do, "status": "error", "intent": dict(intent),
+                                     "result": {"error": f"the deferred queue cannot be read ({exc}); "
+                                                          f"{detail}"}},
+                                    identity=f"{tick}:{n}:queue")
                     else:
                         _landed(entry, do, intent, code, out, parked, set_now)
                     if do == "comment_moltbook" and entry["status"] == "done" and comments.get("left"):
                         comments["left"] -= 1
             else:
                 entry.update(status="refused", result={"refused": f"no such intent {do!r}"})
+        except QueueUnreadable as exc:
+            entry.update(status="error", result={"error": f"the deferred queue cannot be read ({exc}); "
+                                                            "this intent was not kept and the queue was left unchanged"})
         except ValueError as exc:
             entry.update(status="refused", result={"refused": str(exc)})
+        except subprocess.TimeoutExpired as exc:
+            if do == "open_issue":
+                # Timed out after launch: the write-ahead
+                # queue entry stands and reconciles the
+                # same identity next beat. A rehearsal's
+                # hand cannot POST, so its timeout
+                # published nothing and reports not
+                # sent, exactly as resume() reports it.
+                entry.update(status="deferred",
+                             result={**({"open_not_sent": True} if hand.dry_run()
+                                        else {"open_uncertain": True}),
+                                     "error": str(exc)[:300]})
+            else:
+                entry.update(status="error", result={"error": str(exc)[:300]})
         except (OSError, subprocess.SubprocessError, hand.HandError) as exc:
             entry.update(status="error", result={"error": str(exc)[:300]})
+        entry["charge_key"] = f"{tick}:{n}"
         entry["intent"] = {k: v for k, v in intent.items() if k != "do"}
         if entry["status"] == "done" and (do in beat_asks.INTENTS or entry.get("pitched")):
             _track(do, entry, body)
@@ -2469,7 +3723,70 @@ def carry_out(intents: list[Json], tick: str, batch: list[Mapping[str, Any]] = (
             parked += _refs(do, intent)[:1]
         results.append(entry)
         if entry["status"] in ("done", "refused", "error") and do not in ("skip",):
+            if checkpoint_op:
+                # Persist the decided outcome on the
+                # dispatch checkpoint before reporting
+                # it: a beat stopped between the report
+                # and the checkpoint leaving the queue
+                # must leave recovery this decision to
+                # finalize, not a create to dispatch
+                # again — a guard refusal reported now
+                # could otherwise publish next beat
+                # while the inbox still holds the
+                # refusal under this `tick:n` identity.
+                try:
+                    _save_deferred([{**i, "terminal": _terminal_record(entry)}
+                                    if i.get("tick") == tick and i.get("n") == n
+                                    and i.get("op") == checkpoint_op else i
+                                    for i in _load_deferred()])
+                except (OSError, QueueUnreadable) as exc:
+                    # The decision is not durable, so
+                    # the terminal outcome is not
+                    # reported: the inbox would hold
+                    # a refusal (or a success) the
+                    # queue cannot finalize, and a
+                    # later beat could dispatch over
+                    # it. The queue error is reported
+                    # instead; the checkpoint stands
+                    # without the decision and the
+                    # create reconciles next beat.
+                    entry.update(status="error",
+                                 result={"error": f"the deferred queue cannot be read ({exc}); "
+                                                  "the outcome was not reported and its checkpoint "
+                                                  "stands for the next beat"})
+                    _report(tick, n, entry, identity=f"{tick}:{n}:queue")
+                    continue
             _report(tick, n, entry)
+            # The rhythm charge lands now, durably,
+            # while whatever record this outcome has
+            # still stands: a stop between here and
+            # the beat-level charge would otherwise
+            # leave a published intent nobody charged
+            # and no record left to charge it from.
+            charged = _charge_entry(entry)
+            if checkpoint_op and charged:
+                # The outcome is reported; only now does
+                # the dispatch checkpoint leave the
+                # queue, so a beat stopped between the
+                # send and the report replays the create
+                # and reports the same outcome again
+                # instead of losing it.
+                try:
+                    _save_deferred([i for i in _load_deferred()
+                                    if not (i.get("tick") == tick and i.get("n") == n
+                                            and i.get("op") == checkpoint_op)])
+                except (OSError, QueueUnreadable) as exc:
+                    # The checkpoint stands, carrying the
+                    # persisted decision: the next beat
+                    # finalizes that outcome instead of
+                    # dispatching the create again. A
+                    # write failure here is the same
+                    # standing checkpoint as an
+                    # unreadable queue — the decided
+                    # result is unchanged and the
+                    # remaining intents still run.
+                    print(f"[tick] deferred queue unreadable ({exc}); checkpoint kept",
+                          file=sys.stderr)
     return results
 
 
@@ -2512,8 +3829,20 @@ QUEUED = {
 }
 
 
-def _report(tick: str, n: int, entry: Mapping[str, Any]) -> None:
-    """What a hand did with an intent, back into the inbox for the next beat."""
+def _report(tick: str, n: int, entry: Mapping[str, Any], *, identity: str | None = None) -> None:
+    """What a hand did with an intent, back into the inbox for the next beat.
+
+    The outcome's inbox identity is `tick:n` by
+    default: the inbox keeps the first insert under
+    it, so a persisted terminal result replayed on
+    recovery reaches the mind exactly once. A queue
+    diagnostic (a checkpoint write that failed) is
+    not the intent's outcome and must never occupy
+    that identity — a later beat confirming the
+    outcome would report under the same identity
+    and the inbox would keep only the diagnostic —
+    so those callers pass their own identity and
+    reserve `tick:n` for the persisted result."""
     do = entry["do"]
     if do in ("remember", "follow_up", "drop_follow_up", "feel", "journal", "hand_to_mind") and entry["status"] == "done":
         return  # Teeny's own bookkeeping: nothing to learn from it landing.
@@ -2543,7 +3872,12 @@ def _report(tick: str, n: int, entry: Mapping[str, Any]) -> None:
     target = next((entry["intent"].get(k) for k in ("to", "post_id", "message_id", "repo", "id") if entry["intent"].get(k)), "")
     text = f"your {do}{' on ' + str(target) if target else ''}: {what}"
     paced = entry.get("paced") or {}
-    if paced.get("resumed") and paced.get("held_by") == JUDGE_OUTAGE:
+    if paced.get("reconciled") and entry["status"] == "done":
+        # The ledger already held this create: the issue
+        # was open before this beat and nothing was sent
+        # in it, whatever held the item last beat.
+        text += "; the issue had already been opened, so nothing was sent this beat"
+    elif paced.get("resumed") and paced.get("held_by") == JUDGE_OUTAGE:
         if entry["status"] == "done":
             text += ("; held last beat only because the content guard's judge could not be reached (a model outage,"
                      " not your words), it was screened again and went out by itself at the start of this one, as you wrote it")
@@ -2557,10 +3891,10 @@ def _report(tick: str, n: int, entry: Mapping[str, Any]) -> None:
             text += ("; held because X's API credits had run out, it went out by itself when X was back, as you wrote it")
         else:
             text += "; held because X's API credits had run out, and tried again by itself this beat"
-    elif paced.get("resumed"):
+    elif paced.get("resumed") and not (result.get("uncertain") or result.get("open_uncertain")):
         if entry["status"] == "done":
             text += "; held by the pacing last beat, it went out by itself at the start of this one, as you wrote it"
-        elif result.get("rule") == PACED.get(do):
+        elif do in PACED and result.get("rule") == PACED[do]:
             text += "; held by the pacing since last beat, so it was not sent"
         else:
             text += "; tried again by itself this beat, after the pacing held it last beat"
@@ -2596,8 +3930,12 @@ def _report(tick: str, n: int, entry: Mapping[str, Any]) -> None:
         # Said plainly: live, 2026-11-19, the next beat took eight refused
         # answers as sent (rule 10). A Moltbook challenge left unsolved is
         # the one refusal after the write (hands/moltbook), so it says only
-        # what the hand said.
-        text += "; not sent" + ("; what it answered is still unanswered" if do in ANSWERS else "")
+        # what the hand said. An uncertain create is the other exception:
+        # it may have been published, so it is never called unsent.
+        if result.get("uncertain"):
+            text += "; whether it was published is unknown, so check GitHub before filing it again"
+        else:
+            text += "; not sent" + ("; what it answered is still unanswered" if do in ANSWERS else "")
     if entry.get("resolved"):
         text += "; it cleared " + ", ".join(f"follow-up #{r['id']} ({r['about'][:80]})" for r in entry["resolved"])
     payload = {"do": do, "status": entry["status"]}
@@ -2610,7 +3948,7 @@ def _report(tick: str, n: int, entry: Mapping[str, Any]) -> None:
     refs = _refs(do, entry["intent"])
     if refs:
         payload["ref"] = refs[0]
-    stimuli.add("hand", "outcome", f"{tick}:{n}", text, payload=payload)
+    stimuli.add("hand", "outcome", identity or f"{tick}:{n}", text, payload=payload)
 
 
 # --- one beat ------------------------------------------------------------------------------
@@ -2910,8 +4248,81 @@ def _idle(kind: str, raised: int, gathered: Mapping[str, Any], **more: Any) -> J
 
 
 def _sent(results: list[Mapping[str, Any]]) -> int:
-    """How many of these went out into the world (what energy pays for)."""
-    return sum(1 for r in results if r["do"] in ROUTES and r["status"] == "done")
+    """How many of these went out into the world (what energy pays for).
+    A reconciled create went out in an earlier beat:
+    its `done` stands as the confirmed outcome, but
+    this beat sent nothing for it, so it spends no
+    energy here."""
+    return sum(1 for r in results if r["do"] in ROUTES and r["status"] == "done"
+               and not (r.get("paced") or {}).get("reconciled"))
+
+
+def _sent_keys(results: list[Mapping[str, Any]]) -> list[str]:
+    """The beat identities _sent counts, so the rhythm charge
+    lands once per published intent: a terminal outcome
+    finalized again after its checkpoint outlived the beat
+    that charged it carries its original identity and is
+    not charged a second time, while one whose beat stopped
+    before charging still charges on recovery. A reconciled
+    create charges here too: the beat that published it
+    may have stopped before its charge landed, and
+    `spent_once`'s per-key dedupe — not an exclusion — is
+    what keeps a create whose charge did land from
+    spending twice."""
+    return [str(r["charge_key"]) for r in results
+            if r["do"] in ROUTES and r["status"] == "done"
+            and isinstance(r.get("charge_key"), str) and r["charge_key"]]
+
+
+def _terminal_charge_keys() -> list[str]:
+    """The charge keys of the terminal records still
+    standing in the queue: their keys stay protected
+    from the rhythm history's cap until the records
+    are durably retired, so a record replayed after
+    2,000 newer charges still spends nothing twice.
+    An unreadable queue protects nothing new — the
+    records stand either way, and the next readable
+    beat names them again."""
+    try:
+        items = _load_deferred()
+    except QueueUnreadable:
+        return []
+    return [f"{i.get('tick')}:{i.get('n', 0)}" for i in items
+            if isinstance(i.get("terminal"), dict)]
+
+
+#: Charge keys this beat already recorded inline.
+#: They stay protected through the beat's aggregate
+#: charge: an inline charge evicted by the next
+#: inline charge (the rhythm cap full of protected
+#: terminal keys) would be debited again by the
+#: aggregate call that follows.
+_INLINE_CHARGED: set[str] = set()
+
+
+def _charge_entry(entry: Mapping[str, Any]) -> bool:
+    """Records one decided outcome's rhythm charge
+    durably, while its terminal record still stands:
+    the checkpoint is removed only after this, so a
+    beat that stops between the report and the
+    beat-level charge leaves recovery a record whose
+    charge is already recorded — never a published
+    intent nobody charged, and never a second charge
+    (`spent_once` dedupes by key, and the beat-level
+    call that follows is then a no-op for it)."""
+    keys = _sent_keys([entry])
+    try:
+        rhythm.spent_once(keys, keep=_terminal_charge_keys() + sorted(_INLINE_CHARGED))
+        _INLINE_CHARGED.update(keys)
+    except OSError:
+        # An accounting failure is not a dispatch
+        # outcome: the caller keeps the terminal
+        # record standing, so the next beat
+        # finalizes and charges it — the entry is
+        # never rewritten as a dispatch error and
+        # the remaining intents still run.
+        return False
+    return True
 
 
 def _failed_beat(tick: str, text: str) -> None:
@@ -2938,8 +4349,29 @@ def _beat(deadline: float) -> Json:
     gathered = {"moltbook": browsed, "hn": hn, "telegram": heard}
     # Already decided (a beat ago), so sent at any hour and before the batch
     # is taken: the mind reads how it landed in this very beat.
-    resumed = resume(deadline)
-    rhythm.spent(_sent(resumed))
+    try:
+        resumed = resume(deadline)
+    except QueueUnreadable as exc:
+        # A queue file that cannot be read is left
+        # exactly as it stands: nothing deferred is
+        # sent this beat, and no save overwrites the
+        # unreadable file with a partial snapshot.
+        resumed = [{"do": "deferred_queue", "status": "error", "intent": {},
+                    "result": {"error": f"the deferred queue cannot be read ({exc}); "
+                                         "nothing deferred was sent and the queue was left unchanged"}}]
+    try:
+        # Owed charges retry here, before the model-turn
+        # gates: the asleep, idle and failed-turn returns
+        # below exit before the post-turn charge, and an
+        # owed key left to that call alone stays
+        # unrecorded until a beat completes a turn.
+        # spent_once saves the queue when only owed keys
+        # remain, so the retry clears them without a
+        # fresh charge.
+        rhythm.spent_once(_sent_keys(resumed) + rhythm.owed_charges(),
+                          keep=_terminal_charge_keys() + sorted(_INLINE_CHARGED))
+    except OSError:
+        pass  # accounting failure never aborts the beat; the keys charge on a later pass
     more: Json = {"resumed": resumed} if resumed else {}
     dispatched = dispatch()
     if dispatched:
@@ -3013,7 +4445,21 @@ def _beat(deadline: float) -> Json:
     # batch to the next one and answer it twice.
     stimuli.settle(tick)
     results = carry_out(intents, tick, items, deadline)
-    rhythm.spent(_sent(results))
+    accounting_failed = False
+    try:
+        rhythm.spent_once(_sent_keys(results) + rhythm.owed_charges(),
+                          keep=_terminal_charge_keys() + sorted(_INLINE_CHARGED))
+    except OSError:
+        # Accounting failure never aborts the beat and
+        # never resends an action — but a fresh key
+        # with no terminal record is known only to
+        # this beat, so it is owed durably for the
+        # next beat's charge instead of vanishing
+        # behind an ok:true.
+        try:
+            rhythm.owe_charges(_sent_keys(results))
+        except OSError:
+            accounting_failed = True
     if not any(r["do"] != "skip" for r in results):
         # Silence toward others is fine; silence inward is not. Without
         # asking again (a turn costs), the thought becomes the beat's act:
@@ -3022,6 +4468,7 @@ def _beat(deadline: float) -> Json:
                         "intent": {"auto": True}})
     out = {
         "ok": True,
+        **({"accounting_failed": True} if accounting_failed else {}),
         "kind": kind,
         "tick": tick,
         "stimuli": [{"surface": s["surface"], "kind": s["kind"], "ref": s["ref"]} for s in items],

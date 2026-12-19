@@ -26,6 +26,7 @@ import re
 import stat
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -449,7 +450,10 @@ def check(body: dict) -> dict:
 
 
 def _fail(message: str) -> int:
-    print(json.dumps({"status": "error", "error": message}))
+    # A usage or token failure never sent a
+    # request: say so in the machine field a
+    # caller accounts by, beside the words.
+    print(json.dumps({"status": "error", "error": message, "client_error": "not_sent"}))
     return 1
 
 
@@ -483,27 +487,112 @@ def _request(argv: list[str]) -> tuple[str, dict]:
     raise ValueError(f"usage: see `teeny help` ({command!r} with {len(args)} argument(s))")
 
 
+def _broker_file(name: str) -> Path:
+    """Where the broker's own files live: beside
+    this client in state/home for the mind's copy,
+    or the home bin/box names in TEENY_BROKER_HOME
+    for the trusted copy it installs in a tool's
+    folder (whose parent holds no broker files)."""
+    base = os.environ.get("TEENY_BROKER_HOME")
+    return (Path(base) if base else HOME) / name
+
+
+def _recovery_bearing(path: str, body: dict) -> bool:
+    """Whether this call carries recovery data: a
+    checkpoint nonce, or a reopen owed on one. Such a
+    call's body is itself a credential — the nonce
+    proves its presenter read the checkpoint — so it
+    must never leave for a destination the launcher
+    did not name, principal or no principal."""
+    if path != "/gh":
+        return False
+    args = body.get("args")
+    return isinstance(args, dict) and ("recovery_nonce" in args or args.get("reopen_owed") is True)
+
+
 def _call(path: str, body: dict) -> dict:
-    url = (HOME / ".broker-url").read_text().strip()
-    token = (HOME / ".broker-token").read_text().strip()
+    url = _broker_file(".broker-url").read_text().strip()
+    token = _broker_file(".broker-token").read_text().strip()
+    if os.environ.get("TEENY_BOX"):
+        # A boxed tool's request goes to the
+        # protected broker destination alone: the
+        # loopback url bin/box derived from
+        # secrets/teeny.env and handed over in
+        # TEENY_BROKER_URL. state/home/.broker-url
+        # is mind-writable, so it is checked against
+        # that destination and refused — before any
+        # header is set — when it names another:
+        # neither the per-run tool token nor a
+        # recovery nonce in the body may ride a
+        # request a substituted url could steer to
+        # a receiver the mind controls. The check
+        # keys on the box, not on the token: a run
+        # whose principal registration failed holds
+        # no token, and its recovery data needs the
+        # destination bound most, not least.
+        trusted = (os.environ.get("TEENY_BROKER_URL") or "").rstrip("/")
+        parts = urllib.parse.urlsplit(trusted)
+        if parts.scheme != "http" or parts.hostname != "127.0.0.1" or not parts.port \
+                or url.rstrip("/") != trusted:
+            return {"status": "error", "client_error": "not_sent",
+                    "error": "the broker url beside this client is not the protected "
+                             "broker destination; the tool token was not sent"}
+        if _recovery_bearing(path, body) and not os.environ.get("TEENY_BOX_TOKEN"):
+            # Registration failed, so this run holds
+            # no principal the broker could bind a
+            # recovery to — and the broker's refusal
+            # cannot un-send a nonce. The recovery
+            # is refused here, before any request,
+            # while the run's ordinary bearer calls
+            # above still reach the protected
+            # destination as before.
+            return {"status": "error", "client_error": "not_sent",
+                    "error": "this run holds no registered broker principal, so its "
+                             "recovery call was not sent; checkpoint again on a run "
+                             "whose principal registers"}
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
+    tool, tool_token = os.environ.get("TEENY_BOX"), os.environ.get("TEENY_BOX_TOKEN")
+    if tool and tool_token:
+        # A boxed tool names itself with the token
+        # bin/box minted for this run: the broker
+        # verifies it against its registry and binds
+        # a recovery to that principal, never to a
+        # name the request merely asserts.
+        headers["X-Teeny-Tool"] = f"{tool}:{tool_token}"
     req = urllib.request.Request(url + path, data=json.dumps(body).encode(), method="POST",
-                                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+                                 headers=headers)
     # Never through a proxy: the token goes to the loopback broker only.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with opener.open(req, timeout=TIMEOUT_SECS) as resp:
             raw = resp.read()
     except urllib.error.HTTPError as exc:
-        with exc:
-            raw = exc.read()
+        try:
+            with exc:
+                raw = exc.read()
+        except OSError:
+            # The broker answered with HTTP headers, so
+            # the request was sent; a body that cannot
+            # be read leaves its fate unknown, never
+            # not_sent.
+            return {"status": "error", "client_error": "unanswered",
+                    "error": f"the broker's error answer at {url} could not be read"}
     except (urllib.error.URLError, OSError) as exc:
         reason = getattr(exc, "reason", exc)
-        return {"status": "error", "error": f"the broker is not answering at {url}: {reason}"}
+        # A refused connection proves nothing was
+        # sent; any other transport failure (a
+        # timeout above all) leaves the request's
+        # fate unknown, so the two are named apart.
+        kind = "not_sent" if isinstance(reason, ConnectionRefusedError) else "unanswered"
+        return {"status": "error", "client_error": kind,
+                "error": f"the broker is not answering at {url}: {reason}"}
     try:
         answer = json.loads(raw)
     except ValueError:
-        return {"status": "error", "error": "the broker's answer is not JSON"}
-    return answer if isinstance(answer, dict) else {"status": "error", "error": "the broker's answer is not an object"}
+        return {"status": "error", "client_error": "unanswered",
+                "error": "the broker's answer is not JSON"}
+    return answer if isinstance(answer, dict) else {"status": "error", "client_error": "unanswered",
+                                                      "error": "the broker's answer is not an object"}
 
 
 def main(argv: list[str]) -> int:
@@ -529,6 +618,13 @@ def main(argv: list[str]) -> int:
             return _fail(f"could not append to the notes ({exc.strerror or exc})")
         print(json.dumps(answer, indent=2, ensure_ascii=False))
         return EXIT.get(answer.get("status"), 1)
+    if "-" in argv[1:]:
+        # One argument may be "-": its JSON is read
+        # from stdin instead of argv, so a caller
+        # carrying a credential (a recovery nonce)
+        # never exposes it in the process list.
+        read = sys.stdin.read()
+        argv = [argv[0], *[read if a == "-" else a for a in argv[1:]]]
     try:
         path, body = _request(argv)
     except ValueError as exc:

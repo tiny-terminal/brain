@@ -127,6 +127,7 @@ request is one line in state/broker/ledger.jsonl.
 from __future__ import annotations
 
 import datetime as dt
+import fcntl
 import hmac
 import json
 import os
@@ -215,6 +216,19 @@ def install(port: int, token: str) -> None:
     mind_home.ensure("notes", "inbox")
     install_library()
     mind_home.write((), ".broker-url", f"http://{HOST}:{port}\n", 0o644)
+    # The bound port also lands where only the broker
+    # and bin/box read it (state/ is outside the mind's
+    # grants): with BROKER_PORT=0 the box derives its
+    # protected destination from this record, never
+    # from the mind-writable .broker-url above.
+    try:
+        port_path = hand.state_dir() / "broker-port"
+        port_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = port_path.with_suffix(".tmp")
+        tmp.write_text(f"{port}\n", encoding="utf-8")
+        tmp.replace(port_path)
+    except OSError:
+        pass  # a fixed configured port needs no record; an ephemeral one retries next start
 
 
 # --- state/home/library: the skills the mind opens when it needs them ------------------
@@ -275,6 +289,26 @@ def install_library() -> None:
 
 def port() -> int:
     return hand.number("BROKER_PORT", DEFAULT_PORT, 0, 65535)
+
+
+def _hold_port_lock():
+    """The flock bin/box checks before trusting the
+    broker-port record: held from before install()
+    writes the record until serve() returns, and
+    released by the kernel if the process dies any
+    other way. None when the lock file cannot be
+    opened — a fixed configured port needs no
+    record, and an ephemeral one then fails closed
+    in the box rather than trusting a record
+    nobody vouches for."""
+    try:
+        lock_path = hand.state_dir() / "broker-port.lock"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        lock = open(lock_path, "a+")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return lock
+    except OSError:
+        return None
 
 
 # --- the ledger -----------------------------------------------------------------------
@@ -455,6 +489,97 @@ def _settle_reply(verb: str, body: Json, code: int, out: Json) -> None:
         pass
 
 
+def _admissions_path() -> Path:
+    return hand.state_dir() / "broker" / "create-admissions.json"
+
+
+def _admissions() -> dict:
+    try:
+        got = json.loads(_admissions_path().read_text())
+    except (OSError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def _request_title(title: Any) -> str | None:
+    """The requested title at the stage the route sends it:
+    tick._text strips it before the hand (and its guard)
+    sees it, so admissions store and compare that form,
+    never the caller's raw words. The published title,
+    which the guard may rewrite further, is a different
+    string and is compared through tick._admitted_title."""
+    return title.strip() if isinstance(title, str) and title.strip() else None
+
+
+def _admission_binding(op: str, repo: Any, title: Any) -> dict | None:
+    """The admission this broker recorded for OP, when it
+    names this REPO and requested TITLE (normalized as
+    the route sends it); None when OP has no admission
+    or names different words."""
+    got = _admissions().get(op)
+    if not isinstance(got, dict):
+        return None
+    if got.get("repo") != repo or got.get("title") != _request_title(title):
+        return None
+    return got
+
+
+def _admission_charged(op: str, repo: Any, title: Any, *, today_only: bool = True) -> bool:
+    """Whether a durable charge stands for the create OP
+    on REPO titled TITLE: the broker's admission binds
+    the identity to its words, and tick's caps file
+    proves the slot was spent — the binding alone,
+    written before the charge, never waives one, so a
+    broker stopped between the two writes leaves a
+    retry that is charged before it can send. With
+    TODAY_ONLY (the default) the charge must be dated
+    today: a dispatch that can send a new POST after
+    yesterday's rejection spends today's allowance,
+    while a confirmed opening needs no charge at all
+    and an uncertain create — whose retry may still
+    start the first POST once reconciliation finds
+    nothing — needs today's charge like any other
+    dispatch that can send."""
+    if _admission_binding(op, repo, title) is None:
+        return False
+    return tick._admission_charged_today(op) if today_only else tick._admission_charged(op)
+
+
+def _record_admission(op: str, repo: Any, title: Any) -> bool:
+    """Persist the admission binding; False when it
+    could not be saved. The hand ledger cannot recover
+    a paid admission whose binding was never recorded,
+    so a new create stops before charging or
+    dispatching on a failed save; read-only
+    reconciliation of an operation the hand ledger
+    already holds stays available."""
+    path = _admissions_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        got = _admissions()
+        got[op] = {"repo": repo, "title": title,
+                   "day": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")}
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(got, sort_keys=True) + "\n")
+        tmp.replace(path)
+    except OSError:
+        return False
+    return True
+
+
+def _drop_admission(op: str) -> None:
+    path = _admissions_path()
+    try:
+        got = _admissions()
+        if op in got:
+            del got[op]
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(got, sort_keys=True) + "\n")
+            tmp.replace(path)
+    except OSError:
+        pass
+
+
 def do(body: Json, entry: Json) -> Json:
     """One intent, the way a beat carries it out (tick.carry_out): the route
     (its fields, and its daily cap where one applies), the cap counted once
@@ -475,10 +600,118 @@ def do(body: Json, entry: Json) -> Json:
         raise Refused(SCRIPTS_ONLY_MESSAGE)
     if not isinstance(verb, str) or verb not in tick.ROUTES:
         raise Refused(f"no such verb {_clipped(verb)!r}; the broker verbs are {', '.join(mind_verbs())}")
+    create_op = None
+    counted_retry = False
+    landed = None
+    reconcile_only = False
+    if verb == "open_issue":
+        # Every admitted create carries a stable retry
+        # identity: the caller's op when it names one
+        # (a retry of a create whose answer was lost),
+        # else a fresh one this answer names back, so
+        # a retry reconciles under the same identity
+        # instead of filing a second issue. A named op
+        # is reconciled against the hand's ledger
+        # BEFORE the daily cap is checked: a retry
+        # whose first attempt already spent the day's
+        # last slot must still learn what landed, and
+        # a recorded identity is sent again without
+        # being charged as a new create (the off
+        # switch still refuses it). A rehearsal never
+        # reconciles: it must not report live ledger
+        # state as its own outcome.
+        caller_op = body.get("op")
+        if isinstance(caller_op, str) and re.fullmatch(r"[0-9a-f]{8,64}", caller_op):
+            create_op = caller_op
+            if not hand.dry_run():
+                try:
+                    repo = tick._id(body, "repo")
+                    tick._text(body, "title")
+                    tick._text(body)
+                except ValueError as exc:
+                    raise Refused(str(exc)) from None
+                landed = tick._reconciled_create(create_op, repo, body.get("title"))
+                if landed is not None and landed.get("mismatch"):
+                    raise Refused("that op already opened an issue with a different title; "
+                                  "a revised create needs a new op")
+                recorded = _admissions().get(create_op)
+                if isinstance(recorded, dict) and _admission_binding(create_op, repo, body.get("title")) is None:
+                    # The binding is checked before a
+                    # confirmed opening is returned: two
+                    # requests can publish the same title
+                    # (the guard rewrites both), and a
+                    # revised request must not be answered
+                    # with the original's issue.
+                    raise Refused("that op already names a different create; "
+                                  "a revised create needs a new op")
+                if landed is not None and landed.get("status") == "ok":
+                    # The confirmed issue rides at
+                    # landed["result"], the shape a fresh
+                    # success answers with: handing the
+                    # envelope over would bury the number
+                    # at result.result.number.
+                    answer = _hand_answer(0, landed.get("result") or landed, entry)
+                    answer["op"] = create_op
+                    return _say_filed(answer, entry, "gh", {"repo": repo, "op": create_op})
+                # No hand outcome is proof of today's
+                # charge: `failed` and `not_sent` leave a
+                # dispatch that can send a new POST, and
+                # an uncertain create's retry can start
+                # the first POST once reconciliation
+                # finds nothing — each spends today's
+                # allowance. Read-only reconciliation
+                # above already answered a confirmed
+                # opening at any cap, and an uncertain
+                # retry at a spent cap still reconciles
+                # read-only below.
+                counted_retry = _admission_charged(
+                    create_op, repo, body.get("title"), today_only=True)
+                reconcile_only = bool(landed is not None and landed.get("uncertain"))
+                if landed is not None and landed.get("unreadable") and isinstance(recorded, dict) \
+                        and _admission_binding(create_op, repo, body.get("title")) is not None:
+                    # The ledger lookup could not be read,
+                    # but this op's admission stands
+                    # recorded for these exact words: an
+                    # unreadable lookup is not a settled
+                    # result, so the retry keeps the
+                    # read-only eligibility an uncertain
+                    # outcome would have given it. At a
+                    # spent cap the charge below refuses
+                    # and the hand reconciles read-only —
+                    # it cannot POST on yesterday's charge
+                    # or spend it again; with allowance
+                    # left, today's charge pays for a
+                    # dispatch the hand still deduplicates
+                    # by this identity.
+                    reconcile_only = True
+        elif "op" in body:
+            # A present op that is not a hex identity
+            # (null, a number, a word) names no create
+            # this broker can reconcile: dispatching it
+            # identity-less would leave the uncertain
+            # answers below advising a retry under
+            # "None", which the hand refuses. Refuse it
+            # here, before anything is sent or counted;
+            # only an omitted op earns a fresh identity.
+            raise Refused('"op" is the hex identity of one create operation: '
+                          "retry a lost create under the op its first answer named, "
+                          "or omit it for a new create")
+        else:
+            create_op = secrets.token_hex(16)
+    # An uncertain retry passes the route's cap check
+    # so its read-only reconciliation can run at a
+    # spent cap; the charge below still decides
+    # whether it may POST.
+    token = tick._counted_replay.set(True) if (counted_retry or reconcile_only) else None
     try:
         name, argv, hand_body = tick.ROUTES[verb](body)
     except ValueError as exc:
         raise Refused(str(exc)) from None
+    finally:
+        if token is not None:
+            tick._counted_replay.reset(token)
+    if verb == "open_issue" and create_op is not None:
+        hand_body = {**hand_body, "op": create_op}
     if hand.dry_run() and name not in REHEARSING_HANDS:
         # This hand has no dry run of its own: what it writes is real, and a
         # live worker would act on it (a queued browser task, a build
@@ -492,16 +725,122 @@ def do(body: Json, entry: Json) -> Json:
         # send, and the live allowance is still there for the real one.
         code, out = tick._run_hand(name, argv, hand_body)
         _settle_reply(verb, body, code, out)
-        return _say_filed(_hand_answer(code, out, entry), entry, name, hand_body)
+        answer = _hand_answer(code, out, entry)
+        if create_op is not None:
+            answer["op"] = create_op
+        return _say_filed(answer, entry, name, hand_body)
+    spent_cap: str | None = None
+    if verb == "open_issue" and create_op is not None and not counted_retry:
+        # The admission and its cap charge commit
+        # together, in that order: the binding names
+        # the words, then tick charges the slot under
+        # the identity in the caps file's one locked
+        # replace. A stop between them leaves a
+        # binding no retry can mistake for a charge
+        # (the exemption reads tick's proof), and a
+        # charge refused for a spent day drops the
+        # binding it could not pay for.
+        unrecorded = not _record_admission(create_op, hand_body.get("repo"), hand_body.get("title"))
+        if unrecorded:
+            if landed is not None and (landed.get("uncertain") or landed.get("unreadable")):
+                # The hand ledger already holds this
+                # operation: reconciliation may still
+                # confirm it read-only, but no charge
+                # or POST rides an unrecorded binding.
+                hand_body = {**hand_body, "reconcile_only": True}
+                counted_retry = True
+            else:
+                raise Refused("the create's admission could not be recorded; nothing was charged or sent, "
+                              "retry it under the same op")
+        try:
+            if not unrecorded:
+                tick._charge_admission(verb, create_op, today_only=True)
+        except ValueError as exc:  # the day's cap, spent between the check and the count
+            if not reconcile_only:
+                _drop_admission(create_op)
+                raise Refused(str(exc)) from None
+            # An uncertain create at a spent cap: the
+            # hand may confirm an opening read-only,
+            # but may not start a POST on yesterday's
+            # charge. The spent allowance rides along:
+            # when the read-only reconciliation then
+            # finds no opening, the answer is this
+            # refusal, never an invitation to retry a
+            # send today cannot pay for.
+            spent_cap = str(exc)
+            hand_body = {**hand_body, "reconcile_only": True}
+        counted_retry = True
     try:
-        code, out, held = tick._send(verb, name, argv, hand_body, 0.0)
+        code, out, held = tick._send(verb, name, argv, hand_body, 0.0, charge=not counted_retry)
     except ValueError as exc:  # the day's cap, spent between the check and the count
         raise Refused(str(exc)) from None
+    except subprocess.TimeoutExpired:
+        if verb != "open_issue" or create_op is None:
+            raise
+        # The hand subprocess timed out after launch:
+        # GitHub may have accepted the create, so the
+        # answer is the uncertain outcome under the
+        # same op, never an error without the identity
+        # a retry needs to reconcile it.
+        answer = {"status": "error", "exit": 1, "retry": True, "op": create_op,
+                  "result": {"open_uncertain": True, "op": create_op},
+                  "error": ("whether GitHub accepted the create is unknown (the hand timed out): "
+                            f'retry it with "op": "{create_op}" so the hand reconciles it '
+                            "instead of filing it twice")}
+        return _say_filed(answer, entry, name, hand_body)
     if not held:
         _settle_reply(verb, body, code, out)
     answer = _hand_answer(code, out, entry)
+    if create_op is not None:
+        answer["op"] = create_op
     if held:
         answer["held"] = {k: held[k] for k in ("rule", "wait_seconds") if k in held}
+    result = out.get("result") if isinstance(out.get("result"), dict) else out
+    if code == 0 and isinstance(result, dict) and result.get("open_uncertain"):
+        # The hand cannot tell whether GitHub accepted
+        # the create: an "ok" would tell the caller its
+        # issue exists, and "sent nothing" would invite
+        # a duplicate. Answer retryable under the same
+        # identity, so the retry reconciles instead.
+        answer["status"] = "error"
+        answer["retry"] = True
+        answer["error"] = ("whether GitHub accepted the create is unknown: retry it with "
+                           f'"op": "{create_op}" so the hand reconciles it instead of filing it twice')
+    elif code == 0 and isinstance(result, dict) and result.get("open_not_sent"):
+        # The hand sent nothing and /do queues nothing
+        # (tick's held marking defers only inside a
+        # beat's own queue): an "ok" here would tell the
+        # caller its issue exists. Answer retryable
+        # instead, so the caller sends it again; a
+        # confirmed create keeps its success answer.
+        # But when this call ran read-only because the
+        # day's allowance was already spent and the
+        # reconciliation found no opening, a retry
+        # today can only spend the same refusal again:
+        # the spent cap is the answer, not an invitation.
+        answer["status"] = "error"
+        if spent_cap is not None and result.get("ledger_unavailable"):
+            # The read-only retry could not read the
+            # ledger: it sent nothing, but it proves
+            # nothing about the earlier POST either.
+            # The outcome is still unknown, so another
+            # read-only retry under the same op stays
+            # open; the cap refusal below is only for a
+            # reconciliation that completed and found
+            # no opening.
+            answer["retry"] = True
+            answer["error"] = ("whether GitHub accepted the create is still unknown: the read-only "
+                               "reconciliation could not read the ledger, so retry it with "
+                               f'"op": "{create_op}" to reconcile it instead of filing it twice')
+        elif spent_cap is not None:
+            answer["retry"] = False
+            answer["error"] = (f"{spent_cap}: the read-only reconciliation found no opening, "
+                               "so nothing was sent and no retry today can send it")
+        else:
+            answer["retry"] = True
+            answer["error"] = ("the hand sent nothing (it could not record the create, "
+                               "or the create's deadline passed): retry the create with "
+                               f'"op": "{create_op}"')
     return _say_filed(answer, entry, name, hand_body)
 
 
@@ -1176,7 +1515,7 @@ PULSE_NOTE = ("Your subconscious: the scripts that run without you. `yours` jobs
 GH_READS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "whoami": ((), ()),
     "repo": (("repo",), ()),
-    "issues": (("repo",), ("label", "max")),
+    "issues": (("repo",), ("label", "max", "creator", "compact", "all", "title_prefix")),
     "pr": (("repo", "number"), ()),
     "checks": (("repo", "number"), ()),
     "contributing": (("repo",), ()),
@@ -1189,9 +1528,33 @@ GH_WRITES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "push": (("workdir", "repo", "branch", "message"), ("base", "parent")),
     "fork": (("repo",), ()),
     "open-pr": (("repo", "head", "base", "title", "body"), ()),
-    "open-issue": (("repo", "title", "body"), ("labels",)),
+    "open-issue": (("repo", "title", "body"), ("labels", "not_after", "op")),
+    "create-outcome": (("repo", "nonce"), ("title",)),
     "comment": (("repo", "number", "body"), ()),
-    "close-issue": (("repo", "number"), ("comment",)),
+    "close-issue": (("repo", "number"), ("comment", "survivor", "expect_title_prefix", "expect_creator", "reopen_owed",
+                                         "close_not_before", "close_not_after", "recovery_owner",
+                                         "recovery_nonce", "witness_title", "witness_closed_at",
+                                         "reopen_witness_title", "reopen_witness_updated_at")),
+}
+#: The survivor-close grants: which boxed job may
+#: initiate a conditional-reopen close, and for which
+#: ask family (title prefixes, mirroring PREFIXES in
+#: home/tools/outage-asks/run.py — a test keeps the
+#: two in step). Proving who a job is (the principal
+#: check) is not permission to close: without a grant
+#: naming its repository and family, a live job could
+#: pick any own-repository pair, name its own
+#: classification, and gain a conditional reopen the
+#: plain close verb never granted. The grant binds
+#: initiation to the one job whose workflow the
+#: survivor close exists for, on my own repository,
+#: for asks my own login created.
+SURVIVOR_CLOSE_GRANTS: dict[str, frozenset[str]] = {
+    "outage-asks": frozenset({
+        "Needs a person: top up the X API credits",
+        "Needs a person: find the secrets/ key my receipts match (see #1046)",
+        "Needs a person: run hands/moltbook unlock",
+    }),
 }
 #: Verbs of hands/gh the mind does not get, and why, naming what it calls instead.
 GH_WITHHELD = {
@@ -1201,7 +1564,13 @@ GH_WITHHELD = {
 GH_EXAMPLES = {
     "whoami": "teeny gh whoami",
     "repo": 'teeny gh repo \'{"repo": "owner/name"}\'',
-    "issues": 'teeny gh issues \'{"repo": "owner/name"}\' (optional "label", "max" 1-100)',
+    "issues": ('teeny gh issues \'{"repo": "owner/name"}\' (optional "label", "max" 1-100, "creator", '
+               '"compact" and "all" true/false: "max" caps the count; "all" pages through every open '
+               'issue only together with "creator", "compact": true and a "title_prefix" naming the '
+               'ask family the absence proof is for, and "compact" keeps only '
+               'number/title/user/created_at so a whole listing fits the answer budget; '
+               '"title_prefix" with that exhaustive shape returns only the titles starting with it, '
+               'whole, instead of the budget clipping rows the search would discard)'),
     "pr": 'teeny gh pr \'{"repo": "owner/name", "number": 12}\'',
     "checks": 'teeny gh checks \'{"repo": "owner/name", "number": 12}\'',
     "contributing": 'teeny gh contributing \'{"repo": "owner/name"}\'',
@@ -1213,11 +1582,40 @@ GH_EXAMPLES = {
     "fork": 'teeny gh fork \'{"repo": "owner/name"}\'',
     "open-pr": ('teeny gh open-pr \'{"repo": "owner/name", "head": "my-branch", "base": "main", "title": "...", '
                 '"body": "..."}\''),
-    "open-issue": 'teeny gh open-issue \'{"repo": "owner/name", "title": "...", "body": "..."}\'',
+    "open-issue": ('teeny gh open-issue \'{"repo": "owner/name", "title": "...", "body": "..."}\' '
+                   '(optional "not_after": the create\'s execution deadline — a create queued past it is '
+                   'refused unsent instead of publishing on stale evidence; optional "op": the hex '
+                   'identity of one create operation — retrying a create whose answer was lost under '
+                   'the same "op" is answered from the hand\'s ledger, never published twice; the '
+                   'identity is recorded on external creates too, and a create-outcome of no_record '
+                   'for a create that carried no identity proves nothing about whether it opened)'),
+    "create-outcome": ('teeny gh create-outcome \'{"repo": "owner/name", "nonce": "0123456789abcdef"}\' '
+                       '(what the hand\'s ledger proves about an earlier open-issue whose answer was lost: '
+                       'opened, failed, not_sent, uncertain or no_record)'),
     "comment": 'teeny gh comment \'{"repo": "owner/name", "number": 12, "body": "..."}\'',
-    "close-issue": 'teeny gh close-issue \'{"repo": "tiny-terminal/my-tool", "number": 3, "comment": "..."}\'',
+    "close-issue": ('teeny gh close-issue \'{"repo": "tiny-terminal/my-tool", "number": 3, "comment": "..."}\' '
+                    '(optional "survivor": another issue number that must still be open for the close to go ahead; '
+                    '"expect_title_prefix"/"expect_creator": the classification both issues must still match; '
+                    '"recovery_owner": the job entitled to undo a checkpointed close, recorded in the hand\'s '
+                    'ledger at the close and required again at its recovery; '
+                    '"recovery_nonce": the hex mark (8–64 lowercase hex) that job checkpointed before the '
+                    'close — the hand keeps only its hash, and recovery must present the mark itself; '
+                    'recovery also binds to the principal the broker authenticated, so naming the owner '
+                    'alone never undoes another job\'s close; '
+                    '"reopen_owed": recover a checkpointed close whose answer was lost, with '
+                    '"close_not_before"/"close_not_after" naming the checkpoint window that close was sent in; '
+                    'the same window on an original close is its execution deadline — past it, the close is '
+                    'refused unsent; '
+                    '"witness_title"/"witness_closed_at": the close PATCH reply\'s own title and closure stamp, '
+                    'together — recovery attributes a retitled target\'s closure to that close only while the '
+                    'standing closure still matches both exactly; '
+                    '"reopen_witness_title"/"reopen_witness_updated_at": the reopen PATCH reply\'s own title and '
+                    'update stamp, together — the open state an undo made whose compensating close is still '
+                    'owed, so recovery hands that state to an operator instead of retiring the pair over it)'),
 }
 _GH_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+_GH_LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?")
+_GH_NONCE = re.compile(r"[0-9a-f]{8,64}")
 #: The most of any one string a read passes on, and of the whole answer:
 #: other people's words (hands/gh's FEEDBACK_CLIP and FEEDBACK_BUDGET).
 GH_CLIP = 1500
@@ -1278,6 +1676,42 @@ def _gh_argv(verb: str, args: Json) -> list[str]:
         if not isinstance(label, str) or not 0 < len(label) <= 50 or "\n" in label:
             raise _gh_shape(verb, '"label" is a label name')
         argv.append(f"--label={label}")
+    if "creator" in args:
+        creator = args["creator"]
+        if not isinstance(creator, str) or not _GH_LOGIN.fullmatch(creator):
+            raise _gh_shape(verb, '"creator" is a GitHub login')
+        argv.append(f"--creator={creator}")
+    for key in ("compact", "all"):
+        if key in args:
+            if not isinstance(args[key], bool):
+                raise _gh_shape(verb, f'"{key}" is true or false')
+            if args[key]:
+                argv.append(f"--{key}")
+    if verb == "issues" and args.get("all") is True and not (args.get("creator")
+            and args.get("compact") is True and isinstance(args.get("title_prefix"), str)
+            and args["title_prefix"]):
+        # An exhaustive read is an absence proof, and it is priced
+        # like one: paging a whole repository fresh under the
+        # shared request lock is only spent on one author's compact
+        # index, bound to the title family the proof is for — the
+        # shape outage-asks' find_ask names its lane with. A
+        # whole-repo exhaustive read in full bodies, or a generic
+        # creator scan naming no family, would burn upstream pages
+        # only to be clipped here, so it is refused before paging.
+        raise _gh_shape(verb, '"all" pages through every open issue only with "creator", '
+                              '"compact": true and a "title_prefix" naming the ask family '
+                              'the absence proof is for')
+    if "title_prefix" in args:
+        prefix = args["title_prefix"]
+        if not isinstance(prefix, str) or not 0 < len(prefix) <= 200 or "\n" in prefix:
+            raise _gh_shape(verb, '"title_prefix" is a title prefix')
+        if not (args.get("all") is True and args.get("compact") is True and args.get("creator")):
+            # The prefix bounds an exhaustive absence proof to
+            # its matching set before the answer budget is
+            # applied; on any other listing it would only
+            # hide rows the caller asked to see whole.
+            raise _gh_shape(verb, '"title_prefix" bounds an exhaustive listing only with "all", '
+                                  '"compact": true and "creator"')
     for key in ("max", "days"):
         if key in args:
             argv.append(f"--{key}={_gh_int(verb, args, key)}")
@@ -1502,6 +1936,223 @@ def gh(body: Json, entry: Json) -> Json:
     if unknown or missing:
         raise _gh_shape(verb, "; ".join([*([f"unknown: {', '.join(unknown)}"] if unknown else []),
                                           *([f"needs {', '.join(missing)}"] if missing else [])]))
+    if verb == "open-issue" and "not_after" in args:
+        # The create deadline passes through to the hand,
+        # which enforces it immediately before its POST —
+        # after any queueing behind this lock, so a create
+        # that waited past its deadline is refused unsent
+        # there with an answer the caller can account for.
+        # The broker only checks the stamp's shape.
+        value = args["not_after"]
+        stamp = None
+        if isinstance(value, str):
+            try:
+                stamp = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                stamp = None
+        if stamp is None or stamp.tzinfo is None:
+            raise _gh_shape(verb, '"not_after" is a UTC time like 2026-12-16T12:00:00Z')
+    if verb == "open-issue" and "op" in args:
+        # The create's identity passes through to the hand,
+        # which deduplicates a replay by it; the broker only
+        # checks the shape, so a malformed identity is
+        # refused here instead of reaching the hand as a
+        # create no replay could ever reconcile.
+        if not isinstance(args["op"], str) or not _GH_NONCE.fullmatch(args["op"]):
+            raise _gh_shape(verb, '"op" is the hex identity of one create operation')
+    if verb == "create-outcome":
+        # The ledger lookup passes through to the hand,
+        # which reads its own gh_actions rows; the broker
+        # only checks the shape, so a malformed nonce is
+        # refused here with the call to make instead of
+        # reaching the hand as a lookup that proves nothing.
+        _gh_repo(verb, args["repo"])
+        nonce = args["nonce"]
+        if not isinstance(nonce, str) or not _GH_NONCE.fullmatch(nonce):
+            raise _gh_shape(verb, '"nonce" is the hex mark the create title carried')
+    if verb == "close-issue":
+        # The recovery window fields pass through to the hand,
+        # which binds its undo to them; the broker only checks
+        # their shape, so a malformed window is refused here
+        # with the call to make instead of reaching the hand.
+        window = {}
+        for key in ("close_not_before", "close_not_after"):
+            if key in args:
+                value = args[key]
+                stamp = None
+                if isinstance(value, str):
+                    try:
+                        stamp = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+                    except ValueError:
+                        stamp = None
+                if stamp is None or stamp.tzinfo is None:
+                    raise _gh_shape(verb, f'"{key}" is a UTC time like 2026-12-16T12:00:00Z')
+                window[key] = stamp
+        if ("close_not_before" in window and "close_not_after" in window
+                and window["close_not_after"] < window["close_not_before"]):
+            raise _gh_shape(verb, '"close_not_after" is not before "close_not_before"')
+        if "close_not_after" in args and "close_not_before" not in args:
+            raise _gh_shape(verb, '"close_not_after" needs "close_not_before"')
+        # Recovery is bound to the job the close's
+        # ledger row recorded as its owner: a recovery
+        # (and a checkpointed close recovery may later
+        # undo) must name that owner here, so the hand
+        # can check the caller against the record
+        # instead of trusting a caller-selected window.
+        # The name alone is asserted by whoever
+        # presents it, so a checkpointed close must
+        # also carry the nonce its job checkpointed:
+        # the hand records only its hash and recovery
+        # must present the nonce itself. The broker
+        # checks the nonce's shape and its presence
+        # on a checkpointed close; on a recovery the
+        # hand decides entitlement, so a recovery
+        # whose checkpoint predates nonces ends
+        # terminally there instead of retrying here.
+        if "recovery_owner" in args and not (isinstance(args["recovery_owner"], str)
+                                             and args["recovery_owner"].strip()):
+            raise _gh_shape(verb, '"recovery_owner" names the job entitled to undo the close')
+        if "recovery_nonce" in args and not (isinstance(args["recovery_nonce"], str)
+                                             and _GH_NONCE.fullmatch(args["recovery_nonce"])):
+            raise _gh_shape(verb, '"recovery_nonce" is the hex mark the checkpoint recorded')
+        if args.get("reopen_owed") is True and "recovery_owner" not in args:
+            raise _gh_shape(verb, '"reopen_owed" needs "recovery_owner", the job that checkpointed the close')
+        if ("survivor" in args and "close_not_before" in args
+                and args.get("reopen_owed") is not True and "recovery_owner" not in args):
+            raise _gh_shape(verb, 'a checkpointed survivor close needs "recovery_owner", '
+                                  'the job entitled to undo it')
+        if ("survivor" in args and "close_not_before" in args
+                and args.get("reopen_owed") is not True and "recovery_nonce" not in args):
+            raise _gh_shape(verb, 'a checkpointed survivor close needs "recovery_nonce", '
+                                  'the hex mark its checkpoint recorded')
+        if "recovery_nonce" in args and "recovery_owner" not in args:
+            raise _gh_shape(verb, '"recovery_nonce" needs "recovery_owner", '
+                                  'the job that checkpointed the close')
+        # The close PATCH's witness (its reply's title
+        # and the closure's stamp) passes through to
+        # the hand, which binds a witness recovery to
+        # that exact closure beside its closer, window,
+        # intent and nonce checks; the broker checks
+        # only the shape. The two fields are one
+        # witness from one reply: either alone names
+        # nothing the hand can attribute, so an
+        # unpaired field is refused here.
+        if ("witness_title" in args) != ("witness_closed_at" in args):
+            raise _gh_shape(verb, '"witness_title" and "witness_closed_at" are one witness: '
+                                  'the close PATCH reply\'s title and its closure stamp, together')
+        if "witness_title" in args and not (isinstance(args["witness_title"], str)
+                                            and args["witness_title"].strip()):
+            raise _gh_shape(verb, '"witness_title" is the title the close PATCH reply carried')
+        if "witness_closed_at" in args:
+            value = args["witness_closed_at"]
+            stamp = None
+            if isinstance(value, str):
+                try:
+                    stamp = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+                except ValueError:
+                    stamp = None
+            if stamp is None or stamp.tzinfo is None:
+                raise _gh_shape(verb, '"witness_closed_at" is a UTC time like 2026-12-16T12:00:00Z')
+        # The reopen PATCH's witness, paired like the
+        # close witness: it names the open state an
+        # undo made, and either half alone names
+        # nothing recovery can attribute.
+        if ("reopen_witness_title" in args) != ("reopen_witness_updated_at" in args):
+            raise _gh_shape(verb, '"reopen_witness_title" and "reopen_witness_updated_at" are one witness: '
+                                  'the reopen PATCH reply\'s title and its update stamp, together')
+        if "reopen_witness_title" in args and not (isinstance(args["reopen_witness_title"], str)
+                                                   and args["reopen_witness_title"].strip()):
+            raise _gh_shape(verb, '"reopen_witness_title" is the title the reopen PATCH reply carried')
+        if "reopen_witness_updated_at" in args:
+            value = args["reopen_witness_updated_at"]
+            stamp = None
+            if isinstance(value, str):
+                try:
+                    stamp = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+                except ValueError:
+                    stamp = None
+            if stamp is None or stamp.tzinfo is None:
+                raise _gh_shape(verb, '"reopen_witness_updated_at" is a UTC time like 2026-12-16T12:00:00Z')
+        # A survivor close carries a conditional
+        # reopen, so it is admitted only as a
+        # checkpointed, classification-bound close:
+        # the window pulls in the owner, nonce and
+        # principal checks, and the classification
+        # binds the pair to the ask family it was
+        # selected under. A bare survivor name would
+        # give a shared-bearer caller a conditional
+        # reopen on any own-repository pair.
+        if "survivor" in args and args.get("reopen_owed") is not True:
+            if "close_not_before" not in args:
+                raise _gh_shape(verb, 'a survivor close needs "close_not_before", '
+                                      'the checkpoint window its undo is entitled to')
+            if not (isinstance(args.get("expect_title_prefix"), str)
+                    and args["expect_title_prefix"].strip()):
+                raise _gh_shape(verb, 'a survivor close needs "expect_title_prefix", '
+                                      'the classification the pair was selected under')
+            if not (isinstance(args.get("expect_creator"), str)
+                    and args["expect_creator"].strip()):
+                raise _gh_shape(verb, 'a survivor close needs "expect_creator", '
+                                      'the classification the pair was selected under')
+        # The owner name is asserted by whoever
+        # presents it, and the nonce proves only
+        # that its presenter read the checkpoint.
+        # A recovery (or the checkpointed close a
+        # recovery may undo) therefore also binds
+        # to the principal the broker itself
+        # authenticated: the boxed tool whose
+        # per-run token bin/box registered. A
+        # caller holding only the shared bearer —
+        # the mind, or another tool that read the
+        # checkpoint — cannot undo a close in a
+        # job's name it cannot prove is its own.
+        if args.get("reopen_owed") is True or "recovery_nonce" in args:
+            if entry.get("principal") != args.get("recovery_owner"):
+                raise Refused('"recovery_owner" must be the job this call '
+                              "authenticates as: recovery is bound to the "
+                              "checkpointing job, not to a name a caller "
+                              "asserts — run it as that job")
+        if "survivor" in args:
+            # Authentication is not authorization: the
+            # principal check above proves which job is
+            # calling, and the classification fields are
+            # still that caller's own choice, so any
+            # live job could initiate a survivor close
+            # over any own-repository pair it names.
+            # Initiation needs the job's grant — this
+            # repository, this ask family, asks my own
+            # login created — held separately from
+            # proving who owns a recovery, so the
+            # conditional reopen stays inside the one
+            # workflow it was built for. A recovery
+            # rides the same grant: its family is the
+            # one its checkpointed close was granted.
+            own_repo = mindclone.selfclone.repo().lower()
+            granted = SURVIVOR_CLOSE_GRANTS.get(entry.get("principal") or "")
+            repo_arg = args.get("repo")
+            creator_arg = args.get("expect_creator")
+            if (granted is None
+                    or not isinstance(repo_arg, str) or repo_arg.lower() != own_repo
+                    or args.get("expect_title_prefix") not in granted
+                    or not isinstance(creator_arg, str)
+                    or creator_arg.lower() != own_repo.split("/", 1)[0]):
+                raise Refused("a survivor close needs a grant for this job, "
+                              "repository and ask family: conditional reopen "
+                              "is granted to the job whose workflow it serves, "
+                              "not to every authenticated caller — close "
+                              "without \"survivor\", or run the granted job")
+        if args.get("reopen_owed") is not True and "close_not_after" in window \
+                and dt.datetime.now(dt.timezone.utc) > window["close_not_after"]:
+            # This call runs under the shared request lock, so
+            # a close that queued here past its checkpoint
+            # window is refused before the hand can send it:
+            # a late close would land outside the window its
+            # recovery is entitled to undo. Recovery calls
+            # (`reopen_owed`) name a window already past by
+            # design and pass through untouched; the hand
+            # re-checks the deadline before its PATCH.
+            raise Refused('"close_not_after" has passed: this close was not sent; '
+                          "checkpoint a fresh window and close again")
     own = mindclone.selfclone.repo().lower()
     if verb in ("push", "open-pr") and isinstance(args.get("repo"), str) and args["repo"].lower() == own:
         raise Refused(f"{args['repo']} is your own repository: change it with teeny repo, edits in repo/, then "
@@ -1510,6 +2161,25 @@ def gh(body: Json, entry: Json) -> Json:
         code, out = tick._run_hand("gh", _gh_argv(verb, args), None)
         answer = _hand_answer(code, out, entry)
         if answer["status"] == "ok":
+            if verb == "issues" and isinstance(args.get("title_prefix"), str) \
+                    and isinstance(out, dict) and isinstance(out.get("issues"), list):
+                # Bound the exhaustive listing to its matching
+                # set before the answer budget is applied: a
+                # whole compact listing can outgrow GH_BUDGET
+                # on rows the caller's title search would
+                # discard anyway, and clipping those would
+                # report `omitted` for a listing the hand read
+                # whole. Rows that cannot be judged (no title
+                # string) are kept, so the caller's own
+                # malformed-row refusal still fires; an
+                # incomplete upstream listing never reaches
+                # here, because the hand raises instead of
+                # answering.
+                prefix = args["title_prefix"]
+                out = {**out, "issues": [row for row in out["issues"]
+                                         if not (isinstance(row, dict)
+                                                 and isinstance(row.get("title"), str)
+                                                 and not row["title"].startswith(prefix))]}
             answer["result"], omitted = _gh_data(out)
             answer["note"] = GH_NOTE
             if omitted:
@@ -1599,6 +2269,53 @@ class Handler(BaseHTTPRequestHandler):
         scheme, _, given = (self.headers.get("Authorization") or "").partition(" ")
         return scheme == "Bearer" and hmac.compare_digest(given.strip().encode(), self.server.token.encode())
 
+    def _principal(self) -> str | None:
+        """The boxed tool this request speaks for,
+        proved by the per-run token bin/box minted
+        and registered under state/box/tool-tokens/
+        (outside every tool's and the mind's jail
+        grants), or None for a caller that holds
+        only the shared bearer — the mind. The
+        bearer authorizes the broker; this names
+        the job, so a recovery binds to the job
+        that checkpointed its close by proof, not
+        by the name the request asserts."""
+        name, _, given = (self.headers.get("X-Teeny-Tool") or "").partition(":")
+        if not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", name) or not given:
+            return None
+        try:
+            lines = (hand.state_dir() / "box" / "tool-tokens" / name).read_text().splitlines()
+        except OSError:
+            return None
+        if not lines or not hmac.compare_digest(given.strip().encode(), lines[0].strip().encode()):
+            return None
+        # The token names a run, not a tool
+        # forever: the entry carries the box
+        # process that minted it (pid and its
+        # /proc start time, so a reused pid
+        # never passes), and bin/box revokes
+        # the entry when the run ends. An
+        # entry whose box is gone belongs to
+        # a run that already ended — including
+        # one whose box was killed before its
+        # cleanup could revoke it.
+        owner = lines[1].split() if len(lines) > 1 else []
+        if len(owner) != 2 or not owner[0].isdigit() or not owner[1]:
+            return None
+        try:
+            stat = Path(f"/proc/{owner[0]}/stat").read_text()
+            fields = stat.rsplit(")", 1)[1].split()
+            state, live = fields[0], fields[19]
+        except (OSError, IndexError):
+            return None
+        # An exited box its parent has not reaped
+        # yet keeps its stat entry, start time
+        # included: state Z (or X) is a run that
+        # already ended, however fresh the entry
+        # looks. bin/box's own descendant walk
+        # refuses Z for the same reason.
+        return name if state not in ("Z", "X") and live == owner[1] else None
+
     def _body(self) -> Json:
         if self.headers.get("Transfer-Encoding"):
             raise Refused("send the body with a Content-Length, not chunked")
@@ -1638,6 +2355,7 @@ class Handler(BaseHTTPRequestHandler):
         entry: Json = {"path": self.path[:LEDGER_CLIP], "verb": None, "exit": None}
         if not self._authorised():
             return self._send(401, {"status": "refused", "reason": "unauthorised"}, entry)
+        entry["principal"] = self._principal()
         verb = PATHS.get(self.path)
         if verb is None:
             return self._send(404, {"status": "refused", "reason": f"no such path; the paths are {', '.join(PATHS)}"},
@@ -1645,6 +2363,18 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = self._body()
             with self.server.lock:
+                # The principal is re-proved at
+                # dispatch, under the lock the verb
+                # runs with: the first read above
+                # only names the ledger entry. A
+                # run that ended — its entry
+                # revoked, its box gone — while
+                # this body was read or queued
+                # behind another request no longer
+                # speaks for its job, so a queued
+                # recovery cannot outlive the run
+                # that entitled it.
+                entry["principal"] = self._principal()
                 answer = verb(body, entry)
         except Refused as exc:
             answer = {"status": "refused", "reason": str(exc)}
@@ -1796,6 +2526,15 @@ def serve() -> int:
               "makes it real)", file=sys.stderr)
     token = secrets.token_urlsafe(32)
     server = bind(port(), token)
+    # The port record install() writes is trusted by
+    # bin/box only while this lock is held: the flock
+    # is taken before the record lands and kept for
+    # the whole serve, so a broker that stops — clean
+    # or killed — releases it with the process and
+    # the stale record can never authorize boxed
+    # calls (which carry credentials) to whatever
+    # local process binds the released port next.
+    port_lock = _hold_port_lock()
     try:
         install(server.server_address[1], token)
         print(f"[broker] serving the mind on http://{HOST}:{server.server_address[1]}", file=sys.stderr)
@@ -1807,6 +2546,12 @@ def serve() -> int:
         pass
     finally:
         server.server_close()
+        if port_lock is not None:
+            port_lock.close()
+        try:
+            (hand.state_dir() / "broker-port").unlink(missing_ok=True)
+        except OSError:
+            pass  # the released lock already fails the record closed
     return 0
 
 

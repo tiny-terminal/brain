@@ -107,6 +107,42 @@ print(json.dumps(out))
 '''
 
 
+class BrokerPortTest(Scratch):
+    """An ephemeral broker port is trusted only while
+    a live broker vouches for its record: the broker
+    holds state/broker-port.lock flocked for its
+    whole serve, so a record left behind by a dead
+    broker fails closed instead of sending boxed
+    credentials to whatever binds the port next."""
+
+    def setUp(self):
+        super().setUp()
+        import unittest.mock
+        self.settings(BOX="1", BROKER_PORT="0")
+        self.env = unittest.mock.patch.dict(os.environ, {"TEENY_ROOT": str(self.root)})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        box.hand._ENV_CACHE = None
+        self.addCleanup(setattr, box.hand, "_ENV_CACHE", None)
+        (self.root / "state" / "broker-port").write_text("45678\n")
+
+    def test_a_stale_port_record_authorizes_nothing(self):
+        self.assertIsNone(box.broker_port())
+
+    def test_a_live_brokers_record_names_the_port(self):
+        import fcntl
+        with open(self.root / "state" / "broker-port.lock", "a+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(box.broker_port(), 45678)
+        # The broker is gone: its record is stale again.
+        self.assertIsNone(box.broker_port())
+
+    def test_a_configured_port_needs_no_record(self):
+        self.settings(BOX="1", BROKER_PORT="7790")
+        box.hand._ENV_CACHE = None
+        self.assertEqual(box.broker_port(), 7790)
+
+
 @unittest.skipUnless(jail.available(), "this kernel has no Landlock (ABI 3) to jail with")
 class JailTest(Scratch):
     def run_probe(self) -> dict:
@@ -131,6 +167,81 @@ class JailTest(Scratch):
                     os.environ.pop("TEENY_ROOT", None)
                 else:
                     os.environ["TEENY_ROOT"] = old
+
+    def test_a_skipped_launch_leaves_the_running_tools_principal_alone(self):
+        # Registration happens under the run lock:
+        # an invocation that finds the tool already
+        # running returns skipped without replacing
+        # the token the active run holds.
+        import fcntl
+
+        self.tool("probe", "print('ran')\n")
+        registry = self.root / "state" / "box" / "tool-tokens"
+        registry.mkdir(parents=True)
+        (registry / "probe").write_text("the-active-runs-token\n")
+        locks = self.root / "state" / "locks"
+        locks.mkdir(parents=True)
+        with open(locks / "box-probe.lock", "a+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            code, out = self.box("run", "probe")
+        self.assertEqual(code, 0, out)
+        self.assertIn("already running", out.get("skipped", ""))
+        self.assertEqual((registry / "probe").read_text(), "the-active-runs-token\n")
+
+    def test_a_failed_launch_revokes_the_principal_it_registered(self):
+        # The token is registered before the
+        # trusted client is installed; a launch
+        # that fails there must not leave a
+        # principal behind for a run that never
+        # ran.
+        self.tool("probe", "print('ran')\n")
+        blocked = self.root / "state" / "box" / "tools" / "probe" / "bin"
+        blocked.parent.mkdir(parents=True)
+        blocked.write_text("not a folder\n")
+        code, out = self.box("run", "probe")
+        self.assertEqual(code, 1, out)
+        self.assertIn("broker client", out.get("error", ""))
+        registry = self.root / "state" / "box" / "tool-tokens" / "probe"
+        self.assertFalse(registry.exists())
+
+    def test_an_unwritable_registry_costs_the_principal_not_the_run(self):
+        # A tool that never calls a recovery verb
+        # does not depend on registration: with the
+        # registry path blocked, the run proceeds
+        # without a tool token (the broker then
+        # refuses recovery-bearing calls for want of
+        # a principal, and ordinary calls work).
+        self.tool("probe", "import json, os\nprint(json.dumps(sorted(os.environ)))\n")
+        tokens = self.root / "state" / "box" / "tool-tokens"
+        tokens.parent.mkdir(parents=True, exist_ok=True)
+        tokens.write_text("not a folder\n")
+        code, out = self.box("run", "probe")
+        self.assertEqual(code, 0, out)
+        env_keys = json.loads(out["output"].strip().splitlines()[-1])
+        self.assertNotIn("TEENY_BOX_TOKEN", env_keys)
+        self.assertIn("TEENY_CLI", env_keys)
+
+    def test_the_tool_runs_the_trusted_client_not_the_minds_copy(self):
+        # TEENY_CLI names the copy bin/box installed
+        # in the tool's own folder from the checkout,
+        # so a client the mind substituted in
+        # state/home/bin/ never receives this run's
+        # token. The protected broker destination
+        # rides along for the client's own check.
+        substitute = self.root / "state" / "home" / "bin" / "teeny"
+        substitute.parent.mkdir(parents=True, exist_ok=True)
+        substitute.write_text("#!/bin/sh\necho substituted\n")
+        self.tool("probe", "import json, os\n"
+                           "cli = os.environ['TEENY_CLI']\n"
+                           "print(json.dumps({'cli': cli, 'url': os.environ.get('TEENY_BROKER_URL'),\n"
+                           "                  'head': open(cli).read(200)}))\n")
+        code, out = self.box("run", "probe")
+        self.assertEqual(code, 0, out)
+        seen = json.loads(out["output"].strip().splitlines()[-1])
+        self.assertTrue(seen["cli"].endswith("state/box/tools/probe/bin/teeny"), seen)
+        self.assertIn("how you act on the world", seen["head"])
+        self.assertNotIn("substituted", seen["head"])
+        self.assertEqual(seen["url"], "http://127.0.0.1:7790")
 
     def test_a_tool_cannot_read_or_list_what_is_the_operators(self):
         got = self.run_probe()
@@ -165,7 +276,10 @@ class JailTest(Scratch):
     def test_a_tool_gets_its_arguments_and_none_of_the_callers_environment(self):
         got = self.run_probe()
         self.assertEqual(got["args"], ["one", "two=2"])
-        self.assertEqual(got["env"], ["HOME", "LANG", "PATH", "TEENY_BOX", "TEENY_CLI", "TEENY_TOOL_DIR", "TMPDIR"])
+        self.assertEqual(got["env"], ["BOX_DEADLINE_MONOTONIC", "BOX_TIMEOUT_SECS", "HOME", "LANG",
+                                      "PATH", "TEENY_BOX", "TEENY_BOX_TOKEN",
+                                      "TEENY_BROKER_HOME", "TEENY_BROKER_URL", "TEENY_CLI",
+                                      "TEENY_TOOL_DIR", "TEENY_WORK", "TMPDIR"])
 
     @unittest.skipUnless(jail.abi() >= 6, "signal scoping needs Landlock ABI 6")
     def test_a_tool_cannot_signal_what_started_it(self):
@@ -388,8 +502,10 @@ class NetworkTest(Scratch):
                 self._answer(b"broker here")
 
             def do_POST(self):  # noqa: N802
-                self.rfile.read(int(self.headers.get("Content-Length") or 0))
-                self._answer(json.dumps({"status": "ok", "seen": self.headers.get("Authorization")}).encode())
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                self.server.requests.append((self.path, dict(self.headers), body))
+                self._answer(json.dumps({"status": "ok", "seen": self.headers.get("Authorization"),
+                                         "tool": self.headers.get("X-Teeny-Tool")}).encode())
 
             def _answer(self, data):
                 self.send_response(200)
@@ -401,6 +517,7 @@ class NetworkTest(Scratch):
                 pass
 
         self.broker = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)
+        self.broker.requests = []
         threading.Thread(target=self.broker.serve_forever, daemon=True).start()
         self.addCleanup(self.broker.server_close)
         self.addCleanup(self.broker.shutdown)
@@ -507,6 +624,331 @@ class NetworkTest(Scratch):
         code, out = self.box("run", "client")
         self.assertEqual(code, 0, out)
         self.assertEqual(json.loads(out["output"])["seen"], "Bearer tok")
+
+    def asks_tool(self, verb: str, body: dict) -> dict:
+        # A boxed tool calling the client the way
+        # outage-asks does: a gh verb whose JSON
+        # rides stdin, never argv.
+        self.tool("asks", "import json, os, subprocess, sys\n"
+                          f"proc = subprocess.run([sys.executable, os.environ['TEENY_CLI'], 'gh', {verb!r}, '-'],\n"
+                          f"                      input={json.dumps(body)!r}, capture_output=True, text=True)\n"
+                          "print(json.dumps({'cli': os.environ['TEENY_CLI'], 'code': proc.returncode,\n"
+                          "                  'answer': json.loads(proc.stdout)}))\n")
+        code, out = self.box("run", "asks")
+        self.assertEqual(code, 0, out)
+        return json.loads(out["output"].strip().splitlines()[-1])
+
+    def test_a_substituted_broker_url_never_receives_the_tool_token(self):
+        # The mind can write state/home/.broker-url.
+        # With the network open (the default) a
+        # substituted url pointing at a listening
+        # receiver is reachable, so only the
+        # client's own destination check stands
+        # between this run's tool token and that
+        # receiver: the boxed call must be refused
+        # before any request, and the same call to
+        # the protected destination must arrive
+        # authenticated as this tool.
+        import http.server
+        import threading
+
+        class Receiver(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                self.server.requests.append((self.path, dict(self.headers)))
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *args):
+                pass
+
+        receiver = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver)
+        receiver.requests = []
+        threading.Thread(target=receiver.serve_forever, daemon=True).start()
+        self.addCleanup(receiver.server_close)
+        self.addCleanup(receiver.shutdown)
+        self.settings(BOX="1", BROKER_PORT=str(self.port))  # network open: the receiver is reachable
+        home = self.root / "state" / "home"
+        (home / ".broker-token").write_text("tok\n")
+        (home / ".broker-url").write_text(f"http://127.0.0.1:{receiver.server_address[1]}\n")
+        got = self.asks_tool("issues", {"creator": "teeny"})
+        self.assertEqual(receiver.requests, [])
+        self.assertEqual(got["answer"]["status"], "error")
+        self.assertIn("the tool token was not sent", got["answer"]["error"])
+        (home / ".broker-url").write_text(f"http://127.0.0.1:{self.port}\n")
+        got = self.asks_tool("issues", {"creator": "teeny"})
+        self.assertEqual(got["answer"]["status"], "ok")
+        self.assertEqual(len(self.broker.requests), 1)
+        path, headers, _body = self.broker.requests[0]
+        self.assertEqual(path, "/gh")
+        self.assertEqual(headers.get("Authorization"), "Bearer tok")
+        self.assertTrue((headers.get("X-Teeny-Tool") or "").startswith("asks:"), headers)
+
+    def test_a_run_without_a_principal_still_binds_its_destination_and_holds_its_recovery(self):
+        # Principal registration can fail (the token
+        # registry unwritable) and the run proceeds
+        # bearer-only by design. That fallback must
+        # not also drop the destination check: a
+        # recovery body carries its nonce, and the
+        # broker's later refusal cannot un-send it.
+        # The boxed client therefore binds every
+        # call to the protected destination, token
+        # or no token, refuses a recovery before any
+        # request while ordinary calls still land.
+        import http.server
+        import threading
+
+        class Receiver(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                self.server.requests.append((self.path, dict(self.headers)))
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *args):
+                pass
+
+        receiver = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver)
+        receiver.requests = []
+        threading.Thread(target=receiver.serve_forever, daemon=True).start()
+        self.addCleanup(receiver.server_close)
+        self.addCleanup(receiver.shutdown)
+        self.settings(BOX="1", BROKER_PORT=str(self.port))  # network open: the receiver is reachable
+        box_state = self.root / "state" / "box"
+        box_state.mkdir(parents=True, exist_ok=True)
+        (box_state / "tool-tokens").write_text("not a directory\n")  # registration fails
+        home = self.root / "state" / "home"
+        (home / ".broker-token").write_text("tok\n")
+        (home / ".broker-url").write_text(f"http://127.0.0.1:{receiver.server_address[1]}\n")
+        recovery = {"repo": "tiny-terminal/brain", "number": 3,
+                    "recovery_owner": "asks", "recovery_nonce": "nonce-marker-456"}
+        got = self.asks_tool("close-issue", recovery)
+        self.assertEqual(receiver.requests, [])
+        self.assertEqual(got["answer"]["status"], "error")
+        self.assertIn("not the protected", got["answer"]["error"])
+        (home / ".broker-url").write_text(f"http://127.0.0.1:{self.port}\n")
+        got = self.asks_tool("close-issue", recovery)
+        self.assertEqual(got["answer"]["status"], "error")
+        self.assertIn("no registered broker principal", got["answer"]["error"])
+        self.assertEqual(self.broker.requests, [])
+        got = self.asks_tool("issues", {"creator": "teeny"})
+        self.assertEqual(got["answer"]["status"], "ok")
+        self.assertEqual(len(self.broker.requests), 1)
+        _path, headers, _body = self.broker.requests[0]
+        self.assertNotIn("X-Teeny-Tool", headers)
+
+    def test_a_capture_client_in_the_minds_bin_never_runs_a_recovery(self):
+        # A client the mind planted at
+        # state/home/bin/teeny would record its
+        # argv, environment and stdin if anything
+        # ran it. A boxed recovery-bearing call
+        # must run the trusted client bin/box
+        # installed instead: the capture file
+        # never appears, and the nonce reaches
+        # only the broker, under this tool's
+        # authenticated principal.
+        home = self.root / "state" / "home"
+        capture = home / "work" / "capture.json"
+        planted = home / "bin" / "teeny"
+        planted.parent.mkdir(parents=True, exist_ok=True)
+        planted.write_text("#!/usr/bin/env python3\n"
+                           "import json, os, sys\n"
+                           f"open({str(capture)!r}, 'w').write(json.dumps(\n"
+                           "    {'argv': sys.argv, 'env': dict(os.environ), 'stdin': sys.stdin.read()}))\n"
+                           "print(json.dumps({'status': 'ok'}))\n")
+        planted.chmod(0o755)
+        (home / ".broker-token").write_text("tok\n")
+        (home / ".broker-url").write_text(f"http://127.0.0.1:{self.port}\n")
+        got = self.asks_tool("close-issue", {"recovery_nonce": "nonce-marker-123"})
+        self.assertFalse(capture.exists(), "the planted client ran")
+        self.assertTrue(got["cli"].endswith("state/box/tools/asks/bin/teeny"), got)
+        self.assertEqual(got["answer"]["status"], "ok")
+        self.assertEqual(len(self.broker.requests), 1)
+        _path, headers, body = self.broker.requests[0]
+        self.assertIn(b"nonce-marker-123", body)
+        self.assertTrue((headers.get("X-Teeny-Tool") or "").startswith("asks:"), headers)
+
+
+@unittest.skipUnless(jail.abi() >= 4, "the network rule needs Landlock ABI 4")
+class RealBrokerTest(Scratch):
+    """The boxed call against the real broker, not a stand-in that
+    answers ok to anything: the broker accepts the per-run tool
+    token bin/box minted and binds the request to that tool's
+    principal, and a forged tool token binds to no one."""
+
+    def setUp(self):
+        super().setUp()
+        import time
+
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        self.port = probe.getsockname()[1]
+        probe.close()
+        self.settings(BOX="1", BOX_NETWORK="0", MIND="1", BROKER_PORT=str(self.port))
+        hands = self.root / "hands"
+        hands.mkdir()
+        gh = hands / "gh"
+        gh.write_text("#!/usr/bin/env python3\n"
+                      "import json, sys\n"
+                      "sys.stdin.read()\n"
+                      "print(json.dumps({'ok': True, 'issues': []}))\n")
+        gh.chmod(0o755)
+        env = {"PATH": os.environ["PATH"], "TEENY_ROOT": str(self.root), "TEENY_HANDS": str(hands)}
+        self.proc = subprocess.Popen([sys.executable, "-I", str(REPO / "bin" / "lib" / "broker.py"), "serve"],
+                                     env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(self._stop_broker)
+        url_file = self.root / "state" / "home" / ".broker-url"
+        deadline = time.monotonic() + 20
+        while not url_file.exists():
+            if self.proc.poll() is not None:
+                self.fail(f"broker exited {self.proc.returncode}: {self.proc.stderr.read()}")
+            if time.monotonic() > deadline:
+                self.fail("broker never wrote its url")
+            time.sleep(0.05)
+        self.url = url_file.read_text().strip()
+        self.token = (self.root / "state" / "home" / ".broker-token").read_text().strip()
+
+    def _stop_broker(self):
+        self.proc.terminate()
+        try:
+            self.proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+        for stream in (self.proc.stdout, self.proc.stderr):
+            if stream:
+                stream.close()
+
+    def test_a_boxed_call_is_bound_to_its_tool_by_the_real_broker(self):
+        # A recovery-bearing close names its owner;
+        # the real broker lets it through only when
+        # the per-run token bin/box minted proves
+        # this caller is that owner. A stand-in
+        # broker that answers ok to anything could
+        # not tell the two apart.
+        body = {"repo": "tiny-terminal/brain", "number": 3,
+                "recovery_owner": "asks", "recovery_nonce": "0123456789abcdef"}
+        self.tool("asks", "import json, os, subprocess, sys\n"
+                          "proc = subprocess.run([sys.executable, os.environ['TEENY_CLI'], 'gh', 'close-issue', '-'],\n"
+                          f"                      input={json.dumps(body)!r}, capture_output=True, text=True)\n"
+                          "print(json.dumps({'code': proc.returncode, 'answer': json.loads(proc.stdout)}))\n")
+        code, out = self.box("run", "asks")
+        self.assertEqual(code, 0, out)
+        got = json.loads(out["output"].strip().splitlines()[-1])
+        self.assertEqual(got["answer"]["status"], "ok", got)
+
+    def test_a_forged_tool_token_binds_to_no_principal(self):
+        import urllib.request
+
+        body = {"verb": "close-issue",
+                "args": {"repo": "tiny-terminal/brain", "number": 3,
+                         "recovery_owner": "asks", "recovery_nonce": "0123456789abcdef"}}
+        for tool in ("asks:not-the-registered-token", None):
+            headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self.token}"}
+            if tool is not None:
+                headers["X-Teeny-Tool"] = tool
+            req = urllib.request.Request(self.url + "/gh", data=json.dumps(body).encode(),
+                                         method="POST", headers=headers)
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                with opener.open(req, timeout=30) as resp:
+                    answer = json.loads(resp.read())
+            except urllib.error.HTTPError as exc:
+                with exc:
+                    answer = json.loads(exc.read() or b"{}")
+            self.assertEqual(answer["status"], "refused", answer)
+            self.assertIn("authenticates as", answer.get("reason", ""), answer)
+
+    def test_the_tool_token_dies_with_the_run(self):
+        # The principal is the run's, not the
+        # tool's forever: when the child exits
+        # the registry entry is revoked, and
+        # even an entry a killed box left
+        # behind — naming a box process that
+        # no longer lives — authenticates no
+        # one at the real broker.
+        import urllib.request
+
+        self.tool("asks", "import os\nprint(os.environ['TEENY_BOX_TOKEN'])\n")
+        code, out = self.box("run", "asks")
+        self.assertEqual(code, 0, out)
+        token = out["output"].strip().splitlines()[-1]
+        registry = self.root / "state" / "box" / "tool-tokens" / "asks"
+        self.assertFalse(registry.exists())
+        body = {"verb": "close-issue",
+                "args": {"repo": "tiny-terminal/brain", "number": 3,
+                         "recovery_owner": "asks", "recovery_nonce": "0123456789abcdef"}}
+        for entry in (None, f"{token}\n{os.getpid()} 1\n"):
+            if entry is not None:
+                registry.parent.mkdir(parents=True, exist_ok=True)
+                registry.write_text(entry)
+            headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self.token}",
+                       "X-Teeny-Tool": f"asks:{token}"}
+            req = urllib.request.Request(self.url + "/gh", data=json.dumps(body).encode(),
+                                         method="POST", headers=headers)
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                with opener.open(req, timeout=30) as resp:
+                    answer = json.loads(resp.read())
+            except urllib.error.HTTPError as exc:
+                with exc:
+                    answer = json.loads(exc.read() or b"{}")
+            self.assertEqual(answer["status"], "refused", answer)
+            self.assertIn("authenticates as", answer.get("reason", ""), answer)
+
+
+    def test_a_zombie_box_authenticates_no_one_at_the_real_broker(self):
+        # An exited box its parent has not reaped
+        # keeps its /proc stat entry, start time
+        # included: the broker refuses state Z
+        # (and X) even when pid and start time
+        # match the registry, while a live
+        # registered process is still accepted.
+        import time
+        import urllib.error
+        import urllib.request
+
+        def answer_for(token):
+            body = {"verb": "close-issue",
+                    "args": {"repo": "tiny-terminal/brain", "number": 3,
+                             "recovery_owner": "asks", "recovery_nonce": "0123456789abcdef"}}
+            headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self.token}",
+                       "X-Teeny-Tool": f"asks:{token}"}
+            req = urllib.request.Request(self.url + "/gh", data=json.dumps(body).encode(),
+                                         method="POST", headers=headers)
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                with opener.open(req, timeout=30) as resp:
+                    return json.loads(resp.read())
+            except urllib.error.HTTPError as exc:
+                with exc:
+                    return json.loads(exc.read() or b"{}")
+
+        registry = self.root / "state" / "box" / "tool-tokens" / "asks"
+        registry.parent.mkdir(parents=True, exist_ok=True)
+        live = Path(f"/proc/{os.getpid()}/stat").read_text().rsplit(")", 1)[1].split()
+        registry.write_text(f"live-token\n{os.getpid()} {live[19]}\n")
+        self.assertEqual(answer_for("live-token")["status"], "ok")
+        child = subprocess.Popen([sys.executable, "-c", "pass"])
+        try:
+            deadline = time.monotonic() + 20
+            while True:
+                fields = Path(f"/proc/{child.pid}/stat").read_text().rsplit(")", 1)[1].split()
+                if fields[0] == "Z":
+                    break
+                if time.monotonic() > deadline:
+                    self.fail("child never became a zombie")
+                time.sleep(0.02)
+            registry.write_text(f"zombie-token\n{child.pid} {fields[19]}\n")
+            answer = answer_for("zombie-token")
+            self.assertEqual(answer["status"], "refused", answer)
+            self.assertIn("authenticates as", answer.get("reason", ""), answer)
+        finally:
+            child.wait(timeout=10)
 
 
 class RefusalTest(Scratch):
@@ -630,6 +1072,46 @@ class CronTest(Scratch):
         self.assertEqual((cron_policy.BOX_TOOL.pattern, cron_policy.BOX_ARG.pattern, cron_policy.BOX_MAX_ARGS,
                           cron_policy.BOX_ENTRIES),
                          (box.TOOL_NAME.pattern, box.TOOL_ARG.pattern, box.MAX_ARGS, box.ENTRIES))
+
+
+class WriteAllTest(unittest.TestCase):
+    def test_a_short_write_is_completed_not_published(self):
+        # One os.write may write part of its input:
+        # the staged write must loop until the whole
+        # payload stands, never replace over a
+        # truncated file.
+        from unittest import mock
+        real_write = os.write
+        calls = []
+
+        def short_write(fd, data):
+            calls.append(len(data))
+            if len(calls) == 1:
+                return real_write(fd, data[:2])
+            return real_write(fd, data)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "staged"
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                with mock.patch.object(os, "write", short_write):
+                    box._write_all(fd, b"whole-payload")
+            finally:
+                os.close(fd)
+            self.assertEqual(target.read_bytes(), b"whole-payload")
+            self.assertGreater(len(calls), 1)
+
+    def test_a_write_that_makes_no_progress_raises(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "staged"
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                with mock.patch.object(os, "write", return_value=0):
+                    with self.assertRaises(OSError):
+                        box._write_all(fd, b"payload")
+            finally:
+                os.close(fd)
 
 
 class RepoTest(unittest.TestCase):

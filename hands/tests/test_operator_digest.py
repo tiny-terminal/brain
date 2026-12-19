@@ -310,6 +310,125 @@ class DeliverTest(Fixture):
         self.assertIn("Browser tasks that need a person | 2 |", posted["body"])
         self.assert_no_strangers(*self.sent(), out)
 
+    def test_a_labelled_recovery_keeps_its_checkpoint_until_the_state_is_read(self):
+        # Labelling succeeds but the state read fails:
+        # the checkpoint must survive for the next
+        # run's reconciliation instead of being
+        # cleared on the label alone.
+        from unittest import mock
+
+        pending = {"repo": "tiny-terminal/brain", "title": digest.TITLE, "op": "0123456789abcdef" * 2}
+        out = {"repo": "tiny-terminal/brain", "issue": None}
+        with mock.patch.object(digest, "_load_pending", return_value=pending), \
+                mock.patch.object(digest, "_reconcile", return_value=(41, True, True, True)), \
+                mock.patch.object(digest, "_issue_state", return_value=None), \
+                mock.patch.object(digest, "_save_pending") as save:
+            got = digest._deliver_locked("full", "short", "tiny-terminal/brain", object(), out, True)
+        self.assertEqual(got["sent"], None)
+        save.assert_not_called()
+
+    def test_the_real_reconcile_keeps_the_checkpoint_when_the_state_read_fails(self):
+        # The real _reconcile (not a mock): the label
+        # lands, the state read fails, and the saved
+        # checkpoint — written to its real file — is
+        # still standing afterwards.
+        from unittest import mock
+
+        pending = {"repo": "tiny-terminal/brain", "title": digest.TITLE, "op": "0123456789abcdef" * 2}
+        self.assertTrue(digest._save_pending(pending))
+        out = {"repo": "tiny-terminal/brain", "issue": None}
+        with mock.patch.object(digest, "_create", return_value={"number": 41}), \
+                mock.patch.object(digest, "_ensure_label", return_value=True), \
+                mock.patch.object(digest, "_issue_state", return_value=None):
+            got = digest._deliver_locked("full", "short", "tiny-terminal/brain", object(), out, True)
+        self.assertEqual(got["sent"], None)
+        self.assertEqual(digest._load_pending(), pending)
+
+    def test_the_marker_stays_when_clearing_the_checkpoint_fails(self):
+        # Labelled and open, but the checkpoint clear
+        # fails: the edit still carries the operation
+        # marker the standing checkpoint depends on.
+        from unittest import mock
+
+        pending = {"repo": "tiny-terminal/brain", "title": digest.TITLE, "op": "0123456789abcdef" * 2}
+        out = {"repo": "tiny-terminal/brain", "issue": None}
+        edited = {}
+
+        def fake_edit(repo, number, full, short, gh, out):
+            edited["full"] = full
+            return out
+
+        with mock.patch.object(digest, "_load_pending", return_value=pending), \
+                mock.patch.object(digest, "_reconcile", return_value=(41, True, True, True)), \
+                mock.patch.object(digest, "_issue_state", return_value="open"), \
+                mock.patch.object(digest, "_save_pending", return_value=False), \
+                mock.patch.object(digest, "_edit", side_effect=fake_edit):
+            digest._deliver_locked("full", "short", "tiny-terminal/brain", object(), out, True)
+        self.assertIn(f"<!-- oa-op:{pending['op']} -->", edited["full"])
+
+    def test_a_lock_timeout_answers_delivery_json_not_a_traceback(self):
+        from unittest import mock
+
+        with mock.patch.object(digest, "gather", return_value=[]), \
+                mock.patch.object(digest, "render", return_value="full"), \
+                mock.patch.object(digest, "render_short", return_value="short"), \
+                mock.patch.object(digest, "_gh", return_value=object()), \
+                mock.patch.object(digest, "deliver", side_effect=hand.HandError("the operator-digest lock timed out")):
+            code, out = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(out)["sent"], None)
+        self.assertIn("lock", json.loads(out)["error"])
+
+    def test_a_malformed_checkpoint_stops_delivery(self):
+        # Invalid JSON is not an absent checkpoint:
+        # delivery stops with the structured error
+        # and the file is left as it stands.
+        path = digest._pending_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{not json")
+        with self.assertRaises(digest.GitHubError):
+            digest._load_pending()
+        self.assertEqual(path.read_text(), "{not json")
+
+    def test_an_unreadable_ledger_retry_returns_the_delivery_error(self):
+        # The pending retry's open_not_sent branch
+        # returns the same three values the caller
+        # unpacks, so the structured error reaches
+        # the CLI instead of a ValueError.
+        from unittest import mock
+
+        pending = {"repo": "tiny-terminal/brain", "title": digest.TITLE, "op": "0123456789abcdef" * 2}
+        out = {"repo": "tiny-terminal/brain", "issue": None}
+        with mock.patch.object(digest, "_create", return_value={"open_not_sent": True}):
+            number, settled, keep_marker, labelled = digest._reconcile(
+                pending, "full", "short", object(), out)
+        self.assertEqual((number, settled, keep_marker, labelled), (None, False, False, False))
+        self.assertEqual(out["sent"], None)
+
+    def test_a_mismatched_repository_reconciles_read_only_and_settles_on_nothing_sent(self):
+        # The checkpoint names repository A while this
+        # run delivers to B: reconciliation runs
+        # read-only, so no new issue can be created on
+        # A. A confirmed nothing-sent settles the
+        # checkpoint; the caller then delivers to B
+        # only. An unresolved answer stays pending.
+        from unittest import mock
+
+        pending = {"repo": "old/repo", "title": digest.TITLE, "op": "0123456789abcdef" * 2}
+        out = {"repo": "tiny-terminal/brain", "issue": None}
+        with mock.patch.object(digest, "_create",
+                               return_value={"open_not_sent": True, "reconcile_only": True}) as create:
+            number, settled, keep_marker, labelled = digest._reconcile(
+                pending, "full", "short", object(), out, reconcile_only=True)
+        self.assertEqual((number, settled, keep_marker, labelled), (None, True, False, True))
+        self.assertTrue(create.call_args.kwargs["reconcile_only"])
+        with mock.patch.object(digest, "_create",
+                               return_value={"open_uncertain": True}) as create:
+            number, settled, keep_marker, labelled = digest._reconcile(
+                pending, "full", "short", object(), out, reconcile_only=True)
+        self.assertEqual((number, settled), (None, False))
+        self.assertTrue(create.call_args.kwargs["reconcile_only"])
+
     def test_edits_the_open_issue_in_place(self):
         self.github(digest_issue=31)
         code, out = self.run_main()
@@ -356,6 +475,80 @@ class DeliverTest(Fixture):
             code, out = self.run_main()
         self.assertEqual((code, json.loads(out)["sent"]), (1, None))
         self.assertEqual(self.gh.writes(), [])
+
+    def test_an_issue_the_hand_did_not_send_is_not_delivered(self):
+        # The hand could not record its intent and sent
+        # nothing: the digest is not delivered, so the
+        # next run files it instead of this one reporting
+        # a send that never happened.
+        from unittest import mock
+
+        self.github()
+        with mock.patch.object(digest.gh_actions, "_record_intent", return_value=False):
+            code, out = self.run_main()
+        got = json.loads(out)
+        self.assertEqual((code, got["sent"]), (1, None))
+        self.assertEqual([n["digest"] for n in got["not_sent"]], ["full", "short"])
+        self.assertEqual(self.gh.requests("POST", "/repos/tiny-terminal/brain/issues"), [])
+
+    def test_an_uncertain_create_stops_delivery_instead_of_sending_the_short_one(self):
+        # The full digest's POST may have landed and its
+        # reply been lost: the short digest must not go
+        # out under a second identity, and the run must
+        # not report success.
+        from unittest import mock
+
+        self.github()
+        calls = []
+
+        def uncertain(body, gh=None, judge=True):
+            calls.append(body)
+            return {"open_uncertain": True, "repo": body["repo"], "op": body["op"]}
+
+        with mock.patch.object(digest.gh_actions, "open_issue", side_effect=uncertain):
+            code, out = self.run_main()
+        got = json.loads(out)
+        self.assertEqual((code, got["sent"], got["uncertain"]), (1, None, True))
+        self.assertEqual(len(calls), 1)  # no short POST under another identity
+        self.assertEqual([n["digest"] for n in got["not_sent"]], ["full"])
+        self.assertEqual(digest._load_pending()["op"], calls[0]["op"])  # kept for the next run
+
+    def test_an_uncertain_create_is_reconciled_under_its_saved_identity(self):
+        # The next run's build stamp has moved on, so a
+        # fresh render would hash to a new identity: the
+        # saved one reconciles instead, the recovered
+        # issue gets its label, and no second issue opens.
+        from unittest import mock
+
+        self.github()
+        self.gh.route("GET", "/repos/tiny-terminal/brain/issues/40",
+                      {"number": 40, "state": "open", "html_url": "u"})
+        self.gh.route("PATCH", "/repos/tiny-terminal/brain/issues/40", {"number": 40, "html_url": "u"})
+        calls = []
+
+        def hand(body, gh=None, judge=True):
+            calls.append(body)
+            if len(calls) == 1:
+                return {"open_uncertain": True, "repo": body["repo"], "op": body["op"]}
+            # The hand recovers the landed create from its
+            # ledger: the number, but no label (its
+            # recovery paths never label).
+            return {"opened_issue": body["repo"], "number": 40,
+                    "html_url": "https://github.com/tiny-terminal/brain/issues/40", "already_opened": True}
+
+        with mock.patch.object(digest.gh_actions, "open_issue", side_effect=hand):
+            code, out = self.run_main()
+            self.assertEqual((code, json.loads(out)["sent"]), (1, None))
+            os.environ["TEENY_NOW"] = str(T0 + 3600)  # a new build stamp: a new render
+            code, out = self.run_main()
+        got = json.loads(out)
+        self.assertEqual((code, got["sent"]), (0, "full"), out)
+        self.assertEqual([c["op"] for c in calls], [calls[0]["op"]] * 2)
+        self.assertNotEqual(calls[0]["body"], calls[1]["body"])  # the render moved on; the identity did not
+        self.assertEqual(self.gh.requests("POST", "/repos/tiny-terminal/brain/issues/40/labels")[0].json(),
+                         {"labels": [digest.LABEL]})
+        self.assertEqual(len(self.gh.requests("PATCH", "/repos/tiny-terminal/brain/issues/40")), 1)
+        self.assertIsNone(digest._load_pending())
 
     def test_dry_run_writes_nothing(self):
         self.configure(GITHUB_USER="tiny-terminal", DRY_RUN="1")

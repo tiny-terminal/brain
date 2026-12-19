@@ -35,6 +35,51 @@ key = verb.upper().replace("-", "_")
 if os.environ.get("FAKE_GH_OUT_" + key):
     print(os.environ["FAKE_GH_OUT_" + key])
     sys.exit(int(os.environ.get("FAKE_GH_EXIT_" + key, "0")))
+if verb == "create-outcome":
+    nonce = (body or {}).get("nonce")
+    # The outcome derives from the creates this fake
+    # actually received: an identity no open-issue
+    # call carried has no record, however the test
+    # names it, so a retry can only reconcile the
+    # operation the first request really sent.
+    sent_ops = []
+    try:
+        for line in Path(os.environ["FAKE_HANDS"]).read_text().splitlines():
+            prior = json.loads(line)
+            if prior.get("argv") == ["open-issue"] and isinstance(prior.get("body"), dict):
+                sent_ops.append(prior["body"].get("op"))
+    except (OSError, ValueError):
+        pass
+    if nonce in sent_ops and os.environ.get("FAKE_GH_OUTCOME_FAIL"):
+        print(json.dumps({"status": "error", "error": "ledger unreadable"}))
+        sys.exit(1)
+    if nonce in sent_ops and nonce == os.environ.get("FAKE_GH_UNCERTAIN_OP"):
+        print(json.dumps({"status": "ok", "result": {"repo": body.get("repo"), "outcome": "uncertain"}}))
+    elif nonce in sent_ops and nonce == os.environ.get("FAKE_GH_OPENED_OP"):
+        print(json.dumps({"status": "ok", "result": {"repo": body.get("repo"), "outcome": "opened",
+                                                     "number": 41, "html_url": "u41",
+                                                     "title": os.environ.get("FAKE_GH_OPENED_TITLE") or "t"}}))
+    else:
+        print(json.dumps({"status": "ok", "result": {"repo": (body or {}).get("repo"),
+                                                     "outcome": "no_record"}}))
+    sys.exit(0)
+if verb == "open-issue" and isinstance(body, dict) and body.get("reconcile_only") \
+        and os.environ.get("FAKE_GH_RECONCILE_LEDGER_UNAVAILABLE"):
+    print(json.dumps({"status": "ok", "result": {"open_not_sent": True, "ledger_unavailable": True,
+                                                 "repo": body.get("repo")}}))
+    sys.exit(0)
+if verb == "open-issue" and isinstance(body, dict) and body.get("reconcile_only") \
+        and os.environ.get("FAKE_GH_RECONCILE_NOT_SENT"):
+    print(json.dumps({"status": "ok", "result": {"open_not_sent": True, "reconcile_only": True,
+                                                 "repo": body.get("repo"), "op": body.get("op")}}))
+    sys.exit(0)
+if verb == "open-issue" and os.environ.get("FAKE_GH_ECHO_OP"):
+    # The returned identity is derived from the
+    # request, never fixed: a /do that dropped the op
+    # would answer with no identity to retry under.
+    print(json.dumps({"status": "ok", "result": {"open_uncertain": True, "repo": body.get("repo"),
+                                                 "op": body.get("op")}}))
+    sys.exit(0)
 print(json.dumps({"ok": True, "verb": verb, "dry_run": bool(os.environ.get("DRY_RUN")),
                   **({"workdir": body["workdir"]} if isinstance(body, dict) and "workdir" in body else {})}))
 """
@@ -45,8 +90,25 @@ class GhCase(BrokerCase):
         super().setUp()
         _exe(self.hands / "gh", FAKE_GH)
 
-    def gh(self, verb, args=None):
-        return self.post("/gh", {"verb": verb, **({"args": args} if args is not None else {})})
+    def gh(self, verb, args=None, tool=None):
+        return self.post("/gh", {"verb": verb, **({"args": args} if args is not None else {})},
+                         tool=tool)
+
+    def as_tool(self, name):
+        """The X-Teeny-Tool header bin/box's client
+        sends: the tool's name with the per-run
+        token registered for it under
+        state/box/tool-tokens/, as bin/box writes
+        it before the tool runs."""
+        token = f"test-token-{name}"
+        registry = self.root / "state" / "box" / "tool-tokens"
+        registry.mkdir(parents=True, exist_ok=True)
+        # bin/box registers the token with the
+        # box process that minted it; this test
+        # process stands in for that live box.
+        starttime = Path(f"/proc/{os.getpid()}/stat").read_text().rsplit(")", 1)[1].split()[19]
+        (registry / name).write_text(f"{token}\n{os.getpid()} {starttime}\n")
+        return f"{name}:{token}"
 
     def folder(self, rel="work/tool", files=None):
         top = self.home / rel
@@ -65,6 +127,11 @@ class GhVerbsTest(GhCase):
         ("issues", {"repo": "a/b"}, ["issues", "a/b"]),
         ("issues", {"repo": "a/b", "label": "good first issue", "max": 5},
          ["issues", "a/b", "--label=good first issue", "--max=5"]),
+        ("issues", {"repo": "a/b", "creator": "tiny-terminal", "compact": True, "all": True, "max": 100,
+                    "title_prefix": "Needs a person:"},
+         ["issues", "a/b", "--creator=tiny-terminal", "--compact", "--all", "--max=100"]),
+        ("issues", {"repo": "a/b", "compact": False, "all": False},
+         ["issues", "a/b"]),
         ("pr", {"repo": "a/b", "number": 12}, ["pr", "a/b", "12"]),
         ("checks", {"repo": "a/b", "number": 12}, ["checks", "a/b", "12"]),
         ("contributing", {"repo": "a/b"}, ["contributing", "a/b"]),
@@ -77,7 +144,31 @@ class GhVerbsTest(GhCase):
         ("comment", {"repo": "a/b", "number": 3, "body": "thanks"}),
         ("fork", {"repo": "a/b"}),
         ("open-issue", {"repo": "a/b", "title": "crash on empty input", "body": "steps"}),
+        # The lost-create reconciliation a scheduled caller
+        # runs after its CLI timed out: the ledger lookup
+        # rides through the broker to the hand untouched,
+        # or an unsent create could never be refunded.
+        ("create-outcome", {"repo": "tiny-terminal/brain", "nonce": "0123456789abcdef"}),
         ("close-issue", {"repo": "tiny-terminal/tool", "number": 2, "comment": "done"}),
+        # Recovery of a checkpointed close whose answer was
+        # lost: the checkpoint window rides through the broker
+        # to the hand untouched, or the scheduled recovery
+        # could never name the close it is entitled to undo.
+        ("close-issue", {"repo": "tiny-terminal/brain", "number": 3, "survivor": 2,
+                         "reopen_owed": True, "expect_title_prefix": "Needs a person: top up the X API credits",
+                         "expect_creator": "tiny-terminal", "recovery_owner": "outage-asks",
+                         "recovery_nonce": "0123456789abcdef0123456789abcdef",
+                         "close_not_before": "2026-12-16T12:00:00Z",
+                         "close_not_after": "2026-12-16T12:15:00Z"}),
+        # The original close carries its checkpoint window
+        # too, as its execution deadline; a window still
+        # open passes through untouched.
+        ("close-issue", {"repo": "tiny-terminal/brain", "number": 4, "survivor": 2,
+                         "expect_title_prefix": "Needs a person: top up the X API credits",
+                         "expect_creator": "tiny-terminal", "recovery_owner": "outage-asks",
+                         "recovery_nonce": "0123456789abcdef0123456789abcdef",
+                         "close_not_before": "2999-01-01T00:00:00Z",
+                         "close_not_after": "2999-01-01T00:15:00Z"}),
     ]
 
     def test_every_read_reaches_the_hand_as_its_argv(self):
@@ -93,10 +184,195 @@ class GhVerbsTest(GhCase):
         self.start()
         for verb, args in self.WRITES:
             with self.subTest(verb=verb):
-                code, out = self.gh(verb, args)
+                # A recovery-bearing close speaks as
+                # the job that checkpointed it, proved
+                # by that tool's registered token.
+                tool = (self.as_tool(args["recovery_owner"])
+                        if "recovery_nonce" in args else None)
+                code, out = self.gh(verb, args, tool=tool)
                 self.assertEqual((code, out["status"]), (200, "ok"), out)
                 call = self.hand_calls()[-1]
                 self.assertEqual((call["argv"], call["body"]), ([verb], args))
+
+    def test_a_recovery_binds_to_the_authenticated_tool_not_the_asserted_owner(self):
+        # The shared bearer alone does not entitle a
+        # recovery: a caller that read a checkpoint
+        # (owner name and nonce alike) but cannot
+        # prove it is the checkpointing job is
+        # refused before the hand is asked, and so
+        # is another tool proving a different name.
+        self.start()
+        recovery = {"repo": "tiny-terminal/brain", "number": 3, "survivor": 2,
+                    "reopen_owed": True, "expect_title_prefix": "Needs a person: top up the X API credits",
+                    "expect_creator": "tiny-terminal", "recovery_owner": "outage-asks",
+                    "recovery_nonce": "0123456789abcdef0123456789abcdef",
+                    "close_not_before": "2026-12-16T12:00:00Z",
+                    "close_not_after": "2026-12-16T12:15:00Z"}
+        code, out = self.gh("close-issue", recovery)
+        self.assertEqual(out["status"], "refused", out)
+        self.assertIn("recovery_owner", out["reason"])
+        code, out = self.gh("close-issue", recovery, tool=self.as_tool("other-tool"))
+        self.assertEqual(out["status"], "refused", out)
+        self.assertEqual(self.hand_calls(), [])
+        code, out = self.gh("close-issue", recovery, tool=self.as_tool("outage-asks"))
+        self.assertEqual((code, out["status"]), (200, "ok"), out)
+
+    def test_a_witness_recovery_reaches_the_hand_and_an_unpaired_witness_is_refused(self):
+        # The close PATCH's witness (title + stamp)
+        # rides a recovery through the broker to the
+        # hand untouched, or the hand could never
+        # attribute a retitled target's closure to
+        # the pair's close. Either field alone names
+        # nothing attributable and is refused here.
+        self.start()
+        recovery = {"repo": "tiny-terminal/brain", "number": 3, "survivor": 2,
+                    "reopen_owed": True, "expect_title_prefix": "Needs a person: top up the X API credits",
+                    "expect_creator": "tiny-terminal", "recovery_owner": "outage-asks",
+                    "recovery_nonce": "0123456789abcdef0123456789abcdef",
+                    "close_not_before": "2026-12-16T12:00:00Z",
+                    "close_not_after": "2026-12-16T12:15:00Z",
+                    "witness_title": "repurposed by an operator",
+                    "witness_closed_at": "2026-12-16T12:01:00Z"}
+        code, out = self.gh("close-issue", recovery, tool=self.as_tool("outage-asks"))
+        self.assertEqual((code, out["status"]), (200, "ok"), out)
+        self.assertEqual(self.hand_calls()[-1]["body"], recovery)
+        unpaired = {k: v for k, v in recovery.items() if k != "witness_closed_at"}
+        code, out = self.gh("close-issue", unpaired, tool=self.as_tool("outage-asks"))
+        self.assertEqual(out["status"], "refused", out)
+        self.assertIn("witness_title", out["reason"])
+        self.assertEqual(len(self.hand_calls()), 1)
+
+    def test_a_reopen_witness_reaches_the_hand_and_an_unpaired_one_is_refused(self):
+        # The reopen PATCH's witness (title +
+        # update stamp) rides a recovery through
+        # the broker untouched, so the hand can
+        # attribute the open state an undo made;
+        # either field alone is refused here.
+        self.start()
+        recovery = {"repo": "tiny-terminal/brain", "number": 3, "survivor": 2,
+                    "reopen_owed": True, "expect_title_prefix": "Needs a person: top up the X API credits",
+                    "expect_creator": "tiny-terminal", "recovery_owner": "outage-asks",
+                    "recovery_nonce": "0123456789abcdef0123456789abcdef",
+                    "close_not_before": "2026-12-16T12:00:00Z",
+                    "close_not_after": "2026-12-16T12:15:00Z",
+                    "reopen_witness_title": "repurposed by an operator",
+                    "reopen_witness_updated_at": "2026-12-16T12:02:00Z"}
+        code, out = self.gh("close-issue", recovery, tool=self.as_tool("outage-asks"))
+        self.assertEqual((code, out["status"]), (200, "ok"), out)
+        self.assertEqual(self.hand_calls()[-1]["body"], recovery)
+        unpaired = {k: v for k, v in recovery.items() if k != "reopen_witness_updated_at"}
+        code, out = self.gh("close-issue", unpaired, tool=self.as_tool("outage-asks"))
+        self.assertEqual(out["status"], "refused", out)
+        self.assertIn("reopen_witness_title", out["reason"])
+        self.assertEqual(len(self.hand_calls()), 1)
+        untitled = {k: v for k, v in recovery.items() if k != "reopen_witness_title"}
+        code, out = self.gh("close-issue", untitled, tool=self.as_tool("outage-asks"))
+        self.assertEqual(out["status"], "refused", out)
+        self.assertEqual(len(self.hand_calls()), 1)
+
+    def test_a_survivor_close_needs_its_jobs_grant_not_just_its_principal(self):
+        # Authentication is not authorization: a
+        # live job proving it is itself could still
+        # pick any own-repository pair and its own
+        # classification, gaining a conditional
+        # reopen plain close never granted. The
+        # broker admits a survivor close only under
+        # the calling job's grant — this repository,
+        # a granted ask family, asks the repository
+        # owner created — so another job, and the
+        # granted job outside its family, are both
+        # refused before the hand.
+        self.start()
+        fresh = {"repo": "tiny-terminal/brain", "number": 3, "survivor": 2,
+                 "expect_title_prefix": "Needs a person: top up the X API credits",
+                 "expect_creator": "tiny-terminal", "recovery_owner": "other-tool",
+                 "recovery_nonce": "0123456789abcdef0123456789abcdef",
+                 "close_not_before": "2999-01-01T00:00:00Z",
+                 "close_not_after": "2999-01-01T00:15:00Z"}
+        code, out = self.gh("close-issue", fresh, tool=self.as_tool("other-tool"))
+        self.assertEqual(out["status"], "refused", out)
+        self.assertIn("grant", out["reason"])
+        outside = {**fresh, "recovery_owner": "outage-asks",
+                   "expect_title_prefix": "Needs a person:"}
+        code, out = self.gh("close-issue", outside, tool=self.as_tool("outage-asks"))
+        self.assertEqual(out["status"], "refused", out)
+        self.assertIn("grant", out["reason"])
+        foreign = {**fresh, "recovery_owner": "outage-asks", "expect_creator": "someone-else"}
+        code, out = self.gh("close-issue", foreign, tool=self.as_tool("outage-asks"))
+        self.assertEqual(out["status"], "refused", out)
+        self.assertIn("grant", out["reason"])
+        self.assertEqual(self.hand_calls(), [])
+        granted = {**fresh, "recovery_owner": "outage-asks"}
+        code, out = self.gh("close-issue", granted, tool=self.as_tool("outage-asks"))
+        self.assertEqual((code, out["status"]), (200, "ok"), out)
+
+    def test_the_survivor_grant_mirrors_the_outage_asks_families(self):
+        # The grant's prefixes duplicate PREFIXES in
+        # the tool that uses them; the two must not
+        # drift, or the broker would refuse the
+        # tool's own closes (or grant a family the
+        # tool no longer opens).
+        import ast
+        import sys
+
+        sys.path.insert(0, str(REPO / "bin" / "lib"))
+        import broker
+
+        tree = ast.parse((REPO / "home" / "tools" / "outage-asks" / "run.py").read_text())
+        wanted = [node for node in tree.body
+                  if isinstance(node, ast.Assign)
+                  and getattr(node.targets[0], "id", None) in ("TITLES", "PREFIXES")]
+        namespace: dict = {}
+        exec(compile(ast.Module(body=wanted, type_ignores=[]), "run.py", "exec"), namespace)  # noqa: S102
+        prefixes = namespace["PREFIXES"]
+        self.assertEqual(broker.SURVIVOR_CLOSE_GRANTS["outage-asks"],
+                         frozenset(prefixes.values()))
+
+    def test_a_principal_is_reproved_at_dispatch_not_at_the_headers(self):
+        # The principal is re-proved under the
+        # request lock, after the body is read: a
+        # run that ends while its recovery request
+        # is still arriving — registry entry
+        # revoked before the body completes — no
+        # longer speaks for its job, so the queued
+        # recovery is refused before the hand.
+        import socket
+        import time
+        import urllib.parse
+
+        self.start()
+        recovery = {"repo": "tiny-terminal/brain", "number": 3, "survivor": 2,
+                    "reopen_owed": True, "expect_title_prefix": "Needs a person: top up the X API credits",
+                    "expect_creator": "tiny-terminal", "recovery_owner": "outage-asks",
+                    "recovery_nonce": "0123456789abcdef0123456789abcdef",
+                    "close_not_before": "2026-12-16T12:00:00Z",
+                    "close_not_after": "2026-12-16T12:15:00Z"}
+        tool = self.as_tool("outage-asks")
+        body = json.dumps({"verb": "close-issue", "args": recovery}).encode()
+        port = urllib.parse.urlparse(self.url).port
+        head = (f"POST /gh HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                f"Authorization: Bearer {self.token}\r\nX-Teeny-Tool: {tool}\r\n"
+                f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n"
+                f"Connection: close\r\n\r\n").encode()
+        with socket.create_connection(("127.0.0.1", port), timeout=30) as sock:
+            sock.sendall(head + body[:20])
+            # The handler has the headers (and, in a
+            # headers-only binding, the principal)
+            # and is blocked reading the rest of the
+            # body. The run ends now.
+            time.sleep(0.5)
+            (self.root / "state" / "box" / "tool-tokens" / "outage-asks").unlink()
+            sock.sendall(body[20:])
+            chunks = []
+            while True:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+        answer = json.loads(b"".join(chunks).split(b"\r\n\r\n", 1)[1])
+        self.assertEqual(answer["status"], "refused", answer)
+        self.assertIn("authenticates as", answer.get("reason", ""), answer)
+        self.assertEqual(self.hand_calls(), [])
 
     def test_a_verb_without_args_is_an_empty_object(self):
         self.start()
@@ -126,8 +402,43 @@ class GhVerbsTest(GhCase):
             ("pr", {"repo": "a/b", "number": "12"}, 'teeny gh pr \'{"repo": "owner/name", "number": 12}\''),
             ("repo", {"repo": "--help/x"}, "teeny gh repo '{\"repo\": \"owner/name\"}'"),
             ("issues", {"repo": "a/b", "sort": "new"}, "teeny gh issues"),
+            ("issues", {"repo": "a/b", "creator": "bad login"}, "teeny gh issues"),
+            ("issues", {"repo": "a/b", "creator": "--help"}, "teeny gh issues"),
+            ("issues", {"repo": "a/b", "compact": "yes"}, "teeny gh issues"),
+            ("issues", {"repo": "a/b", "all": 1}, "teeny gh issues"),
+            # An exhaustive read is priced like the absence proof it
+            # is: "all" without one author's compact index is
+            # refused here, before any upstream paging happens.
+            ("issues", {"repo": "a/b", "all": True}, "teeny gh issues"),
+            ("issues", {"repo": "a/b", "all": True, "compact": True}, "teeny gh issues"),
+            ("issues", {"repo": "a/b", "all": True, "creator": "tiny-terminal"}, "teeny gh issues"),
+            ("issues", {"repo": "a/b", "all": True, "creator": "tiny-terminal", "compact": False},
+             "teeny gh issues"),
+            # The exhaustive shape names the ask family its
+            # absence proof is for: a generic creator scan
+            # with no title prefix is refused before paging.
+            ("issues", {"repo": "a/b", "all": True, "creator": "tiny-terminal", "compact": True},
+             "teeny gh issues"),
             ("open-pr", {"repo": "a/b", "title": "t", "body": "b"}, "teeny gh open-pr '{\"repo\": \"owner/name\""),
             ("fork", {}, "teeny gh fork '{\"repo\": \"owner/name\"}'"),
+            # The ledger lookup's nonce is shape-checked
+            # here: a nonce no create title could have
+            # carried never reaches the hand.
+            ("create-outcome", {"repo": "a/b", "nonce": "not hex!"}, "teeny gh create-outcome"),
+            ("create-outcome", {"repo": "a/b", "nonce": "abc"}, "teeny gh create-outcome"),
+            ("create-outcome", {"repo": "--help/x", "nonce": "0123456789abcdef"}, "teeny gh create-outcome"),
+            ("create-outcome", {"repo": "a/b"}, "teeny gh create-outcome"),
+            # The recovery window is shape-checked here: a
+            # malformed, inverted or floor-less window never
+            # reaches the hand.
+            ("close-issue", {"repo": "a/b", "number": 3, "close_not_before": "not-a-time"},
+             "teeny gh close-issue"),
+            ("close-issue", {"repo": "a/b", "number": 3, "close_not_after": "2026-12-16T12:15:00Z"},
+             "teeny gh close-issue"),
+            ("close-issue", {"repo": "a/b", "number": 3,
+                             "close_not_before": "2026-12-16T12:15:00Z",
+                             "close_not_after": "2026-12-16T12:00:00Z"},
+             "teeny gh close-issue"),
         ]
         for verb, args, example in cases:
             with self.subTest(verb=verb, args=args):
@@ -180,6 +491,149 @@ class GhAnswersTest(GhCase):
         self.assertEqual(out["omitted"], 25 - len(kept))
         self.assertEqual([i["number"] for i in kept], list(range(1, len(kept) + 1)), "the first ones are kept")
 
+    def test_an_exhaustive_listing_is_bounded_by_its_title_prefix_before_the_budget(self):
+        # 200 compact rows outgrow GH_BUDGET whole, and the
+        # clipping loop would report `omitted` for a listing
+        # the hand read complete — which an absence proof
+        # must reject. With a title prefix the broker keeps
+        # the complete matching set and the budget only
+        # judges that set.
+        rows = [{"number": n, "title": f"some other issue number {n} with a longish title",
+                 "user": "tiny-terminal", "created_at": "2026-12-16T00:00:00Z"}
+                for n in range(1, 201)]
+        rows += [{"number": 900 + n, "title": f"Needs a person: ask {n}",
+                  "user": "tiny-terminal", "created_at": "2026-12-16T00:00:00Z"}
+                 for n in range(3)]
+        self.start(env={"FAKE_GH_OUT_ISSUES": json.dumps({"ok": True, "issues": rows})})
+        args = {"repo": "a/b", "creator": "tiny-terminal", "compact": True, "all": True,
+                "max": 100, "title_prefix": "Needs a person:"}
+        code, out = self.gh("issues", args)
+        self.assertEqual((code, out["status"]), (200, "ok"), out)
+        self.assertNotIn("omitted", out)
+        self.assertEqual([i["number"] for i in out["result"]["issues"]], [900, 901, 902])
+        # The prefix is the broker's bound, never the hand's:
+        # the hand still reads the whole listing.
+        call = self.hand_calls()[-1]
+        self.assertEqual(call["argv"], ["issues", "a/b", "--creator=tiny-terminal",
+                                        "--compact", "--all", "--max=100"])
+
+    def test_a_title_prefix_without_the_exhaustive_shape_is_refused(self):
+        self.start()
+        code, out = self.gh("issues", {"repo": "a/b", "title_prefix": "Needs a person:"})
+        self.assertEqual(out["status"], "refused")
+        self.assertIn('"title_prefix" bounds an exhaustive listing', out["reason"])
+        self.assertEqual(self.hand_calls(), [])
+
+    def test_a_close_past_its_checkpoint_window_is_refused_before_the_hand(self):
+        # The broker holds the shared request lock while it
+        # answers: a close whose window passed in that queue
+        # is refused here, before the hand can send it late.
+        # A recovery call names a past window by design and
+        # still passes through (the WRITES table covers it).
+        self.start()
+        code, out = self.gh("close-issue", {"repo": "tiny-terminal/brain", "number": 3,
+                                            "survivor": 2,
+                                            "expect_title_prefix": "Needs a person: top up the X API credits",
+                                            "expect_creator": "tiny-terminal",
+                                            "recovery_owner": "outage-asks",
+                                            "recovery_nonce": "0123456789abcdef0123456789abcdef",
+                                            "close_not_before": "2020-01-01T00:00:00Z",
+                                            "close_not_after": "2020-01-01T00:15:00Z"},
+                            tool=self.as_tool("outage-asks"))
+        self.assertEqual(out["status"], "refused")
+        self.assertIn('"close_not_after" has passed', out["reason"])
+        self.assertEqual(self.hand_calls(), [])
+
+    def test_a_checkpointed_close_without_its_nonce_is_refused_before_the_hand(self):
+        # The recovery owner name is asserted by
+        # whoever presents it, so a checkpointed
+        # close must also carry the nonce its job
+        # checkpointed — the hand keeps only its
+        # hash and recovery must present the mark
+        # itself. A missing or malformed nonce is
+        # refused here; a recovery presenting one
+        # passes through for the hand to judge.
+        self.start()
+        base = {"repo": "tiny-terminal/brain", "number": 3, "survivor": 2,
+                "expect_title_prefix": "Needs a person: top up the X API credits",
+                "expect_creator": "tiny-terminal",
+                "recovery_owner": "outage-asks",
+                "close_not_before": "2999-01-01T00:00:00Z",
+                "close_not_after": "2999-01-01T00:15:00Z"}
+        code, out = self.gh("close-issue", base)
+        self.assertEqual(out["status"], "refused")
+        self.assertIn('"recovery_nonce"', out["reason"])
+        code, out = self.gh("close-issue", {**base, "recovery_nonce": "not hex!"})
+        self.assertEqual(out["status"], "refused")
+        self.assertIn('"recovery_nonce" is the hex mark', out["reason"])
+        self.assertEqual(self.hand_calls(), [])
+        code, out = self.gh("close-issue",
+                            {**base, "recovery_nonce": "0123456789abcdef0123456789abcdef"},
+                            tool=self.as_tool("outage-asks"))
+        self.assertEqual(out["status"], "ok", out)
+        self.assertEqual(self.hand_calls()[-1]["body"]["recovery_nonce"],
+                         "0123456789abcdef0123456789abcdef")
+
+    def test_a_bare_survivor_close_is_refused_before_the_hand(self):
+        # A survivor close carries a conditional
+        # reopen, so the broker admits it only
+        # checkpointed and classification-bound: a
+        # bare survivor name, a window without the
+        # classification, and a classification
+        # without the window are each refused here,
+        # before the hand is asked.
+        self.start()
+        bare = {"repo": "tiny-terminal/brain", "number": 3, "survivor": 2}
+        code, out = self.gh("close-issue", bare)
+        self.assertEqual(out["status"], "refused")
+        self.assertIn('"close_not_before"', out["reason"])
+        windowed = {**bare, "recovery_owner": "outage-asks",
+                    "recovery_nonce": "0123456789abcdef0123456789abcdef",
+                    "close_not_before": "2999-01-01T00:00:00Z",
+                    "close_not_after": "2999-01-01T00:15:00Z"}
+        code, out = self.gh("close-issue", windowed, tool=self.as_tool("outage-asks"))
+        self.assertEqual(out["status"], "refused")
+        self.assertIn('"expect_title_prefix"', out["reason"])
+        classified = {**bare, "expect_title_prefix": "Needs a person: top up the X API credits",
+                      "expect_creator": "tiny-terminal"}
+        code, out = self.gh("close-issue", classified)
+        self.assertEqual(out["status"], "refused")
+        self.assertIn('"close_not_before"', out["reason"])
+        self.assertEqual(self.hand_calls(), [])
+
+    def test_a_create_deadline_passes_through_and_a_malformed_one_is_refused(self):
+        # `not_after` is the create's execution deadline:
+        # the broker checks its shape and passes it to the
+        # hand, which enforces it before its POST (after
+        # any queueing behind the lock). A malformed stamp
+        # is refused here with the call to make instead.
+        self.start()
+        code, out = self.gh("open-issue", {"repo": "tiny-terminal/brain", "title": "t", "body": "b",
+                                           "not_after": "2999-01-01T00:00:00Z"})
+        self.assertEqual(out["status"], "ok", out)
+        self.assertEqual(self.hand_calls()[-1]["body"]["not_after"], "2999-01-01T00:00:00Z")
+        code, out = self.gh("open-issue", {"repo": "tiny-terminal/brain", "title": "t", "body": "b",
+                                           "not_after": "tomorrow"})
+        self.assertEqual(out["status"], "refused")
+        self.assertIn('"not_after" is a UTC time', out["reason"])
+
+    def test_a_create_identity_passes_through_and_a_malformed_one_is_refused(self):
+        # `op` is one create operation's identity: the
+        # broker checks its shape and passes it to the
+        # hand, which deduplicates a replay by it. A
+        # malformed identity is refused here instead of
+        # reaching the hand as a create no replay could
+        # reconcile.
+        self.start()
+        code, out = self.gh("open-issue", {"repo": "tiny-terminal/brain", "title": "t", "body": "b",
+                                           "op": "0123456789abcdef"})
+        self.assertEqual(out["status"], "ok", out)
+        self.assertEqual(self.hand_calls()[-1]["body"]["op"], "0123456789abcdef")
+        code, out = self.gh("open-issue", {"repo": "tiny-terminal/brain", "title": "t", "body": "b",
+                                           "op": "not hex!"})
+        self.assertEqual(out["status"], "refused")
+        self.assertIn('"op" is the hex identity', out["reason"])
+
     def test_a_rehearsal_runs_the_hand_which_rehearses_itself(self):
         self.start(MIND_DRY_RUN=None)
         code, out = self.gh("fork", {"repo": "a/b"})
@@ -187,6 +641,252 @@ class GhAnswersTest(GhCase):
         self.assertEqual(self.hand_calls()[-1]["dry_run"], "1")
         self.assertIs(out["result"]["dry_run"], True)
         self.assertIs(self.ledger()[-1]["dry_run"], True)
+
+
+class GhDoOpenIssueTest(GhCase):
+    def test_a_create_the_hand_did_not_send_answers_retry_not_ok(self):
+        # /do queues nothing: an open_not_sent result
+        # answered "ok" would tell the caller its issue
+        # exists. It answers retryable instead, and a
+        # confirmed create keeps its success.
+        not_sent = {"status": "ok", "result": {"open_not_sent": True, "ledger_unavailable": True,
+                                               "repo": "tiny-terminal/brain"}}
+        self.start(MIND_ISSUES_PER_DAY="5", env={"FAKE_GH_OUT_OPEN_ISSUE": json.dumps(not_sent)})
+        code, out = self.post("/do", {"do": "open_issue", "repo": "tiny-terminal/brain",
+                                      "title": "t", "text": "b"})
+        self.assertEqual(code, 500, out)
+        self.assertEqual((out["status"], out["retry"]), ("error", True))
+        self.assertIn("retry", out["error"])
+
+    def test_an_uncertain_create_answers_retry_under_the_same_identity(self):
+        # An open_uncertain result answered "ok" would
+        # claim an issue nobody proved, and "sent
+        # nothing" would invite a duplicate: it answers
+        # retryable, naming the same-identity retry that
+        # reconciles it.
+        uncertain = {"status": "ok", "result": {"open_uncertain": True, "repo": "tiny-terminal/brain",
+                                                "op": "aaaaaaaaaaaaaaaa"}}
+        self.start(MIND_ISSUES_PER_DAY="5", env={"FAKE_GH_OUT_OPEN_ISSUE": json.dumps(uncertain)})
+        code, out = self.post("/do", {"do": "open_issue", "repo": "tiny-terminal/brain",
+                                      "title": "t", "text": "b"})
+        self.assertEqual(code, 500, out)
+        self.assertEqual((out["status"], out["retry"]), ("error", True))
+        self.assertIn("unknown", out["error"])
+        self.assertNotIn("sent nothing", out["error"])
+        # The retry identity is real: the hand was
+        # sent the very op the answer names back.
+        self.assertRegex(out["op"], r"^[0-9a-f]{32}$")
+        self.assertEqual(self.hand_calls()[-1]["body"]["op"], out["op"])
+        self.assertIn(out["op"], out["error"])
+
+    def test_a_retry_under_a_recorded_op_reconciles_without_a_new_charge(self):
+        # The first create spends the day's only slot
+        # and its answer is lost. A retry naming a
+        # recorded op is reconciled before the cap is
+        # checked and sent without a new charge; a
+        # fresh create is still cap-refused.
+        self.start(MIND_ISSUES_PER_DAY="1",
+                   env={"FAKE_GH_ECHO_OP": "1", "FAKE_GH_UNCERTAIN_OP": "cccccccccccccccc"})
+        code, out = self.post("/do", {"do": "open_issue", "repo": "tiny-terminal/brain",
+                                      "title": "t", "text": "b", "op": "cccccccccccccccc"})
+        self.assertEqual((code, out["status"], out["retry"]), (500, "error", True), out)
+        self.assertEqual(out["op"], "cccccccccccccccc")
+        first = [c for c in self.hand_calls() if c["argv"] == ["open-issue"]]
+        self.assertEqual(first[-1]["body"]["op"], "cccccccccccccccc")
+        code, out = self.post("/do", {"do": "open_issue", "repo": "tiny-terminal/brain",
+                                      "title": "t", "text": "b", "op": "cccccccccccccccc"})
+        self.assertEqual((code, out["status"], out["retry"]), (500, "error", True), out)
+        self.assertEqual(out["op"], "cccccccccccccccc")
+        sent = [c for c in self.hand_calls() if c["argv"] == ["open-issue"]]
+        self.assertEqual(sent[-1]["body"]["op"], "cccccccccccccccc")
+        code, out = self.post("/do", {"do": "open_issue", "repo": "tiny-terminal/brain",
+                                      "title": "t2", "text": "b2"})
+        self.assertEqual(out["status"], "refused", out)
+        self.assertIn("spent", out["reason"])
+
+    def test_a_retry_whose_create_already_opened_answers_the_issue(self):
+        # Reconciliation finds the create already
+        # opened: the retry answers that issue, sends
+        # nothing, and is not refused for the spent cap.
+        self.start(MIND_ISSUES_PER_DAY="1",
+                   env={"FAKE_GH_ECHO_OP": "1", "FAKE_GH_OPENED_OP": "dddddddddddddddd"})
+        code, out = self.post("/do", {"do": "open_issue", "repo": "tiny-terminal/brain",
+                                      "title": "t", "text": "b", "op": "dddddddddddddddd"})
+        self.assertEqual((code, out["status"]), (500, "error"), out)
+        self.assertEqual(out["op"], "dddddddddddddddd")
+        first = [c for c in self.hand_calls() if c["argv"] == ["open-issue"]]
+        self.assertEqual(first[-1]["body"]["op"], "dddddddddddddddd")
+        before = len([c for c in self.hand_calls() if c["argv"] == ["open-issue"]])
+        code, out = self.post("/do", {"do": "open_issue", "repo": "tiny-terminal/brain",
+                                      "title": "t", "text": "b", "op": "dddddddddddddddd"})
+        self.assertEqual((code, out["status"]), (200, "ok"), out)
+        self.assertEqual(out["result"]["number"], 41)
+        self.assertEqual(out["op"], "dddddddddddddddd")
+        after = len([c for c in self.hand_calls() if c["argv"] == ["open-issue"]])
+        self.assertEqual(after, before)
+
+    def test_a_revised_request_is_not_answered_with_the_originals_issue(self):
+        # "a — b" and "a, b" publish the same title,
+        # so the landed issue matches the retry's
+        # words — but the admission binds the op to
+        # the original request, and the revised retry
+        # is refused instead of answered with it.
+        self.start(MIND_ISSUES_PER_DAY="5",
+                   env={"FAKE_GH_ECHO_OP": "1", "FAKE_GH_OPENED_OP": "eeeeeeeeeeeeeeee",
+                        "FAKE_GH_OPENED_TITLE": "a, b"})
+        code, out = self.post("/do", {"do": "open_issue", "repo": "tiny-terminal/brain",
+                                      "title": "a — b", "text": "b", "op": "eeeeeeeeeeeeeeee"})
+        self.assertEqual((code, out["status"]), (500, "error"), out)
+        before = len([c for c in self.hand_calls() if c["argv"] == ["open-issue"]])
+        code, out = self.post("/do", {"do": "open_issue", "repo": "tiny-terminal/brain",
+                                      "title": "a, b", "text": "b", "op": "eeeeeeeeeeeeeeee"})
+        self.assertEqual(out["status"], "refused", out)
+        self.assertIn("different create", out["reason"])
+        after = len([c for c in self.hand_calls() if c["argv"] == ["open-issue"]])
+        self.assertEqual(after, before)
+
+    def test_an_uncertain_retry_on_yesterdays_charge_reconciles_read_only_at_the_cap(self):
+        # The first dispatch charged yesterday; today
+        # the cap is spent. The uncertain retry may
+        # reconcile read-only but may not start a POST
+        # on yesterday's charge: the hand is asked
+        # with reconcile_only, and no new charge lands.
+        import datetime as dt
+        op = "abababababababab"
+        self.start(MIND_ISSUES_PER_DAY="1",
+                   env={"FAKE_GH_ECHO_OP": "1", "FAKE_GH_UNCERTAIN_OP": op})
+        code, out = self.post("/do", {"do": "open_issue", "repo": "tiny-terminal/brain",
+                                      "title": "t", "text": "b", "op": op})
+        self.assertEqual((code, out["status"]), (500, "error"), out)
+        # Age the charge to yesterday and spend today.
+        caps_path = self.root / "state" / "tick" / "caps.json"
+        caps = json.loads(caps_path.read_text())
+        today = dt.datetime.fromtimestamp(float(os.environ.get("TEENY_NOW") or 0), dt.timezone.utc) \
+            if os.environ.get("TEENY_NOW") else dt.datetime.now(dt.timezone.utc)
+        day = caps["day"]
+        yesterday = (dt.date.fromisoformat(day) - dt.timedelta(days=1)).isoformat()
+        caps["charged"][op] = yesterday
+        caps["charged"]["f" * 32] = day
+        caps_path.write_text(json.dumps(caps))
+        code, out = self.post("/do", {"do": "open_issue", "repo": "tiny-terminal/brain",
+                                      "title": "t", "text": "b", "op": op})
+        self.assertEqual((code, out["status"], out["retry"]), (500, "error", True), out)
+        sent = [c for c in self.hand_calls() if c["argv"] == ["open-issue"]]
+        self.assertEqual(sent[-1]["body"].get("reconcile_only"), True)
+        caps = json.loads(caps_path.read_text())
+        self.assertEqual(caps["charged"][op], yesterday)  # no charge was spent on the read-only retry
+
+    def test_a_spent_cap_reconciliation_finding_no_opening_answers_the_refusal(self):
+        # The uncertain retry at a spent cap reconciles
+        # read-only and the hand confirms no opening:
+        # the answer is the spent allowance itself, not
+        # a retry invitation today cannot pay for.
+        import datetime as dt
+        op = "cdcdcdcdcdcdcdcd"
+        self.start(MIND_ISSUES_PER_DAY="1",
+                   env={"FAKE_GH_ECHO_OP": "1", "FAKE_GH_UNCERTAIN_OP": op,
+                        "FAKE_GH_RECONCILE_NOT_SENT": "1"})
+        code, out = self.post("/do", {"do": "open_issue", "repo": "tiny-terminal/brain",
+                                      "title": "t", "text": "b", "op": op})
+        self.assertEqual((code, out["status"]), (500, "error"), out)
+        caps_path = self.root / "state" / "tick" / "caps.json"
+        caps = json.loads(caps_path.read_text())
+        day = caps["day"]
+        yesterday = (dt.date.fromisoformat(day) - dt.timedelta(days=1)).isoformat()
+        caps["charged"][op] = yesterday
+        caps["charged"]["f" * 32] = day
+        caps_path.write_text(json.dumps(caps))
+        code, out = self.post("/do", {"do": "open_issue", "repo": "tiny-terminal/brain",
+                                      "title": "t", "text": "b", "op": op})
+        self.assertEqual((code, out["status"], out["retry"]), (500, "error", False), out)
+        self.assertIn("no opening", out["error"])
+        sent = [c for c in self.hand_calls() if c["argv"] == ["open-issue"]]
+        self.assertEqual(sent[-1]["body"].get("reconcile_only"), True)
+
+    def test_an_unreadable_lookup_keeps_the_read_only_retry_at_the_cap(self):
+        # Yesterday's create is uncertain and today's
+        # cap is spent; on the retry the ledger lookup
+        # itself cannot be read. The recorded admission
+        # keeps the read-only eligibility an uncertain
+        # outcome would give: the hand is asked with
+        # reconcile_only, no POST starts on yesterday's
+        # charge, and the answer stays unknown.
+        import datetime as dt
+        op = "1212121212121212"
+        # One broker process for the whole test: the
+        # failing outcome hand is set from the first
+        # start (the fake fails only an op it has
+        # already seen in an open-issue call, so the
+        # first post is unaffected). A second start()
+        # would replace self.proc without stopping the
+        # first broker and could read its URL/token,
+        # letting the retry reach the wrong process.
+        self.start(MIND_ISSUES_PER_DAY="1",
+                   env={"FAKE_GH_ECHO_OP": "1", "FAKE_GH_UNCERTAIN_OP": op,
+                        "FAKE_GH_RECONCILE_LEDGER_UNAVAILABLE": "1",
+                        "FAKE_GH_OUTCOME_FAIL": "1"})
+        code, out = self.post("/do", {"do": "open_issue", "repo": "tiny-terminal/brain",
+                                      "title": "t", "text": "b", "op": op})
+        self.assertEqual((code, out["status"]), (500, "error"), out)
+        caps_path = self.root / "state" / "tick" / "caps.json"
+        caps = json.loads(caps_path.read_text())
+        day = caps["day"]
+        yesterday = (dt.date.fromisoformat(day) - dt.timedelta(days=1)).isoformat()
+        caps["charged"][op] = yesterday
+        caps["charged"]["f" * 32] = day
+        caps_path.write_text(json.dumps(caps))
+        outcomes_before = [c for c in self.hand_calls() if c["argv"] == ["create-outcome"]]
+        code, out = self.post("/do", {"do": "open_issue", "repo": "tiny-terminal/brain",
+                                      "title": "t", "text": "b", "op": op})
+        self.assertEqual((code, out["status"], out["retry"]), (500, "error", True), out)
+        self.assertIn("still unknown", out["error"])
+        # The retry reached the fake's failure branch:
+        # a fresh create-outcome lookup for this op —
+        # which the fake fails only for an op seen in
+        # an open-issue call — stands behind the
+        # unknown answer.
+        outcomes = [c for c in self.hand_calls() if c["argv"] == ["create-outcome"]]
+        self.assertGreater(len(outcomes), len(outcomes_before))
+        self.assertEqual(outcomes[-1]["body"].get("nonce"), op)
+        sent = [c for c in self.hand_calls() if c["argv"] == ["open-issue"]]
+        self.assertEqual(sent[-1]["body"].get("reconcile_only"), True)
+        caps = json.loads(caps_path.read_text())
+        self.assertEqual(caps["charged"][op], yesterday)
+
+    def test_a_spent_cap_retry_that_cannot_read_the_ledger_stays_unknown(self):
+        # The read-only retry at a spent cap cannot read
+        # the ledger: it sent nothing, but it proves
+        # nothing about the earlier POST. The answer is
+        # still unknown and another read-only retry
+        # under the same op stays open — never the
+        # cap refusal a completed reconciliation earns.
+        import datetime as dt
+        op = "efefefefefefefef"
+        self.start(MIND_ISSUES_PER_DAY="1",
+                   env={"FAKE_GH_ECHO_OP": "1", "FAKE_GH_UNCERTAIN_OP": op,
+                        "FAKE_GH_RECONCILE_LEDGER_UNAVAILABLE": "1"})
+        code, out = self.post("/do", {"do": "open_issue", "repo": "tiny-terminal/brain",
+                                      "title": "t", "text": "b", "op": op})
+        self.assertEqual((code, out["status"]), (500, "error"), out)
+        caps_path = self.root / "state" / "tick" / "caps.json"
+        caps = json.loads(caps_path.read_text())
+        day = caps["day"]
+        yesterday = (dt.date.fromisoformat(day) - dt.timedelta(days=1)).isoformat()
+        caps["charged"][op] = yesterday
+        caps["charged"]["f" * 32] = day
+        caps_path.write_text(json.dumps(caps))
+        code, out = self.post("/do", {"do": "open_issue", "repo": "tiny-terminal/brain",
+                                      "title": "t", "text": "b", "op": op})
+        self.assertEqual((code, out["status"], out["retry"]), (500, "error", True), out)
+        self.assertIn("still unknown", out["error"])
+
+    def test_a_confirmed_create_still_answers_ok(self):
+        opened = {"status": "ok", "result": {"opened_issue": "tiny-terminal/brain",
+                                             "number": 41, "html_url": "u41"}}
+        self.start(MIND_ISSUES_PER_DAY="5", env={"FAKE_GH_OUT_OPEN_ISSUE": json.dumps(opened)})
+        code, out = self.post("/do", {"do": "open_issue", "repo": "tiny-terminal/brain",
+                                      "title": "t", "text": "b"})
+        self.assertEqual((code, out["status"]), (200, "ok"))
 
 
 class GhPushTest(GhCase):
@@ -351,9 +1051,9 @@ class GhPushTest(GhCase):
 
 
 class GhClientTest(GhCase):
-    def client(self, *argv):
+    def client(self, *argv, **kw):
         return subprocess.run([str(self.home / "bin" / "teeny"), *argv], capture_output=True, text=True, timeout=60,
-                              env={"PATH": os.environ["PATH"]})
+                              env={"PATH": os.environ["PATH"], **kw.pop("env", {})}, **kw)
 
     def test_teeny_gh_round_trips(self):
         self.start()
@@ -365,6 +1065,37 @@ class GhClientTest(GhCase):
         self.assertEqual(self.client("gh", "ingest").returncode, 2)
         self.assertEqual(self.client("gh").returncode, 1)
         self.assertEqual(self.client("gh", "fork", "not json").returncode, 1)
+
+    def test_a_tool_token_never_rides_to_a_substituted_broker_url(self):
+        # .broker-url is mind-writable: with a tool
+        # token in its environment the client sends
+        # it only to the protected destination
+        # bin/box named, and refuses a substituted
+        # url before any request leaves.
+        self.start()
+        header = self.as_tool("outage-asks")
+        name, _, token = header.partition(":")
+        env = {"TEENY_BOX": name, "TEENY_BOX_TOKEN": token,
+               "TEENY_BROKER_URL": (self.home / ".broker-url").read_text().strip()}
+        proc = self.client("gh", "whoami", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        # The mind rewrites the url file; the same
+        # call now refuses and nothing reaches a hand.
+        (self.home / ".broker-url").write_text("http://127.0.0.1:9\n")
+        before = len(self.hand_calls())
+        proc = self.client("gh", "whoami", env=env)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("not the protected broker destination", proc.stdout)
+        self.assertEqual(len(self.hand_calls()), before)
+
+    def test_the_client_reads_its_json_from_stdin(self):
+        # "-": the JSON argument arrives on stdin,
+        # so a credential in it never appears in the
+        # client's argument list.
+        self.start()
+        proc = self.client("gh", "issues", "-", input=json.dumps({"repo": "a/b"}))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.hand_calls()[-1]["argv"], ["issues", "a/b"])
 
     def test_help_names_gh_and_its_verbs(self):
         self.settings()

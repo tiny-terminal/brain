@@ -59,6 +59,21 @@ class NoLabelPublisher(FakePublisher):
         return super().open_issue(repo, title, body, judge=judge)
 
 
+class HandsPublisherNotSent(unittest.TestCase):
+    def test_an_issue_the_hand_did_not_send_is_a_failure_not_a_filing(self):
+        # The hand could not record its intent and sent
+        # nothing: the publisher raises, so raise_problem
+        # and file_issue record the failure and retry
+        # instead of filing an issue number that does
+        # not exist.
+        publisher = evolve.HandsPublisher()
+        stub = SimpleNamespace(open_issue=lambda body, judge=False: {
+            "open_not_sent": True, "ledger_unavailable": True, "repo": body["repo"]})
+        with unittest.mock.patch.object(evolve.HandsPublisher, "_actions", return_value=stub):
+            with self.assertRaises(evolve.EvolveError):
+                publisher.open_issue("tiny-terminal/brain", "t", "b")
+
+
 class RoutedCase(EvolveCase):
     """A scratch box with the ask ledger and a guard that passes every
     brief; the helpers, no tests (test_evolve_worse.py builds on it)."""
@@ -360,6 +375,66 @@ class RoutedLogLinesThatDoNotParse(unittest.TestCase):
                             + '{"family": "refusals:x:other", "issue": 2}\n')
             self.assertEqual([r["issue"] for r in evolve_route.read_log(path)], [1, 2])
 
+    def test_a_torn_tail_is_separated_before_the_reservation_lands(self):
+        # A short write left the log without a trailing
+        # newline: the reservation append must not join
+        # the fragment (both records would be lost and
+        # the publisher called with no readable identity
+        # on disk). The reservation lands whole, the
+        # fragment stays skipped, and the issue files.
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "routed.jsonl"
+            path.write_bytes(b'{"family": "refusals:x:duplicate", "filing": tru')
+            publisher = LabelPublisher()
+            route = {"family": "refusals:x:duplicate", "findings": ["f:refusals:x:duplicate"],
+                     "frozen": ["hands/x"], "title": "t", "text": "b"}
+            got = evolve_route.file_issue(route, "tiny-terminal/brain", publisher, path,
+                                          "2026-12-03T00:00:00Z")
+            self.assertEqual(got["issue"], 101)
+            records = evolve_route.read_log(path)
+            self.assertTrue(any(r.get("filing") and r.get("filing_op") == got["filing_op"] for r in records))
+            self.assertEqual(len(publisher.issues), 1)
+
+    def test_an_invalid_filing_repository_is_refused_before_any_reservation(self):
+        # `brain` is not OWNER/REPO: nothing is
+        # reserved under it and the publisher is never
+        # called, so correcting the setting lets the
+        # next run file instead of replaying the slug.
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "routed.jsonl"
+            publisher = LabelPublisher()
+            route = {"family": "refusals:x:duplicate", "findings": ["f:refusals:x:duplicate"],
+                     "frozen": ["hands/x"], "title": "t", "text": "b"}
+            got = evolve_route.file_issue(route, "brain", publisher, path, "2026-12-03T00:00:00Z")
+            self.assertIn("not OWNER/REPO", got["error"])
+            self.assertEqual(publisher.issues, [])
+            self.assertFalse(any(r.get("filing") for r in evolve_route.read_log(path)))
+            got = evolve_route.file_issue(route, "tiny-terminal/brain", publisher, path,
+                                          "2026-12-03T01:00:00Z")
+            self.assertEqual(got["issue"], 101)
+
+    def test_a_reservation_under_an_invalid_repository_is_discarded(self):
+        # A reservation saved before validation existed
+        # names `brain`: it never reached GitHub, so
+        # the retry discards it and files under the
+        # corrected repository instead of replaying it.
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "routed.jsonl"
+            path.write_text('{"family": "refusals:x:duplicate", "filing": true, '
+                            '"filing_op": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", '
+                            '"filing_repo": "brain", "filing_title": "t", "to": "issue"}\n')
+            publisher = LabelPublisher()
+            route = {"family": "refusals:x:duplicate", "findings": ["f:refusals:x:duplicate"],
+                     "frozen": ["hands/x"], "title": "t", "text": "b"}
+            got = evolve_route.file_issue(route, "tiny-terminal/brain", publisher, path,
+                                          "2026-12-03T00:00:00Z")
+            self.assertEqual(got["issue"], 101)
+            self.assertEqual(publisher.issues[-1]["repo"], "tiny-terminal/brain")
+            self.assertNotEqual(got["filing_op"], "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+
     def test_a_missing_log_reads_as_no_records_and_a_non_object_line_is_skipped(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
@@ -415,6 +490,174 @@ class AttemptsSort(unittest.TestCase):
         for gen in (float("nan"), float("inf")):
             self.assertEqual([e["id"] for e in evolve_route.attempts(self.entries(gen=gen), self.item())],
                              ["b", "a"])
+
+
+class FilingPublisher(FakePublisher):
+    """hands/gh's create identity: an op answers with the issue it
+    opened, and a reply can be lost after the issue lands."""
+
+    def __init__(self):
+        super().__init__()
+        self.by_op = {}
+        self.ops = []
+        self.lose_next_reply = False
+
+    def open_issue(self, repo, title, body, judge=False, labels=None, op=None):
+        self.ops.append(op)
+        if op in self.by_op:
+            return {"number": self.by_op[op], "html_url": f"https://github.com/{repo}/issues/{self.by_op[op]}"}
+        got = super().open_issue(repo, title, body, judge, labels)
+        self.by_op[op] = got["number"]
+        if self.lose_next_reply:
+            self.lose_next_reply = False
+            raise evolve.EvolveError("whether GitHub accepted the issue is unknown; a retry reconciles it")
+        return got
+
+
+class ProblemFilingIdentity(EvolveCase):
+    """A problem filing's create identity (raise_problem): allocated
+    per filing, kept while the filing is unresolved, never inherited
+    by the next filing."""
+
+    def setUp(self):
+        super().setUp()
+        self.live()
+
+    def problem(self, hours):
+        return evolve.Problem("doctor", "doctor", "bin/evolve: the doctor has been red for a day",
+                              f"the doctor has been red for {hours} hours")
+
+    def test_a_lost_reply_reconciles_under_the_saved_identity_when_the_text_moves(self):
+        cfg = evolve.load_config()
+        pub = FilingPublisher()
+        pub.lose_next_reply = True
+        first = evolve.raise_problem(cfg, self.problem(24), pub)
+        self.assertIn("issue_error", first)
+        self.assertEqual(len(pub.issues), 1)  # it landed; only the reply was lost
+        second = evolve.raise_problem(cfg, self.problem(25), pub)  # the rounded hours moved on
+        self.assertEqual(second["issue"], 101)
+        self.assertEqual(len(pub.issues), 1)  # reconciled, not filed twice
+        self.assertTrue(pub.ops[0])
+        self.assertEqual(pub.ops[0], pub.ops[1])
+
+    def test_a_filing_saved_before_any_outcome_is_found_by_its_key(self):
+        # The process stopped after the filing record
+        # was saved but before problems_log recorded
+        # an outcome: the saved identity is found by
+        # the key directly, not through an empty
+        # outcome list, so the retry reconciles it
+        # instead of filing a duplicate.
+        cfg = evolve.load_config()
+        op = "0123456789abcdef" * 2
+        evolve.append_jsonl(evolve.filings_log(),
+                            {"key": "doctor", "kind": "doctor", "at": evolve.iso(evolve.now()),
+                             "filing": True, "filing_op": op,
+                             "filing_title": "bin/evolve: the doctor has been red for a day",
+                             "filing_repo": cfg["EVOLVE_ISSUE_REPO"]})
+        self.assertEqual(evolve._pending_filing("doctor", [])[0], op)
+        pub = FilingPublisher()
+        got = evolve.raise_problem(cfg, self.problem(24), pub)
+        self.assertEqual(got["issue"], 101)
+        self.assertEqual(pub.ops, [op])
+        self.assertEqual(len(pub.issues), 1)
+
+    def test_a_restarted_filing_reuses_its_saved_operation_title_and_repository(self):
+        # The outcome was never logged (the process
+        # stopped after saving the filing): the retry
+        # sends the saved operation, title and
+        # repository, not today's configured ones.
+        cfg = evolve.load_config()
+        op = "fedcba9876543210" * 2
+        evolve.append_jsonl(evolve.filings_log(),
+                            {"key": "doctor", "kind": "doctor", "at": evolve.iso(evolve.now()),
+                             "filing": True, "filing_op": op,
+                             "filing_title": "the saved title", "filing_repo": "other/repo"})
+        sent = []
+
+        class Recording(FilingPublisher):
+            def open_issue(self, repo, title, body, judge=False, labels=None, op=None):
+                sent.append((repo, title, op))
+                return super().open_issue(repo, title, body, judge, labels, op)
+
+        got = evolve.raise_problem(cfg, self.problem(24), Recording())
+        self.assertEqual(sent, [("other/repo", "the saved title", op)])
+        self.assertEqual(got["repo"], "other/repo")
+        self.assertIsInstance(got["issue"], int)
+
+    def test_refresh_asks_the_stored_repository_when_no_url_survived(self):
+        cfg = evolve.load_config()
+        evolve.append_jsonl(evolve.problems_log(),
+                            {"key": "doctor", "kind": "doctor", "at": evolve.iso(evolve.now()),
+                             "issue": 41, "repo": "other/repo", "url": None, "filed": True})
+        asked = []
+
+        class Asker(FilingPublisher):
+            def issue_state(self, repo, number):
+                asked.append((repo, number))
+                return "open"
+
+        self.assertEqual(evolve.refresh_problems(cfg, Asker()), [])
+        self.assertEqual(asked, [("other/repo", 41)])
+        self.assertEqual(evolve.problem_issues()[0]["repo"], "other/repo")
+
+    def test_a_legacy_problem_row_meets_its_closure_through_its_url(self):
+        # A standing row written before the repo field
+        # existed names its repository only in its
+        # issue URL: its closure (repo recorded, case
+        # differing) still retires it, while a closure
+        # from another repository never retires an
+        # issue that merely shares the number.
+        evolve.append_jsonl(evolve.problems_log(),
+                            {"key": "doctor", "kind": "doctor", "at": evolve.iso(evolve.now()),
+                             "issue": 41, "repo": None,
+                             "url": "https://github.com/Other/Repo/issues/41", "filed": True})
+        evolve.append_jsonl(evolve.problems_log(),
+                            {"key": "doctor", "kind": "doctor", "at": evolve.iso(evolve.now()),
+                             "issue": 41, "repo": "elsewhere/repo", "closed": True})
+        self.assertEqual([r["issue"] for r in evolve.problem_issues()], [41])
+        evolve.append_jsonl(evolve.problems_log(),
+                            {"key": "doctor", "kind": "doctor", "at": evolve.iso(evolve.now()),
+                             "issue": 41, "repo": "other/repo", "closed": True})
+        self.assertEqual(evolve.problem_issues(), [])
+
+    def test_a_legacy_row_under_the_former_login_meets_its_closure(self):
+        # A legacy row names issue 41 only by its
+        # teenydroid/brain URL; refresh records the
+        # closure under the current tiny-terminal slug.
+        # The comparison resolves both sides through
+        # the rename mapping, so the closed issue
+        # retires instead of standing (and being
+        # re-recorded) forever.
+        evolve.append_jsonl(evolve.problems_log(),
+                            {"key": "doctor", "kind": "doctor", "at": evolve.iso(evolve.now()),
+                             "issue": 41, "repo": None,
+                             "url": "https://github.com/teenydroid/brain/issues/41", "filed": True})
+        evolve.append_jsonl(evolve.problems_log(),
+                            {"key": "doctor", "kind": "doctor", "at": evolve.iso(evolve.now()),
+                             "issue": 41, "repo": "tiny-terminal/brain", "closed": True})
+        self.assertEqual(evolve.problem_issues(), [])
+
+    def test_a_filing_after_the_issue_closed_gets_a_fresh_identity(self):
+        cfg = evolve.load_config()
+        pub = FilingPublisher()
+        self.assertEqual(evolve.raise_problem(cfg, self.problem(24), pub)["issue"], 101)
+        pub.closed.add(101)
+        again = evolve.raise_problem(cfg, self.problem(24), pub)  # same text, same rounded hour
+        self.assertEqual(again["issue"], 102)
+        self.assertEqual(len(pub.issues), 2)
+        self.assertNotEqual(pub.ops[0], pub.ops[1])
+
+    def test_a_reconciled_filing_that_landed_closed_opens_a_fresh_one(self):
+        cfg = evolve.load_config()
+        pub = FilingPublisher()
+        pub.lose_next_reply = True
+        evolve.raise_problem(cfg, self.problem(24), pub)
+        pub.closed.add(101)  # a person closed the issue the lost reply opened
+        got = evolve.raise_problem(cfg, self.problem(24), pub)
+        self.assertEqual(got["issue"], 102)
+        self.assertEqual(len(pub.issues), 2)
+        self.assertEqual(pub.ops[0], pub.ops[1])  # the reconcile kept the saved identity
+        self.assertNotEqual(pub.ops[1], pub.ops[2])  # the fresh filing did not
 
 
 if __name__ == "__main__":

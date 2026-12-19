@@ -4,7 +4,7 @@ log, against the fake GitHub."""
 from __future__ import annotations
 
 from .support import TOKEN, Scratch
-from teeny_hands.gh import contributing, reads
+from teeny_hands.gh import cache, contributing, reads
 from teeny_hands.gh.client import GitHubApi, GitHubError, split_repo, where
 
 
@@ -96,6 +96,227 @@ class ReadsTest(Scratch):
         self.assertEqual([(i["number"], i["labels"]) for i in out], [(1, ["good first issue"])])
         query = self.gh.requests("GET", "/repos/a/b/issues")[0].query
         self.assertEqual((query["labels"], query["per_page"], query["state"]), ("good first issue", "5", "open"))
+
+    def test_issues_max_caps_the_count_across_pages(self):
+        # --max is the most issues returned, as it always was: a
+        # first page diluted by a pull request is topped up from
+        # the next page, never past the cap.
+        self.gh.route("GET", "/repos/a/b/issues",
+                      [{"number": 1, "title": "one", "user": {"login": "x"}},
+                       {"number": 2, "title": "a pr", "pull_request": {}},
+                       {"number": 3, "title": "three", "user": {"login": "x"}}],
+                      when=lambda seen: seen.query.get("page") == "1")
+        self.gh.route("GET", "/repos/a/b/issues",
+                      [{"number": 4, "title": "four", "user": {"login": "x"}}],
+                      when=lambda seen: seen.query.get("page") == "2")
+        out = reads.issues("a/b", None, 3)["issues"]
+        self.assertEqual([i["number"] for i in out], [1, 3, 4])
+        self.assertEqual(len(self.gh.requests("GET", "/repos/a/b/issues")), 2)
+
+    def test_an_ordinary_listing_stops_after_three_raw_pages(self):
+        # The ordinary read's cost is bounded: pull requests fill
+        # the early pages, and the read returns what it found
+        # after three pages instead of paging to ten. The --max
+        # top-up across diluted pages still works within the bound
+        # (see the test above); completeness is --all's contract.
+        prs = [{"number": n, "title": "a pr", "pull_request": {}} for n in range(1, 4)]
+        for page in ("1", "2", "3", "4"):
+            self.gh.route("GET", "/repos/a/b/issues", prs,
+                          when=lambda seen, p=page: seen.query.get("page") == p)
+        out = reads.issues("a/b", None, 3)["issues"]
+        self.assertEqual(out, [])
+        self.assertEqual(len(self.gh.requests("GET", "/repos/a/b/issues")), 3)
+
+    def _graphql_issues(self, pages):
+        """Route the exhaustive listing's GraphQL cursor reads:
+        `pages` maps a cursor (None first) to (nodes, next_cursor)."""
+        def node(number, title=None):
+            return {"number": number, "title": title or f"issue {number}",
+                    "createdAt": "2026-12-16T00:00:00Z", "updatedAt": "2026-12-16T00:00:00Z",
+                    "closedAt": None, "state": "OPEN", "url": f"u{number}", "body": "b",
+                    "author": {"login": "tiny-terminal"}, "labels": {"nodes": []},
+                    "comments": {"totalCount": 0}}
+
+        for cursor, (numbers, next_cursor) in pages.items():
+            body = {"data": {"repository": {"issues": {
+                "nodes": [node(n) if not isinstance(n, tuple) else node(n[0], n[1]) for n in numbers],
+                "pageInfo": {"hasNextPage": next_cursor is not None, "endCursor": next_cursor}}}}}
+            self.gh.route("POST", "/graphql", body,
+                          when=lambda seen, c=cursor: seen.json()["variables"]["cursor"] == c)
+        return node
+
+    def test_issues_all_pages_through_every_issue_compact_by_creator(self):
+        # The outage-asks search shape: one author's whole listing,
+        # index fields only, so it fits the broker's budget. The
+        # cursor walk returns every issue, newest first.
+        self._graphql_issues({None: ([1, 2], "c2"), "c2": ([3, 4], "c4"), "c4": ([5], None)})
+        out = reads.issues("a/b", None, 2, creator="tiny-terminal", compact=True, exhaustive=True)["issues"]
+        self.assertEqual([i["number"] for i in out], [5, 4, 3, 2, 1])
+        self.assertEqual(out[-1], {"number": 1, "title": "issue 1", "user": "tiny-terminal",
+                                   "created_at": "2026-12-16T00:00:00Z"})
+        variables = self.gh.requests("POST", "/graphql")[0].json()["variables"]
+        self.assertEqual(variables["creator"], "tiny-terminal")
+
+    def test_an_exhaustive_listing_ignores_a_small_max(self):
+        # `--max` caps an ordinary listing, but an
+        # exhaustive one returns every issue: its page
+        # size is the fixed 100, so `--all --max=1` reads
+        # a five-issue listing whole instead of spending
+        # its ten pages one row at a time and failing.
+        self._graphql_issues({None: ([1, 2, 3, 4, 5], None)})
+        out = reads.issues("a/b", None, 1, creator="tiny-terminal", compact=True, exhaustive=True)["issues"]
+        self.assertEqual([i["number"] for i in out], [5, 4, 3, 2, 1])
+        variables = self.gh.requests("POST", "/graphql")[0].json()["variables"]
+        self.assertEqual(variables["n"], 100)
+
+    def test_exhaustive_issues_bypass_the_cache_but_ordinary_reads_keep_it(self):
+        # An exhaustive listing is an absence proof: a cached empty
+        # listing (a create whose invalidation failed) must never
+        # be served as that proof. Ordinary listings stay cached.
+        self._graphql_issues({None: ([1], None)})
+        reads.issues("a/b", None, 5, exhaustive=True)
+        reads.issues("a/b", None, 5, exhaustive=True)
+        # Each exhaustive read is two cursor passes: the passes
+        # must agree before the listing proves anything about
+        # absence.
+        self.assertEqual(len(self.gh.requests("POST", "/graphql")), 4)
+        self.gh.route("GET", "/repos/a/b/issues",
+                      [{"number": 1, "title": "one", "user": {"login": "x"}}])
+        reads.issues("a/b", None, 5)
+        reads.issues("a/b", None, 5)
+        self.assertEqual(len(self.gh.requests("GET", "/repos/a/b/issues")), 1)
+
+    def test_an_exhaustive_listing_that_shifts_between_pages_fails(self):
+        # Issue 1 closes between the two passes: the second
+        # pass names different rows. The listing must fail
+        # rather than answer — a caller would otherwise read
+        # the first pass as proof of absence.
+        state = {"passes": 0}
+
+        def first_pass(seen):
+            if seen.json()["variables"]["cursor"] is None:
+                state["passes"] += 1
+                return state["passes"] == 1
+            return False
+
+        self._graphql_issues({None: ([2, 3], "c3"), "c3": ([], None)})
+        body = {"data": {"repository": {"issues": {
+            "nodes": [{"number": n, "title": f"issue {n}", "createdAt": "2026-12-16T00:00:00Z",
+                       "updatedAt": "2026-12-16T00:00:00Z", "closedAt": None, "state": "OPEN",
+                       "url": f"u{n}", "body": "b", "author": {"login": "tiny-terminal"},
+                       "labels": {"nodes": []}, "comments": {"totalCount": 0}} for n in (1, 2)],
+            "pageInfo": {"hasNextPage": True, "endCursor": "c2"}}}}}
+        self.gh.route("POST", "/graphql", body, when=first_pass)
+        body2 = {"data": {"repository": {"issues": {
+            "nodes": [{"number": 3, "title": "issue 3", "createdAt": "2026-12-16T00:00:00Z",
+                       "updatedAt": "2026-12-16T00:00:00Z", "closedAt": None, "state": "OPEN",
+                       "url": "u3", "body": "b", "author": {"login": "tiny-terminal"},
+                       "labels": {"nodes": []}, "comments": {"totalCount": 0}}],
+            "pageInfo": {"hasNextPage": False, "endCursor": None}}}}}
+        self.gh.route("POST", "/graphql", body2,
+                      when=lambda seen: seen.json()["variables"]["cursor"] == "c2")
+        with self.assertRaises(GitHubError):
+            reads.issues("a/b", None, 2, exhaustive=True)
+
+    def test_an_exhaustive_listing_whose_titles_move_between_passes_fails(self):
+        # No row moves, but an issue gains the searched title
+        # prefix between passes: the numbers agree and the
+        # first pass's answer would still prove a false
+        # absence. The compact index fields decide what a
+        # search finds, so they are compared too.
+        state = {"passes": 0}
+
+        def first_pass(seen):
+            state["passes"] += 1
+            return state["passes"] == 1
+
+        self._graphql_issues({None: ([(1, "Needs a person: top up the X API credits")], None)})
+        body = {"data": {"repository": {"issues": {
+            "nodes": [{"number": 1, "title": "something else entirely",
+                       "createdAt": "2026-12-16T00:00:00Z", "updatedAt": "2026-12-16T00:00:00Z",
+                       "closedAt": None, "state": "OPEN", "url": "u1", "body": "b",
+                       "author": {"login": "tiny-terminal"}, "labels": {"nodes": []},
+                       "comments": {"totalCount": 0}}],
+            "pageInfo": {"hasNextPage": False, "endCursor": None}}}}}
+        self.gh.route("POST", "/graphql", body, when=first_pass)
+        with self.assertRaises(GitHubError):
+            reads.issues("a/b", None, 5, exhaustive=True)
+
+    def test_a_cursor_listing_cannot_skip_a_continuously_open_issue(self):
+        # A newer issue opens and closes again while the first
+        # pass is between pages. Numbered offset pages could
+        # skip issue 3 in both passes under that timing; the
+        # cursor anchors on the last row read, so issue 3 —
+        # open throughout — is in the answer and the passes
+        # agree.
+        self._graphql_issues({None: ([1, 2], "c2"), "c2": ([3, 4], "c4"), "c4": ([5], None)})
+        out = reads.issues("a/b", None, 2, exhaustive=True)["issues"]
+        self.assertEqual([i["number"] for i in out], [5, 4, 3, 2, 1])
+
+    def test_issues_reject_a_malformed_page_instead_of_dropping_it(self):
+        # A dropped entry would let a caller read a broken listing
+        # as proof an issue is absent.
+        self.gh.route("GET", "/repos/a/b/issues", [None])
+        with self.assertRaises(GitHubError):
+            reads.issues("a/b", None, 5)
+        self.gh.route("GET", "/repos/a/c/issues", {"message": "not a list"})
+        with self.assertRaises(GitHubError):
+            reads.issues("a/c", None, 5)
+
+    def test_forgetting_one_repositorys_issues_keeps_the_others(self):
+        # A write in one repository invalidates that repository's
+        # cached listings only: an issue opened in a/b says
+        # nothing about a/c's listing, so a/c keeps its cached
+        # answer instead of paying a fresh read.
+        self.gh.route("GET", "/repos/a/b/issues",
+                      [{"number": 1, "title": "one", "user": {"login": "x"}}])
+        self.gh.route("GET", "/repos/a/c/issues",
+                      [{"number": 2, "title": "two", "user": {"login": "x"}}])
+        reads.issues("a/b", None, 5)
+        reads.issues("a/c", None, 5)
+        cache.forget("issues", "a/b")
+        reads.issues("a/b", None, 5)
+        reads.issues("a/c", None, 5)
+        self.assertEqual(len(self.gh.requests("GET", "/repos/a/b/issues")), 2)
+        self.assertEqual(len(self.gh.requests("GET", "/repos/a/c/issues")), 1)
+
+    def test_an_in_flight_fetch_cannot_restore_a_forgotten_listing(self):
+        # A listing fetch begins, a write forgets the scope
+        # while the fetch is in flight, and the fetch then
+        # publishes its pre-write answer: without a
+        # generation check the stale entry returns with a
+        # fresh TTL and the next ordinary listing misses the
+        # write for ten minutes.
+        fetches = []
+
+        def stale_fetch():
+            fetches.append(1)
+            cache.forget("issues", "a/b")  # the write lands mid-fetch
+            return [{"number": 1}]
+
+        self.assertEqual(cache.cached("issues", ("a/b",), stale_fetch, scope="a/b"),
+                         [{"number": 1}])
+        # The fetched value was returned to its caller but
+        # not published: the next read fetches again.
+        self.assertEqual(cache.cached("issues", ("a/b",), lambda: [{"number": 2}], scope="a/b"),
+                         [{"number": 2}])
+        # And that second fetch, undisturbed, does publish.
+        self.assertEqual(cache.cached("issues", ("a/b",), lambda: [{"number": 3}], scope="a/b"),
+                         [{"number": 2}])
+        self.assertEqual(len(fetches), 1)
+
+    def test_cache_forget_survives_a_store_that_cannot_be_written(self):
+        from unittest import mock
+
+        with mock.patch.object(cache, "open_db", side_effect=OSError("disk gone")):
+            cache.forget("issues")  # a miss later, never a failed write now
+
+    def test_cache_forget_reports_whether_invalidation_committed(self):
+        from unittest import mock
+
+        self.assertTrue(cache.forget("issues", "a/b"))
+        with mock.patch.object(cache, "open_db", side_effect=OSError("disk gone")):
+            self.assertFalse(cache.forget("issues", "a/b"))
 
     def test_pr(self):
         self.gh.route(

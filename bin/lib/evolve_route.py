@@ -68,8 +68,10 @@ Frozen with bin/: a candidate cannot change what is routed or where.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import os
 import re
 import tomllib
 from pathlib import Path
@@ -563,9 +565,72 @@ def issue_labels(route: Mapping[str, Any]) -> list[str]:
     return list(CONTRIBUTOR_LABELS) + ([FROZEN_LABEL] if fenced_route(route) else [])
 
 
+def _repo_from_issue_url(url: Any, number: Any) -> str | None:
+    """The repository a stored GitHub issue URL names,
+    when the URL's issue number is the record's own:
+    a pre-upgrade filing kept `issue` and `url` but no
+    repository field, and its URL is the only evidence
+    of where it was filed. Explicit repository fields
+    stay authoritative; this is the fallback."""
+    if not isinstance(url, str) or not isinstance(number, int):
+        return None
+    match = re.fullmatch(r"https://github\.com/([^/\s]+/[^/\s]+)/issues/(\d+)", url.strip())
+    if match is None or int(match.group(2)) != number:
+        return None
+    return match.group(1)
+
+
+def _valid_filing_repo(repo: Any) -> bool:
+    """Whether REPO is an OWNER/REPO slug the hand
+    would accept, checked the hand's own way
+    (hands/gh split_repo): one slash, owner and
+    name in GitHub's alphabets, never `.`/`..` or a
+    `.git` suffix. A setting like `brain` fails
+    here, before it can be saved into a filing
+    reservation every retry would replay."""
+    if not isinstance(repo, str) or repo.count("/") != 1:
+        return False
+    owner, name = repo.split("/")
+    return bool(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", owner)
+                and re.fullmatch(r"[A-Za-z0-9._-]{1,100}", name)
+                and name not in (".", "..") and not name.endswith(".git"))
+
+
+def _append_record(log_path: Path, record: Json) -> None:
+    """One record appended to the routed log, whole:
+    a short write can leave the log's tail torn —
+    a fragment with no trailing newline that
+    read_log skips. Appending onto it would join
+    the new record to the fragment and lose both,
+    so the fragment is first separated onto its
+    own (skipped) line. The write is flushed and
+    synced before it returns: a filing reservation
+    the publisher is about to rely on must be on
+    disk, not in a buffer a stop can drop. Raises
+    OSError when the record cannot be made whole;
+    the caller must not publish on a reservation
+    that never landed."""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    torn = False
+    try:
+        with open(log_path, "rb") as fh:
+            fh.seek(0, 2)
+            if fh.tell() > 0:
+                fh.seek(-1, 2)
+                torn = fh.read(1) != b"\n"
+    except FileNotFoundError:
+        pass
+    with open(log_path, "a", encoding="utf-8") as fh:
+        if torn:
+            fh.write("\n")
+        fh.write(json.dumps(record, sort_keys=True) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
 def file_issue(route: Json, repo: str, publisher: Any, log_path: Path, at: str,
                labels: Iterable[str] | None = None, to: str = ISSUE,
-               is_open: Callable[[int], bool] | None = None) -> Json:
+               is_open: Callable[[str, int], bool] | None = None) -> Json:
     """ROUTE's one public issue, never two: an issue already filed for its
     family is named, not filed again. With IS_OPEN (the operator's lane),
     one *open* issue: a family whose last issue was closed gets a new one
@@ -577,25 +642,82 @@ def file_issue(route: Json, repo: str, publisher: Any, log_path: Path, at: str,
     log = read_log(log_path)
     seen = filed_issue(log, route["family"])
     after = None
+    seen_repo = repo
     if seen is not None:
-        if is_open is None or is_open(int(seen["issue"])):
-            return {"family": route["family"], "issue": seen["issue"], "url": seen.get("url"), "already": True}
+        # The completed filing's repository rides
+        # with its number: the recurrence check asks
+        # about that issue, not an unrelated one
+        # sharing the number on the repository
+        # EVOLVE_ISSUE_REPO names now.
+        seen_repo = seen.get("filing_repo") or seen.get("repo") or _repo_from_issue_url(
+            seen.get("url"), seen.get("issue")) or repo
+        if is_open is None or is_open(seen_repo, int(seen["issue"])):
+            return {"family": route["family"], "issue": seen["issue"], "url": seen.get("url"),
+                    "repo": seen_repo, "already": True}
         after = int(seen["issue"])
-    text = (f"This came back after #{after}, which is closed.\n\n" if after else "") + route["text"]
+    after_ref = f"{seen_repo}#{after}" if after and seen_repo != repo else f"#{after}"
+    text = (f"This came back after {after_ref}, which is closed.\n\n" if after else "") + route["text"]
     record: Json = {"family": route["family"], "to": to, "findings": route["findings"], "at": at,
-                    **({"recurred_after": after} if after else {})}
+                    **({"recurred_after": after, "recurred_after_repo": seen_repo} if after else {})}
     labels = issue_labels(route) if labels is None else list(labels)
+    # The filing identity is persisted before the create
+    # is sent and reused while it is unresolved: a retry
+    # whose rebuilt title or body differs still reconciles
+    # the first attempt under its saved identity (and on
+    # the repository it was sent to) instead of opening a
+    # second issue.
+    settled_ops = {r.get("filing_op") for r in log if r.get("issue")}
+    pending = next((r for r in reversed(log)
+                    if r.get("family") == route["family"] and r.get("filing")
+                    and isinstance(r.get("filing_op"), str) and r.get("filing_op") not in settled_ops), None)
+    if pending is not None and not _valid_filing_repo(pending.get("filing_repo") or repo):
+        # A reservation saved under a repository the
+        # hand rejects before sending (a bare `brain`,
+        # say) never reached GitHub, so nothing of
+        # its create can have landed: discard it and
+        # let this run reserve under the corrected
+        # setting. A valid repository's reservation
+        # stands — its create may have landed.
+        pending = None
+    if pending is None:
+        if not _valid_filing_repo(repo):
+            # Refused before any reservation is saved:
+            # pinning this slug into the log would make
+            # every later retry replay it past the
+            # operator's correction.
+            record["error"] = f"filing repository {repo!r} is not OWNER/REPO; nothing was filed"
+            _append_record(log_path, record)
+            return record
+        seq = 1 + sum(1 for r in log if r.get("family") == route["family"] and r.get("filing"))
+        op = hashlib.sha256(f"{repo}\nrouted:{route['family']}\n{seq}".encode()).hexdigest()[:32]
+        pending = {"family": route["family"], "to": to, "filing": True, "filing_op": op,
+                   "filing_title": route["title"], "filing_repo": repo, "at": at}
+        try:
+            _append_record(log_path, pending)
+        except OSError as exc:
+            # No readable reservation, no publish: an
+            # uncertain publish without one could not
+            # be reconciled under its saved identity.
+            record["error"] = evolve_findings.scrub(
+                f"filing reservation could not be recorded ({exc}); nothing was filed", 300)
+            return record
+    op = pending["filing_op"]
+    send_repo = pending.get("filing_repo") or repo
+    send_title = pending.get("filing_title") or route["title"]
+    record["filing_op"] = op
+    record["filing_repo"] = send_repo
     try:
         try:
-            opened = publisher.open_issue(repo, route["title"], text, judge=True, labels=labels)
-        except TypeError:  # a publisher that takes no labels
-            opened = publisher.open_issue(repo, route["title"], text, judge=True)
+            opened = publisher.open_issue(send_repo, send_title, text, judge=True, labels=labels, op=op)
+        except TypeError:  # a publisher that takes no identity (or no labels)
+            try:
+                opened = publisher.open_issue(send_repo, send_title, text, judge=True, labels=labels)
+            except TypeError:
+                opened = publisher.open_issue(send_repo, send_title, text, judge=True)
         record.update(issue=opened.get("number"), url=opened.get("html_url"))
     except Exception as exc:  # noqa: BLE001 - the finding stays routed; the next run tries again
         record["error"] = evolve_findings.scrub(str(getattr(exc, "reason", None) or exc), 300)
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(log_path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record, sort_keys=True) + "\n")
+    _append_record(log_path, record)
     return record
 
 

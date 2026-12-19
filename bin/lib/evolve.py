@@ -5552,8 +5552,34 @@ def file_issue(cfg: Config, key: str, kind: str, title: str, body: str, publishe
     else:
         assert publisher is not None
         try:
-            opened = publisher.open_issue(cfg["EVOLVE_ISSUE_REPO"], title, body, judge=judge)
-            entry.update(filed=True, issue=opened.get("number"), url=opened.get("html_url"))
+            # The filing identity is persisted before the
+            # create is sent and reused on every retry, so
+            # a create GitHub accepted whose reply was lost
+            # reconciles under it even when the rebuilt
+            # title or body has moved on.
+            pending = _pending_filing(key, seen)
+            if pending is None:
+                repo = cfg["EVOLVE_ISSUE_REPO"]
+                seq = 1 + sum(1 for r in read_jsonl(filings_log())
+                              if r.get("key") == key and r.get("filing"))
+                op = hashlib.sha256(f"{repo}\n{key}\n{seq}".encode()).hexdigest()[:32]
+                append_jsonl(filings_log(), {"key": key, "kind": kind, "at": iso(now()), "filing": True,
+                                             "filing_op": op, "filing_title": title, "filing_repo": repo})
+                pending = (op, title, repo)
+            op, send_title, send_repo = pending
+            try:
+                opened = publisher.open_issue(send_repo or cfg["EVOLVE_ISSUE_REPO"], send_title, body,
+                                              judge=judge, op=op)
+            except TypeError:
+                opened = publisher.open_issue(send_repo or cfg["EVOLVE_ISSUE_REPO"], send_title, body, judge=judge)
+            # The repository the create was sent to
+            # rides the confirmed filing even when the
+            # answer carried no URL: refresh compares
+            # closures by repository, and a filing
+            # without one could be retired by a
+            # same-numbered issue elsewhere.
+            entry.update(filed=True, issue=opened.get("number"), url=opened.get("html_url"), filing_op=op,
+                         repo=send_repo or cfg["EVOLVE_ISSUE_REPO"])
         except Exception as exc:  # noqa: BLE001 - what asked for the issue holds whether or not it opens
             entry["issue_error"] = str(getattr(exc, "reason", None) or exc)[:300]
     append_jsonl(problems_log(), entry)
@@ -5591,7 +5617,10 @@ def refresh_problems(cfg: Config, publisher: "Publisher | None") -> list[int]:
         # The repository the issue was filed on (its link), should
         # EVOLVE_ISSUE_REPO have moved since; mine by the name it has now.
         filed_on = re.match(r"https://github\.com/([^/]+/[^/]+)/issues/\d+", str(item.get("url") or ""))
-        repo = current_slug(filed_on.group(1)) if filed_on else cfg["EVOLVE_ISSUE_REPO"]
+        # The stored repository names where the issue
+        # was filed even when no URL survived; the
+        # configured repository is only the last resort.
+        repo = current_slug(filed_on.group(1)) if filed_on else (item.get("repo") or cfg["EVOLVE_ISSUE_REPO"])
         try:
             state = ask(repo, int(item["issue"]))
         except Exception as exc:  # noqa: BLE001 - an unanswered question keeps the issue listed
@@ -5603,11 +5632,56 @@ def refresh_problems(cfg: Config, publisher: "Publisher | None") -> list[int]:
         if str(state or "open").lower() != "closed":
             continue
         append_jsonl(problems_log(), {"key": item["key"], "kind": item.get("kind"), "issue": item["issue"],
-                                      "url": item.get("url"), "closed": True, "at": iso(now())})
+                                      "repo": repo, "url": item.get("url"), "closed": True, "at": iso(now())})
         closed.append(int(item["issue"]))
     if closed:
         say("problem issue(s) closed on GitHub, no longer listed: " + ", ".join(f"#{n}" for n in closed))
     return closed
+
+
+def filings_log() -> Path:
+    """Write-ahead filing identities (op, title, repo per filing),
+    kept out of problems_log (halts.jsonl): a preparation record is
+    bookkeeping for reconciliation, not a halt, and audit counts
+    halts.jsonl rows — a filing stored there would count twice."""
+    return evolve_dir() / "filings.jsonl"
+
+
+def _pending_filing(key: str, seen: list[Json]) -> tuple[str, str, str | None] | None:
+    """(op, title, repo) of a key's unresolved problem filing: the
+    newest filing record no settled outcome answers (a filed entry
+    carrying its issue number). The title and repository are kept
+    with the identity because the hand's lookup names a create by
+    all three: a retry after EVOLVE_ISSUE_REPO moved must
+    reconcile where the first attempt was sent, not file a second
+    notice on the new repository."""
+    settled = {r.get("filing_op") for r in seen if r.get("filed") and isinstance(r.get("issue"), int)}
+    # The key is named by the caller, never read off
+    # SEEN: a process that stopped after GitHub
+    # accepted the create but before problems_log
+    # recorded an outcome leaves SEEN empty, and a
+    # lookup keyed on it would miss the saved filing
+    # and file a duplicate under a new identity.
+    filings = [r for r in read_jsonl(filings_log()) if r.get("key") == key]
+    for record in reversed(filings):
+        op = record.get("filing_op")
+        if record.get("filing") and isinstance(op, str) and op and op not in settled:
+            return op, str(record.get("filing_title") or ""), record.get("filing_repo")
+    return None
+
+
+def _open_problem_issue(publisher: "Publisher", repo: str, title: str, body: str, judge: bool, op: str) -> Json:
+    """One problem filing through PUBLISHER, under filing identity OP
+    where the publisher takes one (hands/gh does; an older shape is
+    called as it always was)."""
+    try:
+        return publisher.open_issue(repo, title, body, judge=judge, labels=list(PROBLEM_LABELS), op=op)
+    except TypeError:  # a publisher that takes no identity (or no labels, as evolve_route.file_issue)
+        pass
+    try:
+        return publisher.open_issue(repo, title, body, judge=judge, labels=list(PROBLEM_LABELS))
+    except TypeError:
+        return publisher.open_issue(repo, title, body, judge=judge)
 
 
 def raise_problem(cfg: Config, problem: Problem, publisher: "Publisher | None") -> Json:
@@ -5616,41 +5690,111 @@ def raise_problem(cfg: Config, problem: Problem, publisher: "Publisher | None") 
     commented on at most once a day with the new body, and once a person
     closes it the next one opens a new issue. The loop never waits on it.
     problems_log keeps the key and the issue, never the body. Under DRY_RUN
-    it says what it would have done."""
+    it says what it would have done.
+
+    Each new filing is allocated its own create identity, recorded in
+    problems_log before anything is sent and reused only while that
+    filing is unresolved: a create whose reply was lost reconciles
+    under its saved identity even when the body's rounded hours have
+    moved on, and a filing after a settled one (its issue closed since)
+    never inherits the settled identity, which the hand would answer
+    with the old, closed issue."""
     repo = cfg["EVOLVE_ISSUE_REPO"]
     entry: Json = {"key": problem.key, "kind": problem.kind, "at": iso(now())}
     seen = [r for r in read_jsonl(problems_log()) if r.get("key") == problem.key and not r.get("resumed")]
     numbers = [r["issue"] for r in seen if isinstance(r.get("issue"), int)]
+    # The settled issue's own repository governs its
+    # later updates: EVOLVE_ISSUE_REPO chooses only
+    # where a new filing goes, never which issue a
+    # status check or a comment lands on.
+    issue_repo = repo
+    if numbers:
+        stored = next((r.get("repo") for r in reversed(seen)
+                       if r.get("issue") == numbers[-1] and isinstance(r.get("repo"), str)), None)
+        if stored is None:
+            # A pre-upgrade filing names its repository
+            # only in its URL: resolve from there
+            # before the configured default, so a
+            # changed EVOLVE_ISSUE_REPO cannot move
+            # this problem's updates to a same-numbered
+            # issue elsewhere.
+            stored = next((evolve_route._repo_from_issue_url(r.get("url"), numbers[-1])
+                           for r in reversed(seen)
+                           if r.get("issue") == numbers[-1]
+                           and evolve_route._repo_from_issue_url(r.get("url"), numbers[-1])), None)
+        issue_repo = stored or repo
     if dry_run():
         entry["dry_run"] = True
         if numbers:
-            entry["would_comment"] = {"repo": repo, "issue": numbers[-1]}
+            entry["would_comment"] = {"repo": issue_repo, "issue": numbers[-1]}
         else:
             entry["would_open_issue"] = {"repo": repo, "title": problem.title}
     elif publisher is None:
         entry["issue_error"] = "no publisher"
     else:
         try:
-            if numbers and _issue_open(publisher, repo, numbers[-1]):
+            if numbers and _issue_open(publisher, issue_repo, numbers[-1]):
                 number = numbers[-1]
-                entry.update(issue=number, url=next((r.get("url") for r in reversed(seen) if r.get("issue") == number
-                                                     and r.get("url")), None))
+                # The URL comes from the same filing as
+                # the repository and number: a number
+                # reused on another repository must not
+                # borrow the first filing's link.
+                def _same_filing(r: Json) -> bool:
+                    if r.get("issue") != number or not r.get("url"):
+                        return False
+                    if r.get("repo") == issue_repo:
+                        return True
+                    named = re.match(r"https://github\.com/([^/]+/[^/]+)/issues/\d+", str(r.get("url")))
+                    return r.get("repo") is None and named is not None and named.group(1) == issue_repo
+
+                entry.update(issue=number, repo=issue_repo,
+                             url=next((r.get("url") for r in reversed(seen) if _same_filing(r)), None))
                 # Told today: the issue opened, or a comment went through. One
                 # GitHub refused (issue_error) is tried again at the next run.
-                if any(r.get("issue") == number and (r.get("filed") or r.get("update") == "commented")
+                if any(r.get("issue") == number
+                       and (r.get("repo") == issue_repo
+                            or (r.get("repo") is None
+                                and evolve_route._repo_from_issue_url(r.get("url"), number) in (None, issue_repo)))
+                       and (r.get("filed") or r.get("update") == "commented")
                        and str(r.get("at", "")).startswith(day(now())) for r in seen):
                     entry["update"] = "already told today"
                 else:
-                    publisher.comment_issue(repo, number, f"Again, at {iso(now())}:\n\n{problem.body}",
+                    publisher.comment_issue(issue_repo, number, f"Again, at {iso(now())}:\n\n{problem.body}",
                                             judge=problem.judge)
                     entry["update"] = "commented"
             else:
-                try:
-                    opened = publisher.open_issue(repo, problem.title, problem.body, judge=problem.judge,
-                                                  labels=list(PROBLEM_LABELS))
-                except TypeError:  # a publisher that takes no labels (as evolve_route.file_issue)
-                    opened = publisher.open_issue(repo, problem.title, problem.body, judge=problem.judge)
-                entry.update(filed=True, issue=opened.get("number"), url=opened.get("html_url"))
+                # At most two filings a run: reconcile the
+                # unresolved one, and, when it lands on an
+                # issue a person has since closed, settle it
+                # and open a fresh one under a new identity.
+                for _ in range(2):
+                    pending = _pending_filing(problem.key, seen)
+                    if pending is None:
+                        seq = 1 + sum(1 for r in read_jsonl(filings_log())
+                                      if r.get("key") == problem.key and r.get("filing"))
+                        op = hashlib.sha256(f"{repo}\nproblem:{problem.key}\n{seq}".encode()).hexdigest()[:32]
+                        filing = {"key": problem.key, "kind": problem.kind, "at": iso(now()), "filing": True,
+                                  "filing_op": op, "filing_title": problem.title, "filing_repo": repo}
+                        # The identity is recorded before
+                        # anything is sent: no record, no
+                        # filing, so a lost reply always
+                        # leaves an identity to reconcile.
+                        append_jsonl(filings_log(), filing)
+                        pending = (op, problem.title, repo)
+                    op, title, filing_repo = pending
+                    # Reconcile where the filing was first
+                    # sent: the saved repository, not
+                    # wherever EVOLVE_ISSUE_REPO points now.
+                    send_repo = filing_repo or repo
+                    opened = _open_problem_issue(publisher, send_repo, title, problem.body, problem.judge, op)
+                    entry.update(filed=True, issue=opened.get("number"), url=opened.get("html_url"),
+                                 filing_op=op, repo=send_repo)
+                    number = opened.get("number")
+                    if not (isinstance(number, int) and not _issue_open(publisher, send_repo, number)):
+                        break
+                    append_jsonl(problems_log(), entry)
+                    seen.append(dict(entry))
+                    entry = {"key": problem.key, "kind": problem.kind, "at": iso(now())}
         except Exception as exc:  # noqa: BLE001 - the problem is told whether or not GitHub answers
             entry["issue_error"] = str(getattr(exc, "reason", None) or exc)[:300]
     if entry.get("update") != "already told today":
@@ -6123,10 +6267,27 @@ class HandsPublisher:
         return self._actions().set_status({"repo": self._repo(), "sha": sha, "state": state,
                                            "context": STATUS_CONTEXT, "description": description})
 
-    def open_issue(self, repo: str, title: str, body: str, judge: bool = False, labels: list[str] | None = None
-                   ) -> Json:
+    def open_issue(self, repo: str, title: str, body: str, judge: bool = False, labels: list[str] | None = None,
+                   op: str | None = None) -> Json:
+        # OP is the caller's filing identity (raise_problem
+        # allocates one per filing and keeps it across
+        # retries); without one, the text itself names the
+        # create, as file_issue's once-ever filings do.
         got = self._actions().open_issue({"repo": repo, "title": title, "body": body,
+                                          "op": op or hashlib.sha256(f"{repo}\n{title}\n{body}".encode()).hexdigest()[:32],
                                           **({"labels": list(labels)} if labels else {})}, judge=judge)
+        if got.get("open_uncertain"):
+            # GitHub may have accepted it: raise, so the
+            # caller records the failure and its retry —
+            # under the same identity — reconciles
+            # instead of filing a second issue.
+            raise EvolveError("whether GitHub accepted the issue is unknown; a retry reconciles it")
+        if got.get("open_not_sent"):
+            # Nothing was sent (the hand could not record
+            # its intent): raise, so the caller records
+            # the failure and retries instead of filing
+            # an issue number that does not exist.
+            raise EvolveError("the issue was not sent: the hand could not record its intent")
         return {"number": got.get("number"), "html_url": got.get("html_url")}
 
     def comment_issue(self, repo: str, number: int, body: str, judge: bool = False) -> Json:
@@ -8603,7 +8764,7 @@ def operator_issue(cfg: Config, route: Mapping[str, Any], publisher: "Publisher 
         repo = cfg["EVOLVE_ISSUE_REPO"]
         got = evolve_route.file_issue(dict(route), repo, publisher, routed_log(), iso(now()),
                                       labels=(evolve_route.FROZEN_LABEL,), to=evolve_route.OPERATOR,
-                                      is_open=lambda n: _issue_open(publisher, repo, n))
+                                      is_open=lambda r, n: _issue_open(publisher, r, n))
     return {**base, **got}
 
 
@@ -9359,15 +9520,49 @@ def problem_issues() -> list[Json]:
     box last knew it, less those a run found closed (refresh_problems): a
     key whose newest issue a person closed is not a problem any more, until
     a new issue opens for it."""
+    from teeny_hands.gh.client import current_slug
+
+    def _slug(row: Mapping[str, Any]) -> str | None:
+        # A problem row's repository: its own field, or the
+        # one its issue URL names — legacy rows were written
+        # before the field existed, and their closures must
+        # still retire them. Normalized the same way on
+        # both sides, so case, a trailing slash, or the
+        # account rename cannot split one repository into
+        # two: `refresh_problems` records a closure under
+        # the repository's current slug, so a legacy row
+        # naming the former login must resolve through the
+        # same mapping before the two sides compare.
+        repo = row.get("repo")
+        if not isinstance(repo, str) or not repo.strip():
+            url = row.get("url")
+            match = re.search(r"github\.com/([^/\s]+/[^/\s]+?)(?:/issues/\d+)?(?:[/?#\s]|$)",
+                              url) if isinstance(url, str) else None
+            repo = match.group(1) if match else None
+        if not isinstance(repo, str):
+            return None
+        slug = repo.strip().strip("/").lower()
+        return current_slug(slug) if slug else None
+
     latest: dict[str, Json] = {}
     for r in read_jsonl(problems_log()):
         if isinstance(r.get("issue"), int) and not r.get("resumed") and r.get("key"):
             if r.get("closed"):
-                if (latest.get(str(r["key"])) or {}).get("issue") == r["issue"]:
+                standing = latest.get(str(r["key"])) or {}
+                # The repository check stands: a closure from
+                # another repository never retires an issue
+                # that merely shares its number. It compares
+                # resolved slugs, so a legacy standing row
+                # whose repository only its URL names still
+                # meets its closure; a closure naming no
+                # repository at all keeps its legacy match.
+                closed_repo, standing_repo = _slug(r), _slug(standing)
+                if standing.get("issue") == r["issue"] and \
+                        (closed_repo is None or standing_repo is None or closed_repo == standing_repo):
                     del latest[str(r["key"])]
                 continue
             latest[str(r["key"])] = {"key": r["key"], "kind": r.get("kind"), "issue": r["issue"], "url": r.get("url"),
-                                     "last": r.get("at")}
+                                     "repo": r.get("repo"), "last": r.get("at")}
     return sorted(latest.values(), key=lambda r: str(r.get("last") or ""))
 
 

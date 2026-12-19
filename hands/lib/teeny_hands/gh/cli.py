@@ -5,7 +5,10 @@ and DRY_RUN itself.
 
   R  whoami                              the token's account, and whether it is GITHUB_USER
   R  repo OWNER/REPO                     one repository
-  R  issues OWNER/REPO [--label L] [--max N]   open issues (not pull requests)
+  R  issues OWNER/REPO [--label L] [--max N] [--creator LOGIN] [--compact] [--all]
+                                               open issues (not pull requests); --max caps the
+                                               count unless --all pages through every one,
+                                               --compact keeps only number/title/user/created_at
   R  pr OWNER/REPO NUMBER                one pull request
   R  contributing OWNER/REPO             whether its policy forbids AI contributions
   R  checks OWNER/REPO NUMBER            a pull request's state and its red, pending and green checks
@@ -18,7 +21,20 @@ and DRY_RUN itself.
   A  comment       {repo, number, body}
   A  fork          {repo}
   A  open-issue    {repo, title, body, labels?}         disclosure footer on others' repos (5 a day)
-  A  close-issue   {repo, number, comment?}             on an own repo only
+  A  create-outcome {repo, nonce, title?}                       ledger proof for one earlier create: opened, failed, not_sent, uncertain or no_record
+  A  close-issue   {repo, number, comment?, survivor?, expect_title_prefix?, expect_creator?, reopen_owed?, close_not_before?, close_not_after?, recovery_owner?, recovery_nonce?}
+                                               on an own repo only; survivor must still be open;
+                                               a survivor close must carry close_not_before,
+                                               expect_title_prefix and expect_creator (the
+                                               classification the pair was selected under),
+                                               and the broker admits it only under the calling
+                                               job's grant for that repository and ask family;
+                                               recovery_owner (the job that checkpointed the close) is
+                                               required with reopen_owed and on every survivor
+                                               close, optional otherwise;
+                                               recovery_nonce (the hex mark that job checkpointed, kept
+                                               by the hand only as its hash) is required on every
+                                               survivor close and presented again at its recovery
      ingest                              notifications and new stars into the mind's inbox,
                                          screened by the inbound guard (off unless GH_INBOUND=1)
 
@@ -45,7 +61,8 @@ def _repo(args: argparse.Namespace, _: Any) -> Mapping[str, Any]:
 
 
 def _issues(args: argparse.Namespace, _: Any) -> Mapping[str, Any]:
-    return reads.issues(args.repo, args.label, args.max)
+    return reads.issues(args.repo, args.label, args.max,
+                        creator=args.creator, compact=args.compact, exhaustive=args.all)
 
 
 def _pr(args: argparse.Namespace, _: Any) -> Mapping[str, Any]:
@@ -86,6 +103,9 @@ def parser() -> argparse.ArgumentParser:
     listing.add_argument("repo", metavar="OWNER/REPO")
     listing.add_argument("--label", default=None)
     listing.add_argument("--max", type=_bounded(1, 100, "--max"), default=20)
+    listing.add_argument("--creator", default=None)
+    listing.add_argument("--compact", action="store_true")
+    listing.add_argument("--all", action="store_true")
     one = verb("pr", _pr, "one pull request")
     one.add_argument("repo", metavar="OWNER/REPO")
     one.add_argument("number", type=_bounded(1, 10**9, "NUMBER"))
@@ -109,6 +129,7 @@ def parser() -> argparse.ArgumentParser:
         ("comment", actions.comment, "comment on an issue or pull request (JSON on stdin)"),
         ("fork", actions.fork, "fork a repository (JSON on stdin)"),
         ("open-issue", actions.open_issue, "open an issue (JSON on stdin)"),
+        ("create-outcome", actions.create_outcome, "what the ledger proves about an earlier create (JSON on stdin)"),
         ("close-issue", actions.close_issue, "close an issue on an own repository (JSON on stdin)"),
     ):
         verb(name, lambda args, body, handler=handler: handler(body), help, body=True)
