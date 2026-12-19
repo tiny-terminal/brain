@@ -726,6 +726,25 @@ class PostQueueTest(unittest.TestCase):
                 self.assertIsNone(data)
                 self.assertNotIn("Traceback", err.getvalue())
 
+    def test_a_second_refusal_never_moves_the_retry_time_earlier(self):
+        capped = self.add("notes/draft-capped.md", "5")
+        code, data = self.run_tool("refused", capped["id"], "--reason", "cap", "--now", T1)
+        self.assertEqual(code, 0)
+        self.assertEqual(data["next_try"], "2026-12-04T00:00:00Z")
+        code, data = self.run_tool("refused", capped["id"], "--reason", "gap", "--now", "2026-12-03T08:00:00Z")
+        self.assertEqual(code, 0)
+        self.assertEqual(data["next_try"], "2026-12-04T00:00:00Z")
+        code, data = self.run_tool("next", "--now", "2026-12-03T14:00:00Z")
+        self.assertEqual(code, 0)
+        self.assertIsNone(data["entry"])
+        gapped = self.add("notes/draft-gapped.md", "5")
+        code, data = self.run_tool("refused", gapped["id"], "--reason", "gap", "--now", "2026-12-03T23:00:00Z")
+        self.assertEqual(code, 0)
+        self.assertEqual(data["next_try"], "2026-12-04T05:00:00Z")
+        code, data = self.run_tool("refused", gapped["id"], "--reason", "cap", "--now", "2026-12-03T23:30:00Z")
+        self.assertEqual(code, 0)
+        self.assertEqual(data["next_try"], "2026-12-04T05:00:00Z")
+
 
 if __name__ == "__main__":
     unittest.main()

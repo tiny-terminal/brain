@@ -455,16 +455,21 @@ def cmd_refused(flags, pos, at):
             retry_at = next_utc_day(at) if reason == "cap" else at + GAP_RETRY
         except OverflowError:
             return fail(f"retry time for {reason!r} is out of range")
+        # A wait already in force is a floor: a second refusal (cap after
+        # gap, or gap after cap) never moves the retry time earlier than
+        # the wait the entry is already serving.
+        waiting_until = parse_time(entry.get("next_try"))
+        retry_text = (entry["next_try"] if waiting_until is not None and waiting_until > retry_at else fmt_time(retry_at))
     entry.setdefault("refusals", []).append({"reason": reason, "at": fmt_time(at)})
     entry["refusal_count"] = len(entry["refusals"])
     if reason == "cap":
         entry["status"] = "waiting"
-        entry["next_try"] = fmt_time(retry_at)
+        entry["next_try"] = retry_text
         record_result(entry, "carried", at, "no-slot")
     else:
         record_result(entry, "refused", at, reason)
         if reason == "gap":
-            entry["next_try"] = fmt_time(retry_at)
+            entry["next_try"] = retry_text
         elif reason == "voice":
             entry["status"] = "needs-rewrite"
             entry["next_try"] = None
