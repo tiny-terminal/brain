@@ -746,6 +746,18 @@ check "an uncommitted edit and an untracked file are refused" test "$code" = 1
 check "the uncommitted edit names frozen-path" sh -c "jq -e '.refused[].rule == \"frozen-path\"' '$scratch/out' >/dev/null"
 g reset -q --hard && g clean -qfd
 
+# An untracked file the gate cannot read fails closed (exit 2, the JSON
+# error), not a traceback before any answer is printed.
+branch
+put brain/playbooks/unreadable.md "a note nobody may read"
+chmod 000 "$fx/brain/playbooks/unreadable.md"
+code=0
+run "$base" || code=$?
+check "an unreadable untracked file is an error, not a crash" test "$code" = 2
+check "the unreadable file names itself in the error" sh -c "jq -e '.ok == false and (.error | contains(\"unreadable.md\"))' '$scratch/out' >/dev/null"
+chmod 644 "$fx/brain/playbooks/unreadable.md"
+g reset -q --hard && g clean -qfd
+
 # --- it fails closed ----------------------------------------------------------------
 code=0
 run no-such-ref HEAD || code=$?

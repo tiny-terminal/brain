@@ -393,7 +393,13 @@ def _changes_worktree(root: Path, base: str) -> list[Change]:
         if (st.st_mode & 0o170000) == 0o120000:
             changes[path] = Change(status="?", path=path, new_mode="120000", blob=None)
             continue
-        data = full.read_bytes() if full.is_file() else b""
+        try:
+            data = full.read_bytes() if full.is_file() else b""
+        except OSError as exc:
+            # An untracked file the gate cannot read (mode 000 in the
+            # working tree): fail closed with the JSON error, not a
+            # traceback before any answer is printed.
+            raise GateError(f"cannot read untracked {path}: {exc}") from None
         mode = "100755" if (st.st_mode & 0o111) else "100644"
         changes[path] = Change(
             status="?", path=path, new_mode=mode,
