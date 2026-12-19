@@ -119,6 +119,21 @@ class CountTest(Base):
                 self.assertIsNone(out)
                 self.assertIn("twice", err)
 
+    def test_a_source_that_swallows_the_next_flag_is_a_usage_error(self):
+        # --source $DIR --log with DIR empty and unquoted handed me --log
+        # as the directory: the log flag was lost and the run failed as a
+        # missing head.json (exit 3) instead of the usage error it is.
+        for argv in (("--source", "--log"), ("--source", "--days=1")):
+            with self.subTest(argv=argv):
+                code, out, err = self.run_tool(*argv)
+                self.assertEqual(code, 2)
+                self.assertIsNone(out)
+                self.assertIn("--source needs a value", err)
+        # A directory really named that way is still reachable spelled
+        # as a path, or in the word form the box passes.
+        opts = oc.parse_args(["--source", "./--log"], dt.date(2026, 12, 5))
+        self.assertEqual(opts["source"], "./--log")
+
     def test_until_9999_12_30_and_max_today_do_not_overflow_receipt_files(self):
         # 9999-12-30 passes parse_args (end + 1 day == 9999-12-31), so
         # receipt_files must stop at last without computing date.max + 1 day.

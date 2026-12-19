@@ -120,6 +120,14 @@ def parse_args(argv: list[str], today: dt.date) -> dict:
         if not eq:
             if not arg.startswith("--") or not args:
                 raise Usage(f"{arg} needs a value")
+            if name == "source" and args[0].startswith("--"):
+                # A path is the one flag value that can be spelled like a
+                # flag: --source $DIR --log with DIR empty and unquoted
+                # handed me --log as the directory, losing the log flag
+                # and failing as a missing head.json (exit 3) instead of
+                # the usage error it is. A directory really named that
+                # way can still be written ./--log or source=--log.
+                raise Usage("--source needs a value")
             value = args.pop(0)
         opts[name] = value
     if not _ASCII_DIGITS.fullmatch(opts["days"]):
