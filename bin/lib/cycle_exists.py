@@ -44,6 +44,24 @@ from typing import Any, Callable
 
 Json = dict[str, Any]
 
+
+
+class _DuplicateKey(ValueError):
+    """A repeated key, told apart so a scan does not slide past it."""
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. An answer naming `exists` twice (no, then yes) would keep a plan item from being filed on its last word, and one naming it yes-then-no would file what already exists."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 MODES = ("off", "shadow", "on")
 MODEL = os.environ.get("CYCLE_EXISTS_MODEL", "claude-sonnet-5-5")
 MAX_TURNS = int(os.environ.get("CYCLE_EXISTS_TURNS", "30"))
@@ -137,7 +155,9 @@ def parse(text: str) -> Json | None:
     top-level object that has `exists`."""
     for block in reversed(re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text or "", re.DOTALL)):
         try:
-            got = json.loads(block)
+            got = _loads(block)
+        except _DuplicateKey:
+            return None
         except ValueError:
             continue
         if isinstance(got, dict) and "exists" in got:
@@ -149,7 +169,9 @@ def parse(text: str) -> Json | None:
             depth += {"{": 1, "}": -1}.get(text[j], 0)
             if depth == 0:
                 try:
-                    got = json.loads(text[start:j + 1])
+                    got = _loads(text[start:j + 1])
+                except _DuplicateKey:
+                    return None
                 except ValueError:
                     break
                 if isinstance(got, dict) and "exists" in got:
