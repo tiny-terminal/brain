@@ -92,7 +92,7 @@ OPENER = re.compile(r"^(?:[\U0001F300-\U0001FAFF\u2600-\u27BF]\ufe0f?\s*)+")
 VOCATIVE = re.compile(r",\s*a holder(?=[.,!?]|$)")
 HASHTAG = re.compile(r"(?:^|\s)#\w+")
 EXPLICIT = re.compile(r"\b(thigh\w*|assbone|breast\w*|nipple\w*|cock\w*|pussy|cum|orgasm\w*|naked|nude|puberty|"
-                      r"penetrat\w*|genital\w*|crotch|"
+                      r"penetrat\w*|genital\w*|peni(?:s|ses|le)|vagina\w*|crotch|"
                      # a sex act said in words that are each fine alone (round 3 wrote "being fucked by a ...")
                      r"fuck(?:ed|s|ing)? by|ride me|touch me|on (?:my|your|his|her) knees|"
                      r"suck(?:s|ed|ing)? (?:me|him|her|my|his)|blow ?jobs?|jerk(?:s|ed|ing)? off)\b", re.IGNORECASE)
