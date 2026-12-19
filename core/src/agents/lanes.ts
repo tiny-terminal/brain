@@ -27,7 +27,7 @@ const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
 
 function count(v: unknown, what: string): number | undefined {
   if (v === undefined) return undefined;
-  if (typeof v !== "number" || !Number.isInteger(v) || v <= 0) throw new Error(`${what} must be a positive integer`);
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || v <= 0) throw new Error(`${what} must be a positive integer`);
   return v;
 }
 
