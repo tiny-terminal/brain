@@ -52,7 +52,10 @@ def _bounded(low: int, high: int, what: str):
     return parse
 
 def ask(mode: str, text: str) -> str:
-    return ASKS[mode].format(setup(text))
+    # setup strips the text's trailing space, but the template ends in
+    # one of its own, so empty text put it back: a prompt must never
+    # end in a space (clean.setup says why).
+    return ASKS[mode].format(setup(text)).rstrip()
 
 
 def candidates(model, tok, user: str, n: int, max_new_tokens: int = 90) -> list[str]:
@@ -90,6 +93,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("text", nargs="*")
     ap.add_argument("-n", type=_bounded(1, 100, "-n"), default=8)
     args = ap.parse_args(argv)
+    if args.mode != "doom" and (not args.text or any(not text.strip() for text in args.text)):
+        ap.error(f"{args.mode} needs text, one quoted line each")
     model, tok = load()
     for text in args.text or [""]:
         user = ask(args.mode, text)
