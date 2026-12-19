@@ -109,6 +109,18 @@ def fmt_time(dt):
             f"T{utc.hour:02d}:{utc.minute:02d}:{utc.second:02d}Z")
 
 
+def fmt_time_exact(dt):
+    """fmt_time, keeping a stored fraction: a legacy row ready at
+    .900Z is not ready at the whole second before it, so a
+    look-again time that drops the fraction names a moment already
+    past. Whole seconds keep fmt_time's shape, which is what the
+    tool itself stores."""
+    if dt is None or not dt.microsecond:
+        return fmt_time(dt)
+    return dt.astimezone(datetime.timezone.utc).isoformat(
+        timespec="microseconds").replace("+00:00", "Z")
+
+
 def now_utc():
     return datetime.datetime.now(datetime.timezone.utc)
 
@@ -343,7 +355,7 @@ def next_score(entry, at):
     return (
         0 if entry.get("kind", "thought") == "release" else 1,
         0 if stale else 1,
-        fmt_time(expires) if stale else "",
+        expires.isoformat(timespec="microseconds") if stale else "",
         (ready_dt.isoformat(timespec="microseconds") if (ready_dt := parse_time(entry.get("ready") or entry.get("added"))) else ""),
         -int(entry.get("priority", 0)),
         entry.get("id", ""),
@@ -424,7 +436,7 @@ def cmd_next(flags, pos, at):
         if available is not None and available > when:
             if expires is None or available < expires:
                 future.append(available)
-    look_again = fmt_time(min(future)) if future else None
+    look_again = fmt_time_exact(min(future)) if future else None
     print(json.dumps({"entry": due[0] if due else None, "look_again_at": look_again}, sort_keys=True))
     return 0
 

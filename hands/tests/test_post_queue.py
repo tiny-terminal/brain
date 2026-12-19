@@ -259,6 +259,41 @@ class PostQueueTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(data["entry"]["id"], "early0100")
 
+    def test_next_keeps_the_fraction_in_expiry_order_and_look_again(self):
+        # A legacy row can carry a fraction in its expiry and ready
+        # times, as the ready-order test above shows. Entries expiring
+        # within a day come soonest first, so .100Z expiry beats .900Z
+        # even when the later-expiring row is older; and when nothing
+        # is due yet, look_again_at is the ready time itself, not the
+        # whole second before it, which is already past.
+        rows = [
+            {"id": "late0900", "ref": "notes/late.md", "priority": 0,
+             "kind": "thought", "status": "queued",
+             "ready": "2026-01-01T00:00:00Z",
+             "added": "2026-01-01T00:00:00Z",
+             "expires": "2026-01-01T01:00:00.900Z",
+             "next_try": None, "refusals": [], "refusal_count": 0},
+            {"id": "early0100", "ref": "notes/early.md", "priority": 0,
+             "kind": "thought", "status": "queued",
+             "ready": "2026-01-01T00:30:00Z",
+             "added": "2026-01-01T00:30:00Z",
+             "expires": "2026-01-01T01:00:00.100Z",
+             "next_try": None, "refusals": [], "refusal_count": 0},
+        ]
+        Path(self.queue).write_text(
+            "".join(json.dumps(row) + chr(10) for row in rows),
+            encoding="utf-8")
+        code, data = self.run_tool("next", "--now", "2026-01-01T00:45:00Z")
+        self.assertEqual(code, 0)
+        self.assertEqual(data["entry"]["id"], "early0100")
+
+        rows[0].update(ready="2026-01-01T02:00:00.900Z", expires=None)
+        Path(self.queue).write_text(json.dumps(rows[0]) + chr(10),
+                                     encoding="utf-8")
+        code, data = self.run_tool("next", "--now", "2026-01-01T02:00:00.100Z")
+        self.assertEqual(code, 0)
+        self.assertIsNone(data["entry"])
+        self.assertEqual(data["look_again_at"], "2026-01-01T02:00:00.900000Z")
 
     def test_an_entry_with_no_id_is_unreadable_not_unclosable(self):
         # next would hand an id-less entry out, but refused/sent name an
