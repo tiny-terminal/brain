@@ -128,6 +128,41 @@ class PostJobTest(Scratch, Quiet):
         self.quiet(actions.post_job, self.edit({"name": "Teeny's brain, rewritten"}), None, True)
         self.assertNotIn("reason", self.slop.requests("PUT", PUT)[0].json())
 
+    def test_changes_not_sent_in_their_shape_read_as_absent(self):
+        self.assertEqual(actions._changes({"presentation": ["headline"], "executable": ["contribution"], "financial": []}),
+                         {"presentation": ["headline"], "executable": ["contribution"], "financial": []})  # fmt: skip
+        self.assertEqual((actions._changes(True), actions._changes("headline"), actions._changes(["headline"])), (None, None, None))
+        # A category value that is not a list names no fields through the
+        # shape slop.cash sends and reads as no changes in it — unless the
+        # value is one bare word naming a field: that is a change reported
+        # off-shape, and the reading is absent, never "nothing changed".
+        self.assertEqual(actions._changes({"executable": 5, "financial": [5, True]}),
+                         {"presentation": [], "executable": [], "financial": []})  # fmt: skip
+        self.assertIsNone(actions._changes({"executable": "contribution", "financial": []}))
+        self.assertIsNone(actions._changes({"payout": "amount", "presentation": ["headline"]}))
+        # Absent is not empty: no object reads as None, an object missing a
+        # category reports no changes in it.
+        self.assertIsNone(actions._changes(None))
+        self.assertEqual(actions._changes({}), {"presentation": [], "executable": [], "financial": []})
+        self.assertEqual(actions._changes({"financial": ["terms"]}),
+                         {"presentation": [], "executable": [], "financial": ["terms"]})  # fmt: skip
+        # A category this hand does not know that names fields is not dropped
+        # into "nothing changed": the reading is absent. One naming nothing
+        # does not spoil the three known readings.
+        self.assertIsNone(actions._changes({"payout": ["amount"], "presentation": ["headline"]}))
+        self.assertEqual(actions._changes({"payout": [], "presentation": ["headline"]}),
+                         {"presentation": ["headline"], "executable": [], "financial": []})  # fmt: skip
+        # Only field names are kept, each once: empties, spaced strings and
+        # repeats name no field.
+        self.assertEqual(actions._changes({"presentation": ["headline", "", " ", "two words", "headline", "name"]}),
+                         {"presentation": ["headline", "name"], "executable": [], "financial": []})  # fmt: skip
+        self.signin()
+        self.a_project()
+        self.slop.route("PUT", PUT, {"project": {**manifest(), "revision": 4}, "setup": SETUP_STATUS,
+                        "changes": {"presentation": ["headline", 5], "executable": "contribution", "financial": []}})  # fmt: skip
+        out = self.quiet(actions.post_job, self.edit({"headline": "build the gate"}), None, True)
+        self.assertIsNone(out["changes"])
+
     def test_a_stale_revision_is_a_clean_error(self):
         self.signin()
         self.a_project()

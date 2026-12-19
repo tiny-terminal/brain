@@ -175,6 +175,7 @@ def post_job(path: str, reason: str | None, confirm: bool) -> Json:
     answer = answer if isinstance(answer, Mapping) else {}
     project = answer.get("project") if isinstance(answer.get("project"), Mapping) else {}
     setup = answer.get("setup") if isinstance(answer.get("setup"), Mapping) else {}
+    answer = {**answer, "changes": _changes(answer.get("changes"))}
     return {
         "posted": pid,
         "revision": project.get("revision", answer.get("revision")),
@@ -184,6 +185,47 @@ def post_job(path: str, reason: str | None, confirm: bool) -> Json:
         "next_action": setup.get("nextAction"),
         "signed_in_as": session.login,
     }
+
+
+def _words(value: Any) -> list[str]:
+    """The field names a changes category holds: the words that name a field
+    (an identifier, dotted where the field is nested), each once, in the
+    order sent. Anything else in the list — a number, a bool, an empty or
+    spaced string, a repeat — names no field and is not a change."""
+    if not isinstance(value, list):
+        return []
+    words: list[str] = []
+    for word in value:
+        if isinstance(word, str) and word not in words and all(part.isidentifier() for part in word.split(".")):
+            words.append(word)
+    return words
+
+
+def _changes(value: Any) -> Json:
+    """The changes a confirmed post-job answer reports, read in the shape
+    slop.cash sends them: an object holding the presentation, executable and
+    financial field names each as a list of words. Anything else — a bool, a
+    bare word, a list, a category sent as one word or holding entries that
+    name no field — is not the changes, and reads as absent or as the field
+    names it does hold, never as the change it is not.
+
+    Absent and empty stay distinct: no object at all reads as None (slop.cash
+    did not report the changes), while an object missing a category reports
+    no changes in that category. A category value that is not a list names
+    no fields through the shape slop.cash sends, so it reads as no changes
+    in that category — unless the value itself is one bare word naming a
+    field, which is a change reported off-shape, not no change. A category
+    this hand does not know that still names fields — a financial change
+    under a renamed heading — is likewise not dropped into three empty
+    lists. Either way the whole reading is absent, so the operator is told
+    the changes could not be read, never that nothing changed."""
+    if not isinstance(value, Mapping):
+        return None
+    if any(_words(words) or _words([words]) for key, words in value.items() if key not in ("presentation", "executable", "financial")):
+        return None
+    if any(_words([value.get(key)]) for key in ("presentation", "executable", "financial")):
+        return None
+    return {key: _words(value.get(key)) for key in ("presentation", "executable", "financial")}
 
 
 # --- setup ---------------------------------------------------------------------------------
