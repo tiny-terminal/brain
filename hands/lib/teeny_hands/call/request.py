@@ -33,6 +33,9 @@ MAX_PAIRS = 30
 MAX_VALUE = 500
 MAX_BODY = 32 * 1024
 MAX_STRING = 20_000
+#: The largest whole number a call may carry, in a query or a body: past
+#: Python's integer-string limit, str() of one raises instead of refusing.
+MAX_INT = 10**18
 NAME = re.compile(r"[A-Za-z0-9_.\[\]-]{1,64}")
 _PATH_FORBIDDEN = ("..", "//", "\\", "@", "?", "#", "%")
 
@@ -76,6 +79,8 @@ def _scalar(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, int):
+        if abs(value) > MAX_INT:
+            raise _shape("a query value is a whole number no larger than 10**18")
         return str(value)
     if isinstance(value, float):
         if not math.isfinite(value):
@@ -120,6 +125,8 @@ def _leaves(value: Any) -> Iterator[str]:
             yield from _leaves(item)
     elif isinstance(value, float) and not math.isfinite(value):
         raise _shape("the body holds a number that is not finite")
+    elif isinstance(value, int) and not isinstance(value, bool) and abs(value) > MAX_INT:
+        raise _shape("the body holds a whole number larger than 10**18")
 
 
 def _body(value: Any, method: str, present: bool) -> tuple[Json | None, list[str]]:
