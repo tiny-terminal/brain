@@ -101,7 +101,8 @@ def verify(root: Path) -> tuple[int, str, set[str]]:
             entry = json.loads(line)
         except ValueError:
             raise hand.Refused("the days chain does not verify", at=f"chain.jsonl:{number}") from None
-        if (not isinstance(entry, dict) or canonical(entry) != line or entry.get("seq") != seq + 1
+        if (not isinstance(entry, dict) or canonical(entry) != line or type(entry.get("seq")) is not int
+                or entry.get("seq") != seq + 1 or entry.get("date") in dates
                 or entry.get("prev") != prev or not DATE.fullmatch(str(entry.get("date")))):
             raise hand.Refused("the days chain does not verify", at=f"chain.jsonl:{number}")
         page = root / DAYS_DIR / f"{entry['date']}.md"

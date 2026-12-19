@@ -1288,6 +1288,27 @@ class DiaryDaysTest(ReceiptsCase):
         self.assertIn("does not verify", out["days"]["refused"])
         self.assertGreater(out["issued"], 0)
 
+    def test_a_day_chained_twice_or_with_a_bool_seq_breaks_the_chain(self):
+        dd = receipts.diary_days
+        text = "# Monday 14 September 2026\n\nquiet day.\n"
+        for number, (seqs, dates) in enumerate(
+                (((1, 2), ("2026-09-14", "2026-09-14")), ((True,), ("2026-09-14",)))):
+            with self.subTest(seqs=seqs, dates=dates):
+                root = self.scratch / f"chained-{number}"
+                (root / "days").mkdir(parents=True)
+                (root / "days" / "2026-09-14.md").write_text(text)
+                prev, lines = dd.GENESIS, []
+                for seq, date in zip(seqs, dates):
+                    line = dd.canonical({"seq": seq, "date": date,
+                                         "sha256": dd.page_hash(text), "prev": prev})
+                    lines.append(line)
+                    prev = dd.line_hash(line)
+                (root / "days" / "chain.jsonl").write_text("\n".join(lines) + "\n")
+                (root / "days" / "head.json").write_text(
+                    dd.canonical({"seq": len(lines), "hash": prev}) + "\n")
+                with self.assertRaises(hand.Refused):
+                    dd.verify(root)
+
     def test_the_preview_writes_the_pages_unscreened_and_asks_no_guard(self):
         self.pages()
         self.secrets("DIARY_PUBLISH=1\n")
