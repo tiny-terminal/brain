@@ -76,6 +76,10 @@ def png(series: dict[str, list[tuple[float, float]]], width: int = 720, height: 
     colours = [(37, 99, 235), (234, 88, 12), (22, 163, 74)]
     for k, s in enumerate(clean.values()):
         pts = [at(x, y) for x, y in s]
+        if len(pts) == 1:
+            # One reading has no segment to draw, but it is still a
+            # reading: mark the point itself or the series vanishes.
+            line(pts[0], pts[0], colours[k % len(colours)])
         for a, b in zip(pts, pts[1:]):
             line(a, b, colours[k % len(colours)])
     raw = b"".join(b"\x00" + bytes(c for px in row for c in px) for row in img)

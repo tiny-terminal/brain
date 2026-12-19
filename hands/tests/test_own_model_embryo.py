@@ -206,6 +206,18 @@ class Release(unittest.TestCase):
         size = struct.unpack(">I", data[idat - 4:idat])[0]
         self.assertEqual(len(zlib.decompress(data[idat + 4:idat + 4 + size])), 32 * (1 + 64 * 3))
 
+    def test_a_series_with_one_reading_still_shows_in_the_loss_png(self):
+        # A short voice stage can leave one held-out reading: with no
+        # second point there is no line segment to draw, so the series
+        # used to vanish from loss.png altogether.
+        release = load("make_release")
+        data = release.png({"books": [(0.0, 2.92), (50.0, 2.90)],
+                            "voice": [(70.0, 5.35)]})
+        idat = data.index(b"IDAT")
+        size = struct.unpack(">I", data[idat - 4:idat])[0]
+        raw = zlib.decompress(data[idat + 4:idat + 4 + size])
+        self.assertTrue(bytes((234, 88, 12)) in raw)  # the voice colour
+
     def test_samples_are_written_for_the_embryo_and_the_base(self):
         release = load("make_release")
         with tempfile.TemporaryDirectory() as tmp:
