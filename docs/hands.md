@@ -4166,6 +4166,8 @@ checked the cap; a call the service failed was sent, and counts.
 
 ## `goals`: the goal ledger
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 Teeny proposes its own goals, and frozen code checks them
 ([`research/teeny-application.md`](research/teeny-application.md) §4, Phase D).
 A goal has an instruction, the W component it moves (`attention`, `tiny`,
