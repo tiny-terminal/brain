@@ -170,7 +170,7 @@ def lockdown(doc) -> list[str]:
         got = _walk(doc, path)
         if got is _MISSING:
             wrong.append(f"{path} is not set (want {json.dumps(wanted)}: {why})")
-        elif got != wanted:
+        elif got != wanted or type(got) is not type(wanted):  # 0 is not False, however Python compares them
             wrong.append(f"{path} is {json.dumps(got)} (want {json.dumps(wanted)}: {why})")
     channels = doc.get("channels")
     if channels not in (None, {}, []):

@@ -733,6 +733,7 @@ check "and so does one whose secrets are SecretRefs" audit_doctor "$CLEAN_AUDIT"
 check "and says how many flags hold" grep -q '^ok   gateway lockdown: 9 lockdown flags hold' "$scratch/doctor.log"
 for broken in \
   '.hooks.enabled = true|hooks.enabled is true' \
+  '.hooks.enabled = 0|hooks.enabled is 0' \
   '.gateway.http.endpoints.chatCompletions.enabled = true|chatCompletions.enabled is true' \
   '.gateway.http.endpoints.responses.enabled = true|responses.enabled is true' \
   '.update.checkOnStart = true|update.checkOnStart is true' \
