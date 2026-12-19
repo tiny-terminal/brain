@@ -148,6 +148,17 @@ class TelegramTest(unittest.TestCase):
         self.assertEqual((chatter["kind"], chatter["payload"]["message_ids"]), ("chatter", [5, 6]))
         self.assertIn("- @ana: anyone tried rust?\n- @bo: yes, love it", chatter["text"])
 
+    def test_long_chatter_keeps_whole_newest_lines_and_only_their_ids(self):
+        self.configure(TELEGRAM_GROUPS="1")
+        self.updates(*[msg(i + 1, GROUP, 5 + i, f"marker{i:02d} " + "x" * 380) for i in range(15)])
+        inbox.ingest()
+        [chatter] = self.pending().values()
+        ids = chatter["payload"]["message_ids"]
+        self.assertEqual(ids, list(range(13, 20)))
+        for message_id in ids:
+            self.assertIn(f"- @ana: marker{message_id - 5:02d} ", chatter["text"])
+        self.assertNotIn("marker07", chatter["text"])
+
     def test_groups_are_off_by_default_so_telegram_is_owner_dms_only(self):
         # TELEGRAM_GROUPS unset: a mention and a group's talk are skipped even with
         # TELEGRAM_CHATS unset (any group), a stranger's DM is skipped (DMs closed),

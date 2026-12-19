@@ -196,8 +196,22 @@ def ingest(limit: int = 100, bot: client.Bot | None = None) -> Mapping[str, Any]
             elif status == "seen":
                 chatter.setdefault(chat_id, []).append({**payload, "who": who, "text": text})
         for chat_id, lines in chatter.items():
-            lines = lines[-CHATTER_LINES:]
-            body = "\n".join(f"- {l['who']}: {l['text'][:400]}" for l in lines)[-CHATTER_CHARS:]
+            # Keep the newest whole lines that fit CHATTER_CHARS, and name
+            # only those in the payload: cutting the joined body at the cap
+            # left a partial first line and ids for talk the stimulus
+            # never showed, which the reply hint then pointed at.
+            kept: list[tuple[Mapping[str, Any], str]] = []
+            total = 0
+            for line in reversed(lines[-CHATTER_LINES:]):
+                rendered = f"- {line['who']}: {line['text'][:400]}"[:CHATTER_CHARS]
+                extra = len(rendered) + (1 if kept else 0)
+                if kept and total + extra > CHATTER_CHARS:
+                    break
+                kept.append((line, rendered))
+                total += extra
+            kept.reverse()
+            lines = [line for line, _ in kept]
+            body = "\n".join(rendered for _, rendered in kept)
             last = lines[-1]
             stimuli.add("telegram", "chatter", f"{chat_id}:{last['message_id']}",
                         f"The talk in {last['chat']} since you last looked:\n{body}\n"
