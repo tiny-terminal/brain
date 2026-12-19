@@ -175,30 +175,61 @@ def _playbooks_line(days: int, rows: list[Json]) -> str:
 
 
 def x_writes(conn: sqlite3.Connection, since: float, until: float | None = None) -> list[Json]:
-    """Own X posts, quotes and replies written in [since, until) with their
-    latest measured row; unmeasured ones are left out."""
+    """Own X posts, quotes and replies written in [since, until) whose
+    latest measured row counted all four result counters, so each carries
+    its `result`; unmeasured ones are left out, and so are writes whose
+    latest measured row left a result counter unknown (they have no result
+    to rank or average; `x_measured` keeps them for their views)."""
+    return [w for w in _x_writes(conn, since, until)[0] if "result" in w]
+
+
+def x_measured(conn: sqlite3.Connection, since: float, until: float | None = None) -> list[Json]:
+    """`x_writes` without the result filter: every write with a measured
+    row, the ones whose result is unknown carrying their measured
+    `views` and no `result`. The lab's views metric reads these: an
+    impression count X did send is evidence even when an engagement
+    counter went unsent."""
+    return _x_writes(conn, since, until)[0]
+
+
+def _x_writes(conn: sqlite3.Connection, since: float, until: float | None = None) -> tuple[list[Json], int]:
+    """Every write with a measured row, and how many of them have no
+    result for an unknown counter. The row that governs is the newest
+    checkpoint that measured at least one counter: a row with no numbers
+    is a post X no longer has, not a measurement, and a partial row (a
+    counter X did not send) is a measurement with that counter unknown,
+    never a zero."""
     tables = _tables(conn)
     if not {"x_posts", "x_post_metrics"} <= tables:
-        return []
+        return [], 0
     rows = conn.execute(
         "SELECT p.id, p.kind, p.text, p.created_at,"
         f" {_column(conn, 'x_posts', 'format', 'p')} AS format, {_column(conn, 'x_posts', 'experiment', 'p')} AS experiment,"
         " m.checkpoint, m.likes, m.replies, m.reposts, m.quotes, m.impressions"
         " FROM x_posts p JOIN x_post_metrics m ON m.post_id = p.id"
-        " JOIN (SELECT post_id, max(checkpoint) AS checkpoint FROM x_post_metrics WHERE likes IS NOT NULL"
+        " JOIN (SELECT post_id, max(checkpoint) AS checkpoint FROM x_post_metrics"
+        "       WHERE likes IS NOT NULL OR replies IS NOT NULL OR reposts IS NOT NULL"
+        "          OR quotes IS NOT NULL OR impressions IS NOT NULL OR bookmarks IS NOT NULL"
         "       GROUP BY post_id) newest ON newest.post_id = m.post_id AND newest.checkpoint = m.checkpoint"
         " WHERE p.created_at >= ? AND p.created_at < ? ORDER BY p.created_at DESC",
         (since, until if until is not None else hand.now() + DAY),
     ).fetchall()
     out = []
+    unknown = 0
     for r in rows:
-        result = sum(int(r[k] or 0) for k in ("likes", "replies", "reposts", "quotes"))
+        counters = [r[k] for k in ("likes", "replies", "reposts", "quotes")]
         item: Json = {"id": r["id"], "kind": r["kind"], "format": r["format"], "experiment": r["experiment"],
-                      "text": _cut(r["text"]), "result": result, "checkpoint": r["checkpoint"], "at": r["created_at"]}
+                      "text": _cut(r["text"]), "checkpoint": r["checkpoint"], "at": r["created_at"]}
+        if any(c is None for c in counters):
+            # No result to rank or average, but impressions X did send
+            # stay on the write as views: they are measured evidence.
+            unknown += 1
+        else:
+            item["result"] = sum(int(c) for c in counters)
         if r["impressions"] is not None:
             item["views"] = int(r["impressions"])
         out.append(item)
-    return out
+    return out, unknown
 
 
 def moltbook_writes(conn: sqlite3.Connection, since: float, until: float | None = None) -> list[Json]:
@@ -298,13 +329,19 @@ def rank(writes: Iterable[Json], top: int = TOP) -> tuple[list[Json], list[Json]
     return best, list(reversed(rest))[:top]
 
 
-def _surface(writes: list[Json]) -> Json:
-    best, worst = rank(writes)
+def _surface(writes: list[Json], unknown: int = 0) -> Json:
+    # Only writes with a result are measured, ranked and averaged; the
+    # rest are the `unknown` counted apart (Moltbook writes always carry
+    # a result, so the filter is a no-op there).
+    scored = [w for w in writes if "result" in w]
+    best, worst = rank(scored)
     shown = lambda w: {k: v for k, v in w.items() if v is not None and k != "at"}  # noqa: E731
-    out: Json = {"measured": len(writes), "best": [shown(w) for w in best], "worst": [shown(w) for w in worst],
-                 "formats": by_format(writes)}
-    if writes:
-        out["avg"] = _num(sum(w["result"] for w in writes) / len(writes))
+    out: Json = {"measured": len(scored), "best": [shown(w) for w in best], "worst": [shown(w) for w in worst],
+                 "formats": by_format(scored)}
+    if unknown:
+        out["unknown"] = unknown
+    if scored:
+        out["avg"] = _num(sum(w["result"] for w in scored) / len(scored))
     return out
 
 
@@ -317,12 +354,13 @@ def _line(text: str) -> str:
 
 
 def _surface_line(name: str, days: int, surface: Json) -> str:
+    unknown = f", {surface['unknown']} unknown" if surface.get("unknown") else ""
     if not surface["measured"]:
-        return f"{name} last {days}d: nothing measured yet."
+        return f"{name} last {days}d: nothing measured yet{unknown}."
     best = surface["best"][0]
     formats = ", ".join(f"{g['format']} {g['avg']} ({g['n']})" for g in surface["formats"][:4])
     return _line(
-        f"{name} last {days}d: {surface['measured']} measured, avg result {surface['avg']};"
+        f"{name} last {days}d: {surface['measured']} measured{unknown}, avg result {surface['avg']};"
         f" best {format_key(best)} {best['result']} \"{best['text'][:50]}\"; by format: {formats}"
     )
 
@@ -332,7 +370,7 @@ def board(days: int = 7) -> Json:
     try:
         since = hand.now() - days * DAY
         people = audience(conn)
-        x = _surface(x_writes(conn, since))
+        x = _surface(*_x_writes(conn, since))
         moltbook = _surface(moltbook_writes(conn, since))
         daily = moltbook_daily(conn)
     finally:
