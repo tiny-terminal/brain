@@ -78,6 +78,13 @@ class Outbox(unittest.TestCase):
         self.assertEqual(outbox.answered_ids("Re: OUT-4 thanks\nsee re: out-5 later\n  re: out-6"), ["out-4", "out-6"])
         self.assertEqual(outbox.answered_ids("nothing here"), [])
 
+    def test_a_longer_id_does_not_answer_the_note_its_first_nine_digits_name(self):
+        # out-1234567890 is no note this ledger mints (ids stop at nine
+        # digits); reading its first nine digits would mark out-123456789
+        # answered by a note that never named it.
+        self.assertEqual(outbox.answered_ids("re: out-1234567890"), [])
+        self.assertEqual(outbox.answered_ids("re: out-123456789, out-1234567890"), ["out-123456789"])
+
     def test_only_notes_two_days_old_and_still_there_are_unanswered(self):
         self.write("young.md", T0 - DAY)
         old = self.write("old.md", T0 - 3 * DAY)

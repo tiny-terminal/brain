@@ -39,7 +39,7 @@ OUTBOX = ("home", "notes", "outbox")
 #: How long a note may wait for an answer before the wake digest names it.
 UNANSWERED_AFTER_SECS = 2 * 86400
 #: An id as an operator writes it.
-ID = re.compile(r"out-([1-9][0-9]{0,8})")
+ID = re.compile(r"out-([1-9][0-9]{0,8})(?![0-9])")
 #: The line in an operator note that answers outbox notes: `re: out-3, out-7`.
 RE_LINE = re.compile(r"^[ \t]*re:[ \t]*(out-[0-9]+(?:[ \t,]+out-[0-9]+)*)", re.I | re.M)
 
