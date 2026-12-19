@@ -31,6 +31,15 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_internal_hostname_is_taken_out(self):
+        self.assertEqual(scrub('host db-01.corp.internal:5432 ok'), 'host [host] ok')
+        self.assertEqual(scrub('host printer.local:631 ok'), 'host [host] ok')
+        self.assertEqual(scrub('host api.corp:8080 ok'), 'host [host] ok')
+        self.assertEqual(scrub('host example.com:8080 ok'), 'host example.com:8080 ok')
+        self.assertEqual(scrub('host db.corp.internal ok'), 'host db.corp.internal ok')
+        self.assertEqual(scrub('host db.localhost:8080 ok'), 'host db.localhost:8080 ok')
+        self.assertEqual(scrub('host db.corp.internal:123456 ok'), 'host db.corp.internal:123456 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
