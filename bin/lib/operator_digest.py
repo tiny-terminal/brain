@@ -46,6 +46,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import math
 import os
 import sqlite3
 import stat
@@ -377,12 +378,16 @@ def pull_queues(conn: sqlite3.Connection | None, repo: str, now: float, pulls: l
     for row in rows:
         if row["verdict"] not in BABYSIT_VERDICTS:
             continue
-        pull = by_number.get(int(row["number"]))
+        number, at = row["number"], _when(row["at"])
+        if (isinstance(number, bool) or not isinstance(number, int) or number <= 0
+                or at is None or not math.isfinite(at)):
+            continue  # a torn audit row names no pull request, or no time it was audited
+        pull = by_number.get(number)
         if pulls is not None and (pull is None or _frozen(pull)):
             continue  # closed since, or counted with the frozen drafts
-        if pulls is None and now - float(row["at"]) > BABYSIT_FRESH_SECS:
+        if pulls is None and now - at > BABYSIT_FRESH_SECS:
             continue
-        stuck.append((int(row["number"]), row["verdict"], (pull or {}).get("created_at") or row["first"]))
+        stuck.append((number, row["verdict"], (pull or {}).get("created_at") or row["first"]))
     stuck.sort()
     sitter.count = len(stuck)
     sitter.oldest = _oldest(s[2] for s in stuck)

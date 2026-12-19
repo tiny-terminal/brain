@@ -205,6 +205,17 @@ class GatherTest(Fixture):
         later = {x.key: x for x in digest.gather(T0 + 3 * DAY, None, "tiny-terminal/brain")}
         self.assertEqual(later["prs:babysit"].count, 0)  # stale audits are not news
 
+    def test_a_torn_babysit_audit_row_is_left_out_not_a_crash(self):
+        for number, at in (("abc", T0), (21.5, T0), (22, "soon")):
+            self.conn.execute("INSERT INTO babysit_audits (at, repo, number, head_sha, author, tier, verdict, findings)"
+                              " VALUES (?, 'tiny-terminal/brain', ?, 'abc', 'someone', 'stranger', 'blocked', '[]')",
+                              (at, number))
+        self.conn.execute("INSERT INTO babysit_audits (at, repo, number, head_sha, author, tier, verdict, findings)"
+                          " VALUES (9e999, 'tiny-terminal/brain', 23, 'abc', 'someone', 'stranger', 'blocked', '[]')")
+        q = self.queues(gh=False)
+        self.assertEqual(q["prs:babysit"].refs, ["#11 (needs the operator)", "#12 (blocked)",
+                                                 "#14 (needs the operator)", "#15 (blocked)"])
+
     def test_a_github_failure_is_named_not_quoted(self):
         self.gh.route("GET", "/repos/tiny-terminal/brain/issues", {"message": STRANGER}, status=500)
         self.gh.route("GET", "/repos/tiny-terminal/brain/pulls", {"message": STRANGER}, status=502)
