@@ -140,6 +140,37 @@ class UpstreamTest(unittest.TestCase):
             with self.assertRaises(hand.HandError):
                 cli.releases(gh=self.gh, fetch=lambda bad=bad: {"version": bad})
 
+    def test_an_unreadable_answer_is_an_error_not_a_crash(self):
+        # A registry answer nested too deeply, a contents answer that is
+        # not base64 text, and a lockfile whose openclaw entry is not an
+        # object are all answers I cannot read: a HandError naming the
+        # read, never a RecursionError, binascii.Error or AttributeError
+        # escaping the hand.
+        class Answer:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return None
+
+            def read(self, limit):
+                return b"[" * 100_000 + b"]" * 100_000
+
+        with mock.patch.object(cli.urllib.request, "urlopen", return_value=Answer()):
+            with self.assertRaises(hand.HandError):
+                cli.registry_latest()
+
+        class Garbled:
+            def call(self, method, path, query=(), body=None):
+                return {"content": "!!!not-base64!!!", "sha": "x"}
+
+        with self.assertRaises(hand.HandError):
+            cli._contents(Garbled(), "tiny-terminal/brain", cli.PACKAGE_PATH)
+        lock = json.dumps({"packages": {"": {"dependencies": {"openclaw": NEW}},
+                                         "node_modules/openclaw": "oops"}})
+        with self.assertRaises(hand.HandError):
+            cli._check_lock(lock, NEW)
+
     def test_a_dry_run_says_what_it_would_open_and_touches_nothing(self):
         out = cli.propose(None, {"version": NEW, "why": "faster startup"}, self.gh, registry(), self.runner())
         self.assertTrue(out["dry_run"])

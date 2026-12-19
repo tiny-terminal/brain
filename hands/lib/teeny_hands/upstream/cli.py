@@ -87,7 +87,7 @@ def registry_latest() -> Mapping[str, Any]:
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             doc = json.loads(response.read(1_000_000))
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+    except (urllib.error.URLError, OSError, ValueError, RecursionError) as exc:
         raise hand.HandError("could not read the openclaw version from the npm registry") from exc
     return doc
 
@@ -149,7 +149,12 @@ def _contents(api: Any, repo: str, path: str) -> tuple[str, str]:
     got = api.call("GET", f"/repos/{repo}/contents/{path}")
     if not isinstance(got, Mapping) or not isinstance(got.get("content"), str) or not isinstance(got.get("sha"), str):
         raise hand.HandError(f"could not read {path} on {repo}")
-    return base64.b64decode(got["content"]).decode("utf-8"), got["sha"]
+    try:
+        # GitHub wraps the base64 in newlines; anything else outside the
+        # alphabet is not the file I asked for.
+        return base64.b64decode("".join(got["content"].split()), validate=True).decode("utf-8"), got["sha"]
+    except ValueError:
+        raise hand.HandError(f"could not read {path} on {repo}") from None
 
 
 def npm_lock(package_text: str, lock_text: str, version: str) -> str:
@@ -172,6 +177,8 @@ def _check_lock(lock_text: str, version: str) -> None:
         entry = lock["packages"]["node_modules/openclaw"]
     except (ValueError, KeyError, TypeError) as exc:
         raise hand.HandError("the new lockfile does not name openclaw") from exc
+    if not isinstance(entry, dict):
+        raise hand.HandError("the new lockfile does not name openclaw")
     if top != version or entry.get("version") != version or not str(entry.get("resolved", "")).startswith("https://registry.npmjs.org/"):
         raise hand.Refused(f"the new lockfile does not resolve openclaw {version} from the npm registry", rule="lockfile")
 
