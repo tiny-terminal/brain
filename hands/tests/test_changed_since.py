@@ -365,5 +365,18 @@ class ChangedSinceTest(unittest.TestCase):
         self.assertLess(len(text), 9_400)
 
 
+    def test_an_empty_state_dir_is_refused_not_the_default(self):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {}, clear=True), contextlib.chdir(self.temp.name):
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = changed_since.main(
+                    ["--state-dir", "", "queue", "--due", "--now", T0]
+                )
+        self.assertEqual(code, 2)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertIn("--state-dir needs a value", stderr.getvalue())
+        self.assertFalse(Path(self.temp.name, "work").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

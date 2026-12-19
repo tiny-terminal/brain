@@ -53,6 +53,10 @@ def duration(value):
 
 
 def state_dir(flags):
+    # An empty --state-dir is not a folder; falling through would
+    # quietly read (and write) the default one instead.
+    if "state-dir" in flags and not flags["state-dir"]:
+        raise ValueError("--state-dir needs a value")
     configured = flags.get("state-dir") or os.environ.get("CHANGED_SINCE_DIR")
     if configured:
         return Path(configured)
