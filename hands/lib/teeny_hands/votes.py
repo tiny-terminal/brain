@@ -71,6 +71,36 @@ def _has(conn: sqlite3.Connection, table: str) -> bool:
     return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone() is not None
 
 
+def _no_repeats(pairs: list[tuple[str, Any]]) -> Json:
+    out: Json = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"repeated key {key!r}")
+        out[key] = value
+    return out
+
+
+def _stored(text: Any) -> Any:
+    """A stored JSON value read as written, or None: a value naming a key
+    twice, or not JSON at all, is unreadable, not its last word."""
+    try:
+        return json.loads(text, object_pairs_hook=_no_repeats)
+    except (TypeError, ValueError, RecursionError):
+        return None
+
+
+def _options(vote: Mapping[str, Any]) -> list[int]:
+    """The vote's options as opened: 2 to 4 distinct request ids. A stored
+    value that is not that -- unreadable, the wrong shape, a repeated or
+    non-id option -- is no options, so the vote can have no winner."""
+    options = _stored(vote["options"])
+    if (not isinstance(options, list) or not MIN_OPTIONS <= len(options) <= MAX_OPTIONS
+            or not all(isinstance(o, int) and not isinstance(o, bool) and 1 <= o < 10**18 for o in options)
+            or len(set(options)) != len(options)):
+        return []
+    return options
+
+
 def choice(text: str, options: int) -> int | None:
     """The option a reply votes for (1-based), or None."""
     found = _VOTE.match(text.strip())
@@ -82,7 +112,7 @@ def choice(text: str, options: int) -> int | None:
 
 def count(conn: sqlite3.Connection, vote: Mapping[str, Any]) -> Json:
     """The tally of one vote, from the replies stored so far."""
-    options = json.loads(vote["options"])
+    options = _options(vote)
     me = hand.x_handle().lower()
     ballots: dict[str, tuple[float, int]] = {}
     if _has(conn, "x_mentions"):
@@ -124,8 +154,8 @@ def count(conn: sqlite3.Connection, vote: Mapping[str, Any]) -> Json:
     top = max(votes) if votes else 0
     leaders = [t for t in tally if t["votes"] == top]
     winner = leaders[0]["request"] if top > 0 and len(leaders) == 1 else None
-    return {"accounts": len(ballots), "tally": tally, "winner": winner,
-            "why": None if winner else ("no votes" if top == 0 else "a tie")}
+    why = None if winner else ("the options are unreadable" if not options else "no votes" if top == 0 else "a tie")
+    return {"accounts": len(ballots), "tally": tally, "winner": winner, "why": why}
 
 
 def settle(conn: sqlite3.Connection) -> None:
@@ -157,12 +187,13 @@ def honour(conn: sqlite3.Connection, request_id: int) -> None:
 
 
 def _view(conn: sqlite3.Connection, row: Mapping[str, Any]) -> Json:
-    out: Json = {"vote": row["id"], "post_id": row["post_id"], "status": row["status"], "options": json.loads(row["options"]),
+    out: Json = {"vote": row["id"], "post_id": row["post_id"], "status": row["status"], "options": _options(row),
                  "opened_at": row["opened_at"], "closes_at": row["closes_at"]}
     if row["status"] == "open":
         out["so_far"] = count(conn, row)
     else:
-        out["result"] = json.loads(row["tally"] or "{}")
+        result = _stored(row["tally"] or "{}")
+        out["result"] = result if isinstance(result, dict) else {}
     return out
 
 

@@ -498,6 +498,32 @@ class VoteTest(Scratch):
         self.assertNotIn("next_pick", out)
         self.assertEqual(requests.pick({"id": self.ids[3], "reason": "free choice"})["status"], "picked")
 
+    def test_a_stored_vote_that_cannot_be_read_as_written_has_no_winner(self):
+        # The stored options/tally are read as written: a tally naming
+        # "winner" twice is no result (not its last winner), and options
+        # that are not 2-4 distinct request ids count for nobody instead
+        # of raising out of settle/current or electing a repeated option.
+        self.opened()
+        self.reply("ann", "2", T0 + 100)
+        conn = hand.db()
+        conn.execute("UPDATE votes SET status = 'closed', winner_id = NULL,"
+                     " tally = ? WHERE status = 'open'",
+                     ('{"winner": %d, "winner": %d}' % (self.ids[0], self.ids[1]),))
+        conn.close()
+        out = self.votes.current()
+        self.assertEqual(out["vote"]["result"], {})
+        self.assertNotIn("next_pick", out)
+        for stored in ('[%d, %d]' % (self.ids[1], self.ids[1]), '{"a": 1}', 'not json', '["2", 3]'):
+            conn = hand.db()
+            conn.execute("UPDATE votes SET status = 'open', tally = NULL, options = ?", (stored,))
+            conn.close()
+            self.at(T0 + 8 * 86400)  # past the close: settle must not raise
+            out = self.votes.current()
+            self.assertEqual(out["vote"]["options"], [], stored)
+            self.assertEqual(out["vote"]["result"]["winner"], None, stored)
+            self.assertEqual(out["vote"]["result"]["why"], "the options are unreadable", stored)
+            self.assertNotIn("next_pick", out, stored)
+
     def test_opening_rules(self):
         refused = self.refused(self.votes.open_vote, {"text": self.TEXT + " cc @ann", "options": self.ids[:3]})
         self.assertEqual(refused.detail["rule"], "mention")

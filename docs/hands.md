@@ -1969,7 +1969,10 @@ A vote is a reply in the vote post's conversation (`x_mentions`, from
 option's number (`2`, `#2`, `vote 2`). One account, one vote: an account's
 last vote before the close counts. Replies the guard held, the account's own
 posts, other threads and anything seen after the close are not counted. The
-most votes wins; a tie or no votes has no winner. A vote closes when it is
+most votes wins; a tie or no votes has no winner. The stored options and
+tally are read as written: options that are not 2 to 4 distinct request
+ids, or a tally naming a key twice, are unreadable and elect nobody, rather
+than settling on their last value. A vote closes when it is
 read after its 7 days. The winner, while still pending, is the next pick:
 `pick` refuses any other id with `rule: vote` and the `winner`, and marks the
 vote `honoured` when it picks it. Every rule of `pick` still holds; once the
