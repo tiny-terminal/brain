@@ -117,6 +117,21 @@ class RunwayTest(Scratch):
         self.at(T0 + (runway.STALE_DAYS + 1) * DAY)
         self.assertEqual(runway.limits()["tier"], "low")
 
+    def test_a_measure_dated_ahead_of_now_counts_as_the_low_tier(self):
+        self.hold(1000)
+        runway.daily()
+        self.assertIsNone(runway.limits()["tier"])
+        # The same measure, dated a year ahead: not fresh until its date
+        # arrives, so the low tier a stale runway falls to applies now.
+        state = json.loads(runway._path().read_text())
+        runway._path().write_text(json.dumps({**state, "at": T0 + 365 * DAY}))
+        lim = runway.limits()
+        self.assertEqual(lim["tier"], "low")
+        self.assertEqual((lim["media"], lim["evolve_candidates"]), (False, 2))
+        # A minute of grace still reads as the measure it is.
+        runway._path().write_text(json.dumps({**state, "at": T0 + 30}))
+        self.assertIsNone(runway.limits()["tier"])
+
     def test_off_by_default_nothing_is_measured_or_cut(self):
         self.hold(1)
         runway.daily()

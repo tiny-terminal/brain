@@ -158,7 +158,14 @@ def limits() -> Json:
         return {**UNCUT, "tier": None, "days": None, "why": None}
     table = tiers()
     state = load()
-    fresh = state is not None and float(state.get("at") or 0) >= hand.now() - STALE_DAYS * DAY
+    now = hand.now()
+    # A measure dated ahead of now (a clock set back, a torn state file) is
+    # not fresh: it would read as measured until its date arrives, however
+    # far away that is, and the low tier a stale runway falls to would
+    # never apply. A minute of grace covers a measure written after the
+    # caller sampled `now` but before this read.
+    fresh = (state is not None
+             and now - STALE_DAYS * DAY <= float(state.get("at") or 0) <= now + 60)
     if fresh:
         tier = next((t for t in table if t["name"] == state.get("tier")), None)
         days = state.get("days")
