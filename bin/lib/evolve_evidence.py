@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import sqlite3
 import sys
 import tomllib
@@ -105,7 +106,7 @@ def short(text: Any, limit: int = MAX_TEXT) -> str:
 
 
 def epoch(value: Any) -> float | None:
-    if isinstance(value, (int, float)):
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
         return float(value)
     if isinstance(value, str) and value:
         try:
