@@ -45,7 +45,14 @@ def main(argv: list[str]) -> int:
     if not isinstance(texts, list) or not all(isinstance(t, str) for t in texts):
         print("the body must be a JSON list of strings", file=sys.stderr)
         return 2
-    print(json.dumps(measure(argv[0], texts)))
+    try:
+        result = measure(argv[0], texts)
+    except UnicodeEncodeError as error:
+        # A lone surrogate is a str, so it passes the list-of-strings check,
+        # but post_length counts UTF-16: refuse it the same clean way.
+        print(f"a text does not encode as UTF-16: {error}", file=sys.stderr)
+        return 2
+    print(json.dumps(result))
     return 0
 
 
