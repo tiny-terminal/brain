@@ -137,6 +137,17 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(out["unknown"], ["claude-opus-5.5"])
 
 
+class MergedTest(unittest.TestCase):
+    def test_every_entry_for_the_model_is_updated_not_just_the_first(self):
+        # A registry naming one model twice: updating only the first entry
+        # leaves the second at its stale window for the core to read.
+        registry = [{"id": "m", "context_window": 0, "vision": True},
+                    {"id": " m ", "context_window": 0}]
+        out = model_window.merged(registry, {"m": 1000000})
+        self.assertEqual([e["context_window"] for e in out], [1000000, 1000000])
+        self.assertTrue(out[0]["vision"])
+
+
 class WindowOfTest(unittest.TestCase):
     def test_a_listing_item_with_non_list_aliases_does_not_crash(self):
         listing = {"data": [{"id": "x", "aliases": 5, "context_length": 8192}]}
