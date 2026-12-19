@@ -36,7 +36,8 @@ import sys
 #: e.g. "model error: local-openai returned HTTP 402 (insufficient_allowance)".
 CLASSES = (
     ("payment", r"\b402\b|insufficient[_ ](?:allowance|credits?|balance|funds|quota)|payment required"),
-    ("auth", r"\b40[13]\b|invalid[_ ]api[_ ]key|api key not set|unauthori[sz]ed|forbidden|authentication failed"),
+    ("auth", r"\b40[13]\b|invalid[_ ]api[_ ]key|incorrect api key|invalid x-api-key"
+             r"|api key not set|unauthori[sz]ed|forbidden|authentication failed|authentication[_ ]error"),
     ("rate_limit", r"\b429\b|rate[_ -]?limit|too many requests"),
     ("timeout", r"timed out|timeout|deadline exceeded"),
     ("connection", r"connection (?:refused|reset|closed)|could not connect|failed to connect|unreachable"
@@ -52,8 +53,28 @@ LASTING = ("payment", "auth")
 _COMPILED = tuple((name, re.compile(pattern, re.IGNORECASE)) for name, pattern in CLASSES)
 
 
+# The refused-key wordings read without an HTTP code (the auth class's
+# newest alternatives). They must not withdraw cron's retry from a failure
+# that also carries an explicit passing status: a 429/5xx is the provider
+# saying the failure may clear, whatever wording rides along.
+_NEW_AUTH_WORDING = re.compile(r"incorrect api key|invalid x-api-key|authentication[_ ]error", re.IGNORECASE)
+_OLD_LASTING = re.compile(
+    r"\b402\b|insufficient[_ ](?:allowance|credits?|balance|funds|quota)|payment required"
+    r"|\b40[13]\b|invalid[_ ]api[_ ]key|api key not set|unauthori[sz]ed|forbidden|authentication failed",
+    re.IGNORECASE)
+
+
 def classify(text: str) -> str | None:
     """The provider failure class of an error text, or None when it is not one."""
+    if _NEW_AUTH_WORDING.search(text) and not _OLD_LASTING.search(text):
+        # Only an explicit HTTP status context overrides the refused-key
+        # wording: a bare number riding in the key itself (sk-test-512,
+        # a -429 suffix) is not a status the provider returned.
+        status = re.search(
+            r"\bhttp(?:/\d(?:\.\d)?)?\s+(429|5\d\d)\b"
+            r"|\bstatus(?: code)?[:\s]+(429|5\d\d)\b", text, re.IGNORECASE)
+        if status:
+            return "rate_limit" if (status.group(1) or status.group(2)) == "429" else "server"
     for name, pattern in _COMPILED:
         if pattern.search(text):
             return name
@@ -69,3 +90,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

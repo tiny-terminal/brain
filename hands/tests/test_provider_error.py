@@ -31,8 +31,24 @@ class ProviderErrorTest(unittest.TestCase):
             LIVE_402: "payment",
             "local-openai returned HTTP 401 (invalid_api_key)": "auth",
             "local-openai API key not set": "auth",
+            # A refused key in the provider's own words, with no HTTP code
+            # relayed, is the same lasting failure as a 401.
+            "model error: Incorrect API key provided: sk-...": "auth",
+            "model error: authentication_error: invalid x-api-key": "auth",
+            "model error: invalid x-api-key": "auth",
             "local-openai returned HTTP 429: rate limit reached": "rate_limit",
+            # An explicit passing status keeps its class even when the new
+            # refused-key wording rides along: the retry stays.
+            "local-openai returned HTTP 502: Incorrect API key provided": "server",
+            "local-openai returned HTTP 500: authentication_error": "server",
+            "local-openai returned HTTP 503: invalid x-api-key": "server",
+            "local-openai returned HTTP 429: Incorrect API key provided": "rate_limit",
             "local-openai returned HTTP 502 Bad Gateway": "server",
+            # A bare number inside the refused key is not an HTTP status:
+            # no status context, so the lasting auth class stands.
+            "model error: Incorrect API key provided: sk-test-512": "auth",
+            "model error: Incorrect API key provided: sk-test-429": "auth",
+            "model error: status: 503 authentication_error": "server",
             LIVE_CUT: "server",
             LIVE_BARE: "server",
             LIVE_BARE + "\n": "server",
@@ -73,3 +89,4 @@ class ProviderErrorTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
