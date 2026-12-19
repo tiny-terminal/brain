@@ -75,6 +75,8 @@ class WhatMayTrain(unittest.TestCase):
         self.assertEqual(clean.keep("thanks @someone for the cake"), "handle")
         self.assertEqual(clean.keep("send it to 2AF7CqwieUjUPALL7icuZtL3X7wENdjUjGBMmfV2pump"), "address")
         self.assertEqual(clean.keep("send it to 0x" + "ab" * 20), "address")
+        # The same address with a capital prefix is the same address.
+        self.assertEqual(clean.keep("send it to 0X" + "AB" * 20), "address")
         self.assertEqual(clean.keep("we hit $3m mc today"), "price")
         self.assertEqual(clean.keep("it costs $2.50 today"), "price")
         self.assertEqual(clean.keep("it costs $1,234.56 today"), "price")

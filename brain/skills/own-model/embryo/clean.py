@@ -22,7 +22,7 @@ from __future__ import annotations
 import math
 import re
 
-ADDRESS = re.compile(r"\b[1-9A-HJ-NP-Za-km-z]{32,44}\b|0x[0-9a-fA-F]{40}")
+ADDRESS = re.compile(r"\b[1-9A-HJ-NP-Za-km-z]{32,44}\b|0[xX][0-9a-fA-F]{40}")
 HANDLE = re.compile(r"@\w{2,}")
 PRICE = re.compile(r"\$0[.,]\d|\$\d+\.\d+\b|\$\d{1,3}(?:,\d{3})+\.\d+\b|\$\d[\d,.]*\s?[kmb]\b|market ?cap|mcap|\bfdv\b|\b\d[\d,.]*\s?(k|m|b)?\s?mc\b|supply",
                    re.IGNORECASE)
