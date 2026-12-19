@@ -184,7 +184,9 @@ def _act_failures(since: float) -> Json:
                                  if w is not None), None)
                     if when is None or when < since:
                         continue
-                    errors = [a for a in run.get("actions") or [] if isinstance(a, dict) and a.get("status") == "error"]
+                    actions = run.get("actions")
+                    errors = [a for a in actions if isinstance(a, dict) and a.get("status") == "error"] \
+                        if isinstance(actions, list) else []
                     if run.get("ok") is False or errors:
                         failed += 1
                         last = str(run.get("error") or (errors[0].get("action") if errors else ""))[:200]
