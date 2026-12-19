@@ -166,7 +166,8 @@ class Refusal:
 def _run(argv: list[str], *, env: dict | None = None, timeout: float,
          cwd: str | Path | None = None) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+        return subprocess.run(argv, capture_output=True, text=True, errors="surrogateescape",
+                              timeout=timeout,
                               env=env, cwd=str(cwd) if cwd else None)
     except subprocess.TimeoutExpired:
         raise GateError(f"{' '.join(argv[:2])}: timed out after {timeout:g} s")
@@ -175,7 +176,8 @@ def _run(argv: list[str], *, env: dict | None = None, timeout: float,
 
 
 def _git(root: str | Path, *args: str) -> str:
-    proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+                          errors="surrogateescape")
     if proc.returncode != 0:
         raise GateError(f"git {' '.join(args)}: {proc.stderr.strip()}")
     return proc.stdout
@@ -666,6 +668,7 @@ def _run_sandboxed(copy: Path, command: list[str], timeout: float,
         return None, "", "", "no-sandbox"
     try:
         proc = subprocess.run(_bwrap_argv(copy, command), capture_output=True, text=True,
+                              errors="surrogateescape",
                               timeout=timeout, stdin=subprocess.DEVNULL)
         return proc.returncode, proc.stdout, proc.stderr, None
     except subprocess.TimeoutExpired:
@@ -961,8 +964,8 @@ def main(argv: list[str] | None = None) -> int:
     gate_root = Path(__file__).resolve().parents[2]
 
     def fail(message: str) -> int:
-        print(json.dumps({"ok": False, "error": message}, ensure_ascii=False), file=sys.stderr)
-        print(json.dumps({"ok": False, "error": message}, ensure_ascii=False))
+        print(json.dumps({"ok": False, "error": message}), file=sys.stderr)
+        print(json.dumps({"ok": False, "error": message}))
         return 2
 
     try:
@@ -1028,7 +1031,7 @@ def main(argv: list[str] | None = None) -> int:
             result = {"ok": not refused, "base": base, "root": str(root),
                       "refused": [r.as_json() for r in refused], "skipped": skipped,
                       "sandbox": sandbox, "lines": {"total": total, "soul_context": soul}}
-            print(json.dumps(result, ensure_ascii=False))
+            print(json.dumps(result))
             return 0 if not refused else 1
     except GateError as exc:
         return fail(str(exc))

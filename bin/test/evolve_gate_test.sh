@@ -689,6 +689,11 @@ commit
 refuses "a candidate that drops a pattern from the list is still refused" frozen-path
 
 branch
+python3 -c 'import os, sys; fd = os.open(os.fsencode(sys.argv[1]) + b"/bad-\xff.md", os.O_CREAT | os.O_WRONLY); os.write(fd, b"x\n"); os.close(fd)' "$fx"
+commit
+refuses "a path that is not UTF-8 is refused, not a crash" frozen-path
+
+branch
 mkdir -p "$fx/evals/tasks"
 cp "$fx/brain/playbooks/morning.md" "$fx/evals/tasks/copy.md"
 commit
