@@ -543,6 +543,8 @@ resting state:
 
 ## `gh`: the only holder of the GitHub token
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 Teeny codes in public as `GITHUB_USER` (default `tiny-terminal`). Every word it
 publishes on GitHub goes through `guard check --fields` (in-process,
 surface `github`) first, and what goes out is the guard's rewrite.
