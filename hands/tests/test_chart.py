@@ -332,6 +332,11 @@ class ChartTest(unittest.TestCase):
             "https://api.example/v3?key=1",
             "https://api.example/v3#frag",
             "https://user:pass@api.example/v3",
+            # Empty credentials are credentials too: urlsplit reads the
+            # username of "https://@host" as "", which a truthiness check
+            # would wave through as no credentials at all.
+            "https://@api.example/v3",
+            "https://:@api.example/v3",
         ):
             with self.subTest(base=bad):
                 self.configure(CHART_API_BASE=bad)

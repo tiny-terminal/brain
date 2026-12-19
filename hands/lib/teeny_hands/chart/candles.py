@@ -63,7 +63,7 @@ def _validate_url(url: str, *, label: str, allow_local_http: bool = True,
     # query or fragment on it would swallow that path (`.../api?k=1/coins`)
     # and fetch somewhere else entirely. A redirect target may carry a
     # query (that is its own address), never credentials.
-    if parts.username or parts.password or (base and (parts.query or parts.fragment)):
+    if parts.username is not None or parts.password is not None or (base and (parts.query or parts.fragment)):
         raise hand.HandError(f"chart: {label} must be https")
     return parts
 
