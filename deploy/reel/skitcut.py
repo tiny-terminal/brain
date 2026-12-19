@@ -27,6 +27,7 @@ only `render` (and `probe`) start ffmpeg and ffprobe.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -274,15 +275,28 @@ def _probed(info: dict[str, Any]) -> dict[str, Any]:
     the container's length, `video_seconds` the picture's own (a clip's
     sound can run past its last frame), the container's when the stream
     does not say."""
-    streams = info.get("streams") or []
-    kinds = {s.get("codec_type") for s in streams}
-    seconds = float((info.get("format") or {}).get("duration") or 0)
+    if not isinstance(info, dict):
+        raise CutError("a clip has no picture")
+    streams = [s for s in info.get("streams") or [] if isinstance(s, dict)] \
+        if isinstance(info.get("streams"), list) else []
+    kinds = {s["codec_type"] for s in streams if isinstance(s.get("codec_type"), str)}
+    fmt = info.get("format") if isinstance(info.get("format"), dict) else {}
+
+    def length(value: Any) -> float:
+        # A bool is not a length, however float() reads it.
+        if isinstance(value, bool):
+            return 0.0
+        try:
+            return float(value or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    seconds = length(fmt.get("duration"))
     video = next((s for s in streams if s.get("codec_type") == "video"), {})
-    try:
-        video_seconds = float(video.get("duration") or 0) or seconds
-    except (TypeError, ValueError):
+    video_seconds = length(video.get("duration")) or seconds
+    if not math.isfinite(video_seconds) or video_seconds <= 0:
         video_seconds = seconds
-    if "video" not in kinds or seconds <= 0:
+    if "video" not in kinds or not math.isfinite(seconds) or seconds <= 0:
         raise CutError("a clip has no picture")
     return {"audio": "audio" in kinds, "video": True, "seconds": seconds, "video_seconds": video_seconds}
 

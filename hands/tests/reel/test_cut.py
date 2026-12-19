@@ -260,6 +260,17 @@ class CommandTest(unittest.TestCase):
             skitcut.argv("ffmpeg", clip, "/c/l.txt", "/f/f.ttf", "/c/cut.mp4", "16:9", trims=[4.0], sound="/m/a.m4a")
         no_stream_length = {"streams": [{"codec_type": "video"}], "format": {"duration": "4.0"}}
         self.assertEqual(skitcut._probed(no_stream_length)["video_seconds"], 4.0)
+        # ffprobe's answer in a shape it never sends is a refusal, not a
+        # crash, and a NaN length is no length.
+        for bad in ([], {"streams": ["video"], "format": {}},
+                    {"streams": [{"codec_type": "video"}], "format": "5"},
+                    {"streams": [{"codec_type": "video", "duration": "nan"}],
+                     "format": {"duration": "nan"}},
+                    {"streams": [{"codec_type": "video"}], "format": {"duration": "abc"}},
+                    {"streams": [{"codec_type": ["video"]}], "format": {"duration": "5"}},
+                    {"streams": [{"codec_type": "video"}], "format": {"duration": True}}):
+            with self.subTest(bad=bad), self.assertRaises(skitcut.CutError):
+                skitcut._probed(bad)
 
     def test_one_trimmed_take_is_sampled_evenly_over_the_viewers_eight_frames(self):
         times = skitcut.frame_times([11.7], skitcut.MAX_REMAKE_FRAMES)
