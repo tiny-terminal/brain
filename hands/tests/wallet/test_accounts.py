@@ -433,6 +433,99 @@ class AccountsTest(Scratch):
         self.assertEqual((second["count"], second["truncated"]), (1, False))
         self.assertEqual(sorted(r["signature"] for r in self.rows()), sorted(sig(n) for n in range(1, 4)))
 
+    def test_a_token_account_the_scan_cannot_name_is_read_again_not_walked_past(self):
+        # The scan reads the deposits of the token accounts
+        # getTokenAccountsByOwner names. An entry it cannot name used to be
+        # passed over, and the cursor then walked past that account's
+        # deposits for good; a pubkey that was not an address was handed to
+        # the RPC as one. Both are unreadable instead: the scan fails, its
+        # cursor stays, and the next scan over a readable list records the
+        # deposit.
+        self.deposit(1, T0 - HOUR, usdc_tx(STRANGER, 1_000_000))
+        unreadable = (
+            [TOKEN_ACCOUNT],
+            [{"account": {}}],
+            [{"pubkey": 12345, "account": {}}],
+            [{"pubkey": "not an address!!", "account": {}}],
+        )
+        for value in unreadable:
+            with self.subTest(value=value):
+                self.chain.answers["getTokenAccountsByOwner"] = {"value": value}
+                with self.assertRaises(hand.HandError):
+                    accounts.scan()
+                self.assertEqual(self.rows(), [])
+        self.chain.answers["getTokenAccountsByOwner"] = token_accounts(0, USDC_MAINNET)
+        self.assertEqual(accounts.scan()["count"], 1)
+        self.assertEqual([r["signature"] for r in self.rows()], [sig(1)])
+
+    def test_a_first_scan_stopped_by_an_unreadable_token_list_keeps_its_starting_boundary(self):
+        # No cursor yet, so the first boundary is 30 days back and is
+        # recomputed on every attempt. A token list the scan cannot name
+        # fails before any read; the boundary it started from is recorded
+        # without claiming a scan ran, so when the list recovers days
+        # later a deposit at that boundary is still read instead of
+        # aging out of the recomputed window.
+        self.deposit(1, T0 - 30 * DAY + HOUR, usdc_tx(STRANGER, 1_000_000))
+        self.chain.answers["getTokenAccountsByOwner"] = {"value": [{"pubkey": "not an address!!", "account": {}}]}
+        with self.assertRaises(hand.HandError):
+            accounts.scan()
+        conn = accounts.db()
+        try:
+            row = conn.execute("SELECT through, updated_at FROM wallet_scan WHERE name = 'inflows'").fetchone()
+        finally:
+            conn.close()
+        self.assertEqual(float(row["through"]), T0 - 30 * DAY)
+        self.assertEqual(float(row["updated_at"]), 0)
+        self.at(T0 + 2 * DAY)
+        self.chain.answers["getTokenAccountsByOwner"] = token_accounts(0, USDC_MAINNET)
+        self.assertEqual(accounts.scan()["count"], 1)
+        self.assertEqual([r["signature"] for r in self.rows()], [sig(1)])
+
+    def test_a_first_scan_the_rpc_rate_limits_records_no_boundary(self):
+        # A token list the RPC will not answer for is an operational
+        # failure, not unreadable data: the scan fails and leaves the
+        # record untouched, boundary included.
+        self.deposit(1, T0 - HOUR, usdc_tx(STRANGER, 1_000_000))
+        self.chain.answers["getTokenAccountsByOwner"] = HttpStatus(429)
+        with self.assertRaises(hand.HandError):
+            accounts.scan()
+        conn = accounts.db()
+        try:
+            self.assertIsNone(conn.execute("SELECT 1 FROM wallet_scan").fetchone())
+        finally:
+            conn.close()
+        self.chain.answers["getTokenAccountsByOwner"] = token_accounts(0, USDC_MAINNET)
+        self.assertEqual(accounts.scan()["count"], 1)
+
+    def test_the_signature_listing_pages_back_to_the_boundary_not_a_page_count(self):
+        # Seven deposits, listed two signatures a page. A listing that
+        # stopped at a page count would return only the newest few, and
+        # once those were read the cursor would walk past the older
+        # deposits it never listed. The listing pages back to the
+        # boundary instead, so repeated scans record every deposit,
+        # oldest first, however deep the listing has to go.
+        for n in range(1, 8):
+            self.deposit(n, T0 - HOUR + n, usdc_tx(STRANGER, n * 1_000_000))
+        def paged(params: list[Any]) -> list[dict[str, Any]]:
+            listed = self.ledger.by_address.get(params[0], [])
+            options = params[1]
+            start = 0
+            if options.get("before"):
+                start = next(i for i, e in enumerate(listed) if e["signature"] == options["before"]) + 1
+            return listed[start:start + options["limit"]]
+
+        self.chain.answers["getSignaturesForAddress"] = paged
+        # MAX_PAGES is the old page-count cap, patched where it exists:
+        # at two pages of two it would list only the newest four.
+        with mock.patch.object(accounts, "PAGE", 2), mock.patch.object(accounts, "MAX_TXS", 3), \
+                mock.patch.object(accounts, "MAX_PAGES", 2, create=True):
+            first = accounts.scan()
+            self.assertEqual((first["count"], first["left"]), (3, 4))
+            for _ in range(5):
+                if not accounts.scan()["left"]:
+                    break
+        self.assertEqual(sorted(r["signature"] for r in self.rows()), sorted(sig(n) for n in range(1, 8)))
+
     # --- the page ------------------------------------------------------------------------------
 
     def fill_week(self) -> None:
