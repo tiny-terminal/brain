@@ -109,9 +109,13 @@ def _refuse(reason: str, rule: str, **detail: Any) -> None:
 
 def _text(body: Mapping[str, Any], key: str, low: int, high: int) -> str:
     value = body.get(key)
-    if not isinstance(value, str) or not low <= len(value.strip()) <= high:
+    # The length that counts is the collapsed text I store, not the raw
+    # spelling: "grow          x" is the six characters "grow x", under the
+    # instruction minimum, however wide the gap between its words is.
+    collapsed = " ".join(value.split()) if isinstance(value, str) else ""
+    if not low <= len(collapsed) <= high:
         _refuse(f'"{key}" must be text of {low} to {high} characters', "invalid", field=key)
-    return " ".join(value.split())
+    return collapsed
 
 
 def _one_of(body: Mapping[str, Any], key: str, allowed: tuple[str, ...]) -> str:

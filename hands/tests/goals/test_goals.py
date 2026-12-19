@@ -347,6 +347,9 @@ class ProposeRefusalTest(Scratch):
         self.refused("invalid", deadline_days=90)
         self.refused("invalid", step="hype")
         self.refused("invalid", first="yes")
+        # The stored instruction is the collapsed text, so a wide gap
+        # between two short words does not reach the 12-character minimum.
+        self.refused("invalid", instruction="grow          x")
         self.refused("invalid", shell="rm -rf /")
         with self.assertRaises(hand.HandError):
             ledger.propose(["not", "an", "object"])
