@@ -28,7 +28,30 @@ from . import ledger, scan, sources
 
 def _bounded(low: float, high: float, what: str, kind: type = int):
     def parse(value: str) -> Any:
-        number = kind(value)
+        # Plain digits only (a plain decimal for --fresh-hours): int()
+        # and float() also read "1_0", "+5", " 5" and other scripts'
+        # digits, float() reads "1e2"/"nan"/"inf" too, and past
+        # Python's digit limit int() raises a ValueError argparse
+        # echoes whole. A value wider than `high` is out of range
+        # without ever being converted.
+        if kind is float:
+            whole, dot, frac = value.partition(".")
+            if (not value.isascii() or value.count(".") > 1
+                    or not (whole.isdigit() or not whole)
+                    or not (frac.isdigit() or not frac)
+                    or not (whole or frac)):
+                raise argparse.ArgumentTypeError(f"{what} is {low:g}..{high:g}")
+            stripped = whole.lstrip("0") or "0"
+            if len(stripped) > len(str(int(high))):
+                raise argparse.ArgumentTypeError(f"{what} is {low:g}..{high:g}")
+            number = float(value)
+        else:
+            if not value.isascii() or not value.isdigit():
+                raise argparse.ArgumentTypeError(f"{what} is {low:g}..{high:g}")
+            stripped = value.lstrip("0") or "0"
+            if len(stripped) > len(str(int(high))):
+                raise argparse.ArgumentTypeError(f"{what} is {low:g}..{high:g}")
+            number = int(stripped)
         if not low <= number <= high:
             raise argparse.ArgumentTypeError(f"{what} is {low:g}..{high:g}")
         return number

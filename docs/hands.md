@@ -1441,6 +1441,8 @@ Table: `chan_cache`.
 
 ## `listen`: what the outside world is saying, read only
 
+A numeric argument is plain ASCII digits only (`--fresh-hours` a plain decimal): `1_0`, `+5`, `1e2` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 Teeny's ears beyond Hacker News's front page (`hands/lib/teeny_hands/listen/`).
 Every source is public, keyless and read with GET only, no redirect followed
 and no URL named in an error; nothing is written anywhere but
