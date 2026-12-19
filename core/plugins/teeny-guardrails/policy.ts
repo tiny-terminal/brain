@@ -265,6 +265,9 @@ export function parsePolicy(config: unknown): GuardrailsPolicy {
       if (typeof url !== "string" || !/^http:\/\/127\.0\.0\.1:\d+$/.test(url)) throw new Error(`teeny-guardrails: policy.pictureCdp.${profile} must be http://127.0.0.1:<port>`);
     }
   }
+  if (p.picturesKeep !== undefined && (!Number.isInteger(p.picturesKeep) || (p.picturesKeep as number) < 1)) {
+    throw new Error("teeny-guardrails: policy.picturesKeep must be a positive integer");
+  }
   return {
     ...(p as unknown as GuardrailsPolicy),
     picturesKeep: typeof p.picturesKeep === "number" ? p.picturesKeep : 24,
