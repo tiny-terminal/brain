@@ -329,6 +329,27 @@ class ArtTest(Scratch):
                          (self.mount / "media" / "m.png").resolve())
         self.assertEqual(art.url_for("assets", "tiny/t.jpg"), "http://teeny-art/assets/tiny/t.jpg")
 
+    def test_an_address_i_hand_out_names_the_picture_it_was_made_for(self):
+        # A space, `#`, `?` or `%` in a name, said raw, is read back as a
+        # fragment, a query or another name, and local_path refuses it.
+        (self.mount / "assets" / "tiny" / "my pic #1.jpg").write_bytes(b"\xff\xd8\xff" + b"\0" * 100)
+        url = art.url_for("assets", "tiny/my pic #1.jpg")
+        self.assertEqual(url, "http://teeny-art/assets/tiny/my%20pic%20%231.jpg")
+        self.assertEqual(art.local_path(url, self.mount, 1000),
+                         (self.mount / "assets" / "tiny" / "my pic #1.jpg").resolve())
+        # A filename byte that is not UTF-8 arrives as a lone surrogate;
+        # quoting it strictly crashed on a picture that exists.
+        odd = os.fsdecode(b"bad\xff.jpg")
+        (self.mount / "assets" / "tiny" / odd).write_bytes(b"\xff\xd8\xff" + b"\0" * 100)
+        url = art.url_for("assets", f"tiny/{odd}")
+        self.assertEqual(url, "http://teeny-art/assets/tiny/bad%FF.jpg")
+        self.assertEqual(art.local_path(url, self.mount, 1000),
+                         (self.mount / "assets" / "tiny" / odd).resolve())
+        for relative in ("../secret.jpg", "/etc/passwd.jpg", "", ".", "././", "tiny\\evil.jpg",
+                         "tiny/notes.txt", "tiny/pic"):
+            with self.subTest(relative=relative), self.assertRaises(ValueError):
+                art.url_for("assets", relative)
+
     def test_every_other_address_is_refused(self):
         (self.mount / "assets" / "escape.png").symlink_to(self.root / "secret.png")
         for url in ("https://example.com/x.png", "http://teeny-art.evil.com/assets/tiny/t.jpg",

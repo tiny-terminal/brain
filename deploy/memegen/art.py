@@ -17,7 +17,7 @@ the service fetches nothing from the internet.
 from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 ART_PREFIX = "http://teeny-art/"
 #: The mounted folders, by the first part of the URL's path.
@@ -26,10 +26,26 @@ EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp")
 
 
 def url_for(folder: str, relative: str) -> str:
-    """The address the service reads `relative` (under `folder`) at."""
+    """The address the service reads `relative` (under `folder`) at: each
+    part quoted, so a name with a space, `#`, `?` or `%` still names that
+    file when `local_path` reads the address back. A relative that is
+    empty, absolute, climbs out with `..`, carries a backslash or NUL, or
+    does not end in a picture extension names nothing `local_path` would
+    read, so it is refused here rather than handed out as an address
+    `local_path` must refuse."""
     if folder not in FOLDERS:
         raise ValueError(f"not a mounted folder: {folder!r}")
-    return ART_PREFIX + folder + "/" + "/".join(PurePosixPath(relative).parts)
+    path = PurePosixPath(relative)
+    if (not path.parts or path.is_absolute() or ".." in path.parts
+            or "\\" in relative or "\x00" in relative
+            or not path.parts[-1].lower().endswith(EXTENSIONS)):
+        raise ValueError(f"not a picture under {folder}: {relative!r}")
+    # surrogateescape both ways: a filename byte that is not UTF-8
+    # reaches here as a lone surrogate, and quoting it strictly would
+    # crash on a picture that exists; local_path reads it back the
+    # same way, so the address still names that file.
+    return ART_PREFIX + folder + "/" + "/".join(
+        quote(p, safe="", encoding="utf-8", errors="surrogateescape") for p in path.parts)
 
 
 def local_path(url: str, root: Path, limit: int) -> Path | None:
@@ -41,7 +57,8 @@ def local_path(url: str, root: Path, limit: int) -> Path | None:
     parts = urlsplit(url)
     if parts.query or parts.fragment:
         return None
-    segments = [unquote(s) for s in parts.path.split("/") if s]
+    segments = [unquote(s, encoding="utf-8", errors="surrogateescape")
+                for s in parts.path.split("/") if s]
     if len(segments) < 2 or segments[0] not in FOLDERS:
         return None
     if any(s in (".", "..") or "\x00" in s or "\\" in s for s in segments):
