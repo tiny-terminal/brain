@@ -1523,7 +1523,10 @@ a dry room, and write only their caches, the study's files under
 The fetching is the `ingest` compose service's (`deploy/ingest/`, behind the
 `ingest` profile; deploy/README.md, "The ingest service"): a pinned `yt-dlp`
 and `ffmpeg` behind a small HTTP service at `INGEST_URL` (default
-`http://ingest:8090`). It holds no key and mounts nothing of Teeny's. Its
+`http://ingest:8090`). The hand refuses an `INGEST_URL` that is not an
+http(s) base with a host and a possible port and no query, fragment,
+credentials, whitespace or percent-encoded authority, since the request
+path is glued onto it. It holds no key and mounts nothing of Teeny's. Its
 rules are plain code with tests (`deploy/ingest/policy.py`, `shots.py`;
 `hands/tests/ingest`): https only, YouTube, TikTok and Instagram hosts only,
 no user, no port, no IP literal; the URL goes to yt-dlp after `--`, never

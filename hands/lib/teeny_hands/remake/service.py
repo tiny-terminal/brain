@@ -92,9 +92,33 @@ def _fetch_id(value: Any) -> str:
     return value
 
 
+def _base(value: str | None) -> str:
+    """Where the service is: an http(s) base (the compose service is plain
+    http on its own network), a host and a possible port, and nothing the
+    path would glue onto wrongly — no query or fragment (empty ones
+    included, since the raw delimiters are what glue), no credentials, no
+    whitespace or control characters, no percent-encoded authority (the
+    opener decodes it, so `ingest%20x` becomes a host with a space), and
+    no other scheme for the opener to follow instead of HTTP."""
+    base = value or DEFAULT_URL
+    refused = IngestError("INGEST_URL must be an http(s) base with no query, "
+                          "fragment or credentials")
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in base) or "?" in base or "#" in base:
+        raise refused
+    try:
+        parts = urlsplit(base)
+        host = (parts.hostname or "").lower()
+        port = parts.port
+    except ValueError:
+        raise refused from None
+    if parts.scheme not in ("http", "https") or not host or "@" in parts.netloc or "%" in parts.netloc or port == 0:
+        raise refused
+    return base.rstrip("/")
+
+
 class Ingest:
     def __init__(self, base: str | None = None) -> None:
-        self._base = (base or hand.setting("INGEST_URL") or DEFAULT_URL).rstrip("/")
+        self._base = _base(base or hand.setting("INGEST_URL"))
 
     def _open(self, method: str, path: str, body: Any = None, timeout: float = 30.0, limit: int = 1 << 20) -> bytes:
         data = json.dumps(body).encode() if body is not None else None

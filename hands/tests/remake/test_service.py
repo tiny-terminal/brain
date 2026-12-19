@@ -53,6 +53,31 @@ def send(handler, status, body=b"", headers=None):
     handler.wfile.write(body)
 
 
+class BaseTest(unittest.TestCase):
+    def test_a_service_base_that_would_glue_the_path_wrong_is_refused(self):
+        # The path is glued onto INGEST_URL: after a query or a fragment it
+        # would land in the wrong place, a percent-encoded authority is
+        # decoded by the opener into a host it then refuses, and a
+        # non-http(s) scheme would hand the glued path to another handler
+        # instead of the service.
+        bad = ["http://ingest:8090?x=1", "http://ingest:8090#top", "http://ingest:8090?",
+               "http://ingest:8090#", "http://user:secret@ingest:8090", "http://@ingest:8090",
+               "http://ingest:99999", "http://ingest:0", "http://ingest:abc",
+               "ftp://ingest:21", "file:///etc", "https:///x", "http://ingest:8090 ",
+               "http://ing\test:8090", "http://[bad]", "//ingest:8090", "ingest:8090",
+               "http://ingest%20x:8090", "https://%69ngest.example"]
+        for base in bad:
+            with self.subTest(base=base):
+                with self.assertRaisesRegex(IngestError, "INGEST_URL must be an http"):
+                    Ingest(base)
+        for base, want in [("http://ingest:8090", "http://ingest:8090"),
+                           ("https://ingest.example:8443/front/", "https://ingest.example:8443/front"),
+                           ("http://127.0.0.1:8090", "http://127.0.0.1:8090"),
+                           ("https://ingest.example/front%20door/", "https://ingest.example/front%20door")]:
+            with self.subTest(base=base):
+                self.assertEqual(Ingest(base)._base, want)
+
+
 class ClientTest(unittest.TestCase):
     def serve(self, answer):
         server = Server(answer)
