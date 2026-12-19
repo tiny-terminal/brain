@@ -530,11 +530,11 @@ def _micros(value: Any) -> int | None:
     None for anything else (a fraction, a negative, text, a bool)."""
     if isinstance(value, bool):
         return None
-    if isinstance(value, int):
-        return value if value >= 0 else None
-    if isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():
-        return int(value.strip())
-    return None
+    if isinstance(value, str):
+        text = value.strip()
+        if text.isascii() and text.isdigit() and len(text) <= 18:
+            value = int(text)
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 10**18 else None
 
 
 def music(body: Any, api: Surplus | None = None, sleep=time.sleep) -> Json:
