@@ -163,7 +163,9 @@ def _nodes(parent: Any, key: str) -> list[dict]:
 
 def _total(connection: Any) -> int | None:
     got = connection.get("totalCount") if isinstance(connection, dict) else None
-    return got if isinstance(got, int) and not isinstance(got, bool) else None
+    if not isinstance(got, int) or isinstance(got, bool) or not 0 <= got <= 10**12:
+        return None
+    return got
 
 
 def _thread_comments(thread: dict) -> list[dict]:
