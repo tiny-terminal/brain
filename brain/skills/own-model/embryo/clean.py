@@ -46,10 +46,74 @@ def first_line(text: str) -> str:
     return text.split("\n", 1)[0].strip()
 
 
+#: Abbreviations whose full stop does not end a sentence: titles before
+#: a name, and the Latin pair before what they introduce.
+_NOT_A_SENTENCE_END = re.compile(
+    r"\b(?:dr|mr|mrs|ms|prof|e\.g|i\.e)\.$", re.IGNORECASE)
+#: "St." is two abbreviations: a saint before a name ("to St. Louis",
+#: "St. Paul is...") and a street suffix after a street name ("Main
+#: St. My neighbor waved."). Only the saint form continues into a
+#: capitalised name; the street form ends the sentence unless a
+#: lowercase continuation follows ("Main St. and turned left.").
+_ST_END = re.compile(r"\bst\.$", re.IGNORECASE)
+#: Name suffixes ("Martin Luther King Jr. He left."): unlike titles
+#: before a name, Jr./Sr. usually end the name, so they continue the
+#: sentence only when a capitalised name follows, like an initial.
+_SUFFIX_END = re.compile(r"\b(?:jr|sr)\.$", re.IGNORECASE)
+#: A capital initial before a name ("J. R. Smith", "I met J. Smith"): the
+#: stop is not a sentence end only when a capitalised name follows, not
+#: when an ordinary sentence follows a pronoun or label ("So did I.
+#: Then ...", "It was plan A. Then ...").
+_INITIAL_END = re.compile(r"\b[A-Z]\.$")
+_SENTENCE_STARTERS = frozenset(
+    "Then He She It They We I You The A An But And So However Now Later "
+    "After Before When While If This That There Here".split())
+
+
+def _continues_sentence(part: str, following: str) -> bool:
+    part = part.strip()
+    if _NOT_A_SENTENCE_END.search(part):
+        return True
+    if _ST_END.search(part):
+        words = following.strip().split()
+        if not words:
+            return False
+        first = words[0].strip(".,!?;:\"'()[]")
+        before = part[:-3].strip().split()
+        saint = part.endswith("St.") and (
+            not before or before[-1][:1].islower())
+        if not saint:
+            return first[:1].islower()
+        return bool(re.fullmatch(
+            r"[A-Z][a-z]+(?:[A-Z][a-z]+)*(?:-[A-Z][a-z]+(?:[A-Z][a-z]+)*)*",
+            first)) and first not in _SENTENCE_STARTERS
+    if not (_INITIAL_END.search(part) or _SUFFIX_END.search(part)):
+        return False
+    words = following.strip().split()
+    if not words:
+        return False
+    # A punctuated middle initial ("J. A. Smith", "J. I. Smith") is a
+    # name initial, not the sentence starter "A"/"I" without its stop.
+    if re.fullmatch(r"[A-Z]\.", words[0].strip("\"'()[]")):
+        return True
+    first = words[0].strip(".,!?;:\"'()[]")
+    # Capitalised names may carry internal capitals or hyphens
+    # ("J. McDonald", "J. Smith-Jones"), not only one capital + lowercase.
+    return bool(re.fullmatch(
+        r"[A-Z][a-z]+(?:[A-Z][a-z]+)*(?:-[A-Z][a-z]+(?:[A-Z][a-z]+)*)*",
+        first)) and first not in _SENTENCE_STARTERS
+
+
 def sentences(text: str, n: int) -> str:
     """The first N sentences of the first line."""
     parts = re.findall(r".+?(?:[.!?]+(?=\s|$)|$)", first_line(text))
-    return " ".join(p.strip() for p in parts[:n] if p.strip())
+    merged: list[str] = []
+    for part in parts:
+        if merged and _continues_sentence(merged[-1], part):
+            merged[-1] = f"{merged[-1].strip()} {part.strip()}"
+        else:
+            merged.append(part)
+    return " ".join(p.strip() for p in merged[:n] if p.strip())
 
 
 def first_sentence(text: str) -> str:
