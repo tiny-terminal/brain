@@ -178,10 +178,122 @@ def embed_template(release: str, bundle: str) -> None:
         json.dump(config, fh, indent=1)
 
 
+def _read_json(path: str, run: str, what: str) -> object:
+    """Read a JSON artifact, refusing a torn or unreadable one cleanly."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except json.JSONDecodeError as err:
+        sys.exit(f"{run} has a torn {what}: {err} (the run hasn't finished cleanly; run train.py again until it says done)")
+    except UnicodeDecodeError as err:
+        sys.exit(f"{run} has a torn {what}: {err} (the run hasn't finished cleanly; run train.py again until it says done)")
+    except ValueError as err:
+        sys.exit(f"{run} has a torn {what}: {err} (the run hasn't finished cleanly; run train.py again until it says done)")
+    except OSError as err:
+        sys.exit(f"{run} has an unreadable {what}: {err} (the run hasn't finished cleanly; run train.py again until it says done)")
+
+
+def _encodable(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _read_text(path: str, run: str, what: str) -> str:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+    except UnicodeDecodeError as err:
+        sys.exit(f"{run} has a torn {what}: {err} (the run hasn't finished cleanly; run train.py again until it says done)")
+    except OSError as err:
+        sys.exit(f"{run} has an unreadable {what}: {err} (the run hasn't finished cleanly; run train.py again until it says done)")
+
+
+def _is_number(value: object) -> bool:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _refuse(run: str, what: str, why: str) -> None:
+    sys.exit(f"{run} has a torn {what}: {why} (the run hasn't finished cleanly; run train.py again until it says done)")
+
+
+def _validate_run(run: str) -> None:
+    """Refuse a torn or incomplete run before the bundle is touched.
+
+    main() reads every artifact below after clearing the bundle, so a
+    KeyError or JSONDecodeError there leaves a half-built bundle behind.
+    Everything main() will read is checked here first, while the bundle
+    still holds the previous release.
+    """
+    _read_json(os.path.join(run, "run.json"), run, "run.json")
+    ev = _read_json(os.path.join(run, "evals.json"), run, "evals.json")
+    if not isinstance(ev, dict):
+        _refuse(run, "evals.json", "it is not an object")
+    for key in ("base_books", "final_books"):
+        if not _is_number(ev.get(key)):
+            _refuse(run, "evals.json", f"it has no finite number {key}")
+    for key in ("base_chat", "final_chat"):
+        chat = ev.get(key)
+        if not isinstance(chat, dict) or not _is_number(chat.get("voice")):
+            _refuse(run, "evals.json", f"it has no finite number {key}.voice")
+    gen = _read_json(os.path.join(run, "gen.json"), run, "gen.json")
+    if not isinstance(gen, dict):
+        _refuse(run, "gen.json", "it is not an object")
+    for prompt, d in gen.items():
+        if not isinstance(d, dict):
+            _refuse(run, "gen.json", f"prompt {prompt!r} is not an object")
+        if not _encodable(prompt):
+            _refuse(run, "gen.json", f"prompt {prompt!r} is not valid UTF-8")
+        for who in ("embryo", "base"):
+            samples = d.get(who)
+            if not isinstance(samples, list) or not all(isinstance(t, str) and _encodable(t) for t in samples):
+                _refuse(run, "gen.json", f"prompt {prompt!r} has no list of text under {who}")
+    release = os.path.join(run, "release")
+    gpath = os.path.join(release, "generation_config.json")
+    if os.path.exists(gpath):
+        gen_config = _read_json(gpath, run, "release/generation_config.json")
+        if not isinstance(gen_config, dict):
+            _refuse(run, "release/generation_config.json", "it is not an object")
+        bad = gen_config.get("bad_words_ids")
+        if bad is not None:
+            if (not isinstance(bad, list)
+                    or any(not isinstance(seq, (list, tuple))
+                           or any(not isinstance(i, int) or isinstance(i, bool) or i < 0 for i in seq)
+                           for seq in bad)):
+                _refuse(run, "release/generation_config.json", "bad_words_ids is not a list of lists of token ids")
+    else:
+        cpath = os.path.join(release, "config.json")
+        if os.path.exists(cpath):
+            model_cfg = _read_json(cpath, run, "release/config.json")
+            if not isinstance(model_cfg, dict):
+                _refuse(run, "release/config.json", "it is not an object")
+    tpath = os.path.join(release, "tokenizer.json")
+    if os.path.exists(tpath):
+        _read_json(tpath, run, "release/tokenizer.json")
+    if os.path.exists(os.path.join(release, "chat_template.jinja")):
+        tcpath = os.path.join(release, "tokenizer_config.json")
+        if os.path.exists(tcpath):
+            tc = _read_json(tcpath, run, "release/tokenizer_config.json")
+            if not isinstance(tc, dict):
+                _refuse(run, "release/tokenizer_config.json", "it is not an object")
+    _read_text(os.path.join(run, "loss.csv"), run, "loss.csv")
+    jinja = os.path.join(release, "chat_template.jinja")
+    if os.path.exists(jinja):
+        _read_text(jinja, run, "release/chat_template.jinja")
+
+
 def main(run: str, bundle: str) -> None:
     for needed in ("run.json", "evals.json", "gen.json", "loss.csv", "release/model.safetensors"):
         if not os.path.exists(os.path.join(run, needed)):
             sys.exit(f"{run} has no {needed}: the run hasn't finished (run train.py again until it says done)")
+    _validate_run(run)
     os.makedirs(os.path.join(bundle, "data"), exist_ok=True)
     release = os.path.join(run, "release")
     for name in MODEL_FILES + ("loss.png", "samples.txt", "loss.csv"):  # nothing from an older run survives
