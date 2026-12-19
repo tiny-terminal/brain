@@ -93,6 +93,13 @@ class TopTest(Scratch):
         with self.assertRaises(hand.HandError):
             top.cache_key("../etc/passwd")
 
+    def test_a_slot_ending_in_a_newline_is_no_slot(self):
+        # $ matches before a trailing newline, so the slot used to pass and
+        # keep its answer in a cache file the plain slot never reads back.
+        with self.assertRaises(hand.HandError):
+            top.cache_key("2026-11-18:morning\n")
+        self.assertEqual(top.cache_key("2026-11-18:morning"), "2026-11-18:morning")
+
     def test_a_topic_that_cannot_be_read_is_named_and_the_other_comes(self):
         self.behave_keys({"top:tech": "rate"})
         got = top.top("k", 10, 1, 3)

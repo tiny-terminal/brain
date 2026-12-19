@@ -27,7 +27,7 @@ Json = dict[str, Any]
 
 #: Cache files kept; the oldest go first.
 KEEP = 48
-_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:_.-]{0,63}$")
+_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:_.-]{0,63}\Z")  # \Z, not $: a trailing newline is not part of a slot
 _SPACE = re.compile(r"\s+")
 #: How long a post's text may be, in characters.
 POST_CHARS = 400
