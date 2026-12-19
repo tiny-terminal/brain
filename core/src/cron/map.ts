@@ -93,6 +93,11 @@ export function scheduleOf(job: OcJob): Schedule | { kind: string } | undefined 
   return { kind: s.kind };
 }
 
+/** A Gateway timestamp as epoch ms, or undefined when it names no real instant (1e999 parses as Infinity, and toISOString throws on it). */
+function instant(ms: number | undefined): number | undefined {
+  return typeof ms === "number" && Number.isFinite(ms) && Math.abs(ms) <= 8_640_000_000_000_000 ? ms : undefined;
+}
+
 /** A job as the contract's callers read it. Absent values are left out, never null. */
 export function view(job: OcJob): Record<string, unknown> {
   const agent = job.payload?.kind === "agentTurn";
@@ -116,29 +121,34 @@ export function view(job: OcJob): Record<string, unknown> {
   }
   if (job.deleteAfterRun) out.delete_after_run = true;
   const st = job.state;
-  if (st?.nextRunAtMs !== undefined && job.enabled !== false) out.next_run = new Date(st.nextRunAtMs).toISOString();
-  if (st?.lastRunAtMs !== undefined) out.last_run = new Date(st.lastRunAtMs).toISOString();
+  const nextRun = instant(st?.nextRunAtMs);
+  const lastRun = instant(st?.lastRunAtMs);
+  if (nextRun !== undefined && job.enabled !== false) out.next_run = new Date(nextRun).toISOString();
+  if (lastRun !== undefined) out.last_run = new Date(lastRun).toISOString();
   if (st?.lastRunStatus !== undefined) out.last_status = st.lastRunStatus;
-  if (st?.runningAtMs !== undefined) out.running = true;
+  const running = instant(st?.runningAtMs);
+  if (running !== undefined) out.running = true;
   // numeric twins for the Python readers (bin/lib/cron_store.py)
-  if (job.createdAtMs !== undefined) out.created_ms = job.createdAtMs;
-  if (st?.runningAtMs !== undefined) out.running_ms = st.runningAtMs;
-  if (st?.lastRunAtMs !== undefined) out.last_run_ms = st.lastRunAtMs;
-  if (st?.nextRunAtMs !== undefined) out.next_run_ms = st.nextRunAtMs;
+  const created = instant(job.createdAtMs);
+  if (created !== undefined) out.created_ms = created;
+  if (running !== undefined) out.running_ms = running;
+  if (lastRun !== undefined) out.last_run_ms = lastRun;
+  if (nextRun !== undefined) out.next_run_ms = nextRun;
   return out;
 }
 
 /** A run-history entry as the readers use it (the shape of the old cron.runs rows). */
 export function runView(run: OcRun): Record<string, unknown> {
   const out: Record<string, unknown> = { job_id: run.jobId ?? "", status: run.status ?? "" };
-  const started = run.runAtMs;
-  let finished = run.ts;
-  if (finished === undefined && started !== undefined && run.durationMs !== undefined) finished = started + run.durationMs;
+  const started = instant(run.runAtMs);
+  let finished = instant(run.ts);
+  const duration = typeof run.durationMs === "number" && Number.isFinite(run.durationMs) && run.durationMs >= 0 ? run.durationMs : undefined;
+  if (finished === undefined && started !== undefined && duration !== undefined) finished = instant(started + duration);
   if (started !== undefined) out.started_ms = started;
   if (finished !== undefined) out.finished_ms = finished;
   const seq = started ?? finished;
   if (seq !== undefined) out.seq = seq;
-  if (run.durationMs !== undefined) out.duration_ms = run.durationMs;
+  if (duration !== undefined) out.duration_ms = duration;
   out.output = [run.summary, run.error].filter((x) => x).join("\n");
   return out;
 }
