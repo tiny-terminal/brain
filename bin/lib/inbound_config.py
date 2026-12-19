@@ -103,8 +103,24 @@ def tables(brain: Path) -> str:
 
 
 def _drop(text: str, header: str) -> str:
-    """Removes one table: its header line up to the next table header."""
-    pattern = re.compile(r"^" + re.escape(header) + r"[ \t]*\n(?:(?!\[).*\n?)*", re.MULTILINE)
+    """Removes one table: its header line up to the next table header.
+
+    The header is the one this module writes, but the file is the core's
+    and a hand may have respelled it since: leading space, space inside
+    the brackets or around the dots, the source in single quotes, a
+    comment after it, or no final newline. Left unmatched, the old
+    table stays and the fresh one appended below it makes the file
+    unparseable, so the boot rewrite dies on the duplicate instead of
+    replacing the table it owns. `bin/lib/core_config.py` reads the
+    headers it owns the same tolerant way.
+    """
+    spelled = r"[ \t]*\.[ \t]*".join(
+        (r"[\"']" + re.escape(part.strip("\"'")) + r"[\"']") if part[:1] in "\"'" else re.escape(part)
+        for part in header.strip("[]").split("."))
+    pattern = re.compile(
+        r"^[ \t]*\[[ \t]*" + spelled + r"[ \t]*\][ \t]*(?:#.*)?(?:\r?\n|$)"
+        r"(?:(?![ \t]*\[).*\n?)*",
+        re.MULTILINE)
     return pattern.sub("", text)
 
 
