@@ -101,6 +101,24 @@ PLATE_MAX_BYTES = 20 * 1024 * 1024
 STEPS = ("narration", "score", "effects", "plates", "clips", "cut")
 
 
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A manifest naming `status` twice would resume a film on its last word, buying steps it may already have."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 def _usd(name: str, default: str) -> int:
     return assets._usd(name, default)
 
@@ -124,7 +142,10 @@ def load(film_id: int) -> Json:
     path = folder(film_id) / "manifest.json"
     if not path.is_file():
         raise hand.HandError(f"film {film_id} has no manifest")
-    return json.loads(path.read_text())
+    try:
+        return _loads(path.read_text())
+    except ValueError as exc:
+        raise hand.HandError(f"film {film_id} has an unreadable manifest") from exc
 
 
 def save(manifest: Json) -> None:

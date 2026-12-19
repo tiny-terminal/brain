@@ -2091,6 +2091,8 @@ A Moltbook lead: `... hands/brief add --surface moltbook "https://www.moltbook.c
 
 ## `image` and `video`: pictures and clips of Teeny
 
+A film manifest that names a key twice is unreadable, never resumed on its last value.
+
 Every picture is an edit of Teeny's character sheet
 (`brain/assets/teeny-reference.png`, `MEDIA_REFERENCE`), so Teeny looks like
 Teeny: the prompt says what Teeny is doing and where. A video is a still made
