@@ -94,6 +94,12 @@ describe("the system prompt a charge carries", () => {
   it("is undefined for a request with no system message", () => {
     expect(systemPrompt({ messages: [{ role: "user", content: "hi" }] })).toBeUndefined();
     expect(systemPrompt({})).toBeUndefined();
+  // A malformed leading message is no system prompt, not a crash in the pass-through.
+  expect(promptCacheKey({ model: "m", messages: [null, { role: "user", content: "hi" }] })).toBeUndefined();
+  expect(systemPrompt({ messages: [null, { role: "user", content: "hi" }] })).toBeUndefined();
+  expect(readPriceBook({ models: [null, { model: "m", providers: [null, { provider: "p", pricing: { input: 1, output: 2 } }] }] })).toEqual({
+    m: { p: { input: 1, output: 2 } },
+  });
   });
 
   it("goes on the span as the generation's input, with its length, hash and the cache key", () => {

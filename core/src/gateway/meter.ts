@@ -111,7 +111,7 @@ export function promptCacheKey(body: Record<string, unknown>): string | undefine
   const messages = Array.isArray(body.messages) ? (body.messages as Array<Record<string, unknown>>) : [];
   const head: unknown[] = [];
   for (const m of messages) {
-    if (m.role !== "system" && m.role !== "developer") break;
+    if (!m || typeof m !== "object" || (m.role !== "system" && m.role !== "developer")) break;
     const content = stableContent(m.content);
     // A message that was only recalled notes is no part of the prefix.
     if (content === "" || (Array.isArray(content) && content.length === 0)) continue;
@@ -140,7 +140,7 @@ export function systemPrompt(body: Record<string, unknown>): string | undefined 
   const messages = Array.isArray(body.messages) ? (body.messages as Array<Record<string, unknown>>) : [];
   const parts: string[] = [];
   for (const m of messages) {
-    if (m.role !== "system" && m.role !== "developer") break;
+    if (!m || typeof m !== "object" || (m.role !== "system" && m.role !== "developer")) break;
     const text = contentText(m.content);
     if (text) parts.push(text);
   }
@@ -307,11 +307,11 @@ export function readPriceBook(doc: unknown): PriceBook {
   const book: PriceBook = {};
   const models = (doc as { models?: unknown })?.models;
   if (!Array.isArray(models)) return book;
-  for (const m of models as Array<Record<string, unknown>>) {
-    if (typeof m.model !== "string" || !Array.isArray(m.providers)) continue;
+  for (const m of models as Array<Record<string, unknown> | null>) {
+    if (!m || typeof m !== "object" || typeof m.model !== "string" || !Array.isArray(m.providers)) continue;
     const row: PriceBook[string] = {};
-    for (const p of m.providers as Array<Record<string, unknown>>) {
-      if (typeof p.provider === "string" && p.pricing && typeof p.pricing === "object") row[p.provider] = p.pricing as PriceBook[string][string];
+    for (const p of m.providers as Array<Record<string, unknown> | null>) {
+      if (p && typeof p === "object" && typeof p.provider === "string" && p.pricing && typeof p.pricing === "object") row[p.provider] = p.pricing as PriceBook[string][string];
     }
     book[m.model] = row;
   }
