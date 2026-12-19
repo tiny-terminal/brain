@@ -753,6 +753,19 @@ check "an unknown ref is an error, not a pass" test "$code" = 2
 
 check "the same ref twice passes" run "$base" "$base"
 
+# A candidate path too long for this filesystem, committed through the
+# index the way an API commit could: extracting HEAD's archive fails, and
+# the gate fails closed (exit 2, the JSON error), not a traceback.
+branch
+blob="$(printf 'a long note\n' | g hash-object -w --stdin)"
+long="$(printf 'a%.0s' {1..300})"
+g update-index --add --cacheinfo "100644,$blob,brain/playbooks/$long.md"
+g commit -q -m change
+code=0
+run "$base" HEAD || code=$?
+check "a candidate path too long to copy is an error, not a crash" test "$code" = 2
+check "the long path error is the JSON answer" sh -c "jq -e '.ok == false and (.error | contains(\"cannot copy\"))' '$scratch/out' >/dev/null"
+
 code=0
 "$checker" --root "$scratch" "$base" >"$scratch/out" 2>"$scratch/err" || code=$?
 check "a non-git root is an error, not a pass" test "$code" = 2

@@ -565,6 +565,16 @@ def make_copy(root: Path, head: str | None, scratch: Path) -> Path:
     untracked, never .git). Directory modes are normalised: git does not
     track them, and the doctor's keyring check reads them."""
     copy = scratch / "candidate"
+    try:
+        return _make_copy(root, head, copy)
+    except (OSError, tarfile.TarError, shutil.Error) as exc:
+        # A candidate path too long for this filesystem (committed through
+        # the API, never created here) fails extracting HEAD's archive:
+        # fail closed with the JSON error, not a traceback.
+        raise GateError(f"cannot copy the candidate: {exc}") from None
+
+
+def _make_copy(root: Path, head: str | None, copy: Path) -> Path:
     if head:
         archive = _git_bytes(root, "archive", head)
         copy.mkdir(parents=True)
