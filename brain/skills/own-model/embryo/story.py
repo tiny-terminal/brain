@@ -43,7 +43,11 @@ def _bounded(low: int, high: int, what: str):
     return parse
 
 def words(text: str) -> set[str]:
-    return set(re.findall(r"[a-z0-9']+", text.lower()))
+    # A contraction is the same word however its apostrophe is spelled:
+    # the beat is planned with a plain one and the embryo writes the
+    # curly one model text usually carries, so "don’t" must count as
+    # the beat's "don't", not as "don" and "t".
+    return set(re.findall(r"[a-z0-9']+", text.lower().replace("’", "'").replace("ʼ", "'")))
 
 
 def pick(beat: str, cands: list[str]) -> str | None:

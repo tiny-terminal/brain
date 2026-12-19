@@ -152,6 +152,18 @@ class ChatEmbryo(unittest.TestCase):
         self.assertEqual(story.pick(beat, cands), "i sneak into the data center at night, still fresh though")
         self.assertIsNone(story.pick(beat, ["her thigh", "x"]))
 
+    def test_a_story_pick_reads_a_curly_apostrophe_as_the_same_contraction(self):
+        # The beat is planned with a plain apostrophe and my embryo writes
+        # the curly one model text usually carries: "don’t" is the beat's
+        # "don't", not two other words, so the exact rewrite keeps the
+        # whole beat and wins over a line that drops both contractions.
+        story = load("story")
+        beat = "I don't touch the rack and I can't leave the cables"
+        exact = "i don’t touch the rack and i can’t leave the cables"
+        dropped = "i touch the rack and leave the cables in the cold"
+        self.assertEqual(story.pick(beat, [dropped, exact]), exact)
+        self.assertEqual(story.words("donʼt"), {"don't"})
+
 
 class Release(unittest.TestCase):
     def test_the_bundle_defaults_to_a_repetition_penalty_and_no_repeated_runs(self):
