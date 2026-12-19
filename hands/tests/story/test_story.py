@@ -122,6 +122,18 @@ class SeedTest(StoryScratch):
         self.assertEqual(conn.execute("SELECT state FROM storylines WHERE key = 'rent'").fetchone()[0], "paid the first bill")
         conn.close()
 
+    def test_a_seed_key_ending_in_a_newline_is_no_key(self):
+        # A beat names its storyline stripped, so a seed key kept as
+        # "rent\n" could never be beaten: it would sit active and due
+        # for ever beside the plain key it shadows.
+        path = self.root / "STORYLINES.toml"
+        path.write_text(
+            '[[storyline]]\nkey = "rent\\n"\ntitle = "Rent"\n'
+            'premise = "rent is due every month"\n'
+            'open_question = "will rent clear?"\n')
+        with self.assertRaises(hand.HandError):
+            store.seeds(path)
+
     def test_the_cli_seeds_and_reads_state(self):
         code, out = self.run_hand("seed")
         self.assertEqual(code, 0, out)

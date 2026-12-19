@@ -65,7 +65,7 @@ LAST_BEATS = 3
 DUE_DAYS = 3
 #: The most storylines that may be active at once (the plan's four to six).
 MAX_ACTIVE = 6
-KEY = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
+KEY = re.compile(r"^[a-z][a-z0-9-]{1,31}\Z")  # \Z, not $: a trailing newline is not part of a key
 SURFACES = ("x", "moltbook", "reddit", "telegram", "web")
 TEXT_CHARS = 4000
 FIELD_CHARS = 500
