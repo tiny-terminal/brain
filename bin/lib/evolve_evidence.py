@@ -268,6 +268,7 @@ def held_drafts(db: Ledgers, since: float) -> Json | None:
         total += 1
         try:
             surface = json.loads(r["context"] or "{}").get("surface")
+            surface = surface if isinstance(surface, str) else None
         except (ValueError, AttributeError):
             surface = None
         key = (surface, r["category"], r["held_by"], short(r["reason"], 140))
