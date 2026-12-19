@@ -435,6 +435,16 @@ hand_sparrow wren
 commit
 passes "a new hand whose row is already on main passes (its library is already on main too)"
 
+# A hyphenated hand's flat test spells the hyphen as an underscore, as a
+# test module's name must: seeking only test_sparrow-hawk.py refused this
+# hand as having no test at all.
+branch
+hand_sparrow sparrow-hawk
+mv "$fx/hands/tests/test_sparrow-hawk.py" "$fx/hands/tests/test_sparrow_hawk.py"
+sed -i 's/TestSparrow-hawk/TestSparrowHawk/' "$fx/hands/tests/test_sparrow_hawk.py"
+commit
+passes "a hyphenated hand whose test spells it with an underscore passes"
+
 branch
 hand_sparrow guardian
 hand_sparrow xylophone

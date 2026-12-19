@@ -282,8 +282,13 @@ def _hand_test_args(copy: Path, name: str) -> list[str] | None:
     """`python -m unittest` arguments for hand NAME's tests in COPY, or None
     when it has none (bin/lib/evolve.py, _hand_tests)."""
     tests = copy / "hands" / "tests"
-    if (tests / f"test_{name}.py").is_file():
-        return ["discover", "-s", "hands/tests", "-t", "hands/tests", "-p", f"test_{name}.py"]
+    # A hyphenated hand's flat test spells the hyphen as an underscore
+    # (test_sparrow_hawk.py for hands/sparrow-hawk): a test module's name
+    # is an identifier, so the hyphenated spelling is not the one to seek.
+    for spelling in (name, name.replace("-", "_")):
+        if (tests / f"test_{spelling}.py").is_file():
+            return ["discover", "-s", "hands/tests", "-t", "hands/tests",
+                    "-p", f"test_{spelling}.py"]
     if (tests / name / "__init__.py").is_file():
         return ["discover", "-s", f"hands/tests/{name}", "-t", "hands/tests"]
     return None
@@ -826,7 +831,9 @@ def _names_in_diff(changes: list[Change]) -> tuple[list[str], list[str]]:
 def _test_file(copy: Path, name: str) -> Path | None:
     """Hand NAME's test file in COPY, or None when it has none."""
     tests = copy / "hands" / "tests"
-    for candidate in (tests / f"test_{name}.py", tests / name / "__init__.py"):
+    for candidate in (tests / f"test_{name}.py",
+                      tests / f"test_{name.replace('-', '_')}.py",
+                      tests / name / "__init__.py"):
         if candidate.is_file():
             return candidate
     return None
@@ -927,10 +934,12 @@ def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
                                    f"new hand {name} did not print exactly one JSON object"))
             continue
 
+    seen_runs: set[tuple[str, ...]] = set()
     for name in sorted(set(new) | set(tested)):
         args = _hand_test_args(copy, name)
-        if args is None:
+        if args is None or tuple(args) in seen_runs:
             continue
+        seen_runs.add(tuple(args))
         code, stdout, stderr, why = _run_sandboxed(
             copy, [str(Path(sys.executable).resolve()), "-m", "unittest", *args],
             HAND_TEST_SECS, sandbox)
