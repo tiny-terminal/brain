@@ -104,6 +104,13 @@ function promptFor(brainDir: string, sp: unknown): string {
   return read(join(brainDir, "agent", "prompts", file)) || read(join(brainDir, "agents", file));
 }
 
+/** A present number of the wrong shape is refused by name: a NaN budget is never spent, so it would switch its guard off. */
+function plainNumber(id: string, name: string, v: unknown, ok: (n: number) => boolean, what: string): number | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v !== "number" || !Number.isFinite(v) || !ok(v)) throw new Error(`agent ${id}: ${name} must be ${what}`);
+  return v;
+}
+
 export function loadAgentDef(brainDir: string, tomlFile: string): AgentDef {
   const d = parse(readFileSync(tomlFile, "utf8")) as Record<string, unknown>;
   const id = String(d.id ?? "");
@@ -118,8 +125,8 @@ export function loadAgentDef(brainDir: string, tomlFile: string): AgentDef {
     displayName: String(d.display_name ?? id),
     whenToUse: String(d.when_to_use ?? ""),
     ...(typeof d.model === "string" && d.model.trim() && !d.model.trim().startsWith("hint:") ? { model: d.model.trim() } : {}),
-    temperature: typeof d.temperature === "number" ? d.temperature : undefined,
-    maxIterations: typeof d.max_iterations === "number" ? d.max_iterations : undefined,
+    temperature: plainNumber(id, "temperature", d.temperature, (n) => n >= 0 && n <= 2, "a finite number from 0 to 2"),
+    maxIterations: plainNumber(id, "max_iterations", d.max_iterations, (n) => Number.isInteger(n) && n >= 1, "a whole number, 1 or more"),
     ...(d.repeat_limit === undefined ? {} : { repeatLimit: repeatLimitOf(id, d.repeat_limit) }),
     tools: Array.isArray(tools) ? tools.map(String) : [],
     prompt: [identity, body].filter(Boolean).join("\n\n"),
@@ -129,9 +136,10 @@ export function loadAgentDef(brainDir: string, tomlFile: string): AgentDef {
     scheduledWorkspace: typeof d.scheduled_workspace === "string" ? d.scheduled_workspace : undefined,
     browserViewOnly: d.browser_view_only === true,
     omitMemoryContext: d.omit_memory_context === true,
-    ...(typeof (d.memory_block as { max_tokens?: unknown } | undefined)?.max_tokens === "number"
-      ? { memoryBlockMaxTokens: (d.memory_block as { max_tokens: number }).max_tokens }
-      : {}),
+    ...(() => {
+      const maxTokens = plainNumber(id, "memory_block.max_tokens", (d.memory_block as { max_tokens?: unknown } | undefined)?.max_tokens, (n) => Number.isInteger(n) && n >= 1, "a whole number, 1 or more");
+      return maxTokens === undefined ? {} : { memoryBlockMaxTokens: maxTokens };
+    })(),
   };
 }
 
