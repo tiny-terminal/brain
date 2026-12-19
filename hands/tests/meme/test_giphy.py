@@ -97,7 +97,17 @@ class GifSearchTest(Scratch):
 
     def test_no_more_than_asked_for(self):
         fake = FakeGiphy(data=[gif(f"g{i}") for i in range(10)])
-        self.assertEqual(len(self.search(fake, limit=3)["gifs"]), 3)
+        out = self.search(fake, limit=3)
+        self.assertEqual(len(out["gifs"]), 3)
+        # The seven past the limit were never looked at, not dropped:
+        # counting them as dropped would say Giphy sent seven bad GIFs.
+        self.assertEqual(out["dropped"], 0)
+
+    def test_only_looked_at_gifs_count_as_dropped(self):
+        fake = FakeGiphy(data=[gif("bad1", "r"), gif("ok1"), gif("ok2"), gif("bad2", "r")])
+        out = self.search(fake, limit=2)
+        self.assertEqual([g["id"] for g in out["gifs"]], ["ok1", "ok2"])
+        self.assertEqual(out["dropped"], 1)
 
     def test_no_key_is_an_unavailable_refusal_not_a_crash(self):
         (self.root / "secrets" / "teeny.env").write_text("DRY_RUN=0\n")
