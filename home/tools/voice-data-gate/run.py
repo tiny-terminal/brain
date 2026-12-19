@@ -42,7 +42,9 @@ def unique(pairs):
 
 def parse(raw, where):
     try:
-        return json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+        # utf-8-sig: a BOM is how some editors save the file, not part of
+        # the first record or the manifest's first key.
+        return json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique)
     except (ValueError, RecursionError) as exc:
         raise Unreadable(f"{where} is not usable JSON ({type(exc).__name__})") from None
 

@@ -147,6 +147,16 @@ class VoiceDataGateTest(unittest.TestCase):
         self.assertEqual(self.run_tool()[0], 2)
         self.assertEqual([row["pass"] for row in self.log()], [False] * (len(bad) + 1))
 
+    def test_a_dataset_or_manifest_saved_with_a_bom_still_reads(self):
+        data = ("".join(json.dumps(record(n)) + "\n" for n in range(10))).encode()
+        labels = json.dumps({f"r{n}": "own" for n in range(10)}).encode()
+        for bom_data, bom_labels in ((True, False), (False, True), (True, True)):
+            with self.subTest(data=bom_data, manifest=bom_labels):
+                (self.home / "data.jsonl").write_bytes((b"\xef\xbb\xbf" if bom_data else b"") + data)
+                (self.home / "labels.json").write_bytes((b"\xef\xbb\xbf" if bom_labels else b"") + labels)
+                code, out = self.run_tool()
+                self.assertEqual((code, out["pass"], out["total"]), (0, True, 10))
+
     def test_a_floor_that_is_no_share_is_refused(self):
         self.mix(85)
         for floor in ("nan", "-1", "2", "x"):
