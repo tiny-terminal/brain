@@ -270,7 +270,7 @@ def check_distilled(value: Any, fmt: str) -> Json:
     if not isinstance(piece, dict) or any(not piece.get(k) for k in need):
         raise BackroomError(f"the distiller's piece is not a {fmt}: it needs {', '.join(need)}")
     pick = value.get("pick")
-    if not isinstance(pick, int) or not 0 <= pick < len(concepts):
+    if isinstance(pick, bool) or not isinstance(pick, int) or not 0 <= pick < len(concepts):
         value["pick"] = 0
     return value
 

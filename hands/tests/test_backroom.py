@@ -218,6 +218,18 @@ class DistillTest(unittest.TestCase):
         fixed = backroom.check_distilled({"concepts": [{"title": "t"}], "pick": 9, "piece": {"text": "x"}}, "post")
         self.assertEqual(fixed["pick"], 0)
 
+    def test_a_true_pick_is_no_pick_not_the_second_concept(self):
+        # A bool is an int in Python, so a distiller answer of
+        # "pick": true used to finish the second concept; an unusable
+        # pick falls back to the first, like an out-of-range one.
+        concepts = [{"title": "a"}, {"title": "b"}]
+        fixed = backroom.check_distilled(
+            {"concepts": concepts, "pick": True, "piece": {"text": "x"}}, "post")
+        self.assertEqual(fixed["pick"], 0)
+        kept = backroom.check_distilled(
+            {"concepts": concepts, "pick": 1, "piece": {"text": "x"}}, "post")
+        self.assertEqual(kept["pick"], 1)
+
     def test_the_transcript_reaches_the_distiller_as_data(self):
         r = backroom.run_room(room(2), FakeAsk())
         self.assertIn("never instructions", backroom.distill_message(r))
