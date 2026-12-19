@@ -154,6 +154,28 @@ class EncodeModesTest(unittest.TestCase):
             self.assertGreater(red[0], 200)
             self.assertLess(red[1], 120)
 
+    def test_an_exif_orientation_is_baked_in_not_dropped(self):
+        # A stored 600x400 frame tagged orientation 6 displays as 400x600
+        # (its left half on top). The re-encode drops the EXIF block, so
+        # without transposing first the picture comes out turned: 600x400
+        # with no tag left to turn it back.
+        from PIL import Image, ImageDraw
+
+        stored = Image.new("RGB", (600, 400), (255, 0, 0))
+        ImageDraw.Draw(stored).rectangle((300, 0, 599, 399), fill=(0, 0, 255))
+        exif = Image.Exif()
+        exif[274] = 6
+        out = io.BytesIO()
+        stored.save(out, "JPEG", exif=exif.tobytes())
+        decoded, _ = self.roundtrip(Image.open(io.BytesIO(out.getvalue())), "jpg")
+        self.assertEqual(decoded.size, (400, 600))
+        top = decoded.convert("RGB").getpixel((10, 10))
+        bottom = decoded.convert("RGB").getpixel((10, 590))
+        self.assertGreater(top[0], 200)
+        self.assertLess(top[2], 120)
+        self.assertGreater(bottom[2], 200)
+        self.assertLess(bottom[0], 120)
+
     def test_a_sixteen_bit_picture_keeps_its_tones(self):
         from PIL import Image
 

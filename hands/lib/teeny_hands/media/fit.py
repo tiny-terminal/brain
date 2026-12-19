@@ -108,8 +108,12 @@ def encode(image: Any, ext: str, limit: int = X_IMAGE_MAX_BYTES) -> tuple[bytes,
     """`image` (a Pillow image) as bytes under `limit`, and the extension
     they are: PNG kept when it fits, else JPEG (no transparency), else scaled
     down. Deterministic: the same picture gives the same bytes."""
-    Image = pillow()[0]
-    image = normalise(image)
+    Image, _, _, ImageOps = pillow()
+    # The re-encode drops the EXIF block, so an orientation it carried has to
+    # be baked into the pixels first or the picture comes out turned: a
+    # stored 600x400 frame tagged orientation 6 displays as 400x600, and
+    # saving it plain keeps 600x400 with no tag left to turn it back.
+    image = normalise(ImageOps.exif_transpose(image))
     alpha = _has_alpha(image)
     if ext == "png" or alpha:
         data = _png(image)
