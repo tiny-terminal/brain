@@ -369,9 +369,12 @@ def check_post_gap(conn: sqlite3.Connection) -> None:
 
 
 def check_browse_gap(conn: sqlite3.Connection, verb: str, target: str) -> None:
+    # As in reads.due: a stamp ahead of now, or not a number, is no read,
+    # not a wait of years (or a float() failure on text max() handed back).
     last = conn.execute(
-        f"SELECT max(created_at) FROM reddit_actions WHERE verb = ? AND target = ? AND status IN ({_marks(COUNTED)})",
-        (verb, target, *COUNTED),
+        f"SELECT max(created_at) FROM reddit_actions WHERE verb = ? AND target = ? AND status IN ({_marks(COUNTED)})"
+        " AND typeof(created_at) IN ('integer', 'real') AND created_at <= ?",
+        (verb, target, *COUNTED, hand.now()),
     ).fetchone()[0]
     if last is not None and hand.now() - float(last) < BROWSE_GAP_SECONDS:
         wait = int(float(last) + BROWSE_GAP_SECONDS - hand.now()) + 1

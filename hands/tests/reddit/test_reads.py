@@ -127,6 +127,16 @@ class DueTest(Scratch):
         self.at(T0 + 7 * HOUR)
         self.assertEqual(reads.due(), {"due": {"subreddit": "AI_Agents"}})
 
+    def test_a_read_stamped_ahead_of_now_or_not_a_number_is_no_read(self):
+        conn = rules.db()
+        for stamp in (T0 + 365 * 24 * HOUR, "soon"):
+            conn.execute("INSERT INTO reddit_actions (verb, target, status, created_at) VALUES (?, ?, ?, ?)",
+                         ("browse", "r/ai_agents", "done", stamp))
+        conn.close()
+        self.assertEqual(reads.due(), {"due": {"subreddit": "AI_Agents"}})
+        self.assertEqual(reads.browse({"subreddit": "AI_Agents"})["start_url"],
+                         "https://old.reddit.com/r/AI_Agents/hot/")
+
     def test_status_says_what_is_left(self):
         self.ready()
         self.seen(THREAD)

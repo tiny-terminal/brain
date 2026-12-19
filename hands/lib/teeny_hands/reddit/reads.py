@@ -144,9 +144,14 @@ def due() -> Json:
         last: dict[str, float] = {}
         for target, _ in rotation:
             verb = "inbox" if target == "inbox" else "browse"
+            # A stamp ahead of now, or one that is not a number at all, is
+            # no read: max() would otherwise hand it back (text sorts above
+            # numbers in sqlite) and the rotation would wait on it for
+            # years, or float() would fail on it outright.
             at = conn.execute(
-                "SELECT max(created_at) FROM reddit_actions WHERE verb = ? AND target = ? AND status != 'failed'",
-                (verb, target)).fetchone()[0]
+                "SELECT max(created_at) FROM reddit_actions WHERE verb = ? AND target = ? AND status != 'failed'"
+                " AND typeof(created_at) IN ('integer', 'real') AND created_at <= ?",
+                (verb, target, hand.now())).fetchone()[0]
             last[target] = float(at) if at is not None else 0.0
     finally:
         conn.close()
