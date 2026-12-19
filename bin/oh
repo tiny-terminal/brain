@@ -14,7 +14,7 @@
 set -euo pipefail
 # shellcheck source=bin/lib/teeny.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/teeny.sh"
-need curl jq
+need curl jq python3
 
 [ $# -ge 1 ] || die "usage: bin/oh <method> [params-json | -]"
 method="$1"
@@ -32,6 +32,25 @@ response="$(curl -sS --fail-with-body --max-time "${OH_TIMEOUT:-900}" "$OH_URL/r
   -H 'content-type: application/json' \
   --data-binary "$request")" || die "core unreachable at $OH_URL: ${response:-no response}"
 
+# jq keeps only the last of a repeated key, so an answer naming a key
+# twice must be refused before any jq filter reads it: otherwise the
+# ambiguity is normalized away and every caller trusts the last value.
+if ! printf '%s' "$response" | python3 -c '
+import json, sys
+def unique(pairs):
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+try:
+    json.load(sys.stdin, object_pairs_hook=unique)
+except json.JSONDecodeError:
+    sys.exit(2)
+except (ValueError, RecursionError):
+    sys.exit(1)
+'; then
+  die "$method: the core answer names a key twice or is not JSON"
+fi
 if jq -e 'has("error") and .error != null' <<<"$response" >/dev/null; then
   die "$method: $(jq -r '.error.message // .error' <<<"$response")"
 fi

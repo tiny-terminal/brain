@@ -70,6 +70,20 @@ from teeny_hands import hand  # noqa: E402
 
 Json = dict[str, Any]
 
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A core answer naming `items` twice would list only its last learnings for the dream to judge and forget from, and one naming `forgotten` twice would report its last count as what was forgotten."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 THREAD = "teeny:dream"
 #: The surfaces where somebody else speaks to Teeny, and what it read of
 #: the world on its own (`hn`: comments on Hacker News; `world`: the idle
@@ -217,7 +231,7 @@ def _oh(method: str, params: Json) -> Json:
     proc = subprocess.run([oh, method, json.dumps(params)], capture_output=True, text=True, timeout=120)
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip()[-300:] or f"{method} failed")
-    got = json.loads(proc.stdout)
+    got = _loads(proc.stdout)
     return got.get("result", got) if isinstance(got, dict) else {}
 
 
