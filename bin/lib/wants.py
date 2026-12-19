@@ -90,6 +90,21 @@ from teeny_hands import hand, mind_home, requests, stimuli  # noqa: E402
 
 Json = dict[str, Any]
 
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A hand answer naming `ok` twice (false, then true) would read as a filing that succeeded when its first value said it did not."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 DAY = 86400.0
 #: The longest a want's text may be in a brief (scrub cuts it there).
 MAX_TEXT = 600
@@ -170,7 +185,7 @@ def run_hand(name: str, args: list[str], body: Json) -> tuple[int, Json]:
         return 1, {"ok": False, "error": f"hands/{name} could not be run: {type(exc).__name__}"}
     lines = done.stdout.strip().splitlines()
     try:
-        out = json.loads(lines[-1]) if lines else {}
+        out = _loads(lines[-1]) if lines else {}
     except (ValueError, RecursionError):
         out = {"raw": done.stdout[-300:]}
     return done.returncode, out if isinstance(out, dict) else {"raw": out}
@@ -315,7 +330,7 @@ def _read_jsonl(path: Path) -> list[Json]:
         with open(path, "rb") as fh:
             for line in fh:
                 try:
-                    value = json.loads(line.decode("utf-8"))
+                    value = _loads(line.decode("utf-8"))
                 except (ValueError, RecursionError):
                     continue
                 if isinstance(value, dict):

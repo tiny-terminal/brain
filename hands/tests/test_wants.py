@@ -812,6 +812,25 @@ class DeepReads(WantsCase):
                 wants._append("filed.jsonl", {"want": "w:m15"})
                 self.assertEqual(wants.read_filed(), [{"want": "w:m15"}])
 
+    def test_a_hand_answer_that_names_ok_twice_is_raw_not_a_success(self):
+        # A plain json load keeps the last duplicate: an answer naming
+        # ok twice (false, then true) read as a filing that succeeded
+        # when its first value said it did not. A filed line naming
+        # its want twice is skipped the same way.
+        hands = self.root / "hands"
+        hands.mkdir()
+        fake = hands / "fakehand"
+        fake.write_text("#!/usr/bin/env python3\nprint('{\"ok\": false, \"ok\": true}')\n")
+        fake.chmod(0o755)
+        os.environ["TEENY_HANDS"] = str(hands)
+        rc, out = _REAL_RUN_HAND("fakehand", [], None)
+        self.assertEqual(rc, 0)
+        self.assertIn("raw", out)
+        folder = wants.wants_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "filed.jsonl").write_text('{"want": "w:other", "want": "w:m15"}\n')
+        self.assertEqual(wants.read_filed(), [])
+
     def test_a_rubric_nested_too_deeply_names_no_hands(self):
         self.assertEqual(wants._hands_of(self.DEEP), [])
 
