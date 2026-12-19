@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { appendFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -54,5 +54,17 @@ describe("the cost ledger", () => {
     log.record({ ts: 10_000, agent: "metered", costUsd: 0.05 });
     expect(log.report(Number.NaN, 10_000).totals).toMatchObject({ calls: 1, cost_usd: 0.05 });
     expect(log.report(-5, 10_000).totals).toMatchObject({ calls: 1, cost_usd: 0.05 });
+  });
+
+  it("leaves a row dated after the report out of the last N days", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "cost-")), "cost.jsonl");
+    const log = new CostLog(file);
+    log.record({ ts: 10_000, agent: "metered", costUsd: 0.05 });
+    log.record({ ts: 10_000 + 86_400_000, agent: "metered", costUsd: 7 });
+    // A torn stamp JSON.parse reads as Infinity: it is after every report, so it never ages out.
+    appendFileSync(file, '{"ts":1e999,"agent":"metered","costUsd":9}\n');
+    expect(log.report(1, 10_000).totals).toMatchObject({ calls: 1, cost_usd: 0.05 });
+    // The future row counts once its day comes; the torn one never does.
+    expect(log.report(1, 10_000 + 2 * 86_400_000).totals).toMatchObject({ calls: 1, cost_usd: 7 });
   });
 });

@@ -45,14 +45,16 @@ export class CostLog {
     appendFileSync(this.file, `${JSON.stringify(row)}\n`, { mode: 0o600 });
   }
 
-  rows(sinceMs: number): CostRow[] {
+  rows(sinceMs: number, untilMs: number = Number.POSITIVE_INFINITY): CostRow[] {
     if (!existsSync(this.file)) return [];
     const out: CostRow[] = [];
     for (const line of readFileSync(this.file, "utf8").split("\n")) {
       if (!line.trim()) continue;
       try {
         const row = JSON.parse(line) as CostRow;
-        if (typeof row.ts === "number" && row.ts >= sinceMs) out.push(row);
+        // A row dated after the report is not in its last N days yet, and a torn
+        // 1e999 stamp (JSON.parse reads it as Infinity) would otherwise count forever.
+        if (typeof row.ts === "number" && row.ts >= sinceMs && row.ts <= untilMs) out.push(row);
       } catch {
         // a torn line is skipped, never fatal
       }
@@ -62,7 +64,7 @@ export class CostLog {
 
   report(days: number, now: number = Date.now()): { totals: Record<string, number>; days: number } {
     const safeDays = Number.isFinite(days) && days > 0 ? days : 0;
-    const rows = this.rows(now - safeDays * 86_400_000);
+    const rows = this.rows(now - safeDays * 86_400_000, now);
     let cost = 0;
     let unpriced = 0;
     for (const r of rows) {
