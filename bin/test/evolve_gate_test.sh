@@ -659,6 +659,16 @@ hand_bom
 commit
 refuses "a new hand whose shebang is behind a BOM is refused" checks
 
+# rash ends in "sh" but rash is the Racket shell (Rash), which shellcheck
+# cannot read (SC1071): the direct spelling must pass like
+# #!/usr/bin/env rash does, even with a line shellcheck would refuse
+# in a shell script.
+branch
+mkdir -p "$fx/brain/narrative"
+printf '#!/usr/bin/rash\n(displayln "hi")\n' >"$fx/brain/narrative/tool"
+commit
+passes "a rash script is not shellchecked as sh"
+
 branch
 cat >"$fx/brain/playbooks/ghost.md" <<'EOF'
 +++
