@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { passthroughCommand, ensureGatewayToken, gatewayTokenFile, openclawEnv } from "../../src/gateway/passthrough.js";
+import { passthroughCommand, passthroughExitCode, ensureGatewayToken, gatewayTokenFile, openclawEnv } from "../../src/gateway/passthrough.js";
 
 describe("teeny-core openclaw", () => {
   it("points the CLI at the core's state and generated config, and passes no secret on", () => {
@@ -31,5 +31,14 @@ describe("teeny-core openclaw", () => {
     expect(withBin.cmd).toBe(process.execPath);
     expect(withBin.args[0]).toMatch(/openclaw\.mjs$/);
     expect(passthroughCommand({})).toEqual(withBin);
+  });
+
+  it("reports a CLI killed by a signal as 128 plus that signal, not as plain 128", () => {
+    expect(passthroughExitCode(0, null)).toBe(0);
+    expect(passthroughExitCode(3, null)).toBe(3);
+    expect(passthroughExitCode(null, "SIGINT")).toBe(130);
+    expect(passthroughExitCode(null, "SIGKILL")).toBe(137);
+    expect(passthroughExitCode(null, "SIGTERM")).toBe(143);
+    expect(passthroughExitCode(null, null)).toBe(1);
   });
 });

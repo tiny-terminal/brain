@@ -5,6 +5,7 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { constants } from "node:os";
 import { join } from "node:path";
 import { resolvePaths } from "../config/paths.js";
 import { openclawCommand } from "./cli.js";
@@ -52,6 +53,17 @@ export function passthroughCommand(env: Env): { cmd: string; args: string[] } {
   return openclawCommand({ ...env, OPENCLAW_BIN: undefined });
 }
 
+/**
+ * The exit code I report for the CLI: its own when it exits, and 128 plus the
+ * signal number when a signal kills it, as a shell reports it — SIGINT is 130
+ * and SIGTERM 143, not both 128, so a caller can tell an interrupt from a kill.
+ */
+export function passthroughExitCode(code: number | null, signal: string | null): number {
+  if (code !== null) return code;
+  const signo = signal ? constants.signals[signal as keyof typeof constants.signals] : undefined;
+  return signo ? 128 + signo : signal ? 128 : 1;
+}
+
 /** Runs the OpenClaw CLI with inherited stdio; resolves with its exit code. */
 export function openclawPassthrough(args: readonly string[], env: Env = process.env): Promise<number> {
   return new Promise((resolve) => {
@@ -68,6 +80,6 @@ export function openclawPassthrough(args: readonly string[], env: Env = process.
       process.stderr.write(`teeny-core: could not run openclaw: ${e.message}\n`);
       resolve(127);
     });
-    child.on("exit", (code, signal) => resolve(code ?? (signal ? 128 : 1)));
+    child.on("exit", (code, signal) => resolve(passthroughExitCode(code, signal)));
   });
 }
