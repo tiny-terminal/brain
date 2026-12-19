@@ -416,6 +416,21 @@ class AttemptsSort(unittest.TestCase):
             self.assertEqual([e["id"] for e in evolve_route.attempts(self.entries(gen=gen), self.item())],
                              ["b", "a"])
 
+    def test_a_boolean_generation_or_candidate_sorts_as_zero(self):
+        # True is an int, but a torn record's `true` is not generation 1:
+        # it must not tie with the real generation 1 and let cand decide.
+        entries = self.entries(gen=True, cand=0)
+        entries["a"]["gen"] = 1
+        self.assertEqual([e["id"] for e in evolve_route.attempts(entries, self.item())], ["b", "a"])
+        entries = self.entries(gen=2, cand=True)
+        self.assertEqual([e["id"] for e in evolve_route.attempts(entries, self.item())], ["b", "a"])
+
+    def test_a_boolean_event_level_is_not_one_event(self):
+        lines = evolve_route._tried_lines(
+            [{"id": "g1c1", "verdict": "parked", "title": "a rule",
+              "learning": {"events": True}}], (2,))
+        self.assertNotIn("at True events", lines[0])
+
 
 if __name__ == "__main__":
     unittest.main()

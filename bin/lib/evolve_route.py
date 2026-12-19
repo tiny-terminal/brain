@@ -185,11 +185,19 @@ def _gen(value: Any) -> int | float:
     an int, but a hand-edited or torn line may carry anything else, and
     comparing an int generation with a string one raises TypeError and kills
     the sort; a non-finite float (NaN, inf) compares False either way. Both
-    sort as 0, like other non-numeric values. Mirrors evolve._gen (importing
-    it would be circular: evolve imports this module)."""
+    sort as 0, like other non-numeric values, and so does a boolean: True is
+    an int in Python, but a torn record's `true` is not generation 1.
+    Mirrors evolve._gen (importing it would be circular: evolve imports
+    this module)."""
     if isinstance(value, float):
         return value if math.isfinite(value) else 0
-    return value if isinstance(value, int) else 0
+    return value if _whole(value) else 0
+
+
+def _whole(value: Any) -> bool:
+    """Whether VALUE is a whole number as a count is stored: an int, but
+    not a boolean (True would read as one event, False as none)."""
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def attempts(entries: Mapping[str, Json], item: Any) -> list[Json]:
@@ -260,7 +268,7 @@ def decide(entries: Mapping[str, Json], item: Any, after: int, spans: Iterable[i
     if len(tried) < after:
         return None
     levels = [e["learning"]["events"] for e in tried
-              if e["learning"].get("id") == item.id and isinstance(e["learning"].get("events"), int)]
+              if e["learning"].get("id") == item.id and _whole(e["learning"].get("events"))]
     fallen = bool(levels) and item.events < levels[-1]
     merged = [e for e in tried if e.get("merged_at")]
     outcomes = [evolve_outcomes.outcome_of(e, spans) for e in merged]
@@ -396,7 +404,7 @@ def _tried_lines(tried: list[Json], spans: Iterable[int]) -> list[str]:
         else:
             fate = str(e.get("verdict"))
         level = (e.get("learning") or {}).get("events")
-        out.append(f"- {e.get('id')} ({fate}{f', at {level} events' if isinstance(level, int) else ''}): {title}"
+        out.append(f"- {e.get('id')} ({fate}{f', at {level} events' if _whole(level) else ''}): {title}"
                    + (f" ({e['pr_url']})" if e.get("pr_url") else ""))
     return out
 
