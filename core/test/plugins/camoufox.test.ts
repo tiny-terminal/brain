@@ -279,7 +279,7 @@ describe("the Camoufox driver's own fence (driver.py)", () => {
 deny = ["x.com"]
 for u in ["https://huggingface.co/join", "about:blank", "data:text/html,x", "blob:https://a.example/1"]:
     assert d.document_allowed(u, deny), u
-for u in ["https://x.com/home", "https://mobile.x.com/", "http://example.org/", "https://127.0.0.1/", "https://10.0.0.1/", "https://[::1]/", "https://localhost/", "https://user:pw@a.example/", "file:///etc/passwd", "javascript:alert(1)"]:
+for u in ["https://x.com/home", "https://mobile.x.com/", "http://example.org/", "https://127.0.0.1/", "https://10.0.0.1/", "https://[::1]/", "https://localhost/", "https://router.home.arpa/", "https://home.arpa/", "https://example.onion/", "https://user:pw@a.example/", "file:///etc/passwd", "javascript:alert(1)"]:
     assert not d.document_allowed(u, deny), u
 assert not d.document_allowed("https://huggingface.co/", None)
 assert d.DenyList("/nonexistent/deny.txt").current() is None

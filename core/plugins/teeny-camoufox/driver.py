@@ -78,7 +78,8 @@ def private_host(host: str) -> bool:
     try:
         ip = ipaddress.ip_address(h)
     except ValueError:
-        return h == "localhost" or h.endswith((".localhost", ".local", ".internal"))
+        # `.home.arpa` names the home network itself and `.onion` a Tor service: special-use, never public.
+        return h in ("localhost", "home.arpa") or h.endswith((".localhost", ".local", ".internal", ".home.arpa", ".onion"))
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
         return True
     return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_reserved or ip in ipaddress.ip_network("100.64.0.0/10")

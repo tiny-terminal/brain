@@ -41,7 +41,8 @@ function privateAddress(rawHost: string): boolean {
     return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
   }
   if (kind === 6) return /^(::1?|fe[89ab]|f[cd])/i.test(bare) || bare.toLowerCase().startsWith("::ffff:");
-  return host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal");
+  // `.home.arpa` names the home network itself and `.onion` a Tor service: special-use, never public.
+  return host === "localhost" || host === "home.arpa" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".home.arpa") || host.endsWith(".onion");
 }
 
 export interface UrlVerdict {

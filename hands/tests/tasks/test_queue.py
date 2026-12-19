@@ -616,6 +616,15 @@ class WebsitesTest(unittest.TestCase):
         self.assertTrue(websites.allowed("https://github.com:443/", ["github.com"]))
         self.assertIsNone(websites.open_web("https://github.com:443/"))
 
+    def test_a_home_network_or_onion_name_is_not_a_public_page(self):
+        # `.home.arpa` is the home network's own naming and `.onion` a Tor
+        # service: special-use names, not public pages, like `.local`.
+        for url in ("https://router.home.arpa/", "https://home.arpa/", "https://printer.home.arpa./",
+                    "https://example.onion/"):
+            with self.subTest(url=url):
+                self.assertIsNotNone(websites.open_web(url))
+        self.assertIsNone(websites.open_web("https://example.com/"))
+
     def test_a_typo_or_a_wildcard_is_an_error(self):
         for text in ("*\n", "github.com\n*.example.com\n", "https://github.com\n", "# only comments\n", ""):
             with self.subTest(text=text), self.assertRaises(websites.BadList):

@@ -105,7 +105,10 @@ def denied(url: str, hosts: list[str]) -> bool:
 def _not_a_public_name(host: str) -> bool:
     """A bare IP address, a single label, or a local or internal name. The
     open web is reached by name: an address in a link is not a reputed one."""
-    if not host or "." not in host or host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+    # `.home.arpa` names the home network itself and `.onion` a Tor service:
+    # special-use names, never a public page, like `.local` and `.internal`.
+    if not host or "." not in host or host in ("localhost", "home.arpa") or host.endswith(
+            (".localhost", ".local", ".internal", ".home.arpa", ".onion")):
         return True
     try:
         ipaddress.ip_address(host.strip("[]"))

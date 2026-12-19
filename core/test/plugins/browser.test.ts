@@ -33,6 +33,9 @@ describe("the browser deny list and allow list", () => {
     expect(judgeUrl("https://10.1.2.3/", deny).reason).toMatch(/not a public address/);
     expect(judgeUrl("https://169.254.169.254/latest", deny).reason).toMatch(/not a public address/);
     expect(judgeUrl("https://localhost/", deny).reason).toMatch(/not a public address/);
+    expect(judgeUrl("https://router.home.arpa/", deny).reason).toMatch(/not a public address/);
+    expect(judgeUrl("https://home.arpa/", deny).reason).toMatch(/not a public address/);
+    expect(judgeUrl("https://example.onion/", deny).reason).toMatch(/not a public address/);
     expect(judgeUrl("not a url", deny).reason).toMatch(/not a URL/);
     expect(judgeUrl(undefined, deny).reason).toMatch(/needs a url/);
   });
