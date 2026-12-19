@@ -67,7 +67,10 @@ class SwitchError(Exception):
 
 def _filed(secrets_file: Path, name: str) -> str | None:
     try:
-        text = secrets_file.read_text(encoding="utf-8")
+        # utf-8-sig: a BOM is how some editors save the file, not part of
+        # its first key; left on, a STUDIO on that line is never found and
+        # the switch reads off (or a typo there never fails closed).
+        text = secrets_file.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         return None
     except UnicodeDecodeError as exc:

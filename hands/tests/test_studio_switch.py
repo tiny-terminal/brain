@@ -42,6 +42,15 @@ class SwitchTest(unittest.TestCase):
         with self.assertRaises(studio_switch.SwitchError):
             studio_switch.on({}, self.file)
 
+    def test_a_bom_is_not_part_of_the_first_key(self):
+        # An editor's BOM before STUDIO must not hide the switch: on reads
+        # on, and a typo there still fails closed instead of reading off.
+        self.write(b"\xef\xbb\xbfSTUDIO=1\n")
+        self.assertTrue(studio_switch.on({}, self.file))
+        self.write(b"\xef\xbb\xbfSTUDIO=maybe\n")
+        with self.assertRaises(studio_switch.SwitchError):
+            studio_switch.on({}, self.file)
+
     def test_a_file_that_is_not_utf8_is_an_error(self):
         self.write(b"STUDIO=1\nX=\xff\xfe\n")
         with self.assertRaises(studio_switch.SwitchError) as caught:
