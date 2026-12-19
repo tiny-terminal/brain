@@ -88,6 +88,25 @@ class CapTest(Scratch):
         self.assertEqual(self.write(body={"n": 1})[0], 2)
         self.assertEqual(len(self.svc.seen), 1)
 
+    def test_a_row_stamped_ahead_or_not_a_number_spends_no_cap(self):
+        # A torn row dated a year ahead, or with a text stamp (which
+        # sorts above every number in sqlite), is not a call sent
+        # today: it must not spend today's cap, today or any day after.
+        # The real calls still count, so the cap still bites at two.
+        self.configure(CALL_FAKE_SVC_READS_PER_DAY="2")
+        self.svc.route("GET", "/api/v1/posts", {"posts": []})
+        self.assertEqual(self.get("/posts")[0], 0)
+        conn = sqlite3.connect(self.root / "state" / "hands.db")
+        with conn:
+            conn.executemany("INSERT INTO call_log (at, service, method, path, kind, sent, outcome) "
+                             "VALUES (?, 'fake-svc', 'GET', '/posts', 'read', 1, 'ok')",
+                             [(T0 + 365 * DAY,), ("tomorrow",)])
+        conn.close()
+        self.assertEqual(self.get("/posts")[0], 0)
+        code, out = self.get("/posts")
+        self.assertEqual((code, out["rule"]), (2, "cap"), out)
+        self.assertEqual(len(self.svc.seen), 2)
+
     def test_a_cap_above_its_most_is_held_to_it(self):
         self.configure(CALL_FAKE_SVC_WRITES_PER_DAY="100000")
         self.svc.route("POST", "/api/v1/notes", {"id": 1})

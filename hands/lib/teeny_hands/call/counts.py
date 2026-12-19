@@ -62,8 +62,14 @@ def limit(svc: Service, kind: str) -> tuple[str, int]:
 
 
 def _sent_today(conn: sqlite3.Connection, svc: Service, kind: str) -> int:
-    row = conn.execute("SELECT COUNT(*) FROM call_log WHERE service = ? AND kind = ? AND sent = 1 AND at >= ?",
-                       (svc.name, kind, hand.day_start())).fetchone()
+    # Only a stamp that has already happened today counts: a row dated
+    # ahead of now would spend today's cap every day until its date
+    # arrives, and a text stamp sorts above every number in sqlite, so
+    # `at >= day_start` alone counted it today forever.
+    now = hand.now()
+    row = conn.execute("SELECT COUNT(*) FROM call_log WHERE service = ? AND kind = ? AND sent = 1 "
+                       "AND typeof(at) IN ('integer', 'real') AND at >= ? AND at <= ?",
+                       (svc.name, kind, hand.day_start(now), now)).fetchone()
     return int(row[0])
 
 
