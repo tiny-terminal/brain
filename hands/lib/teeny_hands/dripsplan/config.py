@@ -262,6 +262,16 @@ def _read_yaml(text):
                      f"share one indent (the first is at {list_indent})"])
             current.append(_value(body[2:]))
             continue
+        if indent and list_key is not None and not current:
+            # A mapping value may sit indented on the line after its
+            # key ("entries:" then "  [a/b]"), as a block sequence's
+            # items do; it is that key's value, not a nested key.
+            # Only the first such line: current is cleared, so a
+            # second indented line still refuses below.
+            doc[list_key] = (_text(body) if list_key in _TEXT_KEYS
+                             else _value(body))
+            current, list_key, list_indent = None, None, None
+            continue
         key, rest = _split_key(body, lineno)
         if indent == 0:
             if key in doc:

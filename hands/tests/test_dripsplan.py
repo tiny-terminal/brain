@@ -64,6 +64,27 @@ class DripsplanTest(unittest.TestCase):
         self.assertEqual(got["recipient"], "teeny")
         self.assertEqual(got["note"], "funding my own repos")
 
+    def test_a_yaml_value_may_sit_indented_on_the_next_line(self):
+        # A mapping value may sit indented under its key, as a block
+        # sequence's items do: a flow list, a plain note and a quoted
+        # recipient all read as the value they are, not a nested key.
+        got = config.validate(config.read_text(
+            "recipient:\n  \"42\"\n"
+            "note:\n  funding my own repos\n"
+            "entries:\n  [tiny-terminal/refusal-ledger, tiny-terminal/csvstat]\n"
+            "weights:\n  [70, 30]\n"))
+        self.assertEqual(got["recipient"], "42")
+        self.assertEqual(got["note"], "funding my own repos")
+        self.assertEqual(got["entries"],
+                         ["tiny-terminal/refusal-ledger", "tiny-terminal/csvstat"])
+        self.assertEqual(got["weights"], [70, 30])
+        # Only the first indented line is the value: a second one, and
+        # a scalar after block-sequence items, still refuse.
+        for text in ("note:\n  one\n  two\nentries: [a/b]\nweights: [100]\n",
+                     "entries:\n  - a/b\n  c/d\nweights: [100]\n"):
+            with self.assertRaises(config.ConfigError, msg=text):
+                config.read_text(text)
+
     def test_a_yaml_list_item_at_a_second_indent_is_refused_not_flattened(self):
         for text in (
                 "entries:\n  - a/b\n      - c/d\nweights: [50, 50]\n",
