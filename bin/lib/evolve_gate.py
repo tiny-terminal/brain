@@ -938,6 +938,13 @@ def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
             refused.append(Refusal(RULE_CHECKS,
                                    f"hand {name}'s tests did not finish in {HAND_TEST_SECS:g} s"))
             continue
+        # Python 3.11's unittest exits 0 on "Ran 0 tests" (the exit-5
+        # no-tests code arrived in 3.12), and this gate runs on 3.11: an
+        # empty test file that only parses would pass as a hand's test.
+        if re.search(r"^Ran 0 tests\b", stderr, re.M):
+            rule = RULE_HAND if name in new else RULE_CHECKS
+            refused.append(Refusal(rule, f"hand {name}'s tests ran no tests"))
+            continue
         if code != 0:
             lines = [line for line in (stdout + stderr).splitlines()
                      if line.startswith(("FAIL:", "ERROR:"))][:3]

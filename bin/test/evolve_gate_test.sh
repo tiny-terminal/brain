@@ -608,6 +608,16 @@ commit
 refuses "a new hand with no test is refused" hand-contract
 
 branch
+hand_sparrow
+printf '"""A test file with no tests in it."""\n' >"$fx/hands/tests/test_sparrow.py"
+commit
+if [ "$have_sandbox" = 1 ]; then
+  refuses "a new hand whose test file holds no tests is refused" hand-contract
+else
+  passes "a new hand whose test file holds no tests passes without a sandbox (tests skipped)"
+fi
+
+branch
 hand_sparrow finch
 commit
 refuses "a launcher added to a library already on main still needs its row" hand-contract
