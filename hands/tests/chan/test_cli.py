@@ -33,6 +33,19 @@ class CliTest(Scratch):
         self.assertFalse(got["ok"])
         self.assertIn("not a board Teeny reads", got["error"])
 
+    def test_chan_boards_naming_no_safe_board_is_an_error_not_the_defaults(self):
+        # CHAN_BOARDS narrows the boards Teeny reads. A setting naming
+        # only boards outside the fence (or no board at all) must not
+        # fall back to reading the six default boards.
+        for bad in ("pol", "pol,b", " , "):
+            self.configure(CHAN_BOARDS=bad)
+            with self.subTest(chan_boards=bad), self.assertRaises(hand.HandError):
+                client.boards()
+        self.configure(CHAN_BOARDS="x,pol")
+        self.assertEqual(client.boards(), ["x"])
+        self.configure(CHAN_BOARDS=None)
+        self.assertEqual(client.boards(), list(client.DEFAULT_BOARDS))
+
     def test_boards_lists_the_fence(self):
         code, got = self.run_cli("boards")
         self.assertEqual(code, 0)

@@ -96,8 +96,8 @@ def board(value: object, what: str = "BOARD") -> str:
 
 def boards(value: str | None = None) -> list[str]:
     """The boards to read: VALUE (comma-separated), else CHAN_BOARDS, else
-    DEFAULT_BOARDS. A board outside SAFE_BOARDS in CHAN_BOARDS is skipped;
-    one named in VALUE is an error."""
+    DEFAULT_BOARDS. A board outside SAFE_BOARDS in CHAN_BOARDS is skipped,
+    unless none is left; one named in VALUE is an error."""
     if value:
         names = list(dict.fromkeys(board(v) for v in value.split(",") if v.strip()))
         if not names:
@@ -107,8 +107,13 @@ def boards(value: str | None = None) -> list[str]:
     if configured:
         names = [n.strip().strip("/").lower() for n in configured.split(",")]
         kept = [n for n in dict.fromkeys(names) if n in SAFE_BOARDS]
-        if kept:
-            return kept
+        if not kept:
+            # The setting narrows the boards; one naming no board Teeny
+            # reads is an error, never a reason to read the defaults
+            # the operator meant to narrow away from.
+            raise hand.HandError(
+                '"CHAN_BOARDS" must name a board Teeny reads, like x or lit')
+        return kept
     return list(DEFAULT_BOARDS)
 
 
