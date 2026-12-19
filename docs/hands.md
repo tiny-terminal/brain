@@ -1513,6 +1513,8 @@ four story reads, all free.
 
 ## `remake`: popular short videos, studied shot by shot
 
+A kept study whose `study.json` names a key twice is no cache, never read on its last value.
+
 The first half of the `remake` format: find a short video that is popular
 right now, fetch it, and study it shot by shot, so a later step can re-create
 each shot with public figures and Teeny in it. This hand finds, fetches and

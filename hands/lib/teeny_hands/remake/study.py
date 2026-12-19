@@ -47,6 +47,24 @@ from .service import Ingest, IngestError, clean_text, source_of
 
 Json = dict[str, Any]
 
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A kept study naming `study_id` twice would be served from cache under its last id."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 DEFAULT_MODEL = "glm-5.3-flash"
 DEFAULT_MAX_PER_DAY = 3
 DEFAULT_KEEP_HOURS = 48
@@ -128,7 +146,7 @@ def _rel(study_id: str, name: str) -> str:
 
 def _cached(study_id: str) -> Json | None:
     try:
-        kept = json.loads((_folder(study_id) / "study.json").read_text(encoding="utf-8"))
+        kept = _loads((_folder(study_id) / "study.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(kept, dict) or kept.get("study_id") != study_id:
