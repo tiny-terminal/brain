@@ -92,6 +92,7 @@ class CheckTest(unittest.TestCase):
             {**JOB, "label": "two\nlines"},
             {**JOB, "label": "x" * 81},
             {**JOB, "aspect": "4:3"},
+            {**JOB, "aspect": ["16:9"]},
             {**JOB, "bed": "/etc/passwd"},
             {**JOB, "bed_volume_pct": 90},
             {**JOB, "font": "x.ttf"},

@@ -98,7 +98,7 @@ def check_film(body: Any) -> dict[str, Any]:
     if not isinstance(label, str) or not skitcut.LABEL.fullmatch(label) or not label.strip():
         raise FilmError(f"label is one line of 1 to {skitcut.MAX_LABEL} printable characters")
     aspect = body.get("aspect", "9:16")
-    if aspect not in skitcut.SIZES:
+    if not isinstance(aspect, str) or aspect not in skitcut.SIZES:
         raise FilmError(f"aspect is one of {', '.join(skitcut.SIZES)}")
     beats_raw = body.get("beats")
     if not isinstance(beats_raw, list) or not BEATS[0] <= len(beats_raw) <= BEATS[1]:

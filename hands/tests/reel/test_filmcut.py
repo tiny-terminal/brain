@@ -86,7 +86,7 @@ class CheckTest(unittest.TestCase):
             filmcut.check_film(late)
 
     def test_unknown_fields_and_bad_volumes_are_refused(self):
-        for bad in ({**JOB, "force": True}, {**JOB, "score_volume_pct": 200}, {**JOB, "stem_volume_pct": 90},
+        for bad in ({**JOB, "aspect": ["9:16"]}, {**JOB, "force": True}, {**JOB, "score_volume_pct": 200}, {**JOB, "stem_volume_pct": 90},
                     {**JOB, "captions": [{"text": "two words\n", "start": 0, "end": 1}]},
                     {**JOB, "beats": JOB["beats"][:2]}):
             with self.subTest(bad=bad):

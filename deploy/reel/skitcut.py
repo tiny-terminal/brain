@@ -93,7 +93,7 @@ def check_cut(body: Any) -> dict[str, Any]:
     if not isinstance(label, str) or not LABEL.fullmatch(label) or not label.strip():
         raise CutError(f"label is one line of 1 to {MAX_LABEL} printable characters")
     aspect = body.get("aspect", "16:9")
-    if aspect not in SIZES:
+    if not isinstance(aspect, str) or aspect not in SIZES:
         raise CutError(f"aspect is one of {', '.join(SIZES)}")
     bed = body.get("bed")
     if bed is not None and (not isinstance(bed, str) or not bed.startswith(("media/", "assets/"))):
