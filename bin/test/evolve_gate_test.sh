@@ -746,6 +746,17 @@ check "an uncommitted edit and an untracked file are refused" test "$code" = 1
 check "the uncommitted edit names frozen-path" sh -c "jq -e '.refused[].rule == \"frozen-path\"' '$scratch/out' >/dev/null"
 g reset -q --hard && g clean -qfd
 
+# A FIFO in the working tree is not a file the candidate can ship: the
+# gate refuses it (rule 2) instead of crashing while copying the tree.
+branch
+mkfifo "$fx/brain/playbooks/pipe"
+code=0
+run "$base" || code=$?
+check "a FIFO in the working tree is refused" test "$code" = 1
+check "the FIFO names escape" sh -c "jq -e '.refused[].rule == \"escape\"' '$scratch/out' >/dev/null"
+rm "$fx/brain/playbooks/pipe"
+g reset -q --hard && g clean -qfd
+
 # --- it fails closed ----------------------------------------------------------------
 code=0
 run no-such-ref HEAD || code=$?

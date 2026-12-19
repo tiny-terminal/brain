@@ -393,7 +393,15 @@ def _changes_worktree(root: Path, base: str) -> list[Change]:
         if (st.st_mode & 0o170000) == 0o120000:
             changes[path] = Change(status="?", path=path, new_mode="120000", blob=None)
             continue
-        data = full.read_bytes() if full.is_file() else b""
+        if not full.is_file():
+            # A FIFO, socket or device in the working tree is not a text
+            # file the candidate can ship: count it with the binary files
+            # (added=None) so rule 2 refuses it, instead of hashing it or
+            # crashing the copy below on it.
+            changes[path] = Change(status="?", path=path, new_mode="100644",
+                                   added=None, removed=0)
+            continue
+        data = full.read_bytes()
         mode = "100755" if (st.st_mode & 0o111) else "100644"
         changes[path] = Change(
             status="?", path=path, new_mode=mode,
@@ -574,7 +582,18 @@ def make_copy(root: Path, head: str | None, scratch: Path) -> Path:
             except TypeError:  # Python < 3.11.4 has no filter=; the archive is our own repo's
                 tf.extractall(copy)
     else:
-        shutil.copytree(root, copy, ignore=shutil.ignore_patterns(".git"), symlinks=True)
+        def _ignore(directory: str, names: list[str]) -> list[str]:
+            # Never .git, and never a FIFO, socket or device: copytree
+            # raises on those, and the candidate is refused for them
+            # already (rule 2), so the copy simply leaves them behind.
+            out = []
+            for name in names:
+                entry = Path(directory) / name
+                if name == ".git" or not (entry.is_dir() or entry.is_file()
+                                          or entry.is_symlink()):
+                    out.append(name)
+            return out
+        shutil.copytree(root, copy, ignore=_ignore, symlinks=True)
     for dirpath, _dirnames, _filenames in os.walk(copy):
         os.chmod(dirpath, 0o755)
     return copy
