@@ -59,8 +59,13 @@ class StateError(Exception):
 
 def state_path():
     path = os.environ.get("FOLLOWERS_TRUE_FILE")
-    if path:
-        return path
+    if path is not None:
+        if not path:
+            # Set to nothing (`FOLLOWERS_TRUE_FILE="$FILE"` with FILE
+            # empty) is not unset: falling back would record into the
+            # default series the caller meant to point away from.
+            raise StateError("FOLLOWERS_TRUE_FILE is empty")
+          return path
     cli = os.environ.get("TEENY_CLI")
     base = os.path.join(os.path.dirname(cli), "..", "work") if cli else "work"
     return os.path.join(base, "followers-true.jsonl")
@@ -258,7 +263,11 @@ def emit(obj):
 
 
 def record():
-    path = state_path()
+    try:
+        path = state_path()
+    except StateError as exc:
+        emit({"at": stamp(now()), "verdict": "error", "error": str(exc)})
+        return 4
     try:
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         held = lock(path)

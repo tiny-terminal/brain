@@ -342,6 +342,19 @@ class FollowersTrueTest(unittest.TestCase):
         self.assertEqual(self.run_tool("record")[0], 4)
         self.assertEqual(self.run_tool("stats")[0], 4)
 
+    def test_an_empty_series_override_is_refused_not_the_default_series(self):
+        # FOLLOWERS_TRUE_FILE="$FILE" with FILE empty set the override to
+        # nothing: falling back recorded into (and summarised) the real
+        # default series the caller meant to point away from, exit 0.
+        self.reading(333)
+        code, out = self.run_tool("record", FOLLOWERS_TRUE_FILE="")
+        self.assertEqual(code, 4)
+        self.assertIn("FOLLOWERS_TRUE_FILE is empty", out["error"])
+        self.assertFalse(self.state.exists())
+        code, out = self.run_tool("stats", FOLLOWERS_TRUE_FILE="")
+        self.assertEqual(code, 4)
+        self.assertIn("FOLLOWERS_TRUE_FILE is empty", out["error"])
+
     def test_a_second_run_waits_for_the_lock_then_skips(self):
         self.record(333)
         with open(str(self.state) + ".lock", "a") as held:
