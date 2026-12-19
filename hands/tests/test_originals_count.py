@@ -165,6 +165,22 @@ class CountTest(Base):
         self.assertEqual(out["incomplete_days"], 2)
         self.assertEqual(out["receipts_through"], "2026-12-03T15:00:00Z")
 
+    def test_a_receipt_dated_ahead_of_now_does_not_complete_today(self):
+        # A receipt stamped tomorrow (a torn stamp, a clock that jumped)
+        # is not coverage from after today ended: today has not ended at
+        # 09:30, so it stays incomplete however new the newest receipt
+        # claims to be. Yesterday, which has ended, still completes.
+        self.diary.write("2026-12-05", [receipt(1, "2026-12-04T08:00:00Z", "x.post", id="1"),
+                                        receipt(2, "2026-12-05T08:00:00Z", "x.post", id="2"),
+                                        receipt(3, "2026-12-06T01:00:00Z", "github.comment", id=3)], head=3)
+        _, out, _ = self.run_tool("days=2", "until=2026-12-05")
+        self.assertEqual(out["days"][0], {"date": "2026-12-04", "complete": True, "originals": 1,
+                                          "quotes": 0, "ids": ["1"]})
+        self.assertEqual(out["days"][1], {"date": "2026-12-05", "complete": False, "originals": None,
+                                          "so_far": 1, "quotes": 0, "ids": ["2"]})
+        self.assertEqual(out["total"], 1)
+        self.assertEqual(out["incomplete_days"], 1)
+
     def test_lines_past_the_published_head_do_not_extend_coverage(self):
         self.diary.write("2026-12-03", [receipt(1, "2026-12-03T08:00:00Z", "x.post", id="1"),
                                         receipt(2, "2026-12-04T01:00:00Z", "github.comment", id=3)], head=1)

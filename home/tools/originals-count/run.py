@@ -328,7 +328,8 @@ def quoted_days(lines: list[dict], start: dt.date, end: dt.date, first: dt.date)
 # --- counting --------------------------------------------------------------------------------------------
 
 
-def count(head_seq: int, lines: list[dict], start: dt.date, end: dt.date) -> dict:
+def count(head_seq: int, lines: list[dict], start: dt.date, end: dt.date,
+          now: dt.datetime | None = None) -> dict:
     skipped = 0
     seen: set[str] = set()
     seen_seqs: set[int] = set()  # one receipt per seq: a seq read twice is one receipt
@@ -416,10 +417,17 @@ def count(head_seq: int, lines: list[dict], start: dt.date, end: dt.date) -> dic
             if kind == "x.quote":
                 bucket["quotes"] += 1
 
+    at = now or dt.datetime.now(dt.timezone.utc)
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=dt.timezone.utc)
     rows, total, zero_days, incomplete = [], 0, 0, 0
     for day, got in days.items():
         ends = dt.datetime.combine(day + dt.timedelta(days=1), dt.time(), dt.timezone.utc)
-        complete = newest is not None and newest >= ends
+        # A receipt dated ahead of now (a torn stamp, a clock that jumped)
+        # is not coverage from after the day ended: the day itself must
+        # have ended, or today reads complete at breakfast on the word
+        # of a receipt from tomorrow.
+        complete = newest is not None and newest >= ends and ends <= at
         row = {"date": day.isoformat(), "complete": complete}
         if complete:
             row.update(got)
@@ -477,7 +485,7 @@ def main(argv: list[str], now: dt.datetime | None = None, read=None) -> int:
             )
             lines += load(read, day, slack_end, skip=set(files))
             files += receipt_files(day, slack_end)
-        out = count(head_seq, lines, start, end)
+        out = count(head_seq, lines, start, end, now=now)
         code = 0
     except SourceError as exc:
         out = {"source_ok": False, "error": str(exc)}
