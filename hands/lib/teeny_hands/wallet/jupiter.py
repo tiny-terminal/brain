@@ -31,7 +31,18 @@ TIMEOUT_SECONDS = 20.0
 
 def quote_url() -> str:
     url = hand.setting("JUPITER_QUOTE_URL") or QUOTE_URL
-    if not (url.startswith("https://") or url.startswith("http://127.0.0.1:")):
+    parts = urllib.parse.urlsplit(url)
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    # A prefix is not a host: http://127.0.0.1:80@elsewhere is elsewhere,
+    # and the quote request carries the API key. Credentials, a query or a
+    # fragment are not part of an endpoint either (the query is appended).
+    if (parts.scheme not in ("https", "http") or not parts.hostname or port == -1
+            or parts.username is not None or parts.password is not None
+            or parts.query or parts.fragment or any(c.isspace() for c in url)
+            or (parts.scheme == "http" and parts.hostname != "127.0.0.1")):
         raise hand.HandError("JUPITER_QUOTE_URL must be an https URL")
     return url
 

@@ -19,7 +19,7 @@ from typing import Any, Callable
 
 from wallet.support import DAY, HOUR, OWN, STRANGER, T0, TINY, USDC_MAINNET, VENDOR, Failure, Scratch, balances
 from teeny_hands import hand  # noqa: E402 - after support puts hands/lib on the path
-from teeny_hands.wallet import buy, caps, pay, reads, store  # noqa: E402
+from teeny_hands.wallet import buy, caps, jupiter, pay, reads, store  # noqa: E402
 
 WALLET = Path(__file__).resolve().parents[2] / "wallet"
 REPO = Path(__file__).resolve().parents[3]
@@ -206,6 +206,19 @@ class BuyTest(Scratch):
         return caught.exception
 
     # --- a buy that goes out -----------------------------------------------------------------------
+
+    def test_a_quote_url_that_only_looks_local_is_refused(self):
+        # The host is after the @: a prefix check would send the API key
+        # over plain http to elsewhere. Credentials/query/fragment too.
+        for url in ("http://127.0.0.1:80@elsewhere.example/quote",
+                    "https://user:pass@api.jup.ag/swap/v1/quote",
+                    "https://api.jup.ag/swap/v1/quote?amount=1",
+                    "https://api.jup.ag/swap/v1/quote#frag"):
+            self.configure(JUPITER_QUOTE_URL=url)
+            with self.assertRaisesRegex(hand.HandError, "must be an https URL"):
+                jupiter.quote_url()
+        self.configure(JUPITER_QUOTE_URL=self.jupiter.url)
+        self.assertEqual(jupiter.quote_url(), self.jupiter.url)
 
     def test_a_buy_goes_out_through_the_core_and_is_recorded(self):
         out = buy.buy_tiny()["bought"]
