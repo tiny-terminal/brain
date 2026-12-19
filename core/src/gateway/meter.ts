@@ -344,6 +344,15 @@ export function listCostMicro(book: PriceBook | undefined, c: Charge): number | 
   return Math.round(usd);
 }
 
+/** The upstream's buyer-cost header as micro-dollars, or undefined: plain digits only.
+ * Number() also reads "1e6" as a million, "0x10" as 16, "1.5" as a fractional
+ * micro and "" as 0, so a header written that way would bill a charge at a
+ * cost it does not name (or as free). */
+export function buyerCostMicro(header: string | string[] | undefined): number | undefined {
+  if (typeof header !== "string" || !/^[0-9]{1,15}$/.test(header.trim())) return undefined;
+  return Number(header.trim());
+}
+
 /** Sends one span to the collector; a 4xx/5xx or a refused connection is retried a few times, then thrown. */
 export async function exportSpan(otlpUrl: string, span: Record<string, unknown>, backoffMs = 500, timeoutMs = 5000): Promise<void> {
   const url = new URL(`${otlpUrl.replace(/\/+$/, "")}/v1/traces`);
@@ -474,8 +483,8 @@ export async function startMeter(opts: MeterOptions): Promise<{ url: string; por
     try {
       charge.requestId = (up.headers["x-request-id"] as string | undefined) ?? undefined;
       charge.provider = (up.headers["x-si-provider-family"] as string | undefined) ?? undefined;
-      const header = Number(up.headers["x-si-buyer-cost-micro"]);
-      if (Number.isFinite(header) && header >= 0) charge.buyerCostMicro = header;
+      const header = buyerCostMicro(up.headers["x-si-buyer-cost-micro"]);
+      if (header !== undefined) charge.buyerCostMicro = header;
       const outHeaders: Record<string, string | string[]> = {};
       for (const [k, v] of Object.entries(up.headers)) if (v !== undefined && !HOP.has(k.toLowerCase())) outHeaders[k] = v;
       const type = String(up.headers["content-type"] ?? "");
