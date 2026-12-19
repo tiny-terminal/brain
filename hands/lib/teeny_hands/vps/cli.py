@@ -31,6 +31,36 @@ from typing import Any
 from .. import hand
 from . import actions, bills, client
 
+def _bounded(low: int, high: int, what: str):
+    def parse(value: str) -> int:
+        # Plain digits only: int() also reads "1_0", "+5", " 5" and other
+        # scripts' digits, and past Python's digit limit it raises a
+        # ValueError argparse echoes whole. A value wider than `high`
+        # is out of range without ever being converted.
+        if not value.isascii() or not value.isdigit():
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        stripped = value.lstrip("0") or "0"
+        if len(stripped) > len(str(high)):
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        number = int(stripped)
+        if not low <= number <= high:
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        return number
+
+    return parse
+
+def _max_usd(value: str) -> float:
+    # A plain decimal only: float() also reads "1_0.5", "+5", " 5",
+    # "1e2", "nan", "inf" and other scripts' digits.
+    whole, dot, frac = value.partition(".")
+    if (not value.isascii() or value.count(".") > 1
+            or not (whole.isdigit() or not whole)
+            or not (frac.isdigit() or not frac)
+            or not (whole or frac)
+            or len(whole.lstrip("0")) > 9):
+        raise argparse.ArgumentTypeError("--max-usd is a plain decimal")
+    return float(value)
+
 
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="hands/vps", description="Teeny's own servers on Vultr or EQVPS, under hard caps.")
@@ -44,7 +74,7 @@ def parser() -> argparse.ArgumentParser:
         return sub
 
     listing = verb("plans", lambda a, _: actions.plans(a.provider, a.max_usd, a.region), "plans and the caps", True)
-    listing.add_argument("--max-usd", type=float, default=None)
+    listing.add_argument("--max-usd", type=_max_usd, default=None)
     listing.add_argument("--region", default=None)
     verb("account", lambda a, _: actions.account(), "Vultr's credit and charges")
     verb("servers", lambda a, _: actions.servers(), "this hand's orders")
@@ -55,13 +85,13 @@ def parser() -> argparse.ArgumentParser:
     buy.add_argument("--region", default=None)
     buy.add_argument("--os", default=None)
     top = verb("topup", lambda a, _: actions.topup(a.usd, a.reason), "an EQVPS balance checkout")
-    top.add_argument("--usd", type=int, required=True)
+    top.add_argument("--usd", type=_bounded(1, 10**9, "--usd"), required=True)
     top.add_argument("--reason", required=True)
     gone = verb("destroy", lambda a, _: actions.destroy(a.provider, a.id, a.note), "destroy a server (operator)", True)
     gone.add_argument("id", metavar="ID")
     gone.add_argument("--note", required=True)
     rel = verb("release", lambda a, _: actions.release(a.id, a.note), "an order stops holding a slot (operator)")
-    rel.add_argument("id", type=int, metavar="ID")
+    rel.add_argument("id", type=_bounded(1, 2**62, "ID"), metavar="ID")
     rel.add_argument("--note", required=True)
     inv = verbs.add_parser("invoice", help="record a server invoice to pay (operator)").add_subparsers(dest="invoice_verb")
     rec = inv.add_parser("add", help="record one invoice; its address must be an allowlisted vendor")

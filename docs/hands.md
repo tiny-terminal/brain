@@ -3650,6 +3650,8 @@ hands/surplus sweep   # DRY_RUN=1 first to see the plan
 
 ## `vps`: Teeny's own servers on Vultr or EQVPS
 
+A numeric argument is plain ASCII digits only (`--max-usd` a plain decimal): `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 One hand, two providers, one ledger (`vps_orders`) and one set of caps.
 `--provider` picks one (default `VPS_PROVIDER`, else `vultr`).
 
