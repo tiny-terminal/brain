@@ -57,7 +57,9 @@ def _parse(text: str) -> Any:
 def items(text: str) -> list[dict]:
     text = text.strip()
     if text.startswith("```"):
-        text = text.split("\n", 1)[1] if "\n" in text else ""
+        # Only the fence and its language word are dropped: the JSON may
+        # start on the fence's own line, or the whole answer may be one line.
+        text = re.sub(r"^```[A-Za-z0-9_-]*[ \t]*", "", text, count=1)
         text = text.rsplit("```", 1)[0]
     starts = [i for i in (text.find("{"), text.find("[")) if i >= 0]
     if not starts:
