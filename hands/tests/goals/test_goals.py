@@ -421,6 +421,16 @@ class RankMathTest(unittest.TestCase):
         self.assertAlmostEqual(stats["p_hat"], (3 + 1) / (6 + 2))
         self.assertTrue(stats["in_band"])
 
+    def test_a_goal_resolved_in_the_future_is_in_neither_learning_window(self):
+        # A stamp ahead of now has not happened yet: it must not count as
+        # this fortnight's rate (3 future solves would read as 3/3 recent
+        # against 0/3 older, LP 0.6, instead of an empty recent window).
+        future = [g(i, "f", "solved", T0 + DAY) for i in range(1, 4)]
+        older = [g(i, "f", "failed", T0 - 20 * DAY) for i in range(4, 7)]
+        stats = rank.family_stats(future + older, T0)["f"]
+        self.assertAlmostEqual(stats["lp"], abs(1 / 2 - 1 / 5))
+        self.assertEqual(stats["solved"], 3)
+
     def test_a_family_always_solved_or_never_solved_is_out_of_the_band(self):
         always = [g(i, "easy", "solved", T0 - DAY) for i in range(1, 4)]
         never = [g(i, "hard", "failed", T0 - DAY) for i in range(4, 7)]

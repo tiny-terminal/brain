@@ -131,7 +131,11 @@ def family_stats(goals: list[Mapping[str, Any]], now: float) -> dict[str, Json]:
         won = g["status"] == "solved"
         f["solved" if won else "failed"] += 1
         age = now - float(g.get("resolved_at") or now)
-        bucket = "_recent" if age <= RECENT_DAYS * DAY else "_older" if age <= OLDER_DAYS * DAY else None
+        # A resolution stamped ahead of now (a torn row, a clock that moved)
+        # has not happened in either window yet: counting it as recent
+        # would let a future stamp steer this fortnight's learning rate.
+        bucket = ("_recent" if 0 <= age <= RECENT_DAYS * DAY
+                  else "_older" if RECENT_DAYS * DAY < age <= OLDER_DAYS * DAY else None)
         if bucket:
             f[bucket][0] += int(won)
             f[bucket][1] += 1
