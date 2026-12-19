@@ -107,6 +107,14 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self.run_cli(["20000"], "[]").returncode, 2)
         self.assertEqual(self.run_cli([], "{}").returncode, 2)
 
+    def test_a_bad_byte_count_or_body_is_a_clean_refusal_not_a_traceback(self):
+        for args, stdin in ((["abc"], "{}"), (["20000", "1.5"], "{}"), (["-1"], "{}"),
+                            (["20000", "-1"], "{}"), (["20000"], "{not json")):
+            with self.subTest(args=args, stdin=stdin):
+                done = self.run_cli(args, stdin)
+                self.assertEqual(done.returncode, 2, done.stderr)
+                self.assertNotIn("Traceback", done.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

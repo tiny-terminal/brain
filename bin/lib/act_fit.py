@@ -150,9 +150,20 @@ def main(argv: list[str]) -> int:
     if len(argv) not in (2, 3):
         print("usage: act_fit.py SHARE [TOTAL] < INPUTS_JSON", file=sys.stderr)
         return 2
-    share = int(argv[1])
-    total = int(argv[2]) if len(argv) == 3 else None
-    inputs = json.load(sys.stdin)
+    try:
+        share = int(argv[1])
+        total = int(argv[2]) if len(argv) == 3 else None
+    except ValueError:
+        print("act_fit.py: SHARE and TOTAL are byte counts", file=sys.stderr)
+        return 2
+    if share < 0 or (total is not None and total < 0):
+        print("act_fit.py: SHARE and TOTAL are byte counts", file=sys.stderr)
+        return 2
+    try:
+        inputs = json.load(sys.stdin)
+    except json.JSONDecodeError as error:
+        print(f"act_fit.py: the inputs are not JSON: {error}", file=sys.stderr)
+        return 2
     if not isinstance(inputs, dict):
         print("act_fit.py: the inputs are not a JSON object", file=sys.stderr)
         return 2
