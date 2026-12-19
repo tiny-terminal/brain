@@ -37,8 +37,27 @@ class ReadCache:
 
     def _key(self, kind: str, parts: tuple[Any, ...]) -> str:
         scope = hashlib.sha256((hand.setting(self.key_setting) or "").encode()).hexdigest()[:16]
-        raw = json.dumps([kind, scope, *parts], default=str)
+        raw = json.dumps([kind, scope, *[self._encode(part) for part in parts]])
         return f"{kind}:{hashlib.sha256(raw.encode()).hexdigest()[:32]}"
+
+    @classmethod
+    def _encode(cls, value: Any) -> Any:
+        """A part with its type on it, so parts that merely spell alike
+        in JSON -- a tuple and a list, an int dict key and a string one,
+        an object and its str() -- never share a cache entry. A part
+        with no encoding raises TypeError and the read goes uncached."""
+        if value is None or isinstance(value, (bool, int, str)):
+            return [type(value).__name__, value]
+        if isinstance(value, float):
+            return ["float", repr(value)]
+        if isinstance(value, bytes):
+            return ["bytes", value.hex()]
+        if isinstance(value, (list, tuple)):
+            return [type(value).__name__, [cls._encode(item) for item in value]]
+        if isinstance(value, Mapping):
+            return ["dict", [[cls._encode(k), cls._encode(v)]
+                              for k, v in sorted(value.items(), key=lambda kv: repr(kv[0]))]]
+        raise TypeError(f"uncacheable part {type(value).__name__}")
 
     def _warn(self, message: str) -> None:
         print(f"hands/{self.table[: -len('_cache')]}: {message}", file=sys.stderr)
@@ -76,7 +95,12 @@ class ReadCache:
         """`fetch()`'s answer, from the store while it is fresh."""
         if not hand.flag(self.enabled_setting, True):
             return fetch()
-        key = self._key(kind, parts)
+        try:
+            key = self._key(kind, parts)
+        except (TypeError, ValueError, RecursionError):
+            # A part the key cannot tell from another spelling is no
+            # key at all: ask the service, cache nothing.
+            return fetch()
         hit = self._read(key)
         if hit is not _MISS:
             return hit

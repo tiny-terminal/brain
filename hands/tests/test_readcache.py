@@ -58,6 +58,29 @@ class ReadCacheTest(unittest.TestCase):
         self.assertIs(self.cache.cached("item", (), fetch), value)
         self.assertEqual(len(calls), 2)
 
+    def test_parts_that_only_spell_alike_never_share_an_entry(self):
+        # The key used to be plain JSON with default=str, so a tuple
+        # part and a list part (and an int dict key and a string one,
+        # and any object and its str()) hashed to one entry and the
+        # second read was answered with the first read's value.
+        calls = []
+
+        def fetch_for(tag):
+            def fetch():
+                calls.append(tag)
+                return {"tag": tag}
+            return fetch
+
+        self.assertEqual(self.cache.cached("item", (("a", "b"),), fetch_for("tuple")), {"tag": "tuple"})
+        self.assertEqual(self.cache.cached("item", (["a", "b"],), fetch_for("list")), {"tag": "list"})
+        self.assertEqual(self.cache.cached("item", ({1: "x"},), fetch_for("int-key")), {"tag": "int-key"})
+        self.assertEqual(self.cache.cached("item", ({"1": "x"},), fetch_for("str-key")), {"tag": "str-key"})
+        # A part with no encoding is asked for, never cached under a
+        # spelling another part could claim.
+        self.assertEqual(self.cache.cached("item", ({"a", "b"},), fetch_for("set")), {"tag": "set"})
+        self.assertEqual(self.cache.cached("item", ({"a", "b"},), fetch_for("set")), {"tag": "set"})
+        self.assertEqual(calls, ["tuple", "list", "int-key", "str-key", "set", "set"])
+
     def test_a_kind_with_no_ttl_is_still_returned(self):
         self.assertEqual(self.cache.cached("other", (), lambda: {"ok": True}), {"ok": True})
 
