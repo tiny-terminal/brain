@@ -311,6 +311,30 @@ def _github_error(error: Exception) -> str:
     return f"GitHub could not be read (HTTP {status})" if status else "GitHub could not be read"
 
 
+def _pages(gh: GitHubApi, path: str, query: list[tuple[str, str]]) -> list[Any]:
+    """Every item of a list endpoint, page by page: GitHub answers at most
+    100 at a time, and this repository has well over a thousand open pull
+    requests, so one page would count only the newest hundred and read the
+    rest as closed. An item a page repeats (one opened or closed while I
+    read) counts once, by its number."""
+    out: list[Any] = []
+    seen: set[int] = set()
+    for page in range(1, 101):
+        got = gh.call("GET", path, [*query, ("per_page", "100"), ("page", str(page))])
+        if not isinstance(got, list):
+            break
+        for item in got:
+            number = item.get("number") if isinstance(item, Mapping) else None
+            if isinstance(number, int) and not isinstance(number, bool):
+                if number in seen:
+                    continue
+                seen.add(number)
+            out.append(item)
+        if len(got) < 100:
+            break
+    return out
+
+
 def issue_queues(gh: GitHubApi, repo: str) -> list[Queue]:
     owner, name = split_repo(repo)
     out = []
@@ -318,8 +342,8 @@ def issue_queues(gh: GitHubApi, repo: str) -> list[Queue]:
         queue = Queue(f"issues:{label}", f"Open issues labelled `{label}`",
                       settle="read each one and close it, or answer it there")
         try:
-            got = gh.call("GET", f"/repos/{owner}/{name}/issues",
-                          [("state", "open"), ("labels", label), ("per_page", "100")])
+            got = _pages(gh, f"/repos/{owner}/{name}/issues",
+                         [("state", "open"), ("labels", label)])
         except GitHubError as error:
             queue.error = _github_error(error)
             out.append(queue)
@@ -336,7 +360,7 @@ def issue_queues(gh: GitHubApi, repo: str) -> list[Queue]:
 
 def open_pulls(gh: GitHubApi, repo: str) -> list[Json]:
     owner, name = split_repo(repo)
-    got = gh.call("GET", f"/repos/{owner}/{name}/pulls", [("state", "open"), ("per_page", "100")])
+    got = _pages(gh, f"/repos/{owner}/{name}/pulls", [("state", "open")])
     pulls = []
     for item in got if isinstance(got, list) else []:
         if not isinstance(item, Mapping) or not isinstance(item.get("number"), int):
@@ -488,7 +512,7 @@ def render_short(queues: list[Queue], now: float) -> str:
 def find_issue(gh: GitHubApi, repo: str) -> int | None:
     """The open digest issue of my own, the oldest when there are several."""
     owner, name = split_repo(repo)
-    got = gh.call("GET", f"/repos/{owner}/{name}/issues", [("state", "open"), ("labels", LABEL), ("per_page", "20")])
+    got = _pages(gh, f"/repos/{owner}/{name}/issues", [("state", "open"), ("labels", LABEL)])
     numbers = [int(i["number"]) for i in (got if isinstance(got, list) else [])
                if isinstance(i, Mapping) and "pull_request" not in i and isinstance(i.get("number"), int)
                and isinstance(i.get("user"), Mapping) and is_own(str(i["user"].get("login") or ""))]

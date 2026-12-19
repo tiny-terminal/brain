@@ -17,6 +17,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import unittest
 from pathlib import Path
 
 from gh.support import T0, TOKEN, Scratch
@@ -167,6 +168,45 @@ class Fixture(Scratch):
         for text in texts:
             for word in ("STRANGERWORDS", "STRANGERTITLE", "SOL", TOKEN, "developer mode"):
                 self.assertNotIn(word, text)
+
+
+class PagingTest(unittest.TestCase):
+    """GitHub answers a list 100 at a time; the queues are every page, not
+    the newest hundred (this repository has over a thousand open pulls, so
+    a frozen draft or a stuck audit past the first page read as closed)."""
+
+    class Gh:
+        def __init__(self, pages):
+            self.pages = pages  # (path, label or None, page) -> items
+
+        def call(self, method, path, query=(), body=None):
+            q = dict(query)
+            return self.pages.get((path, q.get("labels"), int(q.get("page", "1"))), [])
+
+    def test_a_queue_past_the_first_page_is_counted_once(self):
+        def issue(number):
+            return {"number": number, "created_at": iso(T0 - number * DAY), "labels": [{"name": "help wanted"}]}
+
+        pages = {("/repos/tiny-terminal/brain/issues", "help wanted", 1): [issue(n) for n in range(1, 101)],
+                 # #100 again: it moved while I read; #101 is the oldest and was past the first page.
+                 ("/repos/tiny-terminal/brain/issues", "help wanted", 2): [issue(100), issue(101)]}
+        queues = {q.key: q for q in digest.issue_queues(self.Gh(pages), "tiny-terminal/brain")}
+        queue = queues["issues:help wanted"]
+        self.assertEqual(queue.count, 101)
+        self.assertIn("#101", queue.refs)
+        self.assertEqual(digest.age(T0 - queue.oldest), "101d")
+
+    def test_a_frozen_draft_past_the_first_page_is_still_open(self):
+        def pull(number, **more):
+            return {"number": number, "draft": False, "head": {"ref": "fix/thing"}, "labels": [],
+                    "created_at": iso(T0 - DAY), **more}
+
+        frozen = pull(101, draft=True, head={"ref": "teeny/frozen-guard"},
+                      labels=[{"name": "needs-operator"}])
+        pages = {("/repos/tiny-terminal/brain/pulls", None, 1): [pull(n) for n in range(1, 101)],
+                 ("/repos/tiny-terminal/brain/pulls", None, 2): [frozen]}
+        pulls = digest.open_pulls(self.Gh(pages), "tiny-terminal/brain")
+        self.assertEqual([p["number"] for p in pulls if digest._frozen(p)], [101])
 
 
 class GatherTest(Fixture):
