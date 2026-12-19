@@ -121,6 +121,16 @@ class DeployTest(unittest.TestCase):
     def test_words_the_guard_holds_are_never_published(self):
         self.refused(self.job(files={"index.html": "<p>what a retard</p>"}), "held")
 
+    def test_held_words_in_any_text_file_are_never_published(self):
+        # Every public word goes through the guard, not only the page's:
+        # a data file, a script, a stylesheet and a source map are served
+        # as they are written, and an attribute's words are on the page.
+        for name in ("data.json", "app.js", "app.mjs", "style.css", "feed.xml", "rows.csv", "app.js.map"):
+            with self.subTest(name=name):
+                slug = "req-1-held-" + name.replace(".", "-")
+                self.refused(self.job(slug=slug, files={"index.html": "<p>hi</p>", name: "what a retard"}), "held")
+        self.refused(self.job(slug="req-1-held-alt", files={"index.html": '<img alt="what a retard">'}), "held")
+
     def test_only_a_shipped_build_of_a_safe_name(self):
         self.refused(self.job(slug="req-3-wip", status="claimed"), "status")
         self.refused(self.job(slug="self-4-x", kind="self"), "kind")

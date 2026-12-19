@@ -15,8 +15,10 @@ the whole site under DEPLOY_MAX_BYTES. The nginx vhost serves the folder as
 files with no interpreter, GET and HEAD only, and a Content-Security-Policy
 that keeps a page from loading or posting anywhere but its own subdomain.
 
-Every public word goes through the guard: each text file (HTML, Markdown,
-plain text, SVG) is screened by the outbound lexicon (`held`), and a page
+Every public word goes through the guard: each text file (every static
+file that is words rather than a picture or a font: HTML, CSS, script,
+JSON, XML, CSV, a source map, Markdown, plain text, SVG) is screened by
+the outbound lexicon (`held`), and a page
 with a form (`form`: a static site never collects anything) or a script
 that loads from elsewhere (`remote_script`) is refused. The site's name is
 the job's slug, never chosen freely: a name cannot be used to impersonate.
@@ -43,7 +45,7 @@ Json = dict[str, Any]
 #: The only files a site may hold, by extension.
 STATIC = (".html", ".htm", ".css", ".js", ".mjs", ".json", ".txt", ".md", ".svg", ".png", ".jpg", ".jpeg",
           ".gif", ".webp", ".ico", ".woff", ".woff2", ".xml", ".csv", ".map")
-TEXT = (".html", ".htm", ".md", ".txt", ".svg")
+TEXT = (".html", ".htm", ".css", ".js", ".mjs", ".json", ".txt", ".md", ".svg", ".xml", ".csv", ".map")
 SITE_DIRS = ("site", "public", "dist", "docs")
 MAX_FILES = 500
 #: Names nobody's build may take: they mean something on any domain.
@@ -141,17 +143,20 @@ def check(folder: Path) -> list[tuple[Path, int]]:
             files.append((rel, size))
             if len(files) > MAX_FILES:
                 raise hand.Refused(f"the site has more than {MAX_FILES} files", rule="size")
-            if path.suffix.lower() in TEXT or path.suffix.lower() in (".js", ".mjs"):
+            if path.suffix.lower() in TEXT:
                 text = path.read_text(encoding="utf-8", errors="replace")
                 if path.suffix.lower() in (".html", ".htm", ".svg"):
                     if FORM.search(text):
                         raise hand.Refused(f"{rel}: a static site collects nothing (no forms)", rule="form")
                     if REMOTE_SCRIPT.search(text):
                         raise hand.Refused(f"{rel}: no script loaded from elsewhere", rule="remote_script")
-                if path.suffix.lower() in TEXT:
-                    found = screen_text(re.sub(r"<[^>]+>", " ", text), OUTBOUND)
-                    if found is not None:
-                        raise hand.Refused(f"{rel}: the guard held its words ({found.category})", rule="held")
+                # The words as they will be served, tags and all: stripping
+                # tags first took an attribute's words (a title, an alt)
+                # out of the screen, and in a data file it took out
+                # anything written between < and >.
+                found = screen_text(text, OUTBOUND)
+                if found is not None:
+                    raise hand.Refused(f"{rel}: the guard held its words ({found.category})", rule="held")
     if not any(rel.as_posix() in ("index.html", "index.htm") for rel, _ in files):
         raise hand.Refused("the site has no index.html at its root", rule="no_index")
     return files
