@@ -31,6 +31,14 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_swiss_ahv_is_taken_out(self):
+        self.assertEqual(scrub('ahv 756.1234.5678.97 ok'), 'ahv [redacted] ok')
+        self.assertEqual(scrub('ahv 756.9876.5432.10 ok'), 'ahv [redacted] ok')
+        self.assertEqual(scrub('ahv 757.1234.5678.97 ok'), 'ahv 757.1234.5678.97 ok')
+        self.assertEqual(scrub('ahv 756.1234.5678.9 ok'), 'ahv 756.1234.5678.9 ok')
+        self.assertEqual(scrub('ahv 7561234567897 ok'), 'ahv 7561234567897 ok')
+        self.assertEqual(scrub('ahv 756-1234-5678-97 ok'), 'ahv 756-1234-5678-97 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
