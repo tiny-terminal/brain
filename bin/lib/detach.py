@@ -93,9 +93,27 @@ def _unfinished(path: Path) -> str | None:
     return lines[-1] if lines and lines[-1].startswith("--- ") else None
 
 
+def _under(path: Path, root: Path) -> bool:
+    """Whether PATH lies strictly under ROOT, symlink components followed."""
+    resolved, base = path.resolve(), root.resolve()
+    return resolved != base and resolved.is_relative_to(base)
+
+
 def start(log: str, command: list[str], lock: str | None = None) -> dict:
     state = hand.state_dir()
-    path = state / log
+    rel = Path(log)
+    # --log names a path under state/ (the usage line), and the job's temp
+    # dir is state/tmp/<log without its suffix>, emptied first under
+    # --lock. A log that is absolute or climbs out with .. puts both
+    # outside state/: the log appends there, and the emptying removes a
+    # directory tree there (../../outside.log empties the checkout's
+    # outside/); "." names state/ and state/tmp themselves. Refuse before
+    # anything is touched.
+    if rel.is_absolute() or not rel.parts or ".." in rel.parts:
+        return {"ok": False, "error": f"--log {log!r} is not a log path under state/"}
+    path = state / rel
+    if not _under(path, state) or not _under(state / "tmp" / rel.with_suffix(""), state):
+        return {"ok": False, "error": f"--log {log!r} is not a log path under state/"}
     shown = str(path.relative_to(state.parent)) if path.is_relative_to(state.parent) else str(path)
     if lock and _held(lock):
         return {"ok": True, "kind": "busy", "skipped": f"the last {lock} is still running", "log": shown}

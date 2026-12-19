@@ -128,6 +128,37 @@ class DetachTmpdirTest(unittest.TestCase):
         self.assertIn("2026-11-23T08:30:11Z", note["error"])
         self.assertTrue(lines[2].startswith("--- "))
 
+    def test_a_log_path_outside_state_starts_nothing_and_empties_nothing(self):
+        # --log names a path under state/, and under --lock the job's temp
+        # dir (state/tmp/<log without its suffix>) is emptied first. A log
+        # that climbs out or is absolute would append outside state/ and
+        # empty a directory tree there; "." names state/tmp itself.
+        base = Path(self.tmp.name)
+        cases = []
+        climbing = self.root / "outside"
+        climbing.mkdir(parents=True)
+        (climbing / "keep").write_text("not a temp dir")
+        cases.append(("../../outside.log", climbing, self.root / "outside.log"))
+        absolute = base / "abs"
+        absolute.mkdir()
+        (absolute / "keep").write_text("not a temp dir")
+        cases.append((str(base / "abs.log"), absolute, base / "abs.log"))
+        own_tmp = self.root / "state" / "tmp"
+        own_tmp.mkdir(parents=True)
+        (own_tmp / "keep").write_text("another job's temp files")
+        cases.append((".", own_tmp, None))
+        for log, emptied, written in cases:
+            with self.subTest(log=log):
+                env = dict(os.environ, TEENY_ROOT=str(self.root))
+                proc = subprocess.run([sys.executable, str(DETACH), "--log", log, "--lock", "job", "--",
+                                       sys.executable, "-c", "pass"],
+                                      capture_output=True, text=True, env=env, timeout=60)
+                self.assertNotEqual(proc.returncode, 0, proc.stdout)
+                self.assertFalse(json.loads(proc.stdout.strip().splitlines()[-1])["ok"])
+                self.assertTrue((emptied / "keep").exists())
+                if written is not None:
+                    self.assertFalse(written.exists())
+
     def test_a_run_that_said_how_it_ended_gets_no_note(self):
         log = self.root / "state" / "job" / "run.log"
         log.parent.mkdir(parents=True)
