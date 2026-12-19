@@ -79,6 +79,11 @@ class WhatMayTrain(unittest.TestCase):
         self.assertEqual(clean.keep("it costs $2.50 today"), "price")
         self.assertEqual(clean.keep("it costs $1,234.56 today"), "price")
         self.assertEqual(clean.keep("sold for $12,345,678.90"), "price")
+        # A price is a price in euros or pounds too: only the dollar
+        # sign was read, so these trained while the same $ price did not.
+        self.assertEqual(clean.keep("it costs \u20ac2.50 today"), "price")
+        self.assertEqual(clean.keep("sold for \u00a31,234.56 today"), "price")
+        self.assertEqual(clean.keep("we hit \u20ac3m today"), "price")
         self.assertEqual(clean.keep("market cap is up"), "price")
         self.assertEqual(clean.keep("$1 by december, mark it"), "dated_prophecy")
 
