@@ -178,6 +178,16 @@ class XDmsTest(unittest.TestCase):
         self.assertEqual(len(core.calls), 1)
         self.assertEqual(len(got["threads"]), 1)
 
+    def test_a_message_with_no_readable_time_is_rendered_with_no_time(self):
+        # json.loads reads NaN/Infinity/1e999 as non-finite floats; one such
+        # message must not crash the turn that carries the rest.
+        for at in (float("nan"), float("inf"), 10**30, True):
+            conv = conversation()
+            conv["messages"][0]["at"] = at
+            got = x_dms.render(conv)
+            self.assertIn('"at": null', got)
+            self.assertIn("text of e1", got)
+
     def test_parse(self):
         self.assertEqual(x_dms.parse('```json\n{"action": "reply", "text": "hi"}\n```'), {"action": "reply", "text": "hi"})
         self.assertIsNone(x_dms.parse({"text": '{"action": "reply", "text": "  "}'}))
