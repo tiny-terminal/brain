@@ -166,6 +166,11 @@ check "and never calls hands/gh" bash -c "! grep -q '^gh ' '$FAKE_CALLS'"
 check "there is no latch to resume" bash -c "! '$evolve' resume >/dev/null 2>&1"
 check "and status names no halt" test "$("$evolve" status 2>/dev/null | jq 'has("halt")')" = false
 check "a bad threshold refuses the run" bash -c "printf 'EVOLVE_CANDIDATES=99\n' >'$root/secrets/evolve.env'; ! '$evolve' run 2>/dev/null"
+check "none among the skipped surfaces skips nothing, not the rest of the list" \
+  env PYTHONPATH="$repo/bin/lib" python3 -c 'import evolve_selection as sel
+assert sel.surfaces("none,moltbook") == ()
+assert sel.surfaces("moltbook, none") == ()
+assert sel.surfaces("moltbook") == ("moltbook",)' 
 
 # --- the publish rule: no detectable difference is not a pass ---------------------------------
 # A fresh root with the same stand-in hands, and the rule at its defaults.

@@ -85,7 +85,9 @@ def surfaces(setting: Any) -> tuple[str, ...]:
     """The surfaces a comma-separated SETTING names, lowercased; none for
     `none`."""
     names = [w.strip().lower() for w in str(setting or "").split(",")]
-    return tuple(n for n in names if n and n != NO_SURFACES)
+    if NO_SURFACES in names:
+        return ()
+    return tuple(n for n in names if n)
 
 
 def _texts(item: Any) -> list[str]:
