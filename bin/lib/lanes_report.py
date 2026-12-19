@@ -56,9 +56,11 @@ def rows(ledger: Path, days: list[str]) -> list[tuple[str, dict[str, Any]]]:
 
 
 def report(lanes_toml: Path, ledger: Path, days: int, today: dt.date | None = None) -> dict[str, Any]:
-    if days < 1:
-        raise ValueError("DAYS must be at least 1")
     today = today or dt.datetime.now(dt.timezone.utc).date()
+    if days < 1 or days > today.toordinal():
+        # A span reaching before year 1 has no first day to name; refuse it
+        # like any other bad count instead of dying in the date arithmetic.
+        raise ValueError(f"DAYS must be between 1 and {today.toordinal()}")
     span = [(today - dt.timedelta(days=n)).isoformat() for n in range(days - 1, -1, -1)]
     limits = caps(lanes_toml)
     lane_day: dict[tuple[str, str], int] = {}

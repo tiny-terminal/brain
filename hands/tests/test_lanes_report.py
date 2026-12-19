@@ -111,6 +111,18 @@ class LanesReportTest(unittest.TestCase):
         bad = subprocess.run([sys.executable, "-I", str(script), str(self.toml), str(self.ledger), "zero"], capture_output=True, text=True)
         self.assertEqual(bad.returncode, 2)
 
+    def test_a_day_count_reaching_before_year_one_is_refused_not_a_crash(self):
+        # 999999999 is a whole number, so int() takes it, but the span it
+        # asks for starts before date.min: that is a bad count (exit 2),
+        # not an OverflowError traceback out of the date arithmetic.
+        with self.assertRaises(ValueError):
+            lanes_report.report(self.toml, self.ledger, 999999999, today=TODAY)
+        script = REPO / "bin" / "lib" / "lanes_report.py"
+        bad = subprocess.run([sys.executable, "-I", str(script), str(self.toml), str(self.ledger), "999999999"],
+                             capture_output=True, text=True)
+        self.assertEqual(bad.returncode, 2, bad.stderr)
+        self.assertNotIn("Traceback", bad.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
