@@ -13,10 +13,15 @@ from . import events
 
 
 def _days(value: str) -> int:
-    number = int(value)
-    if not 1 <= number <= 14:
+    # Plain digits only: int() also reads "1_0", "+5", " 5" and other
+    # scripts' digits, and past Python's digit limit it raises a
+    # ValueError argparse echoes whole.
+    if not value.isascii() or not value.isdigit():
         raise argparse.ArgumentTypeError("--days is 1..14")
-    return number
+    stripped = value.lstrip("0") or "0"
+    if len(stripped) > 2 or not 1 <= int(stripped) <= 14:
+        raise argparse.ArgumentTypeError("--days is 1..14")
+    return int(stripped)
 
 
 def parser() -> argparse.ArgumentParser:

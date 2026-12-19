@@ -3989,6 +3989,8 @@ once a run; a playbook not yet written is skipped).
 
 ## `lore`: proof events for lore episodes
 
+`--days` is plain ASCII digits only: `1_0`, `+7` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 Teeny's own hand (docs/roadmap.md, A13). Reads only; DRY_RUN does not apply.
 
 | Verb | | Does |
