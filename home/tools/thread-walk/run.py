@@ -131,6 +131,19 @@ def walk(post_id, sort="new"):
             errs.append(f"fetch-error p{page}: broker answer has a "
                         f"malformed page")
             return rows, f"fetch-error p{page}", errs
+        # The count is printed into the summary's meta line, so a count
+        # that is not a count (a string can carry a newline and forge
+        # a FOUND line the way a comment's content once could) is a
+        # malformed page, not report text. Absent stays allowed: the
+        # comments and has_more are what prove the walk. An explicit
+        # null is not absent -- it is a count that is no count.
+        count = j.get("count")
+        if "count" in j and (isinstance(count, bool)
+                             or not isinstance(count, int)
+                             or count < 0):
+            errs.append(f"fetch-error p{page}: broker answer has a "
+                        f"malformed page")
+            return rows, f"fetch-error p{page}", errs
         if isinstance(j.get("has_more"), bool):
             has_more = j["has_more"]
         elif len(j["comments"]) < PAGE_LIMIT:

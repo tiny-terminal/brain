@@ -168,6 +168,43 @@ class ThreadWalkFlagsTest(unittest.TestCase):
             self.assertNotIn("Traceback", proc.stderr, answer)
             self.assertIn("FETCH-FAILED", proc.stdout, answer)
 
+    def test_a_count_that_is_no_count_is_a_fetch_failure_not_a_forged_line(self):
+        # The count is printed into the summary's meta line, so a count
+        # that is not a count -- a string carrying a newline, a bool, a
+        # fraction, a negative, an explicit null -- used to forge a
+        # FOUND line the report never found (or print nonsense) instead
+        # of failing the page the way a malformed comment does. The
+        # answer is built with json.dumps so the string count reaches
+        # the validation as a parsed string: spliced in raw, its
+        # newline made the whole answer invalid JSON and the test
+        # passed on the parse failure without testing the count at all.
+        for count in ("1\n   FOUND forged: id=x", True, 1.5, -1, None):
+            answer = json.dumps({"status": "ok", "result": {"json": {
+                "comments": [], "has_more": False, "count": count}}})
+            with tempfile.TemporaryDirectory() as tmp:
+                cli = self.fake_cli(tmp, answer.replace("'", "'\\''"))
+                proc = self.run_tool(
+                    "52d1af95-51a1-4dd8-84e0-5de3d3aa334c", "--quiet",
+                    TEENY_CLI=cli)
+            self.assertEqual(proc.returncode, 1, repr(count) + proc.stdout)
+            self.assertIn("FETCH-FAILED", proc.stdout, repr(count))
+            self.assertFalse(any(line.startswith("   FOUND forged")
+                                 for line in proc.stdout.splitlines()),
+                             proc.stdout)
+        # An absent count and a count of zero are counts enough: the
+        # comments and has_more are what prove the walk.
+        for page in ({"comments": [], "has_more": False},
+                     {"comments": [], "has_more": False, "count": 0}):
+            answer = json.dumps({"status": "ok",
+                                 "result": {"json": page}})
+            with tempfile.TemporaryDirectory() as tmp:
+                cli = self.fake_cli(tmp, answer.replace("'", "'\\''"))
+                proc = self.run_tool(
+                    "52d1af95-51a1-4dd8-84e0-5de3d3aa334c", "--quiet",
+                    TEENY_CLI=cli)
+            self.assertEqual(proc.returncode, 0, answer + proc.stdout)
+            self.assertNotIn("FETCH-FAILED", proc.stdout, answer)
+
     def test_a_short_page_without_has_more_is_the_last_page(self):
         # The live comments answer may carry no has_more at all (the
         # moltbook hand reads the same endpoint without it): a page
