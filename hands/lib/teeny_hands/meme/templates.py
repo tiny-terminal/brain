@@ -209,7 +209,13 @@ def _render(meta: Json, lines: list[str], style: str | None) -> Any:
     if status not in (200, 201) or not isinstance(made, dict) or not isinstance(made.get("url"), str):
         raise hand.HandError(f"the meme service answered {status} when asked for the meme")
     parts = urllib.parse.urlsplit(made["url"])
-    if not parts.path.startswith("/images/"):
+    # The address of the image I asked for: /images/<this template>/...,
+    # with no dot segment (plain or percent-encoded) walking the fetch
+    # back out of /images/ to another of the service's routes, and no
+    # other template's image saved under this one's name.
+    segments = urllib.parse.unquote(parts.path).split("/")
+    if (len(segments) < 4 or segments[1] != "images" or segments[2] != meta["id"]
+            or not segments[3] or any(segment in (".", "..") for segment in segments)):
         raise hand.HandError("the meme service answered an address that is not an image's")
     status, kind, raw = _open("GET", parts.path + (f"?{parts.query}" if parts.query else ""), timeout=60.0,
                               limit=MAX_RENDER_BYTES)

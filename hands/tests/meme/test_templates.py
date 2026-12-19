@@ -55,6 +55,7 @@ class FakeMemegen:
         self.image_status = 200
         self.image_type = "image/png"
         self.image_body = png()
+        self.image_url = None
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -86,7 +87,7 @@ class FakeMemegen:
                 fake.posted.append(body)
                 known = any(t["id"] == body.get("template_id") for t in TEMPLATES)
                 text = "/".join(quote(t.replace(" ", "_")) for t in body.get("text", []))
-                url = f"http://localhost:5000/images/{body.get('template_id')}/{text}.png"
+                url = fake.image_url or f"http://localhost:5000/images/{body.get('template_id')}/{text}.png"
                 if body.get("style"):
                     url += "?style=" + quote(",".join(body["style"]), safe=":/")
                 return self.send(201 if known else 404, {"url": url})
@@ -208,6 +209,21 @@ class RenderTest(Service):
         with self.assertRaises(hand.Refused) as caught:
             templates.render({"template": "drake", "lines": ["a", "b"], "teeny": "secrets/x.png"})
         self.assertEqual(caught.exception.detail["rule"], "path")
+
+    def test_a_render_address_for_another_template_or_outside_images_is_not_fetched(self):
+        # The address the service answers must be this template's image:
+        # another template's would be saved under this one's name, and a
+        # dot segment walks the fetch out of /images/ to another route.
+        for url in ("http://localhost:5000/images/cmm/other.png",
+                    "http://localhost:5000/images/drake/../../templates/",
+                    "http://localhost:5000/images/drake/%2e%2e/%2e%2e/templates/",
+                    "http://localhost:5000/images/drake/"):
+            with self.subTest(url=url):
+                self.fake.image_url = url
+                with self.assertRaises(hand.HandError):
+                    templates.render({"template": "drake", "lines": ["a", "b"]})
+        self.assertEqual(self.fake.fetched, [])
+        self.assertEqual(list((self.root / "state" / "media").glob("meme-*")), [])
 
     def test_an_oversized_render_is_refused_and_nothing_is_saved(self):
         self.fake.image_body = b"\x89PNG" + b"\0" * (templates.MAX_RENDER_BYTES + 10)
