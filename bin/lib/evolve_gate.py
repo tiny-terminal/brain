@@ -734,7 +734,10 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
                 out.append(change.path)
             continue
         interp, args = match.group(1), match.group(2)
-        if interp.endswith(("sh", "bash")) or (
+        # rush ends in "sh" but is not a shell shellcheck reads
+        # (SC1071): naming one is not a shellcheck failure to refuse on.
+        if (interp.endswith(("sh", "bash"))
+                and interp.rsplit("/", 1)[-1] != "rush") or (
                 interp.endswith("env") and re.search(r"\b(sh|bash)\b", args)):
             out.append(change.path)
     return out
