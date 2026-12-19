@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_iccid_is_taken_out(self):
+        self.assertEqual(scrub('sim 8901234567890123456 ok'), 'sim [redacted] ok')
+        self.assertEqual(scrub('sim 89012345678901234567 ok'), 'sim [redacted] ok')
+        self.assertEqual(scrub('sim 8801234567890123456 ok'), 'sim 8801234567890123456 ok')
+        self.assertEqual(scrub('sim 890123456789012345 ok'), 'sim 890123456789012345 ok')
+        self.assertEqual(scrub('sim 890123456789012345678 ok'), 'sim 890123456789012345678 ok')
+        self.assertEqual(scrub('sim A8901234567890123456 ok'), 'sim A8901234567890123456 ok')
+        self.assertEqual(scrub('sim 8901234567890123456A ok'), 'sim 8901234567890123456A ok')
+        self.assertEqual(scrub('sim 89-0123-4567-8901-23456 ok'), 'sim 89-0123-4567-8901-23456 ok')
+        self.assertEqual(scrub('sim 8901 2345 6789 0123 456 ok'), 'sim 8901 2345 6789 0123 456 ok')
+        self.assertEqual(scrub('sim 1234567890123456789 ok'), 'sim 1234567890123456789 ok')
+        self.assertEqual(scrub('sim 89abcdefghijklmnopq ok'), 'sim 89abcdefghijklmnopq ok')
+        self.assertEqual(scrub('sim 890123456789012345A ok'), 'sim 890123456789012345A ok')
+
 
 if __name__ == "__main__":
     unittest.main()
