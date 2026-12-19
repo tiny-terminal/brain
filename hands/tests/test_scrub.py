@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_isni_is_taken_out(self):
+        self.assertEqual(scrub('creator 0000 0001 2345 6789 ok'), 'creator [redacted] ok')
+        self.assertEqual(scrub('creator 0000 0001 2345 678X ok'), 'creator [redacted] ok')
+        self.assertEqual(scrub('creator 0000000123456789 ok'), 'creator 0000000123456789 ok')
+        self.assertEqual(scrub('creator 0000 0001 2345 ok'), 'creator 0000 0001 2345 ok')
+        self.assertEqual(scrub('creator 0000 0001 2345 6789 0000 ok'), 'creator 0000 0001 2345 6789 0000 ok')
+        self.assertEqual(scrub('creator 000 0001 2345 6789 ok'), 'creator 000 0001 2345 6789 ok')
+        self.assertEqual(scrub('creator 00000 0001 2345 6789 ok'), 'creator 00000 0001 2345 6789 ok')
+        self.assertEqual(scrub('creator 0000 0001 2345 678x ok'), 'creator 0000 0001 2345 678x ok')
+        self.assertEqual(scrub('creator 0000 0001 2345 678A ok'), 'creator 0000 0001 2345 678A ok')
+        self.assertEqual(scrub('creator 0000-0001-2345-6789 ok'), 'creator 0000-0001-2345-6789 ok')
+        self.assertEqual(scrub('creator A0000 0001 2345 6789 ok'), 'creator A0000 0001 2345 6789 ok')
+        self.assertEqual(scrub('creator 0000 0001 2345 6789A ok'), 'creator 0000 0001 2345 6789A ok')
+
 
 if __name__ == "__main__":
     unittest.main()
