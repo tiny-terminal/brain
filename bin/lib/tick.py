@@ -235,6 +235,20 @@ _OVER_LIMIT = re.compile(r"the (text|body) is (\d+) characters, over the (\d+) l
 Json = dict[str, Any]
 
 
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. An answer naming `intents` twice (none, then a post) would carry out its last list, and a hand naming `ok` twice would read by its last word."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 def _hands_dir() -> Path:
     return Path(os.environ.get("TEENY_HANDS") or CODE / "hands")
 
@@ -1755,7 +1769,7 @@ def parse(text: str) -> tuple[str, list[Json]]:
     start = raw.find("{")
     if start < 0:
         raise ValueError("no JSON object in the answer")
-    value, _ = json.JSONDecoder().raw_decode(raw[start:])
+    value, _ = json.JSONDecoder(object_pairs_hook=_unique_object).raw_decode(raw[start:])
     if not isinstance(value, dict):
         raise ValueError("the answer is not an object")
     intents = value.get("intents", [])
@@ -1784,8 +1798,8 @@ def _run_hand(name: str, argv: list[str], body: Any, env: Mapping[str, str] | No
         env={**os.environ, "TEENY_WRITER": "mind", **(env or {})},
     )
     try:
-        out = json.loads(proc.stdout.strip().splitlines()[-1]) if proc.stdout.strip() else {}
-    except json.JSONDecodeError:
+        out = _loads(proc.stdout.strip().splitlines()[-1]) if proc.stdout.strip() else {}
+    except ValueError:
         out = {"raw": proc.stdout[-500:]}
     if not isinstance(out, dict):
         out = {"raw": out}
