@@ -39,6 +39,20 @@ import notes_keep  # noqa: E402
 
 Json = dict[str, Any]
 
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A tick line naming `kind` twice would hide a failed beat behind its last kind, an act line naming `ok` twice would hide a failed run, and a wake line naming `owed` twice would count only its last word on whether it skipped."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 #: The window a pulse may cover, in days.
 MIN_DAYS, MAX_DAYS, DEFAULT_DAYS = 1, 7, 1
 #: How many of a job's failures are given with their times, newest first.
@@ -145,7 +159,7 @@ def _tick_failures(since: float) -> Json:
         with (hand.state_dir() / "tick" / "runs.jsonl").open(encoding="utf-8") as fh:
             for line in fh:
                 try:
-                    beat = json.loads(line)
+                    beat = _loads(line)
                 except (ValueError, RecursionError):
                     # A line nested deeper than this interpreter can parse is a
                     # corrupt line the same way a line that is not JSON is.
@@ -173,7 +187,7 @@ def _act_failures(since: float) -> Json:
             try:
                 for line in fh:
                     try:
-                        run = json.loads(line)
+                        run = _loads(line)
                     except (ValueError, RecursionError):
                         # A line nested deeper than this interpreter can parse is a
                         # corrupt line the same way a line that is not JSON is.
@@ -275,7 +289,7 @@ def inbox_passes(since: float) -> Json | None:
     given, owed = 0, []
     for line in lines:
         try:
-            row = json.loads(line)
+            row = _loads(line)
             at = dt.datetime.fromisoformat(str(row["at"]).replace("Z", "+00:00")).timestamp()
         except (ValueError, KeyError, TypeError, RecursionError):
             # A line nested deeper than this interpreter can parse is a corrupt
