@@ -746,6 +746,14 @@ check "an uncommitted edit and an untracked file are refused" test "$code" = 1
 check "the uncommitted edit names frozen-path" sh -c "jq -e '.refused[].rule == \"frozen-path\"' '$scratch/out' >/dev/null"
 g reset -q --hard && g clean -qfd
 
+branch
+printf 'x\n' >"$fx/--stdin"
+code=0
+printf 'not the file\n' | run "$base" || code=$?
+check "an untracked --stdin file is refused, not hashed from stdin" test "$code" = 1
+check "the --stdin copy is named as an escape" sh -c "jq -e '.refused[].rule == \"escape\"' '$scratch/out' >/dev/null"
+rm -- "$fx/--stdin"
+
 # --- it fails closed ----------------------------------------------------------------
 code=0
 run no-such-ref HEAD || code=$?

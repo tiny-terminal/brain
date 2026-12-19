@@ -398,7 +398,7 @@ def _changes_worktree(root: Path, base: str) -> list[Change]:
         changes[path] = Change(
             status="?", path=path, new_mode=mode,
             added=None if _is_binary(data) else _count_lines(data), removed=0,
-            blob=_git(root, "hash-object", path).strip(),
+            blob=_git(root, "hash-object", "--", path).strip(),
         )
     return sorted(changes.values(), key=lambda c: c.path)
 
