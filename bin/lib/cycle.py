@@ -75,6 +75,24 @@ import cycle_gather  # noqa: E402
 
 Json = dict[str, Any]
 
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A plan naming `items` twice would file only its last list, an event or cost row naming its kind or cost twice would count its last value, and a GitHub answer naming `state` twice could implement an issue on its last word."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 ROOT = Path(os.environ.get("TEENY_ROOT", HERE.parents[1]))
 STATE = Path(os.environ.get("TEENY_STATE", ROOT / "state"))
 SECRETS = Path(os.environ.get("TEENY_SECRETS", ROOT / "secrets"))
@@ -157,7 +175,7 @@ def write_json(path: Path, data: Any) -> None:
 
 def read_json(path: Path, default: Any = None) -> Any:
     try:
-        return json.loads(path.read_text())
+        return _loads(path.read_text())
     except (OSError, ValueError):
         return default
 
@@ -240,7 +258,7 @@ def claude_run(prompt: str, *, model: str, cwd: Path, tools: list[str] | None, m
 
 def _event(line: str) -> Json | None:
     try:
-        event = json.loads(line)
+        event = _loads(line)
     except (ValueError, RecursionError):
         # A stream line nested deeper than this interpreter can parse (json
         # recurses per level; 20000-deep breaks it on both 3.11 and 3.12)
@@ -304,7 +322,7 @@ def core_cost(started: float, ended: float, agent: str) -> Json:
     own, other = [], []
     for line in lines:
         try:
-            row = json.loads(line)
+            row = _loads(line)
         except ValueError:
             continue
         if isinstance(row, dict) and isinstance(row.get("ts"), (int, float)) \
@@ -420,22 +438,35 @@ def last_json(text: str) -> Any:
     fenced = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
     for candidate in reversed(fenced):
         try:
-            return json.loads(candidate)
+            return _loads(candidate)
+        except _DuplicateKey:
+            return None  # ambiguous: do not slide to an earlier fragment
         except ValueError:
             pass
-    for start in [i for i, c in enumerate(text) if c == "{"]:
+    found = None
+    start = 0
+    while start < len(text):
+        if text[start] != "{":
+            start += 1
+            continue
         depth = 0
         for j in range(start, len(text)):
             depth += {"{": 1, "}": -1}.get(text[j], 0)
             if depth == 0:
                 try:
-                    obj = json.loads(text[start:j + 1])
+                    obj = _loads(text[start:j + 1])
+                except _DuplicateKey:
+                    return None  # ambiguous: no earlier fragment stands in
                 except ValueError:
+                    start += 1
                     break
                 if isinstance(obj, dict) and "items" in obj:
-                    return obj
+                    found = obj
+                start = j + 1
                 break
-    return None
+        else:
+            break
+    return found
 
 
 # --- stages -------------------------------------------------------------------
@@ -688,7 +719,7 @@ def _iso(value: Any) -> float | None:
 
 
 def linked_prs(gh: Callable[[list[str]], str], n: int) -> list[int]:
-    found = json.loads(gh(["pr", "list", "--repo", REPO, "--state", "open", "--search", f"#{n} in:body",
+    found = _loads(gh(["pr", "list", "--repo", REPO, "--state", "open", "--search", f"#{n} in:body",
                            "--json", "number,body,headRefName"]) or "[]")
     pat = re.compile(rf"#{n}\b")
     return [p["number"] for p in found
@@ -702,7 +733,7 @@ def slug(title: str) -> str:
 def implement_one(issue: Json, day: Path, ctx: Json) -> Json:
     n = issue["number"]
     # The issue waited in the queue: a person may have claimed it since stage_implement chose it.
-    fresh = json.loads(ctx["gh"](["issue", "view", str(n), "--repo", REPO, "--json",
+    fresh = _loads(ctx["gh"](["issue", "view", str(n), "--repo", REPO, "--json",
                                   "title,body,comments,labels,assignees,createdAt,closedByPullRequestsReferences,state"]))
     if fresh.get("state") != "OPEN":
         return {"issue": n, "outcome": "no_pr", "why": "the issue is closed"}
@@ -731,10 +762,12 @@ def implement_one(issue: Json, day: Path, ctx: Json) -> Json:
                                               for c in full.get("comments") or []])[:8000])
     answer = ctx["claude"](prompt, model=IMPL_MODEL, cwd=wt, tools=IMPL_TOOLS, max_turns=150, timeout=3600,
                            cost_log=day / "cost.jsonl", stage=f"implement:{n}", budget_usd=25)
-    prs = json.loads(ctx["gh"](["pr", "list", "--repo", REPO, "--head", branch, "--state", "open",
-                                "--json", "number,url"]) or "[]")
-    git("worktree", "remove", "--force", str(wt))
-    git("branch", "-D", branch)
+    try:
+        prs = _loads(ctx["gh"](["pr", "list", "--repo", REPO, "--head", branch, "--state", "open",
+                                    "--json", "number,url"]) or "[]")
+    finally:
+        git("worktree", "remove", "--force", str(wt))
+        git("branch", "-D", branch)
     if prs:
         return {"issue": n, "outcome": "pr_opened", "pr": prs[0]["number"], "url": prs[0]["url"],
                 "cost_usd": answer.get("cost_usd")}
@@ -749,7 +782,7 @@ def implementing() -> bool:
 
 
 def open_cycle_issues(gh: Callable[[list[str]], str]) -> list[Json]:
-    return json.loads(gh(["issue", "list", "--repo", REPO, "--state", "open", "--label", "evolve:cycle",
+    return _loads(gh(["issue", "list", "--repo", REPO, "--state", "open", "--label", "evolve:cycle",
                           "--limit", "100", "--json",
                           "number,title,labels,assignees,createdAt,comments,closedByPullRequestsReferences"])
                       or "[]")
@@ -917,7 +950,7 @@ def status() -> Json:
         if not line.strip():
             continue
         try:
-            row = json.loads(line)
+            row = _loads(line)
         except (ValueError, RecursionError):
             continue
         if isinstance(row, dict):
