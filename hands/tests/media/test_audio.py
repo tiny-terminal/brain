@@ -17,6 +17,7 @@ sys.path.insert(0, str(HERE.parent.parent / "lib"))
 
 from teeny_hands import hand  # noqa: E402
 from teeny_hands.media import audio  # noqa: E402
+from teeny_hands.media import surplus
 from teeny_hands.media.surplus import Surplus, SurplusError  # noqa: E402
 
 MP3 = b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\xff\xfb" * 64
@@ -355,6 +356,38 @@ class ExpressionTest(AudioCase):
                                 "character_end_times_seconds": [(i + 1) * 0.1 for i in range(len(chars))]})
         self.assertEqual([w["text"] for w in words], ["welcome", "back"])
 
+
+
+class BaseTest(unittest.TestCase):
+    def test_a_base_that_would_glue_the_paid_path_wrong_is_refused(self):
+        # Paths are glued onto SURPLUS_BASE_URL and the call carries the
+        # Bearer key, so a query/fragment in the base puts the path after
+        # it; plain http, credentials, an impossible port, whitespace, a
+        # non-http local scheme and an authority urlsplit itself refuses
+        # must not be handed the key either.
+        for bad in (
+            "https://api.surplusintelligence.ai?x=1",
+            "https://api.surplusintelligence.ai#top",
+            "https://api.surplusintelligence.ai?",
+            "https://api.surplusintelligence.ai#",
+            "https://user:secret@api.surplusintelligence.ai",
+            "https://@api.surplusintelligence.ai",
+            "https://api.surplusintelligence.ai:99999",
+            "https://api.surplusintelligence.ai:0",
+            "https:///v1",
+            "http://api.surplusintelligence.ai",
+            "ftp://localhost:21",
+            "https://api.surplusintelligence.ai\t",
+            "https://api.surplusintelligence.ai /v1",
+            "https://user:s@api.surplusintelligence.ai\uff0fevil:443",
+            "https://[bad]",
+        ):
+            with self.subTest(base=bad), self.assertRaises(SurplusError):
+                Surplus(key="k", base=bad)
+        for good in ("https://api.surplusintelligence.ai",
+                     "https://api.surplusintelligence.ai/",
+                     "http://127.0.0.1:8123", "http://localhost:8123"):
+            self.assertEqual(surplus._base(good), good.rstrip("/"))
 
 if __name__ == "__main__":
     unittest.main()

@@ -2094,7 +2094,12 @@ A Moltbook lead: `... hands/brief add --surface moltbook "https://www.moltbook.c
 Every picture is an edit of Teeny's character sheet
 (`brain/assets/teeny-reference.png`, `MEDIA_REFERENCE`), so Teeny looks like
 Teeny: the prompt says what Teeny is doing and where. A video is a still made
-that way, then animated. Both buy on Surplus (`SURPLUS_API_KEY`), cheapest
+that way, then animated. Both buy on Surplus (`SURPLUS_API_KEY`; `SURPLUS_BASE_URL` moves it and
+must be https, or a local fake over http, with a host and a possible
+port and no query, fragment, credentials or whitespace: paths are glued
+onto it, so anything else would put the paid path -- and the key -- at
+the wrong address, and such a base is refused before any call is built),
+cheapest
 model first for video, the sharpest caricature model first for pictures, with
 the rest as fallbacks when a seller can't take the job
 (`MEDIA_IMAGE_MODELS`: gpt-image-2-5-flare-edit at about $0.07 a picture,

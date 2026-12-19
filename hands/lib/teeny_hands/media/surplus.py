@@ -56,10 +56,45 @@ def _message(raw: bytes) -> tuple[str | None, Any]:
     return None, parsed
 
 
+_LOCAL = ("localhost", "127.0.0.1", "::1")
+
+
+def _base(value: str) -> str:
+    """The Surplus base (`SURPLUS_BASE_URL`), checked before the key is
+    sent to it: https (or a local fake over http), a host, a possible
+    port, and no query, fragment or credentials. Paths are glued onto
+    this base, so a query or fragment in it would put the paid path
+    after them -- a call carrying the Bearer key to the wrong address,
+    in the clear over plain http -- and credentials, an impossible
+    port, whitespace one parse strips but another may not, or an
+    authority `urlsplit` itself refuses would only fail later and
+    stranger. Empty query/fragment/userinfo count: `urlsplit` reports
+    those as "", so the raw delimiters are refused too."""
+    value = value.rstrip("/")
+    refused = "SURPLUS_BASE_URL must be an https base with no query, fragment or credentials"
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise SurplusError(refused)
+    try:
+        parts = urllib.parse.urlsplit(value)
+    except ValueError:
+        raise SurplusError(refused) from None
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" and not (parts.scheme == "http" and host in _LOCAL):
+        raise SurplusError("SURPLUS_BASE_URL must be https")
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    if not host or "@" in parts.netloc or "?" in value or "#" in value \
+            or port is not None and not 1 <= port <= 65535:
+        raise SurplusError(refused)
+    return value
+
+
 class Surplus:
     def __init__(self, key: str | None = None, base: str | None = None) -> None:
         self._key = key if key is not None else hand.setting("SURPLUS_API_KEY")
-        self._base = (base or hand.setting("SURPLUS_BASE_URL") or BASE).rstrip("/")
+        self._base = _base(base or hand.setting("SURPLUS_BASE_URL") or BASE)
 
     def __repr__(self) -> str:
         return "Surplus()"
