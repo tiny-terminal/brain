@@ -121,6 +121,20 @@ RULE_SIZE = "diff-size"
 RULE_HAND = "hand-contract"
 RULE_CHECKS = "checks"
 
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A new hand naming `ok` twice would pass the contract on its last word, and a doctor or invariants answer naming its list twice would name only its last failures."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 #: The part of the brain Teeny may change (registry approvedScope), as exact
 #: paths and directory prefixes. hands/ is new files only: an existing file
 #: there is refused (see _allowed).
@@ -696,8 +710,8 @@ def check_invariants(gate_root: Path, copy: Path, rules: BaseRules) -> Refusal |
     if proc.returncode == 0:
         return None
     try:
-        missing = json.loads(proc.stdout).get("missing") or []
-    except (json.JSONDecodeError, AttributeError):
+        missing = _loads(proc.stdout).get("missing") or []
+    except (ValueError, AttributeError):
         missing = []
     detail = "bin/eval invariants failed"
     if missing:
@@ -793,11 +807,11 @@ def check_doctor(gate_root: Path, copy: Path) -> Refusal | None:
         return None
     detail = f"bin/doctor --root CANDIDATE failed (exit {proc.returncode})"
     try:
-        failed = [c.get("check") for c in json.loads(proc.stdout).get("checks", [])
+        failed = [c.get("check") for c in _loads(proc.stdout).get("checks", [])
                   if c.get("status") == "fail"]
         if failed:
             detail += ": " + ", ".join(str(f) for f in failed)
-    except (json.JSONDecodeError, AttributeError):
+    except (ValueError, AttributeError):
         pass
     return Refusal(RULE_DOCTOR, detail[:MAX_CHECK_DETAIL])
 
@@ -919,7 +933,7 @@ def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
         # hand is refused for breaking the contract, the same as a malformed
         # answer.
         try:
-            parsed = json.loads(stdout.strip())
+            parsed = _loads(stdout.strip())
             if not isinstance(parsed, dict):
                 raise ValueError("not an object")
         except (json.JSONDecodeError, ValueError, RecursionError):
