@@ -32,6 +32,23 @@ from .links import parse_url
 
 log = logging.getLogger(__name__)
 
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A hold context naming `post_id` twice would stand for its last item, while SQLite's json_extract reads the first: the two readers would disagree about whose message was held."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 # How many holds a list returns by default, and at most.
 LIST_DEFAULT = 100
 LIST_MAX = 500
@@ -185,12 +202,12 @@ def _hold(row: sqlite3.Row | None) -> dict[str, Any] | None:
         "at": row["at"],
         "direction": row["direction"],
         "kind": row["kind"],
-        "context": json.loads(row["context"]),
+        "context": _loads(row["context"]),
         "category": row["category"],
         "reason": row["reason"],
         "by": row["held_by"],
         "text": row["text"],
-        "links": json.loads(row["links"]) if row["links"] is not None else None,
+        "links": _loads(row["links"]) if row["links"] is not None else None,
         "status": row["status"],
         "decided_at": row["decided_at"],
         "note": row["note"],
@@ -232,8 +249,11 @@ def _pending_outage(conn: sqlite3.Connection, kind: str, context: dict[str, Any]
         (kind, text, *_infra_params(), context.get("surface")),
     )
     for row in rows:
-        held = json.loads(row["context"])
-        if {key: held.get(key) for key in ITEM_KEYS} == item:
+        try:
+            held = _loads(row["context"])
+        except ValueError:
+            continue
+        if isinstance(held, dict) and {key: held.get(key) for key in ITEM_KEYS} == item:
             return row
     return None
 
@@ -269,8 +289,11 @@ def existing_inbound(kind: str, context: dict[str, Any], text: str) -> dict[str,
             (kind, text, *STANDING, context.get("surface"), *_infra_params()),
         )
         for row in rows:
-            held = json.loads(row["context"])
-            if {key: held.get(key) for key in ITEM_KEYS} == item:
+            try:
+                held = _loads(row["context"])
+            except ValueError:
+                continue
+            if isinstance(held, dict) and {key: held.get(key) for key in ITEM_KEYS} == item:
                 return _hold(row)
     return None
 
@@ -334,6 +357,22 @@ def get(hold_id: int) -> dict[str, Any] | None:
         return _select(conn, hold_id)
 
 
+def _holds(rows) -> list[dict[str, Any]]:
+    """The readable holds among `rows`: a row whose context or links name
+    a key twice (or do not parse) is skipped and logged, never read on its
+    last value, and never stops the valid holds around it."""
+    out = []
+    for row in rows:
+        try:
+            hold = _hold(row)
+        except ValueError as error:
+            log.warning("hold %s is unreadable and skipped: %s", row["id"], error)
+            continue
+        if hold is not None:
+            out.append(hold)
+    return out
+
+
 def list_holds(status: str | None = None, limit: int | None = None) -> list[dict[str, Any]]:
     """Newest first; `limit` defaults to LIST_DEFAULT and is held to 1..LIST_MAX."""
     limit = max(1, min(LIST_MAX, LIST_DEFAULT if limit is None else limit))
@@ -345,7 +384,7 @@ def list_holds(status: str | None = None, limit: int | None = None) -> list[dict
             rows = conn.execute(
                 "SELECT * FROM guard_holds WHERE status = ? ORDER BY at DESC, id DESC LIMIT ?", (status, limit)
             )
-        return [_hold(row) for row in rows]  # type: ignore[misc]
+        return _holds(rows)
 
 
 def decide(hold_id: int, decision: str, note: str | None = None, effect: str | None = None) -> dict[str, Any] | None:
@@ -420,7 +459,7 @@ def infra_holds(before: str, limit: int, inbound_keys: dict[str, str]) -> list[d
             " ORDER BY rescreened_at IS NOT NULL, rescreened_at, at, id LIMIT ?",
             (*_infra_params(), before, *params, max(1, limit)),
         )
-        return [_hold(row) for row in rows]  # type: ignore[misc]
+        return _holds(rows)
 
 
 def _rescreen_update(hold_id: int, sets: str, params: tuple[Any, ...], status: str = "pending") -> dict[str, Any] | None:
