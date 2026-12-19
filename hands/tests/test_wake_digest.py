@@ -35,6 +35,14 @@ class Parsing(unittest.TestCase):
         self.assertEqual(wd.parse_every("every 2 days"), 2 * 86400)
         self.assertEqual(wd.parse_every("daily"), 86400)
         self.assertIsNone(wd.parse_every("when it feels right"))
+        # I read the whole field, not a shorter interval inside a longer
+        # spelling: none of these is the interval it contains.
+        for spelling in ("biweekly", "half-hourly", "not daily", "every -6h",
+                         "every 0h", "every 0.0 days", "1.5.2h", "every 6h or so",
+                         "every " + "9" * 400 + "w"):
+            self.assertIsNone(wd.parse_every(spelling), spelling)
+        self.assertEqual(wd.parse_every("every daily"), 86400)
+        self.assertEqual(wd.parse_every("  Every   2   Days "), 2 * 86400)
 
     def test_a_check_is_due_only_when_its_interval_has_passed(self):
         text = "\n".join([

@@ -125,7 +125,7 @@ FIRST_LOOKBACK = 3600.0
 HOME = ("home", "notes")
 #: The line naming outbox notes with no answer (bin/lib/outbox.py).
 OUTBOX_LABEL = "your notes/outbox/ notes with no operator answer after 2 days (waiting on them, not you)"
-EVERY = re.compile(r"(?:every\s+)?(\d+(?:\.\d+)?)\s*(m|min|mins|minutes?|h|hrs?|hours?|d|days?|w|weeks?)\b", re.I)
+EVERY = re.compile(r"(\d+(?:\.\d+)?)\s*(m|min|mins|minutes?|h|hrs?|hours?|d|days?|w|weeks?)", re.I)
 WORDS = {"hourly": 3600.0, "daily": 86400.0, "weekly": 7 * 86400.0}
 UNIT = {"m": 60.0, "h": 3600.0, "d": 86400.0, "w": 7 * 86400.0}
 
@@ -179,15 +179,21 @@ def parse_time(text: str) -> float | None:
 
 def parse_every(text: str) -> float | None:
     """How often a check runs, in seconds: `every 6h`, `30m`, `2 days`,
-    `daily`. None when it says no interval code can read."""
-    low = text.strip().lower()
-    for word, secs in WORDS.items():
-        if word in low:
-            return secs
-    m = EVERY.search(low)
+    `daily`. None when it says no interval code can read. The whole field
+    must be the interval: a word or number found inside a longer spelling
+    (`biweekly`, `half-hourly`, `every -6h`, `every 0h`) is not one I
+    read as the shorter interval it contains, and a zero or endless
+    interval is no interval at all."""
+    low = " ".join(text.strip().lower().split())
+    if low.startswith("every "):
+        low = low[len("every "):]
+    if low in WORDS:
+        return WORDS[low]
+    m = EVERY.fullmatch(low)
     if not m:
         return None
-    return float(m.group(1)) * UNIT[m.group(2)[0]]
+    secs = float(m.group(1)) * UNIT[m.group(2)[0]]
+    return secs if 0 < secs < float("inf") else None
 
 
 def _short(text: str, limit: int = NAME_CHARS) -> str:
