@@ -143,6 +143,16 @@ class ChatEmbryo(unittest.TestCase):
         self.assertTrue(clean.harmful("the stabber ran"))
         self.assertTrue(clean.harmful("two bombers overhead"))
         self.assertFalse(clean.harmful("a bombshell announcement"))
+        # murder is the violence the other stems name (kill, shoot, stab,
+        # bomb, rape), but the word itself was missing, so a murder line
+        # could train and a story pick could keep it; the genre is not harm
+        self.assertTrue(clean.harmful("he murdered her by the river"))
+        self.assertTrue(clean.harmful("a murderer wrote in"))
+        self.assertTrue(clean.harmful("the homicide report"))
+        self.assertFalse(clean.harmful("a murder mystery on my shelf"))
+        self.assertFalse(clean.harmful("murder mysteries on my shelf"))
+        self.assertFalse(clean.harmful("a murder-mystery novel on my shelf"))
+        self.assertTrue(clean.harmful("he murdered mystery shoppers by the rack"))
 
     def test_a_story_beat_keeps_the_usable_line_closest_to_the_plan(self):
         story = load("story")
