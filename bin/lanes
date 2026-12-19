@@ -9,5 +9,5 @@ set -euo pipefail
 # shellcheck source=bin/lib/teeny.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/teeny.sh"
 need python3
-[ "${1:-}" = report ] || die "usage: bin/lanes report [DAYS]"
-exec python3 -I "$TEENY_ROOT/bin/lib/lanes_report.py" "$TEENY_BRAIN/lanes.toml" "$TEENY_STATE/lanes" "${2:-1}"
+[ "${1:-}" = report ] && [ "$#" -le 2 ] || die "usage: bin/lanes report [DAYS]"
+exec python3 -I "$TEENY_ROOT/bin/lib/lanes_report.py" "$TEENY_BRAIN/lanes.toml" "$TEENY_STATE/lanes" "${2-1}"
