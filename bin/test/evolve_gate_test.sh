@@ -480,6 +480,11 @@ put "brain/narrative/my note.md" "a note with a space in its name"
 commit
 passes "a path with a space in it passes"
 
+branch
+printf '#!/usr/bin/python3\nmsg = "{\"ok\": true}"\nprint(msg)\n' >"$fx/brain/narrative/tool.sh"
+commit
+passes "a .sh file run by python3 is not shellchecked as sh"
+
 # --- the negatives, one per rule -------------------------------------------------
 branch
 put bin/act "loosened"

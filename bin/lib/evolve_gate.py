@@ -707,7 +707,12 @@ def check_invariants(gate_root: Path, copy: Path, rules: BaseRules) -> Refusal |
 
 def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
     """Changed shell scripts in COPY: a .sh name, a shell shebang, or a hand
-    launcher with no usable shebang. The probe runs hands/<name> as a
+    launcher with no usable shebang. A shebang names the interpreter that
+    actually runs the file, so it wins over a .sh name: a tool.sh run by
+    python3 or zsh is not a shell script shellcheck can read (it refuses
+    it as unsupported, SC1071), and refusing the candidate for that is
+    refusing it for its file name, not for a shellcheck failure. The probe
+    runs hands/<name> as a
     command, and without a shebang the kernel runs it as /bin/sh, so such
     a launcher is a shell script for rule 8 whatever its author meant;
     a Python hand without one is already refused by the probe wherever a
@@ -720,17 +725,17 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
         path = copy / change.path
         if not path.is_file() or path.is_symlink():
             continue
-        if change.path.endswith(".sh"):
-            out.append(change.path)
-            continue
         try:
             first = path.read_bytes()[:1024].split(b"\n", 1)[0].decode("utf-8", "replace")
         except OSError:
+            if change.path.endswith(".sh"):
+                out.append(change.path)
             continue
         match = re.match(r"^#!\s*(\S+)(.*)$", first)
         if not match:
             parts = change.path.split("/")
-            if len(parts) == 2 and parts[0] == "hands" and parts[1] not in ("lib", "tests"):
+            if change.path.endswith(".sh") or (
+                    len(parts) == 2 and parts[0] == "hands" and parts[1] not in ("lib", "tests")):
                 out.append(change.path)
             continue
         interp, args = match.group(1), match.group(2)
