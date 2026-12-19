@@ -99,9 +99,15 @@ def verify(root: Path) -> tuple[int, str, set[str]]:
     for number, line in enumerate(lines, 1):
         try:
             entry = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
+            # A line nested too deeply to parse is a broken chain, not a
+            # crash: add() catches only Refused, so anything else escaping
+            # here takes the receipts run with it.
             raise hand.Refused("the days chain does not verify", at=f"chain.jsonl:{number}") from None
-        if (not isinstance(entry, dict) or canonical(entry) != line or entry.get("seq") != seq + 1
+        # seq is a plain count add() wrote: True and 1.0 both equal 1, so
+        # equality alone verifies a chain no run of add() ever wrote.
+        if (not isinstance(entry, dict) or canonical(entry) != line
+                or type(entry.get("seq")) is not int or entry.get("seq") != seq + 1
                 or entry.get("prev") != prev or not DATE.fullmatch(str(entry.get("date")))):
             raise hand.Refused("the days chain does not verify", at=f"chain.jsonl:{number}")
         page = root / DAYS_DIR / f"{entry['date']}.md"
@@ -113,9 +119,10 @@ def verify(root: Path) -> tuple[int, str, set[str]]:
     if seq or head.is_file():
         try:
             stated = json.loads(head.read_text(encoding="ascii"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             stated = None
-        if stated != {"seq": seq, "hash": prev}:
+        if (not isinstance(stated, dict) or type(stated.get("seq")) is not int
+                or stated != {"seq": seq, "hash": prev}):
             raise hand.Refused("the days chain does not verify", at="head.json")
     return seq, prev, dates
 

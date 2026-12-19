@@ -1288,6 +1288,37 @@ class DiaryDaysTest(ReceiptsCase):
         self.assertIn("does not verify", out["days"]["refused"])
         self.assertGreater(out["issued"], 0)
 
+    def test_a_chain_whose_seq_is_not_a_plain_count_does_not_verify(self):
+        # True and 1.0 both equal 1, and a canonical line carrying either
+        # round-trips, so equality alone verified a chain add() never
+        # wrote (and a head naming seq true agreed with it). A line or
+        # head nested too deeply to parse escaped verify() as
+        # RecursionError instead of the Refused add() catches.
+        diary_days = receipts.diary_days
+        page = "# Sunday 13 September 2026\n\nquiet day.\n"
+        for name, seq in (("bool", True), ("float", 1.0)):
+            clone = self.scratch / f"torn-{name}"
+            (clone / "days").mkdir(parents=True)
+            (clone / "days" / "2026-09-13.md").write_text(page)
+            line = diary_days.canonical(
+                {"seq": seq, "date": "2026-09-13", "prev": diary_days.GENESIS,
+                 "sha256": diary_days.page_hash(page)})
+            (clone / "days" / "chain.jsonl").write_text(line + "\n")
+            (clone / "days" / "head.json").write_text(
+                diary_days.canonical({"seq": seq, "hash": diary_days.line_hash(line)}) + "\n")
+            with self.assertRaises(hand.Refused, msg=name):
+                diary_days.verify(clone)
+        clone = self.scratch / "torn-deep"
+        (clone / "days").mkdir(parents=True)
+        deep = "[" * 10000 + "]" * 10000
+        (clone / "days" / "chain.jsonl").write_text(deep + "\n")
+        with self.assertRaises(hand.Refused):
+            diary_days.verify(clone)
+        (clone / "days" / "chain.jsonl").write_text("")
+        (clone / "days" / "head.json").write_text(deep)
+        with self.assertRaises(hand.Refused):
+            diary_days.verify(clone)
+
     def test_the_preview_writes_the_pages_unscreened_and_asks_no_guard(self):
         self.pages()
         self.secrets("DIARY_PUBLISH=1\n")
