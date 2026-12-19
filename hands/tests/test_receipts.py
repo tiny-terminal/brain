@@ -1248,6 +1248,33 @@ class DiaryDaysTest(ReceiptsCase):
         self.assertEqual(out["days"]["published"], [])
         self.assertEqual(receipts.diary_days.verify(self.clone(bare))[0], 3)
 
+    def test_a_page_dated_a_day_that_never_was_is_not_published(self):
+        bare = self.remote()
+        self.pages()
+        self.page("2026-02-30", "# February 30\n\na day that never was.\n")
+        self.page("2025-02-29", "# February 29 2025\n\nnot a leap year.\n")
+        self.on(bare)
+        code, out = self.run_receipts()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["days"]["published"], ["2026-09-13", "2026-09-14"])
+        clone = self.clone(bare)
+        self.assertFalse((clone / "days" / "2026-02-30.md").exists())
+        self.assertFalse((clone / "days" / "2025-02-29.md").exists())
+        # And a chain that names such a day does not verify, however
+        # honestly its hashes were made.
+        days = receipts.diary_days
+        page = clone / "days" / "2026-02-30.md"
+        page.write_text("a day that never was\n")
+        seq, prev, _dates = days.verify(clone)
+        line = days.canonical({"seq": seq + 1, "date": "2026-02-30",
+                                "sha256": days.page_hash(page.read_text()), "prev": prev})
+        with (clone / "days" / "chain.jsonl").open("a", encoding="ascii") as fh:
+            fh.write(line + "\n")
+        (clone / "days" / "head.json").write_text(
+            days.canonical({"seq": seq + 1, "hash": days.line_hash(line)}) + "\n", encoding="ascii")
+        with self.assertRaises(hand.Refused):
+            days.verify(clone)
+
     def test_a_page_the_guard_holds_is_withheld_and_never_retried(self):
         bare = self.remote()
         self.page("2026-09-14", "# Monday\n\nwhat a retard.\n")
