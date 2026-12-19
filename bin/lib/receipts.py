@@ -176,6 +176,21 @@ CREATE TABLE IF NOT EXISTS receipts_issued (
 
 Json = dict[str, Any]
 
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A head naming `seq` or `hash` twice could state the chain it is checked against only in its last values, and an accounts page naming a total twice would publish the last."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 # --- what may be published ------------------------------------------------------------------------------
 # Every published value passes one of these. Anything that fails withholds
 # the whole receipt: a half-checked one is worse than none.
@@ -572,7 +587,7 @@ def public_accounts(conn: sqlite3.Connection) -> dict[str, Json]:
     out: dict[str, Json] = {}
     for row in _rows(conn, "SELECT week, page FROM wallet_accounts ORDER BY week"):
         try:
-            page = json.loads(row["page"])
+            page = _loads(row["page"])
             clean = _public_page(page)
         except (Withheld, ValueError, TypeError, KeyError, AttributeError):
             continue
@@ -677,7 +692,7 @@ def verify_chain(root: Path) -> tuple[int, str, set[str]]:
     head = root / HEAD_FILE
     if seq or head.is_file():
         try:
-            stated = json.loads(head.read_text(encoding="ascii"))
+            stated = _loads(head.read_text(encoding="ascii"))
         except (OSError, ValueError):
             stated = None
         if stated != {"seq": seq, "hash": prev}:
