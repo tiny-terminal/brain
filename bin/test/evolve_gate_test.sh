@@ -726,6 +726,11 @@ printf 'def broken(\n' >"$fx/hands/tests/test_sparrow.py"
 commit
 refuses "a new hand whose test does not parse is refused" hand-contract
 
+branch
+put brain/skills/own-model/embryo/broken.py "def broken("
+commit
+refuses "a changed brain skill module that does not parse is refused" checks
+
 # --- the gate leaves the candidate byte-for-byte unchanged ------------------------
 branch
 put brain/playbooks/morning.md "a change"

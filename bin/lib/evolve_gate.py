@@ -781,6 +781,31 @@ def check_shellcheck(copy: Path, changes: list[Change]) -> Refusal | None:
     return None
 
 
+def check_brain_python(copy: Path, changes: list[Change]) -> Refusal | None:
+    """Rule 8, the brain half: a changed Python module under the allowed
+    brain prefixes (a skill's script, say) must at least parse. No hand
+    probe or test imports it and shellcheck never sees it, so a syntax
+    error there used to pass every rule. Parsed as data, never imported."""
+    bad: list[tuple[str, str]] = []
+    for change in changes:
+        if change.status == "D" or not change.path.endswith(".py"):
+            continue
+        if not any(change.path.startswith(prefix) for prefix in ALLOW_PREFIX):
+            continue
+        path = copy / change.path
+        if not path.is_file() or path.is_symlink():
+            continue
+        try:
+            compile(path.read_bytes(), change.path, "exec")
+        except (SyntaxError, ValueError, OSError) as exc:
+            bad.append((change.path, str(exc)))
+    if not bad:
+        return None
+    detail = "changed brain module does not parse: " + "; ".join(
+        f"{path}: {why}" for path, why in bad)
+    return Refusal(RULE_CHECKS, detail[:MAX_CHECK_DETAIL], [path for path, _ in bad])
+
+
 def check_doctor(gate_root: Path, copy: Path) -> Refusal | None:
     """Rule 4: bin/doctor --root CANDIDATE fails, offline (no --live, so no
     core is called). The doctor is this checkout's; the candidate's copy is
@@ -1001,7 +1026,8 @@ def main(argv: list[str] | None = None) -> int:
             # Phase B: pure dynamic (only the gate's own code runs).
             for refusal in (check_cron(gate_root, copy, rules),
                             check_invariants(gate_root, copy, rules),
-                            check_shellcheck(copy, changes)):
+                            check_shellcheck(copy, changes),
+                            check_brain_python(copy, changes)):
                 if refusal:
                     refused.append(refusal)
             # Phase C: executing dynamic (candidate code runs). Only when the
