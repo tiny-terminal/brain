@@ -2218,6 +2218,8 @@ goes out text-only, with the reason in the run's result.
 
 ## `reel`: clips with voice and captions, and songs
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 Teeny's own stills and 5-second clips (from `image` and `video`, or
 `brain/assets/`), cut together in the order given under a script read by an
 Edge voice, with captions timed word by word; or, for a song, under a track
