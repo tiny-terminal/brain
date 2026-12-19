@@ -31,6 +31,14 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_canadian_sin_is_taken_out(self):
+        self.assertEqual(scrub('sin 130 692 544 ok'), 'sin [redacted] ok')
+        self.assertEqual(scrub('sin 123-456-782 ok'), 'sin [redacted] ok')
+        self.assertEqual(scrub('sin 046 454 286 ok'), 'sin 046 454 286 ok')
+        self.assertEqual(scrub('sin 130 692 54 ok'), 'sin 130 692 54 ok')
+        self.assertEqual(scrub('sin 1300 692 544 ok'), 'sin 1300 692 544 ok')
+        self.assertEqual(scrub('sin 130692544 ok'), 'sin 130692544 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
