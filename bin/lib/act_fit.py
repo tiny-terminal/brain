@@ -87,8 +87,19 @@ def shrink(value: Any, excess: int) -> Any | None:
     if not strings:
         return None
     path, longest = max(strings, key=lambda found: len(found[1].encode()))
-    # Cut by characters; JSON escapes make a char at least a byte.
-    keep = max(0, len(longest) - len(ELLIPSIS) - max(excess, 1))
+    # Cut by the bytes compact JSON writes, not by characters: a character
+    # JSON escapes (a quote, a backslash, a control) or writes in more than
+    # one UTF-8 byte saves that many bytes when it goes, not one. Counting
+    # characters against a byte excess cut a string of two-byte characters
+    # to the ellipsis alone, though about half of it would have fitted.
+    budget = size(longest) - max(excess, 1) - len(ELLIPSIS) - 2  # the quotes
+    keep = 0
+    for char in longest:
+        cost = len(json.dumps(char, ensure_ascii=False, separators=(",", ":")).encode()) - 2
+        if cost > budget:
+            break
+        budget -= cost
+        keep += 1
     keep = min(keep, len(longest) - len(ELLIPSIS) - 1)
     return _set(value, path, longest[:keep] + ELLIPSIS)
 

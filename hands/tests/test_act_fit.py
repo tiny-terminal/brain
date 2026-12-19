@@ -56,6 +56,24 @@ class FitOneTest(unittest.TestCase):
         value, _ = fit_one("é" * 20_000, 10_000)
         self.assertLessEqual(size(value), 10_000)
 
+    def test_a_string_of_two_byte_characters_is_cut_to_fit_not_to_the_ellipsis(self):
+        # Half of it fits the limit; counting characters against the byte
+        # excess kept none of it.
+        value, cut = fit_one("é" * 20_000, 10_000)
+        self.assertTrue(cut)
+        self.assertLessEqual(size(value), 10_000)
+        self.assertGreater(len(value), 4_900)
+        self.assertTrue(value.endswith("..."))
+
+    def test_a_string_json_escapes_is_cut_to_fit_not_to_the_ellipsis(self):
+        for char in ('"', "\\", "\x01"):
+            with self.subTest(char=repr(char)):
+                value, cut = fit_one(char * 30_000, 10_000)
+                self.assertTrue(cut)
+                self.assertLessEqual(size(value), 10_000)
+                self.assertGreater(len(value), 1_600)
+                self.assertTrue(value.endswith("..."))
+
     def test_a_limit_nothing_can_meet_stops(self):
         value, _ = fit_one({"ok": True, "n": 12345}, 2)
         self.assertEqual(value, {"ok": True, "n": 12345})
