@@ -734,8 +734,10 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
                 out.append(change.path)
             continue
         interp, args = match.group(1), match.group(2)
-        if interp.endswith(("sh", "bash")) or (
-                interp.endswith("env") and re.search(r"\b(sh|bash)\b", args)):
+        # ksh88 is the versioned name of the AT&T Korn shell:
+        # like the plain name, it names a shell script for rule 8.
+        if interp.endswith(("sh", "bash", "ksh88")) or (
+                interp.endswith("env") and re.search(r"\b(sh|bash|ksh88)\b", args)):
             out.append(change.path)
     return out
 
