@@ -720,7 +720,10 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
         path = copy / change.path
         if not path.is_file() or path.is_symlink():
             continue
-        if change.path.endswith(".sh"):
+        # A shell script by extension, not only .sh: an .eclass is bash
+        # (the ebuild family) but is sourced, so it carries no shebang to
+        # name its shell; it is rule 8's too, checked as bash below.
+        if change.path.endswith((".sh", ".eclass")):
             out.append(change.path)
             continue
         try:
@@ -743,7 +746,7 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
 def _is_bare_launcher(copy: Path, rel: str) -> bool:
     """A hand launcher (hands/<name>) whose first line is not a shebang."""
     parts = rel.split("/")
-    if rel.endswith(".sh") or len(parts) != 2 or parts[0] != "hands":
+    if rel.endswith((".sh", ".eclass")) or len(parts) != 2 or parts[0] != "hands":
         return False
     try:
         first = (copy / rel).read_bytes()[:1024].split(b"\n", 1)[0].decode("utf-8", "replace")
@@ -767,8 +770,13 @@ def check_shellcheck(copy: Path, changes: list[Change]) -> Refusal | None:
     # it is checked as sh: without -s, shellcheck refuses it for SC2148
     # (no shebang) before it looks at what the script does.
     bare = [f for f in files if _is_bare_launcher(copy, f)]
-    groups = [(["-x"], [f for f in files if f not in bare]),
-              (["-x", "-s", "sh"], bare)]
+    # An .eclass has no shebang and shellcheck does not infer a dialect
+    # from the extension, so without -s it fails SC2148 before checking
+    # anything; eclasses are bash, so name it.
+    eclass = [f for f in files if f.endswith(".eclass")]
+    groups = [(["-x"], [f for f in files if f not in bare and f not in eclass]),
+              (["-x", "-s", "sh"], bare),
+              (["-x", "-s", "bash"], eclass)]
     for flags, group in groups:
         if not group:
             continue
