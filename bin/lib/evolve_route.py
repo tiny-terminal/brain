@@ -231,8 +231,9 @@ def hurt_by(entry: Mapping[str, Any], spans: Iterable[int], touched: Touched | N
         return None
     for days in evolve_outcomes.spans_of(entry, spans):
         got = entry.get(evolve_outcomes.key(days))
+        worse = got.get("worse") if isinstance(got, Mapping) else None
         if isinstance(got, Mapping) and got.get("verdict") == "hurt" \
-                and (got.get("worse") or {}).get("worse") is not False:
+                and (worse.get("worse") if isinstance(worse, Mapping) else None) is not False:
             return evolve_outcomes.key(days)
     return None
 
