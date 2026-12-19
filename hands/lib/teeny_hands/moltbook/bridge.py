@@ -50,6 +50,23 @@ from . import actions, client, reads, rules
 
 Json = dict[str, Any]
 
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A heard comment whose payload names `post_id` twice would be filed under its last post, so the highlight could quote it as said on a post it never touched."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 HOUR = 3600.0
 DAY = 86400.0
 #: A comment shorter than this is a thank-you, not an exchange.
@@ -120,7 +137,7 @@ def _heard(since: float, me: str) -> dict[str, list[Json]]:
     out: dict[str, list[Json]] = {}
     for row in rows:
         try:
-            payload = json.loads(row["payload"] or "{}")
+            payload = _loads(row["payload"] or "{}")
         except ValueError:
             continue
         post_id = payload.get("post_id") if isinstance(payload, Mapping) else None
