@@ -175,5 +175,33 @@ class MemoryLogPostureTest(DraftingAgentIterationsTest):
                          "omit_memory_log")
 
 
+class WrongShapeTest(unittest.TestCase):
+    """A definition whose tables are the wrong shape is refused with the
+    reason, not a traceback: the doctor runs this at every boot, and
+    bin/lib/agent_check.py's own exit path catches only a missing file and
+    unparsable TOML."""
+
+    def refused(self, text: str, needle: str) -> None:
+        with tempfile.TemporaryDirectory() as out:
+            path = Path(out) / "agent.toml"
+            path.write_text(text)
+            with self.assertRaises(SystemExit) as caught:
+                agent_check.check(path)
+            self.assertIn(needle, str(caught.exception))
+
+    def test_tools_that_is_not_a_table_is_refused(self):
+        self.refused('id = "judge"\nwhen_to_use = "x"\ntools = ["shell"]\n', "[tools] table")
+
+    def test_a_prompt_that_is_not_a_table_or_not_a_string_is_refused(self):
+        self.refused('id = "judge"\nwhen_to_use = "x"\nsystem_prompt = "hi"\n', "[system_prompt] table")
+        self.refused('id = "operator"\nwhen_to_use = "x"\nomit_memory_log = true\n'
+                     'scheduled_actions = true\n[tools]\nnamed = ["browser", "file_read", "file_write"]\n'
+                     '[system_prompt]\ninline = 1\n', "inline prompt must be a string")
+
+    def test_the_evolver_naming_a_tool_that_is_not_a_string_is_refused(self):
+        self.refused('id = "evolver"\nwhen_to_use = "x"\nomit_memory_log = true\n'
+                     '[tools]\nnamed = [1]\n', "name its tools explicitly")
+
+
 if __name__ == "__main__":
     unittest.main()

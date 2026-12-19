@@ -138,9 +138,17 @@ def check(path: Path) -> str:
         if not isinstance(doc.get(key), str) or not doc[key].strip():
             raise SystemExit(f"needs {key}")
     agent = doc["id"]
-    named = (doc.get("tools") or {}).get("named")
+    tools = doc.get("tools")
+    if tools is not None and not isinstance(tools, dict):
+        raise SystemExit(f"the {agent} agent's tools belong in a [tools] table, not {type(tools).__name__}")
+    named = (tools or {}).get("named")
     scheduled = doc.get("scheduled_actions", False)
     source = doc.get("system_prompt")
+    if source is not None and not isinstance(source, dict):
+        raise SystemExit(f"the {agent} agent's prompt belongs in a [system_prompt] table, "
+                         f"not {type(source).__name__}")
+    if isinstance(source, dict) and "inline" in source and not isinstance(source["inline"], str):
+        raise SystemExit(f"the {agent} agent's inline prompt must be a string")
     if isinstance(source, dict) and "file" in source:
         instructions = path.parent / f"{agent}.md"
         if not instructions.is_file() or not instructions.read_text(encoding="utf-8").strip():
@@ -191,7 +199,8 @@ def check(path: Path) -> str:
     if agent in EDITORS:
         if scheduled:
             raise SystemExit(f"the {agent} agent must not set scheduled_actions")
-        if not isinstance(named, list) or not named or "*" in named:
+        if not isinstance(named, list) or not named or not all(isinstance(t, str) and t for t in named) \
+                or "*" in named:
             raise SystemExit(f"the {agent} agent must name its tools explicitly ([tools] named = [...], no wildcard)")
         extra = [t for t in named if t not in EDITORS[agent]]
         if extra:
