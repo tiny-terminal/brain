@@ -175,6 +175,17 @@ def rpc_url(chain: str) -> str:
     return hand.setting(network.env) or network.rpc_default
 
 
+def _no_repeats(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """object_pairs_hook: a repeated key makes the answer unreadable instead
+    of silently keeping the last value (a second "result" or "error")."""
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"repeated key {key!r}")
+        out[key] = value
+    return out
+
+
 def evm_rpc(chain: str, method: str, params: list[Any]) -> Any:
     """One JSON-RPC call to the network's endpoint; its `result`. Errors name
     the network and the method, never the URL."""
@@ -186,7 +197,7 @@ def evm_rpc(chain: str, method: str, params: list[Any]) -> Any:
     payload: Any = None
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-            payload = json.loads(response.read() or b"{}")
+            payload = json.loads(response.read() or b"{}", object_pairs_hook=_no_repeats)
     except urllib.error.HTTPError as exc:
         failure = f"{chain} RPC {method} answered HTTP {exc.code}"
     except (urllib.error.URLError, OSError, ValueError) as exc:

@@ -4,7 +4,9 @@ The core and the chains are faked (support.py)."""
 
 from __future__ import annotations
 
+import io
 import sqlite3
+from unittest import mock
 
 from wallet.support import OWN, USDC_MAINNET, VENDOR, Scratch, balances, status_with, token_accounts
 from teeny_hands import hand  # noqa: E402
@@ -185,6 +187,19 @@ class AddressTest(Scratch):
         status["accounts"] = [a for a in status["accounts"] if a["chain"] != "evm"]
         self.core.answers["openhuman.wallet_status"] = status
         self.assertNotIn("evm", reads.address())
+
+
+class EvmRpcRepeatedKeyTest(Scratch):
+    def _answer(self, raw: bytes):
+        with mock.patch.object(chains.urllib.request, "urlopen", return_value=io.BytesIO(raw)):
+            return chains.evm_rpc("base", "eth_call", [])
+
+    def test_a_repeated_key_in_an_rpc_answer_is_unreadable_not_the_last_value(self):
+        self.assertEqual(self._answer(b'{"result": "0x2a"}'), "0x2a")
+        for raw in (b'{"result": "0x01", "result": "0x02"}',
+                    b'{"error": {"message": "first"}, "error": {"message": "second"}}'):
+            with self.assertRaisesRegex(hand.HandError, "could not reach base RPC for eth_call"):
+                self._answer(raw)
 
 
 class MigrationTest(Scratch):
