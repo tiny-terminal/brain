@@ -369,6 +369,15 @@ def _apply_numstat(changes: dict[str, Change], out: str) -> None:
 def _changes_worktree(root: Path, base: str) -> list[Change]:
     """Staged, unstaged and untracked changes vs BASE."""
     changes: dict[str, Change] = {}
+    # An unmerged path has no single candidate version: the diff below
+    # reads the conflict-marker file as an ordinary edit and the copy
+    # carries the markers to the checkers, so a conflicted playbook could
+    # pass and ship its markers. Fail closed until the merge is resolved.
+    unmerged = sorted({entry.split("\t", 1)[1]
+                       for entry in _git(root, "ls-files", "-u", "-z").split("\0")
+                       if "\t" in entry})
+    if unmerged:
+        raise GateError("working tree has unmerged paths: " + ", ".join(unmerged[:5]))
     statuses, _ = _parse_name_status(_git(root, "diff", "--name-status", "-z", "--no-renames", base, "--"))
     raw = _parse_raw(_git(root, "diff", "--raw", "--abbrev=40", "-z", "--no-renames", base, "--"))
     for path, status in statuses.items():

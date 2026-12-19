@@ -746,6 +746,23 @@ check "an uncommitted edit and an untracked file are refused" test "$code" = 1
 check "the uncommitted edit names frozen-path" sh -c "jq -e '.refused[].rule == \"frozen-path\"' '$scratch/out' >/dev/null"
 g reset -q --hard && g clean -qfd
 
+# An unmerged path has no single candidate version: the gate fails closed
+# instead of reading the conflict-marker file as an ordinary edit that
+# could pass and ship its markers.
+branch
+printf 'The side version of the morning note.\n' >>"$fx/brain/playbooks/morning.md"
+commit
+side="$(g rev-parse HEAD)"
+branch
+printf 'The main version of the morning note.\n' >>"$fx/brain/playbooks/morning.md"
+commit
+g merge "$side" >/dev/null 2>&1 || true
+code=0
+run "$base" || code=$?
+check "an unmerged working tree is an error, not a pass" test "$code" = 2
+g merge --abort
+g reset -q --hard && g clean -qfd
+
 # --- it fails closed ----------------------------------------------------------------
 code=0
 run no-such-ref HEAD || code=$?
