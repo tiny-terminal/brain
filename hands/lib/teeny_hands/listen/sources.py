@@ -165,7 +165,8 @@ def lobsters(max_results: int) -> list[Json]:
                     "url": s.get("url") or link, "link": link, "by": s.get("submitter_user"),
                     "score": s.get("score") or 0, "comments": s.get("comment_count") or 0,
                     "at": _epoch(s.get("created_at")),
-                    "tags": [t for t in s.get("tags") or [] if isinstance(t, str)][:5]})
+                    "tags": [t for t in s["tags"] if isinstance(t, str) and t.strip()][:5]
+                    if isinstance(s.get("tags"), list) else []})
         if len(out) >= max_results:
             break
     return out

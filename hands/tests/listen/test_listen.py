@@ -34,6 +34,31 @@ class SourcesTest(Scratch):
         self.assertEqual((got[0]["score"], got[0]["comments"], got[0]["tags"]),
                          (first["score"], first["comment_count"], first["tags"]))
 
+    def test_a_lobsters_tags_field_that_is_not_a_list_is_no_tags(self):
+        # A torn tags field is not a list of tags: a string read character by
+        # character would show as one-letter tags, a mapping as its keys, and
+        # a number would crash the whole scan. Only a list carries tags.
+        def story(short_id, tags):
+            return {"short_id": short_id, "title": f"story {short_id}", "tags": tags}
+
+        self.sources(lobsters=[story("a", "ai"), story("b", 5), story("c", {"ai": True}),
+                               story("d", ["ai", 3, "ml"])])
+        got = sources.lobsters(4)
+        self.assertEqual([item["tags"] for item in got], [[], [], [], ["ai", "ml"]])
+
+    def test_a_blank_lobsters_tag_is_dropped_not_kept_as_an_empty_tag(self):
+        # A blank-only entry names no tag: keeping it would show an empty
+        # tag (and eat one of the five slots), so it is dropped like a
+        # non-string entry, before the five-tag cap.
+        def story(short_id, tags):
+            return {"short_id": short_id, "title": f"story {short_id}", "tags": tags}
+
+        self.sources(lobsters=[story("a", ["ai", "", "  ", "\t", "ml"]),
+                               story("b", ["", "a", "b", "c", "d", "e", "f"])])
+        got = sources.lobsters(2)
+        self.assertEqual([item["tags"] for item in got],
+                         [["ai", "ml"], ["a", "b", "c", "d", "e"]])
+
     def test_github_asks_for_this_weeks_repositories_under_the_topic_most_starred_first(self):
         self.sources()
         got = sources.github(2)
