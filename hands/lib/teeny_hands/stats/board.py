@@ -51,6 +51,18 @@ AUDIENCE = (("x", "followers"), ("moltbook", "followers"), ("moltbook", "karma")
 Json = dict[str, Any]
 
 
+def _no_repeats(pairs: list[tuple[str, Any]]) -> Json:
+    """One object, refusing a key named twice: json.loads would keep only
+    its last value, so a run line claiming a post was both refused and
+    done would count as a post that went out."""
+    out: Json = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"{key!r} named twice")
+        out[key] = value
+    return out
+
+
 def _tables(conn: sqlite3.Connection) -> set[str]:
     return {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
 
@@ -143,7 +155,10 @@ def playbooks(since: float) -> list[Json]:
         runs = posts = skips = not_anchored = 0
         for line in path.read_text(errors="replace").splitlines():
             try:
-                record = json.loads(line)
+                # A run line that names a key twice is unreadable the same
+                # way: trusting its last "status" would count a refused post
+                # as one that went out (or the reverse).
+                record = json.loads(line, object_pairs_hook=_no_repeats)
             except ValueError:
                 continue
             at = _at(record.get("at")) if isinstance(record, dict) else None
