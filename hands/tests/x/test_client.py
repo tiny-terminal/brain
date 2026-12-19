@@ -188,6 +188,18 @@ class ErrorsTest(Scratch):
         with self.assertRaisesRegex(XError, "unreadable"):
             XApi.from_settings().get_post("9")
 
+    def test_an_answer_that_names_a_key_twice_is_unreadable_not_its_last_value(self):
+        self.x.route("GET", "/2/tweets/9", raw=b'{"data":{"id":"9","id":"999","text":"gm"}}')
+        with self.assertRaisesRegex(XError, "unreadable"):
+            XApi.from_settings().get_post("9")
+
+    def test_an_error_that_names_title_twice_is_named_by_its_status_alone(self):
+        self.x.route("GET", "/2/tweets/9", raw=b'{"title":"Forbidden","title":"Too Many Requests"}', status=403)
+        with self.assertRaises(XError) as caught:
+            XApi.from_settings().get_post("9")
+        self.assertIn("403", str(caught.exception))
+        self.assertNotIn("Too Many Requests", str(caught.exception))
+
     def test_a_missing_key_names_the_key_and_nothing_else(self):
         self.configure(X_API_SECRET=None)
         with self.assertRaisesRegex(hand.HandError, "X_API_SECRET"):

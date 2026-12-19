@@ -105,12 +105,24 @@ def check_paused() -> None:
         raise XPaused(at)
 
 
+def _no_repeats(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """An object that names a key twice is not one I can read as written:
+    keeping the last value would let a second `data` or `title` quietly
+    replace the first."""
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"key named twice: {key}")
+        out[key] = value
+    return out
+
+
 def _title(body: bytes) -> str | None:
     """X's own name for an error: the problem's `title`, else the first
     error's `title` or `message`. Only these short fields are kept: the rest
     of a body can echo the request back."""
     try:
-        parsed = json.loads(body)
+        parsed = json.loads(body, object_pairs_hook=_no_repeats)
     except (ValueError, UnicodeDecodeError):
         return None
     if not isinstance(parsed, Mapping):
@@ -257,7 +269,7 @@ class XApi:
             # repr names the URL) is neither chained nor in the context.
             raise failure
         try:
-            parsed = json.loads(text or b"{}")
+            parsed = json.loads(text or b"{}", object_pairs_hook=_no_repeats)
         except (ValueError, UnicodeDecodeError):
             parsed = None
         if not isinstance(parsed, dict):
