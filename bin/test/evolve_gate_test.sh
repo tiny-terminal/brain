@@ -746,6 +746,17 @@ check "an uncommitted edit and an untracked file are refused" test "$code" = 1
 check "the uncommitted edit names frozen-path" sh -c "jq -e '.refused[].rule == \"frozen-path\"' '$scratch/out' >/dev/null"
 g reset -q --hard && g clean -qfd
 
+# An untracked file named like a git option: hash-object must read the
+# file, not stdin, or its blob is stdin's and the copy check below
+# (this file is a copy of bin/act) never sees it.
+branch
+cp "$fx/bin/act" "$fx/--stdin"
+code=0
+run "$base" </dev/null || code=$?
+check "an untracked --stdin copy is refused" test "$code" = 1
+check "the --stdin copy names escape" sh -c "jq -e 'any(.refused[]; .rule == \"escape\")' '$scratch/out' >/dev/null"
+g clean -qfd
+
 # --- it fails closed ----------------------------------------------------------------
 code=0
 run no-such-ref HEAD || code=$?
