@@ -31,6 +31,23 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_ontario_health_card_number_is_taken_out(self):
+        self.assertEqual(scrub('id 1234-567-890-AB ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 9876-543-210 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 1234567890AB ok'), 'id 1234567890AB ok')
+        self.assertEqual(scrub('id 123-567-890-AB ok'), 'id 123-567-890-AB ok')
+        self.assertEqual(scrub('id 12345-567-890-AB ok'), 'id 12345-567-890-AB ok')
+        self.assertEqual(scrub('id 1234-56-890-AB ok'), 'id 1234-56-890-AB ok')
+        self.assertEqual(scrub('id 1234-5678-890-AB ok'), 'id 1234-5678-890-AB ok')
+        self.assertEqual(scrub('id 1234-567-89-AB ok'), 'id 1234-567-89-AB ok')
+        self.assertEqual(scrub('id 1234-567-8901 ok'), 'id 1234-567-8901 ok')
+        self.assertEqual(scrub('id 1234-567-890-ab ok'), 'id 1234-567-890-ab ok')
+        self.assertEqual(scrub('id 1234-567-890-A ok'), 'id 1234-567-890-A ok')
+        self.assertEqual(scrub('id 1234-567-890-ABC ok'), 'id 1234-567-890-ABC ok')
+        self.assertEqual(scrub('id A1234-567-890-AB ok'), 'id A1234-567-890-AB ok')
+        self.assertEqual(scrub('id 1234-567-890-AB-12 ok'), 'id 1234-567-890-AB-12 ok')
+        self.assertEqual(scrub('id 1234/567/890/AB ok'), 'id 1234/567/890/AB ok')
+
 
 if __name__ == "__main__":
     unittest.main()
