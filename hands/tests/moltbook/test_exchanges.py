@@ -73,3 +73,16 @@ class ExchangesTest(Scratch):
     def test_nobody_is_two_empty_lists(self):
         # So the playbook's `required` input skips the run.
         self.assertEqual(exchanges.exchanges(), {"exchanges": [], "peers": []})
+
+    def test_a_torn_time_is_no_exchange_not_a_crash(self):
+        self.said("ironheights", "c1", T0 - HOUR, answering_teeny=True)
+        self.said("torntext", "c2", T0 - HOUR, answering_teeny=True)
+        self.said("torninf", "c3", T0 - HOUR, answering_teeny=True)
+        db = stimuli.db()
+        db.execute("UPDATE stimuli SET at = 'soon' WHERE ref = 'c2'")
+        db.execute("UPDATE stimuli SET at = 'inf' WHERE ref = 'c3'")
+        db.commit()
+        self.said("nyna", "c4", T0 - 5 * HOUR)
+        self.answered("c4", "soon")  # type: ignore[arg-type]
+        self.said("nyna", "c5", T0 - 3 * HOUR)
+        self.assertEqual(self.names(exchanges.exchanges()), ["ironheights"])

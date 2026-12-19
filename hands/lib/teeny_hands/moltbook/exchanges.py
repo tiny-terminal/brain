@@ -18,6 +18,7 @@ followed or unfollowed (`moltbook_actions`) are left out, and so is Teeny.
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime, timezone
 from typing import Any
 
@@ -30,6 +31,20 @@ Json = dict[str, Any]
 
 def _iso(at: float) -> str:
     return datetime.fromtimestamp(at, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _when(value: Any) -> float | None:
+    """A ledger time, or None when it is not one: a bool, text a REAL column
+    kept as text, or a number no date can be written from. One such row is
+    no exchange, never a lost list."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        at = float(value)
+        datetime.fromtimestamp(at, timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+    return at if math.isfinite(at) else None
 
 
 def _payload(raw: Any) -> dict[str, Any]:
@@ -46,20 +61,23 @@ def _real(days: int, skip: set[str]) -> list[Json]:
     conn = rules.db()
     since = hand.now() - days * rules.DAY
     marks = ",".join("?" * len(rules.COUNTED))
-    answered_at: dict[str, float] = {
-        str(r[0]): float(r[1])
-        for r in conn.execute(
-            f"SELECT parent_id, MIN(at) FROM moltbook_comments WHERE parent_id IS NOT NULL AND status IN ({marks}) GROUP BY parent_id",
-            rules.COUNTED,
-        )
-    }
+    answered_at: dict[str, float] = {}
+    for parent_id, answered in conn.execute(
+            f"SELECT parent_id, at FROM moltbook_comments WHERE parent_id IS NOT NULL AND status IN ({marks})",
+            rules.COUNTED):
+        when = _when(answered)
+        if when is not None and (str(parent_id) not in answered_at or when < answered_at[str(parent_id)]):
+            answered_at[str(parent_id)] = when
     said = stimuli.db().execute(
         "SELECT who, ref, at, payload FROM stimuli WHERE surface = 'moltbook' AND kind = 'comment' AND at >= ? ORDER BY at",
         (since,),
     ).fetchall()
 
     agents: dict[str, Json] = {}
-    for who, ref, at, raw in said:
+    for who, ref, recorded, raw in said:
+        at = _when(recorded)
+        if at is None:
+            continue
         try:
             name = client.agent_name(who)
         except hand.HandError:
@@ -72,14 +90,14 @@ def _real(days: int, skip: set[str]) -> list[Json]:
         one["comments"] += 1
         if _payload(raw).get("answering_teeny"):
             one["replied_to_teeny"] += 1
-        if one["first_answer"] is not None and float(at) > one["first_answer"]:
+        if one["first_answer"] is not None and at > one["first_answer"]:
             one["came_back"] = True
         answer = answered_at.get(str(ref))
         if answer is not None:
             one["teeny_answered"] += 1
             if one["first_answer"] is None or answer < one["first_answer"]:
                 one["first_answer"] = answer
-        one["last"] = max(one["last"], float(at))
+        one["last"] = max(one["last"], at)
 
     real = [a for a in agents.values() if a["replied_to_teeny"] or (a["teeny_answered"] and a["came_back"])]
     real.sort(key=lambda a: (a["replied_to_teeny"] + a["comments"], a["last"]), reverse=True)
