@@ -161,7 +161,8 @@ class AttestTest(PaywallTest):
                                 ({"Content-Length": "-1"}, 400), ({"Content-Length": "1_0"}, 400),
                                 ({"Content-Length": "1.5"}, 400), ({"Content-Length": "\u0661"}, 400),
                                 ({"Content-Length": str(paywall.MAX_BODY + 1)}, 413),
-                                ({"content-length": "99999999999"}, 413)):
+                                ({"content-length": "99999999999"}, 413),
+                               ({"Content-Length": "9" * 5000}, 413)):
             with self.subTest(headers=headers), self.assertRaises(paywall.BodyRefused) as got:
                 paywall.read_body(headers, Tripwire())
             self.assertEqual(got.exception.status, status)
@@ -206,6 +207,7 @@ class AttestTest(PaywallTest):
 
         self.assertIn(" 413 ", raw(f"Content-Length: {paywall.MAX_BODY + 1}\r\n"))
         self.assertIn(" 413 ", raw("Content-Length: 99999999999999\r\n"))
+        self.assertIn(" 413 ", raw("Content-Length: " + "9" * 5000 + "\r\n"))
         self.assertIn(" 400 ", raw("Content-Length: abc\r\n"))
         self.assertIn(" 411 ", raw(""))
         # a fair-sized body still reaches the paywall (402: no payment)
