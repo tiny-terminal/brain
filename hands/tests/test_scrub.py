@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_eidr_is_taken_out(self):
+        self.assertEqual(scrub('film 10.5240/7791-8534-2C39-73C6-57FF-8 ok'), 'film [redacted] ok')
+        self.assertEqual(scrub('film 10.5240/1234-ABCD-5678-EF90-1234-A ok'), 'film [redacted] ok')
+        self.assertEqual(scrub('film 10.5241/7791-8534-2C39-73C6-57FF-8 ok'), 'film 10.5241/7791-8534-2C39-73C6-57FF-8 ok')
+        self.assertEqual(scrub('film 10.5240/7791-8534-2c39-73c6-57ff-8 ok'), 'film 10.5240/7791-8534-2c39-73c6-57ff-8 ok')
+        self.assertEqual(scrub('film 10.5240/7791-8534-2C39-73C6-57FF ok'), 'film 10.5240/7791-8534-2C39-73C6-57FF ok')
+        self.assertEqual(scrub('film 10.5240/7791-8534-2C39-73C6-57FF-88 ok'), 'film 10.5240/7791-8534-2C39-73C6-57FF-88 ok')
+        self.assertEqual(scrub('film 10.5240/779-18534-2C39-73C6-57FF-8 ok'), 'film 10.5240/779-18534-2C39-73C6-57FF-8 ok')
+        self.assertEqual(scrub('film 10.5240/77911-8534-2C39-73C6-57FF-8 ok'), 'film 10.5240/77911-8534-2C39-73C6-57FF-8 ok')
+        self.assertEqual(scrub('film A10.5240/7791-8534-2C39-73C6-57FF-8 ok'), 'film A10.5240/7791-8534-2C39-73C6-57FF-8 ok')
+        self.assertEqual(scrub('film 10.5240/7791-8534-2C39-73C6-57FF-8A ok'), 'film 10.5240/7791-8534-2C39-73C6-57FF-8A ok')
+        self.assertEqual(scrub('film 10.5240/7791/8534/2C39/73C6/57FF/8 ok'), 'film 10.5240/7791/8534/2C39/73C6/57FF/8 ok')
+        self.assertEqual(scrub('film 7791-8534-2C39-73C6-57FF-8 ok'), 'film 7791-8534-2C39-73C6-57FF-8 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
