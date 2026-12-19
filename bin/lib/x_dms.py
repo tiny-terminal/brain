@@ -45,6 +45,20 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 CODE = Path(__file__).resolve().parents[2]
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. An answer naming `action` twice (skip, then reply) would send a reply its first value skipped."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 ROOT = Path(os.environ.get("TEENY_ROOT") or CODE)
 sys.path.insert(0, str(CODE / "hands" / "lib"))
 
@@ -78,8 +92,8 @@ def run_hand(name: str, argv: list[str], body: Any) -> tuple[int, Json]:
     proc = subprocess.run([str(_hands_dir() / name), *argv], input=json.dumps(body) if body is not None else "",
                           capture_output=True, text=True, cwd=ROOT, timeout=300)
     try:
-        out = json.loads(proc.stdout.strip().splitlines()[-1]) if proc.stdout.strip() else {}
-    except (json.JSONDecodeError, RecursionError):
+        out = _loads(proc.stdout.strip().splitlines()[-1]) if proc.stdout.strip() else {}
+    except (ValueError, RecursionError):
         # json recurses per level: a hand answer nested too deeply is a
         # RecursionError, not a JSONDecodeError, so it reads as raw like
         # any other unreadable last line instead of crashing the run.
@@ -105,7 +119,7 @@ def _undelivered() -> dict[str, Json]:
     """What each thread decided that X's credit pause kept from going out, by
     conversation: {"action", "text"?, "note"?}."""
     try:
-        got = json.loads(_undelivered_path().read_text())
+        got = _loads(_undelivered_path().read_text())
     except (OSError, ValueError, RecursionError):
         return {}
     return got if isinstance(got, dict) else {}
@@ -158,8 +172,8 @@ def parse(answer: Any) -> Json | None:
     if start < 0 or end <= start:
         return None
     try:
-        action = json.loads(text[start:end + 1])
-    except (json.JSONDecodeError, RecursionError):
+        action = _loads(text[start:end + 1])
+    except (ValueError, RecursionError):
         # json recurses per level: an answer nested too deeply is a
         # RecursionError, not a JSONDecodeError, so it is no action
         # like any other unreadable answer instead of crashing the run.

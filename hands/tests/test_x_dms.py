@@ -184,6 +184,11 @@ class XDmsTest(unittest.TestCase):
         self.assertIsNone(x_dms.parse('{"action": "handoff"}'))
         self.assertIsNone(x_dms.parse('{"action": "dm_someone_else", "to": "@bob"}'))
 
+    def test_parse_answers_none_for_an_answer_that_names_action_twice(self):
+        # A plain json load keeps the last duplicate: an answer naming
+        # action twice (skip, then reply) sent a reply it first skipped.
+        self.assertIsNone(x_dms.parse('{"action": "skip", "action": "reply", "text": "hi"}'))
+
     def test_parse_answers_none_for_an_answer_nested_too_deeply(self):
         # json recurses per level: an answer nested past the limit is a
         # RecursionError, not a JSONDecodeError, and it is no action.
