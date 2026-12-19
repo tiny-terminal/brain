@@ -5,8 +5,10 @@ secrets/teeny.env overrides the endpoint so tests can serve it from localhost.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import math
+import re
 import sqlite3
 import urllib.parse
 import urllib.request
@@ -47,6 +49,24 @@ CREATE TABLE IF NOT EXISTS chart_candles (
 """
 
 
+def _not_a_public_host(host: str) -> bool:
+    """A loopback, private, link-local or otherwise non-public host: an
+    IP literal that is not global, a local or internal name, a single
+    label, or a numeric spelling a resolver still reads as an address
+    (127.1, 0177.0.0.1, 0x7f.1). The endpoint is public data; a redirect
+    from it onto this box or the home network is not a candle window."""
+    if (not host or "." not in host or host == "localhost"
+            or host.endswith((".localhost", ".local", ".internal"))):
+        return True
+    try:
+        return not ipaddress.ip_address(host.split("%", 1)[0]).is_global
+    except ValueError:
+        if ":" in host:
+            return True
+        last = host.rsplit(".", 1)[-1]
+        return last.isdigit() or bool(re.fullmatch(r"0x[0-9a-f]*", last))
+
+
 def _validate_url(url: str, *, label: str, allow_local_http: bool = True,
                   base: bool = False) -> urllib.parse.SplitResult:
     try:
@@ -57,6 +77,8 @@ def _validate_url(url: str, *, label: str, allow_local_http: bool = True,
     host = (parts.hostname or "").lower()
     is_local_http = allow_local_http and parts.scheme == "http" and host in _LOCAL
     if not host or (parts.scheme != "https" and not is_local_http):
+        raise hand.HandError(f"chart: {label} must be https")
+    if not is_local_http and _not_a_public_host(host):
         raise hand.HandError(f"chart: {label} must be https")
     # Credentials in a URL are sent to its host and read back out of any
     # error that quotes it; a base is also glued to the candle path, so a

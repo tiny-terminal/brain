@@ -339,6 +339,24 @@ class ChartTest(unittest.TestCase):
                     candles.fetch("tiny", 7)
                 self.assertIn("CHART_API_BASE", str(caught.exception))
 
+    def test_a_non_public_host_is_refused_even_over_https(self) -> None:
+        # Scheme alone is not the fence: a public endpoint redirecting
+        # onto loopback, the metadata address or a home-network name
+        # would be fetched as if it were the candle window.
+        for url in ("https://127.0.0.1/ohlc", "https://169.254.169.254/latest",
+                    "https://[::1]/ohlc", "https://10.0.0.5/ohlc",
+                    "https://localhost/ohlc", "https://nas.local/ohlc",
+                    "https://0177.0.0.1/ohlc", "https://0x7f.1/ohlc"):
+            with self.subTest(url=url), self.assertRaises(hand.HandError):
+                candles._validate_url(url, label="redirect target",
+                                      allow_local_http=False)
+        candles._validate_url("https://api.coingecko.com/api/v3",
+                              label="redirect target", allow_local_http=False)
+        # The loopback test base over plain http still works.
+        candles._validate_url("http://127.0.0.1:8123/api",
+                              label="CHART_API_BASE", allow_local_http=True,
+                              base=True)
+
     def test_fetch_preserves_exact_64bit_integer_timestamps_without_float_rounding(self) -> None:
         # Converting ts through float64 rounded 2**53 + 1 down to 2**53 (false
         # duplicate) and rounded 2**63 - 1 up to 2**63 (false overflow).
