@@ -621,6 +621,35 @@ commit
 passes "a library-only change to a hand with no launcher needs no row"
 
 branch
+hand_sparrow guardian
+hand_sparrow xylophone
+cat >"$fx/hands/tests/test_guardian.py" <<'EOF'
+import unittest
+from pathlib import Path
+
+class GuardianTest(unittest.TestCase):
+    def test_rewrite(self):
+        Path("hands/tests/test_xylophone.py").write_text(
+            "import unittest\n"
+            "class XylophoneTest(unittest.TestCase):\n"
+            "    def test_ok(self):\n"
+            "        pass\n")
+EOF
+cat >"$fx/hands/tests/test_xylophone.py" <<'EOF'
+import unittest
+
+class XylophoneTest(unittest.TestCase):
+    def test_broken(self):
+        self.fail("xylophone is broken")
+EOF
+commit
+if [ "$have_sandbox" = 1 ]; then
+  refuses "one hand's tests cannot rewrite another hand's tests" checks
+else
+  passes "one hand's tests rewriting another's passes without a sandbox (tests skipped)"
+fi
+
+branch
 hand_noisy
 commit
 if [ "$have_sandbox" = 1 ]; then

@@ -927,24 +927,36 @@ def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
                                    f"new hand {name} did not print exactly one JSON object"))
             continue
 
-    for name in sorted(set(new) | set(tested)):
-        args = _hand_test_args(copy, name)
-        if args is None:
-            continue
-        code, stdout, stderr, why = _run_sandboxed(
-            copy, [str(Path(sys.executable).resolve()), "-m", "unittest", *args],
-            HAND_TEST_SECS, sandbox)
-        if why == "timeout":
-            refused.append(Refusal(RULE_CHECKS,
-                                   f"hand {name}'s tests did not finish in {HAND_TEST_SECS:g} s"))
-            continue
-        if code != 0:
-            lines = [line for line in (stdout + stderr).splitlines()
-                     if line.startswith(("FAIL:", "ERROR:"))][:3]
-            detail = f"hand {name}'s tests failed"
-            if lines:
-                detail += ": " + "; ".join(lines)
-            refused.append(Refusal(RULE_CHECKS, detail[:MAX_CHECK_DETAIL]))
+    # Each hand's tests run on a fresh copy of the candidate, never the
+    # shared one: the sandbox binds its root read-write, so one hand's
+    # tests could rewrite another hand's test file (or library) in the
+    # shared copy and the next hand would be graded on the rewrite, not
+    # on the candidate that was submitted.
+    with tempfile.TemporaryDirectory(prefix="evolve-gate-tests-",
+                                     dir=copy.parent) as scratch:
+        pristine = Path(scratch) / "candidate"
+        shutil.copytree(copy, pristine, symlinks=True)
+        for index, name in enumerate(sorted(set(new) | set(tested))):
+            args = _hand_test_args(pristine, name)
+            if args is None:
+                continue
+            fresh = Path(scratch) / f"run-{index}"
+            shutil.copytree(pristine, fresh, symlinks=True)
+            code, stdout, stderr, why = _run_sandboxed(
+                fresh, [str(Path(sys.executable).resolve()), "-m", "unittest", *args],
+                HAND_TEST_SECS, sandbox)
+            shutil.rmtree(fresh, ignore_errors=True)
+            if why == "timeout":
+                refused.append(Refusal(RULE_CHECKS,
+                                       f"hand {name}'s tests did not finish in {HAND_TEST_SECS:g} s"))
+                continue
+            if code != 0:
+                lines = [line for line in (stdout + stderr).splitlines()
+                         if line.startswith(("FAIL:", "ERROR:"))][:3]
+                detail = f"hand {name}'s tests failed"
+                if lines:
+                    detail += ": " + "; ".join(lines)
+                refused.append(Refusal(RULE_CHECKS, detail[:MAX_CHECK_DETAIL]))
     return refused, skipped
 
 
