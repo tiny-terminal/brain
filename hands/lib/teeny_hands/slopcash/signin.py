@@ -21,6 +21,7 @@ a file, stdout, a log or an error; only the authorization URL is shown.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import sys
 import time
@@ -64,13 +65,80 @@ class Session:
         return client.site().call(method, path, body=body, auth=False, headers=headers)
 
 
+def _canonical_host(host: str, bracketed: bool) -> bool:
+    """The host, only in the one spelling a browser reads as written.
+
+    A browser normalizes a numeric host it accepts: `0x7f.1`, `127.1`,
+    `0177.0.0.1` and `2130706433` are all 127.0.0.1 to it, while urlsplit
+    reports the literal text, so the shown link is not the plain host it
+    appears to be. Only a canonical hostname, a canonical dotted-quad
+    IPv4 (four decimal octets, no leading zeros), or a canonical IPv6
+    (the spelling a browser serializes, which urlsplit has already
+    unbracketed) is plain; a host ending in a number is a numeric
+    spelling a browser reads as an IPv4 attempt, never as a hostname
+    (a bare `0x` is the number 0: `1.0x` opens 1.0.0.0). A bracketed
+    host must be that IPv6: urlsplit hands back the `v1.fe` of
+    `[v1.fe]` as a plain name, and a browser refuses it.
+    """
+    if bracketed:
+        try:
+            return host == _ipv6_browser_form(ipaddress.IPv6Address(host))
+        except ValueError:
+            return False
+    labels = host.split(".")
+    if len(labels) == 4 and all(len(label) <= 3 and label.isascii() and label.isdigit() and str(int(label)) == label and int(label) <= 255 for label in labels):
+        return True
+    last = labels[-1]
+    if last.isdigit() or re.fullmatch(r"0x[0-9a-f]*", last):
+        return False
+    return len(host) <= 253 and all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)
+
+
+def _ipv6_browser_form(address: ipaddress.IPv6Address) -> str:
+    """The IPv6 spelling a browser serializes: lowercase hex pieces, the
+    longest run of two or more zero pieces compressed to `::`, the first
+    such run when two tie. Read off the exploded pieces, never off
+    `str(address)`: `ipaddress` prints an IPv4-mapped address dotted
+    (`::ffff:127.0.0.1`) on some runtimes where a browser prints the hex
+    pieces (`::ffff:7f00:1`), so the printed form would call the dotted
+    spelling plain and the browser's own spelling not."""
+    pieces = [int(piece, 16) for piece in address.exploded.split(":")]
+    best_start, best_len, run_start = -1, 1, None
+    for index, piece in enumerate([*pieces, 1]):
+        if piece == 0 and run_start is None:
+            run_start = index
+        elif piece != 0 and run_start is not None:
+            if index - run_start > best_len:
+                best_start, best_len = run_start, index - run_start
+            run_start = None
+    if best_start < 0:
+        return ":".join(f"{piece:x}" for piece in pieces)
+    head = ":".join(f"{piece:x}" for piece in pieces[:best_start])
+    tail = ":".join(f"{piece:x}" for piece in pieces[best_start + best_len:])
+    return f"{head}::{tail}"
+
+
 def _shown(url: Any) -> str:
     """The authorization URL, only if it is a plain https link to show."""
-    if isinstance(url, str) and not any(c.isspace() or ord(c) < 32 or 0x7F <= ord(c) <= 0x9F or unicodedata.category(c) in ("Cf", "Zl", "Zp") for c in url):
-        parts = urllib.parse.urlsplit(url)
-        host = (parts.hostname or "").lower()
-        ok_scheme = parts.scheme == "https" or (parts.scheme == "http" and host in _LOCAL)
-        if ok_scheme and host and parts.username is None and parts.password is None:
+    if isinstance(url, str) and "\\" not in url and not any(c.isspace() or ord(c) < 32 or 0x7F <= ord(c) <= 0x9F or unicodedata.category(c) in ("Cf", "Zl", "Zp") for c in url):
+        try:
+            parts = urllib.parse.urlsplit(url)
+            host = (parts.hostname or "").lower()
+        except ValueError:
+            parts, host = None, ""
+        ok_scheme = parts is not None and (parts.scheme == "https" or (parts.scheme == "http" and host in _LOCAL))
+        # A browser reads some spellings differently from urlsplit: a
+        # %-encoded host decodes to another host (or to no host a browser
+        # accepts), a backslash ends the host, a port past 65535 or
+        # spelled in letters is refused, and a non-canonical numeric
+        # host is normalized to another address. None of those is a
+        # plain link, and neither is one urlsplit itself refuses (an
+        # unclosed bracket), which is no link, not the parser's error.
+        try:
+            port_ok = parts is not None and (parts.port is None or 0 <= parts.port <= 65535)
+        except ValueError:
+            port_ok = False
+        if ok_scheme and host and "%" not in host and _canonical_host(host, parts.netloc.rpartition("@")[2].startswith("[")) and port_ok and parts.username is None and parts.password is None:
             return url
     raise hand.HandError("slop.cash identity sent no usable sign-in link")
 

@@ -115,6 +115,45 @@ class SignInTest(Scratch):
             with self.assertRaises(hand.HandError, msg=bad):
                 signin._shown(bad)
 
+    def test_an_authorization_link_a_browser_cannot_open_as_read_is_never_shown(self):
+        # _shown promises a plain https link to show, but urlsplit and a
+        # browser read some spellings differently: a %-encoded host
+        # decodes to another host or to none a browser accepts, a
+        # backslash ends the host, and a port past 65535 or spelled in
+        # letters is refused. Those links were shown as usable.
+        for bad in ("https://slop.cash%40evil.example/auth", "https://slop.cash%2e.evil.example/auth",
+                    "https://identity.slop.cash:99999/auth", "https://identity.slop.cash:abc/auth",
+                    "https://identity.slop.cash\\evil.example/auth"):
+            with self.assertRaises(hand.HandError, msg=bad):
+                signin._shown(bad)
+        for good in (AUTHORIZATION_URL, "https://identity.slop.cash:443/auth", "http://127.0.0.1:8080/auth"):
+            self.assertEqual(signin._shown(good), good)
+
+    def test_a_non_canonical_numeric_host_is_never_shown(self):
+        # A browser normalizes the numeric host spellings it accepts
+        # (hex, octal, short, and single-integer forms, leading-zero
+        # octets, a bare 0x read as 0) to a dotted-quad urlsplit does
+        # not report, so the shown link is not the plain host it
+        # appears to be. Only a canonical hostname, dotted-quad, or
+        # IPv6 is plain; a bracketed host that is no IPv6, and a link
+        # urlsplit itself refuses, are no link either. An IPv4-mapped
+        # IPv6 is plain only in the hex pieces a browser serializes
+        # (::ffff:7f00:1): the dotted form ipaddress prints on some
+        # runtimes (::ffff:127.0.0.1) is a spelling no browser writes.
+        for bad in ("https://0x7f.1/auth", "https://2130706433/auth", "https://127.1/auth",
+                    "https://0177.0.0.1/auth", "https://127.0.0.01/auth", "https://0x7f000001/auth",
+                    "https://3232235521/auth", "https://256.256.256.256/auth", "https://127.0.0.1./auth",
+                    "https://example.123/auth", "https://[0:0:0:0:0:0:0:1]/auth",
+                    "https://[::ffff:127.0.0.1]/auth", "https://[2001:0db8::1]/auth",
+                    "https://0x/auth", "https://1.0x/auth", "https://example.0x/auth",
+                    "https://[v1.fe]/auth", "https://[::1/auth"):
+            with self.assertRaises(hand.HandError, msg=bad):
+                signin._shown(bad)
+        for good in ("https://127.0.0.1/auth", "https://192.168.0.1/auth", "http://[::1]:8080/auth",
+                     "https://[2001:db8::1]/auth", "https://[::ffff:7f00:1]/auth",
+                     "https://123.example.com/auth"):
+            self.assertEqual(signin._shown(good), good)
+
     def test_nothing_secret_is_written_to_disk(self):
         self.signin()
         self.sign_in()
