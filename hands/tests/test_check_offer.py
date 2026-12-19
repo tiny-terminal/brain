@@ -57,6 +57,191 @@ class CheckOfferTest(unittest.TestCase):
                 self.assertFalse(ok, renamed)
                 self.assertTrue(any("Price" in m for m in missing), missing)
 
+    def test_a_closed_or_widely_spaced_heading_is_the_required_section(self):
+        for variant in ("## Price ##", "## Price #", "##  Price", "##\tPrice"):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace("REMOVED", variant),
+                                encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertTrue(ok, (variant, missing))
+        for renamed in ("## Price#", "## Price #x"):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace("REMOVED", renamed),
+                                encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertFalse(ok, renamed)
+                self.assertTrue(any("Price" in m for m in missing), missing)
+
+    def test_a_heading_inside_an_html_comment_is_not_the_required_section(self):
+        # A commented-out heading is not rendered, so it cannot be the
+        # section a reader is sent to. A non-breaking space is not heading
+        # whitespace either, so it does not separate a closing hash run.
+        for commented in (
+                "<!-- note --> ## Price",
+                "<!--\nnote\n--> ## Price",
+                "```html <!-- --> ## Price\n```",
+            "<!--\n## Price\n-->",
+            "<!-- ## Price -->",
+            "<!--\n## Price ##\n-->",
+            "## Price\u00a0##",
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace("REMOVED", commented),
+                                encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertFalse(ok, commented)
+                self.assertTrue(any("Price" in m for m in missing), missing)
+
+    def test_a_fence_info_string_or_inline_comment_does_not_hide_the_section(self):
+        # A fence opening is recognised before its info string is
+        # scanned for comments, and an inline <!-- never opens a
+        # comment block, so the section after either still counts.
+        for variant in (
+            "```html <!--\ncode\n```\n## Price",
+            "- ```html <!--\n  code\n  ```\n\n## Price",
+            "Notes <!--\n\n## Price",
+            "`<!--`\n\n## Price",
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace("REMOVED", variant),
+                                encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertTrue(ok, (variant, missing))
+
+    def test_a_widely_spaced_list_comment_is_code_not_a_comment_block(self):
+        # CommonMark 5.2: five spaces after a list marker make the rest
+        # indented code, so "-     <!--" opens no comment state and the
+        # real section after it still counts. The same goes for an
+        # ordered marker that cannot interrupt a paragraph: "2. <!--"
+        # is paragraph text, and its inline comment hides nothing.
+        for variant in (
+            "-     <!--\n\n## Price",
+            "Notes\n2. <!--\n\n## Price",
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace("REMOVED", variant),
+                                encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertTrue(ok, (variant, missing))
+
+    def test_a_heading_inside_a_list_item_after_its_comment_counts(self):
+        # "- <!-- note -->" opens a list item whose first block is the
+        # comment; a heading indented to the item's content column is a
+        # heading inside the list, not top-level indented code. Text
+        # after the comment on the comment's own line stays excluded.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "Intro.\n\n- <!-- note -->\n    ## Price"),
+                encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertTrue(ok, missing)
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "- <!-- note --> ## Price"),
+                encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok, missing)
+            self.assertTrue(any("Price" in m for m in missing), missing)
+
+    def test_removing_an_inline_comment_does_not_forge_a_heading(self):
+        # Block identity comes from the original line: "##<!-- --> Price"
+        # is not an ATX heading (no space follows the hashes), so
+        # stripping the comment must not turn it into "## Price". A
+        # valid heading that merely contains a comment still counts.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "##<!-- --> Price"),
+                encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok, missing)
+            self.assertTrue(any("Price" in m for m in missing), missing)
+        for variant in ("## Price <!-- note -->", "## <!-- --> Price"):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace("REMOVED", variant),
+                                encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertTrue(ok, (variant, missing))
+
+    def test_an_unmatched_inline_comment_opener_is_literal_text(self):
+        # Only a complete <!-- ... --> comment is removed. An unmatched
+        # opener keeps its suffix as text, so "## Price <!-- x" is a
+        # heading titled "Price <!-- x", not the Price section, and it
+        # hides nothing after it.
+        self.assertIn("## Price <!-- x",
+                      check_offer._visible_lines("## Price <!-- x\n"))
+        self.assertEqual(
+            check_offer._normalized_heading("## Price <!-- x"),
+            "## Price <!-- x")
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "## Price <!-- x"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok, missing)
+            self.assertTrue(any("Price" in m for m in missing), missing)
+        for variant in ("## Price <!-- x -->", "Notes <!-- x\n\n## Price"):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace("REMOVED", variant),
+                                encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertTrue(ok, (variant, missing))
+
+    def test_a_list_contained_comment_ends_with_its_container(self):
+        # A comment opened inside a list item hides the item's indented
+        # content, but it ends when the item does: an outdented heading
+        # after it is a real section, not comment text.
+        for variant in (
+            "- <!--\n## Price",
+            "- <!--\n  note\n\n## Price",
+            "- a\n  <!--\n## Price",
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace("REMOVED", variant),
+                                encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertTrue(ok, (variant, missing))
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "- <!--\n  ## Price\n  -->"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok, missing)
+            self.assertTrue(any("Price" in m for m in missing), missing)
+
+    def test_closing_hashes_are_read_from_the_original_line(self):
+        # Whether trailing hashes close a heading is decided before
+        # inline comments are removed: "## Price # <!-- c -->" is
+        # titled "Price #", while a hash run after the comment closes.
+        self.assertEqual(
+            check_offer._canonical_heading("## Price #", "## Price # <!-- c -->"),
+            "## Price #")
+        self.assertEqual(
+            check_offer._canonical_heading("## Price ##", "## Price <!-- c --> ##"),
+            "## Price")
+        for variant, counts in (
+            ("## Price # <!-- c -->", False),
+            ("## Price ## <!-- c -->", False),
+            ("## Price <!-- c --> ##", True),
+            ("## Price <!-- c --> #", True),
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace("REMOVED", variant),
+                                encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertEqual(ok, counts, (variant, missing))
+
     def test_a_section_inside_a_code_block_is_not_the_required_section(self):
         # "## Price" inside a fenced code block is an example, not the
         # required level-2 Price section.
