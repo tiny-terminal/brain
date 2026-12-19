@@ -15,6 +15,14 @@ _HOST = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 #: but every other scrub consumer (moltbook material, bin/health) left
 #: them standing.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: A Taiwan national ID number
+#: is a capital, a 1 or 2 and
+#: eight more digits, ten
+#: characters in all, too short
+#: for the key-like run, so it
+#: stood whole. A 3 after the
+#: capital stands.
+_TAIWAN_NATIONAL_ID = re.compile(r"\b[A-Z][12]\d{8}\b")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
@@ -35,6 +43,7 @@ def scrub(text: str, max_chars: int = MAX_CHARS) -> str:
     line = " ".join(str(text).split())
     line = _URL.sub("[url]", line)
     line = _EMAIL.sub("[address]", line)
+    line = _TAIWAN_NATIONAL_ID.sub("[redacted]", line)
     line = _IPV6_QUAD.sub("[host]", line)
     line = _IPV6.sub("[host]", line)
     line = _HOST.sub("[host]", line)
