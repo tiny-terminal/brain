@@ -504,11 +504,20 @@ def core(method: str, params: Mapping[str, Any] | None = None, timeout: float = 
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            payload = json.loads(response.read() or b"{}")
+            raw = response.read()
     except urllib.error.HTTPError as exc:
         raise CoreError(f"{method}: core answered HTTP {exc.code}") from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise CoreError(f"{method}: core unreachable at {url}") from exc
+    try:
+        payload = json.loads(raw or b"{}")
+    except (ValueError, RecursionError) as exc:
+        # Not JSON (a proxy's page, a torn answer), not UTF-8, an integer
+        # past the conversion limit, or nested too deeply: a core failure
+        # the callers that catch CoreError can act on, not a raw crash.
+        raise CoreError(f"{method}: core answered unreadably") from exc
+    if not isinstance(payload, dict):
+        raise CoreError(f"{method}: core answered unreadably")
     if payload.get("error"):
         error = payload["error"]
         raise CoreError(f"{method}: {error.get('message', error) if isinstance(error, dict) else error}")

@@ -225,7 +225,7 @@ class CoreTest(Scratch):
                 calls.append(
                     (self.headers.get("authorization"), json.loads(self.rfile.read(int(self.headers["content-length"]))))
                 )
-                data = json.dumps(reply).encode()
+                data = reply if isinstance(reply, bytes) else json.dumps(reply).encode()
                 self.send_response(200)
                 self.send_header("content-length", str(len(data)))
                 self.end_headers()
@@ -257,6 +257,18 @@ class CoreTest(Scratch):
         (self.root / "secrets" / "core.token").write_text("tok")
         with self.assertRaisesRegex(hand.CoreError, "unreachable"):
             hand.core("cron_list", timeout=2)
+
+    def test_a_core_answer_that_is_not_json_raises(self):
+        self.serve(b"<html>sign in</html>")
+        with self.assertRaisesRegex(hand.CoreError, "unreadably"):
+            hand.core("cron_list")
+
+    def test_a_core_answer_that_is_not_an_object_raises(self):
+        for reply in (["cron_list"], "cron_list", 1, None):
+            with self.subTest(reply=reply):
+                self.serve(reply)
+                with self.assertRaisesRegex(hand.CoreError, "unreadably"):
+                    hand.core("cron_list")
 
 
 class RunContractTest(Scratch):
