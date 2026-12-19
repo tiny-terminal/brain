@@ -25,6 +25,7 @@ import subprocess
 import sys
 
 _ASCII_DIGITS = re.compile(r"[0-9]+")
+_ASCII_HOURS = re.compile(r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _MAX_INT64 = 2**63 - 1
 
 
@@ -41,6 +42,11 @@ def _positive_int(text: str) -> int:
 
 
 def _positive_hours(text: str) -> float:
+    # The same spelling I already demand of --limit and --width: plain
+    # ASCII digits. float() alone also read a Unicode digit, an
+    # underscore, a leading space or a plus sign as a number of hours.
+    if not _ASCII_HOURS.fullmatch(text):
+        raise argparse.ArgumentTypeError(f"hours must be a positive number, got {text!r}")
     try:
         value = float(text)
     except ValueError:
