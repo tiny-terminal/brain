@@ -31,6 +31,16 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_moldovan_idnp_is_taken_out(self):
+        self.assertEqual(scrub('id 2001012345678 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 0101012345678 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 1001012345678 ok'), 'id 1001012345678 ok')
+        self.assertEqual(scrub('id 3001012345678 ok'), 'id 3001012345678 ok')
+        self.assertEqual(scrub('id 200101234567 ok'), 'id 200101234567 ok')
+        self.assertEqual(scrub('id 20010123456789 ok'), 'id 20010123456789 ok')
+        self.assertEqual(scrub('id 2001 012345678 ok'), 'id 2001 012345678 ok')
+        self.assertEqual(scrub('id 200101234567a ok'), 'id 200101234567a ok')
+
 
 if __name__ == "__main__":
     unittest.main()
