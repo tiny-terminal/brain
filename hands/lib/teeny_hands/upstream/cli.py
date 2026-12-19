@@ -59,6 +59,26 @@ Fetch = Callable[[], Mapping[str, Any]]
 Runner = Callable[[str, str, str], str]
 
 
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A registry answer naming `version` twice would be read as
+    its last version, and a package or lockfile naming `openclaw`
+    twice would pin or resolve whichever value came last."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 def _key(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("."))
 
@@ -68,8 +88,8 @@ def pin() -> str:
     version and the one core/package-lock.json resolves."""
     root = hand.root()
     try:
-        package = json.loads((root / PACKAGE_PATH).read_text(encoding="utf-8"))
-        lock = json.loads((root / LOCK_PATH).read_text(encoding="utf-8"))
+        package = _loads((root / PACKAGE_PATH).read_text(encoding="utf-8"))
+        lock = _loads((root / LOCK_PATH).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise hand.HandError(f"could not read the pin in {PACKAGE_PATH} and {LOCK_PATH}") from exc
     wanted = ((package.get("dependencies") or {}).get("openclaw")) if isinstance(package, dict) else None
@@ -86,7 +106,7 @@ def registry_latest() -> Mapping[str, Any]:
     request = urllib.request.Request(REGISTRY_URL, headers={"accept": "application/json", "user-agent": "teeny-hands-upstream"})
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
-            doc = json.loads(response.read(1_000_000))
+            doc = _loads(response.read(1_000_000))
     except (urllib.error.URLError, OSError, ValueError) as exc:
         raise hand.HandError("could not read the openclaw version from the npm registry") from exc
     return doc
@@ -167,7 +187,7 @@ def npm_lock(package_text: str, lock_text: str, version: str) -> str:
 
 def _check_lock(lock_text: str, version: str) -> None:
     try:
-        lock = json.loads(lock_text)
+        lock = _loads(lock_text)
         top = lock["packages"][""]["dependencies"]["openclaw"]
         entry = lock["packages"]["node_modules/openclaw"]
     except (ValueError, KeyError, TypeError) as exc:
