@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_isan_is_taken_out(self):
+        self.assertEqual(scrub('film 0000-0000-3A8A-0000 ok'), 'film [redacted] ok')
+        self.assertEqual(scrub('film 1234-ABCD-5678-EF90 ok'), 'film [redacted] ok')
+        self.assertEqual(scrub('film 0000-0000-3A8A ok'), 'film 0000-0000-3A8A ok')
+        self.assertEqual(scrub('film 0000-0000-3A8A-0000-0000 ok'), 'film 0000-0000-3A8A-0000-0000 ok')
+        self.assertEqual(scrub('film 0000-0000-3A8G-0000 ok'), 'film 0000-0000-3A8G-0000 ok')
+        self.assertEqual(scrub('film 0000-0000-3a8a-0000 ok'), 'film 0000-0000-3a8a-0000 ok')
+        self.assertEqual(scrub('film 000-00000-3A8A-0000 ok'), 'film 000-00000-3A8A-0000 ok')
+        self.assertEqual(scrub('film 00000-000-3A8A-0000 ok'), 'film 00000-000-3A8A-0000 ok')
+        self.assertEqual(scrub('film A0000-0000-3A8A-0000 ok'), 'film A0000-0000-3A8A-0000 ok')
+        self.assertEqual(scrub('film 0000-0000-3A8A-0000A ok'), 'film 0000-0000-3A8A-0000A ok')
+        self.assertEqual(scrub('film 0000/0000/3A8A/0000 ok'), 'film 0000/0000/3A8A/0000 ok')
+        self.assertEqual(scrub('film 000000003A8A0000 ok'), 'film 000000003A8A0000 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
