@@ -64,6 +64,21 @@ class DripsplanTest(unittest.TestCase):
         self.assertEqual(got["recipient"], "teeny")
         self.assertEqual(got["note"], "funding my own repos")
 
+    def test_a_yaml_tab_indent_is_refused_not_read_as_spaces(self):
+        for text in (
+            "\tentries:\n  - a/b\nweights: [100]\n",
+            "entries:\n \t- a/b\nweights: [100]\n",
+            "entries:\n  - a/b\n\tweights: [100]\n",
+            # A NBSP before the tab does not hide it.
+            "\u00a0\tentries:\n  - a/b\nweights: [100]\n",
+            "entries:\n\u00a0\t- a/b\nweights: [100]\n"): 
+            with self.assertRaises(config.ConfigError, msg=text) as ctx:
+                config._read_yaml(text)
+            self.assertIn("tab", ctx.exception.issues[0])
+        got = config._read_yaml("note: a\tb\nentries:\n  - a/b\nweights:\t[100]\n")
+        self.assertEqual(got["entries"], ["a/b"])
+        self.assertEqual(got["weights"], [100])
+
     def test_a_yaml_list_item_at_a_second_indent_is_refused_not_flattened(self):
         for text in (
                 "entries:\n  - a/b\n      - c/d\nweights: [50, 50]\n",
