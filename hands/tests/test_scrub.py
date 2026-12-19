@@ -31,6 +31,14 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_uk_ni_number_is_taken_out(self):
+        self.assertEqual(scrub('ni AB123456C ok'), 'ni [redacted] ok')
+        self.assertEqual(scrub('ni AB 12 34 56 C ok'), 'ni [redacted] ok')
+        self.assertEqual(scrub('ni AB123456E ok'), 'ni AB123456E ok')
+        self.assertEqual(scrub('ni QQ123456C ok'), 'ni QQ123456C ok')
+        self.assertEqual(scrub('ni BG123456A ok'), 'ni BG123456A ok')
+        self.assertEqual(scrub('ni AB12345C ok'), 'ni AB12345C ok')
+
 
 if __name__ == "__main__":
     unittest.main()
