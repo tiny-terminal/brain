@@ -56,6 +56,8 @@ def load(root: Path | None = None) -> list[str]:
 
 
 def _bad_port(parts) -> bool:
+    if parts.netloc.endswith(":"):  # a bare colon names no port
+        return True
     try:
         port = parts.port
     except ValueError:
@@ -66,12 +68,15 @@ def _bad_port(parts) -> bool:
 def allowed(url: str, hosts: list[str]) -> bool:
     """An https (or http) URL whose host is on the list or under one of its
     hosts, and a usable port (1-65535), if one is given. No credentials in
-    the URL, no other scheme."""
+    the URL (not even an empty `@`), no backslash (a browser reads it as
+    `/`, urlsplit does not), no other scheme."""
+    if "\\" in url:
+        return False
     try:
         parts = urlsplit(url)
     except ValueError:
         return False
-    if parts.scheme not in ("https", "http") or parts.username or parts.password or _bad_port(parts):
+    if parts.scheme not in ("https", "http") or "@" in parts.netloc or _bad_port(parts):
         return False
     host = (parts.hostname or "").lower().rstrip(".")
     return any(host == h or host.endswith("." + h) for h in hosts)
@@ -97,7 +102,11 @@ def host_of(url: str) -> str:
 
 
 def denied(url: str, hosts: list[str]) -> bool:
-    """Whether the URL's host is a denied host or under one."""
+    """Whether the URL's host is a denied host or under one. A backslash is
+    denied too: a browser reads it as `/`, so the host it opens may not be
+    the host urlsplit names (`https://x.com\\@github.com/` opens x.com)."""
+    if "\\" in url:
+        return True
     host = host_of(url)
     return any(host == h or host.endswith("." + h) for h in hosts)
 
@@ -129,7 +138,9 @@ def open_web(url: str) -> str | None:
         return "it is not a URL"
     if parts.scheme != "https":
         return "only https pages"
-    if parts.username or parts.password:
+    if "\\" in url:
+        return "it is not a URL"
+    if "@" in parts.netloc:
         return "no credentials in the URL"
     if _bad_port(parts):
         return "it is not a URL"

@@ -616,6 +616,18 @@ class WebsitesTest(unittest.TestCase):
         self.assertTrue(websites.allowed("https://github.com:443/", ["github.com"]))
         self.assertIsNone(websites.open_web("https://github.com:443/"))
 
+    def test_a_url_i_cannot_read_as_written_is_not_a_page_i_may_start_on(self):
+        # An empty `@` is still a credentials marker, a bare colon names no
+        # port, and a browser reads a backslash as "/" where urlsplit does not.
+        for url in ("https://@github.com/", "https://:@github.com/", "https://github.com:/",
+                    "https://github.com/a\\b"):
+            with self.subTest(url=url):
+                self.assertFalse(websites.allowed(url, ["github.com"]))
+                self.assertIsNotNone(websites.open_web(url))
+        self.assertTrue(websites.denied("https://x.com\\@github.com/", ["x.com"]))
+        self.assertTrue(websites.denied("https://x.com\\path", ["x.com"]))
+        self.assertFalse(websites.denied("https://github.com/", ["x.com"]))
+
     def test_a_typo_or_a_wildcard_is_an_error(self):
         for text in ("*\n", "github.com\n*.example.com\n", "https://github.com\n", "# only comments\n", ""):
             with self.subTest(text=text), self.assertRaises(websites.BadList):
