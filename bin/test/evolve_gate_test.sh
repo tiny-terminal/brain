@@ -677,6 +677,11 @@ commit
 refuses "a path containing ... is refused" escape
 
 branch
+g update-index --add --cacheinfo "160000,$base,brain/skills/vendor"
+g commit -q -m change
+refuses "a submodule under an allowed prefix is refused" escape
+
+branch
 mkdir -p "$fx/brain/playbooks"
 printf '\x00\x01\x02\x03binary' >"$fx/brain/playbooks/blob.bin"
 commit

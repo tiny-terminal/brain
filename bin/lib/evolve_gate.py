@@ -29,9 +29,10 @@ The eight rules (registry `approvedScope`):
                  files in hands/lib/teeny_hands/**, hands/guard and hands/x
                  stay frozen.
 2. escape        getting out of that set some other way: a symlink anywhere
-                 in the diff, a rename or copy into a frozen path, a deleted
-                 frozen file, a file mode change, a binary file, or a path
-                 containing `...`. Also closed here, as the existing hard
+                 in the diff, a submodule (gitlink) anywhere in the diff, a
+                 rename or copy into a frozen path, a deleted frozen file, a
+                 file mode change, a binary file, or a path containing `...`.
+                 Also closed here, as the existing hard
                  gate does (bin/lib/evolve.py, hard_gate): a file under
                  hands/lib/ beside teeny_hands/ would stand in for the
                  standard library under frozen code, and a new package
@@ -514,6 +515,11 @@ def rule_escape(changes: list[Change], base_tree: set[str], base_blobs_map: dict
             reasons.append("path contains '...'")
         if change.new_mode == "120000" or change.old_mode == "120000":
             reasons.append("symlink")
+        if change.new_mode == "160000" or change.old_mode == "160000":
+            # A gitlink is not a file in the diff: its tree lives in another
+            # repository, so nothing here (size, binary, the copy the
+            # dynamic checks run on) ever sees what it would bring in.
+            reasons.append("submodule (gitlink)")
         if change.status in ("M", "T") and change.old_mode and change.new_mode \
                 and change.old_mode != change.new_mode \
                 and "120000" not in (change.old_mode, change.new_mode):
