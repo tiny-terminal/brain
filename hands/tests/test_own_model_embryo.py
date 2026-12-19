@@ -73,6 +73,9 @@ class WhatMayTrain(unittest.TestCase):
 
     def test_handles_addresses_prices_and_dated_prophecies_may_not(self):
         self.assertEqual(clean.keep("thanks @someone for the cake"), "handle")
+        self.assertEqual(clean.keep("thanks @x for the cake"), "handle")
+        self.assertEqual(clean.keep("mail me at a@b.co"), "handle")
+        self.assertIsNone(clean.keep("meet @ 5, bring cake"))
         self.assertEqual(clean.keep("send it to 2AF7CqwieUjUPALL7icuZtL3X7wENdjUjGBMmfV2pump"), "address")
         self.assertEqual(clean.keep("send it to 0x" + "ab" * 20), "address")
         self.assertEqual(clean.keep("we hit $3m mc today"), "price")
