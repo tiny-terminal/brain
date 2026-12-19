@@ -88,7 +88,10 @@ def with_system(template: str | None) -> str | None:
     return template.replace(SMOL_SYSTEM, SYSTEM)
 
 
-OPENER = re.compile(r"^(?:[\U0001F300-\U0001FAFF\u2600-\u27BF]\ufe0f?\s*)+")
+#: An emoji opener, ZWJ sequences whole: one emoji joined by a zero-width
+#: joiner, so taking only its first code point left the rest standing.
+OPENER = re.compile(r"^(?:[\U0001F300-\U0001FAFF\u2600-\u27BF]\ufe0f?"
+                    r"(?:\u200d[\U0001F300-\U0001FAFF\u2600-\u27BF\u2194\u2195]\ufe0f?)*\s*)+")
 VOCATIVE = re.compile(r",\s*a holder(?=[.,!?]|$)")
 HASHTAG = re.compile(r"(?:^|\s)#\w+")
 EXPLICIT = re.compile(r"\b(thigh\w*|assbone|breast\w*|nipple\w*|cock\w*|pussy|cum|orgasm\w*|naked|nude|puberty|"
