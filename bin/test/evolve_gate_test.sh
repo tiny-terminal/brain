@@ -531,6 +531,12 @@ commit
 refuses "a symlink in the diff is refused" escape
 
 branch
+put brain/playbooks/.gitattributes '*.sh export-ignore'
+printf '#!/bin/sh\necho $unquoted\n' >"$fx/brain/playbooks/noisy.sh"
+commit
+refuses "a .gitattributes hiding a script from the checkers' copy is refused" escape
+
+branch
 mkdir -p "$fx/spine"
 g mv brain/playbooks/morning.md spine/morning.md
 commit

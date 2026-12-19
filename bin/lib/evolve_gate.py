@@ -512,6 +512,13 @@ def rule_escape(changes: list[Change], base_tree: set[str], base_blobs_map: dict
         reasons: list[str] = []
         if "..." in change.path:
             reasons.append("path contains '...'")
+        if change.status != "D" and change.path.rsplit("/", 1)[-1] == ".gitattributes":
+            # git archive honours export-ignore, so a candidate's
+            # .gitattributes could hide its own files from the copy the
+            # doctor, invariants and shellcheck read, and pass checks
+            # the shipped tree would fail.
+            reasons.append(".gitattributes (export-ignore could hide files "
+                           "from the copy the checkers read)")
         if change.new_mode == "120000" or change.old_mode == "120000":
             reasons.append("symlink")
         if change.status in ("M", "T") and change.old_mode and change.new_mode \
