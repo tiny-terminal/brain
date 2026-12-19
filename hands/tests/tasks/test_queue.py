@@ -203,6 +203,22 @@ class DoneTest(Scratch):
         self.assertEqual(out["screenshots"], [f"state/media/tasks/{tid}/page.png", f"state/media/tasks/{tid}/own.png"])
         self.assertEqual((self.root / out["screenshots"][0]).read_bytes(), PNG)
 
+    def test_a_task_that_is_not_a_browse_brings_back_at_most_four_screenshots(self):
+        # The report holds at most BROWSE_MAX_SCREENSHOTS in all, whatever
+        # the kind: five named screenshots are refused, four go through.
+        task = self.claimed()
+        shots = []
+        for n in range(5):
+            shot = Path(task["screenshot_dir"]) / f"named{n}.png"
+            shot.write_bytes(PNG)
+            shots.append(str(shot))
+        with self.assertRaises(hand.HandError) as caught:
+            queue.done({"task_id": task["task_id"], "outcome": "ok", "notes": "n", "screenshots": shots})
+        self.assertIn("at most 4 screenshots", str(caught.exception))
+        self.assertEqual(queue.listing("claimed")["tasks"][0]["id"], task["task_id"])
+        out = queue.done({"task_id": task["task_id"], "outcome": "ok", "notes": "n", "screenshots": shots[:4]})
+        self.assertEqual(len(out["screenshots"]), 4)
+
     def test_screenshots_from_anywhere_else_are_refused(self):
         task = self.claimed()
         (self.root / "secrets" / "x.png").write_bytes(PNG)
