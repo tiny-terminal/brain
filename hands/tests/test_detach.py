@@ -137,5 +137,20 @@ class DetachTmpdirTest(unittest.TestCase):
         lines = log.read_text().splitlines()
         self.assertTrue(lines[2].startswith("--- "), lines)
 
+    def test_a_log_or_lock_named_twice_starts_nothing(self):
+        # A second --log/--lock used to win silently, so the job started
+        # under the last log and lock named, not the ones first handed over.
+        env = dict(os.environ, TEENY_ROOT=str(self.root))
+        for flags in (["--log", "a/run.log", "--log", "b/run.log"],
+                      ["--log", "job/run.log", "--lock", "one", "--lock", "two"]):
+            with self.subTest(flags=flags):
+                proc = subprocess.run([sys.executable, str(DETACH), *flags, "--",
+                                       sys.executable, "-c", "pass"],
+                                      capture_output=True, text=True, env=env, timeout=60)
+                self.assertEqual(proc.returncode, 64, proc.stdout + proc.stderr)
+                self.assertIn("usage:", proc.stderr)
+        self.assertFalse((self.root / "state").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -120,9 +120,9 @@ def main(argv: list[str]) -> int:
     log, lock = None, None
     while argv and argv[0] != "--":
         flag, value = argv[0], argv[1] if len(argv) > 1 else None
-        if flag == "--log" and value:
+        if flag == "--log" and value and log is None:
             log = value
-        elif flag == "--lock" and value:
+        elif flag == "--lock" and value and lock is None:
             lock = value
         else:
             break
