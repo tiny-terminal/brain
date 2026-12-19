@@ -19,7 +19,16 @@ from . import ledger, selfclone
 
 
 def _limit(value: str) -> int:
-    number = int(value)
+    # Plain digits only: int() also reads "1_0", "+5", " 5" and other
+    # scripts' digits, and past Python's digit limit it raises a
+    # ValueError argparse echoes whole. A value wider than 500 is out
+    # of range without ever being converted.
+    if not value.isascii() or not value.isdigit():
+        raise argparse.ArgumentTypeError("--limit is 1..500")
+    stripped = value.lstrip("0") or "0"
+    if len(stripped) > 3:
+        raise argparse.ArgumentTypeError("--limit is 1..500")
+    number = int(stripped)
     if not 1 <= number <= 500:
         raise argparse.ArgumentTypeError("--limit is 1..500")
     return number

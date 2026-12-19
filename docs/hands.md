@@ -2407,6 +2407,8 @@ on `hands/x post`.
 
 ## `build`: Teeny's own clone and the old build ledgers
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 The builder (the `builder` agent job, its desk, `bin/build-ship`, the daily
 job, `build-idea`, `pick-request`, `self-improve` and `upstream-pick`) was
 retired on 2026-11-24: the mind ships things itself, as pull requests
