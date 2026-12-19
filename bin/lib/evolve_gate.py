@@ -734,8 +734,10 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
                 out.append(change.path)
             continue
         interp, args = match.group(1), match.group(2)
-        if interp.endswith(("sh", "bash")) or (
-                interp.endswith("env") and re.search(r"\b(sh|bash)\b", args)):
+        # zsh4 is a versioned name some systems install zsh under:
+        # like plain zsh, it names a shell script for rule 8.
+        if interp.endswith(("sh", "bash", "zsh4")) or (
+                interp.endswith("env") and re.search(r"\b(sh|bash|zsh4)\b", args)):
             out.append(change.path)
     return out
 
