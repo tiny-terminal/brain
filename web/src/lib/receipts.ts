@@ -230,9 +230,12 @@ export async function loadReceipts(options: { latest?: number; days?: number } =
   // the head above already says receipts exist, so showing zero of them as
   // live would present a chain I could not read as one I did. A missing
   // listing is the same contradiction: a 404 on the directory is not an
-  // empty chain either.
+  // empty chain either. Nor is a listing that holds no day file at all:
+  // the head's receipts are lines in day files, so none listed means the
+  // chain they belong to could not be read, not a live chain of none.
   if (listing.status !== 'ok') return unavailable
   const paths = receiptFiles(listing.paths).slice(0, options.days ?? 14)
+  if (!paths.length) return unavailable
   const texts = await Promise.all(paths.map(async (path) => {
     const read = await readRaw(DIARY_REPO, path, REVALIDATE)
     return read.status === 'ok' ? read.text : null
