@@ -155,7 +155,13 @@ def _is_entry(row):
     # other row the commands cannot run safely.
     if not isinstance(row.get("id"), str) or not row["id"]:
         return False
-    for key in ("ref", "kind", "status"):
+    # The ref is the draft the entry points at: a row with no ref (or a
+    # blank one) could be handed out by next with nothing to post, and
+    # would block re-adding that blank ref as already queued. It is
+    # unreadable, like a row with no id.
+    if not isinstance(row.get("ref"), str) or not row["ref"].strip():
+        return False
+    for key in ("kind", "status"):
         if key in row and not isinstance(row[key], str):
             return False
     for key in ("added", "ready", "expires", "next_try"):
@@ -354,6 +360,8 @@ def cmd_add(flags, pos, at):
     if not pos:
         return fail("usage: add <ref> [priority] [expiry] [--kind KIND] [--ready TIME]")
     ref = pos[0]
+    if not ref.strip():
+        return fail("ref must name a draft, got a blank ref")
     priority = parse_ascii_int(pos[1], allow_negative=True) if len(pos) > 1 else 0
     if priority is None:
         return fail(f"priority must be an integer, got {pos[1]!r}")

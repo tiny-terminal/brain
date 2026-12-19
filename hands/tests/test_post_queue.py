@@ -276,6 +276,27 @@ class PostQueueTest(unittest.TestCase):
                     post_queue.load_queue(self.queue)
             self.assertEqual(caught.exception.code, 2)
 
+    def test_an_entry_with_no_ref_is_refused_not_handed_out(self):
+        # The ref is the draft an entry points at. `add ""` used to queue
+        # it happily, next handed out an entry naming no draft, and the
+        # blank ref then blocked re-adding as already queued. A stored
+        # row with no ref (or a blank one) is unreadable the same way a
+        # row with no id is.
+        for ref in ("", "   "):
+            with self.subTest(ref=ref):
+                code, _ = self.run_tool("add", ref, "--now", T0)
+                self.assertEqual(code, 1)
+        self.assertEqual(post_queue.load_queue(self.queue), [])
+        for row in ({"id": "noref001", "kind": "thought",
+                     "status": "queued", "added": T0, "ready": T0},
+                    {"id": "noref002", "ref": "  ", "kind": "thought",
+                     "status": "queued", "added": T0, "ready": T0}):
+            Path(self.queue).write_text(json.dumps(row) + "\n", encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as caught:
+                    post_queue.load_queue(self.queue)
+            self.assertEqual(caught.exception.code, 2)
+
     def test_legacy_entry_without_new_fields_still_loads_and_runs(self):
         legacy = {"id": "legacy01", "ref": "notes/legacy.md", "priority": 4,
                   "added": T0, "expires": None, "status": "queued",
