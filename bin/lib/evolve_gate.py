@@ -734,8 +734,12 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
                 out.append(change.path)
             continue
         interp, args = match.group(1), match.group(2)
-        if interp.endswith(("sh", "bash")) or (
-                interp.endswith("env") and re.search(r"\b(sh|bash)\b", args)):
+        # The interpreter's own name, not its suffix: /bin/fish ends in
+        # "sh" but is not a shell shellcheck reads, and env dash is one
+        # although neither word ends in "sh" the way sh and bash do.
+        name = interp.rsplit("/", 1)[-1]
+        if name in ("sh", "bash", "dash", "ash", "ksh") or (
+                name == "env" and re.search(r"\b(sh|bash|dash|ash|ksh)\b", args)):
             out.append(change.path)
     return out
 

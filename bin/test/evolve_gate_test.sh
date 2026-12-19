@@ -659,6 +659,14 @@ hand_bom
 commit
 refuses "a new hand whose shebang is behind a BOM is refused" checks
 
+# env dash is a shell too: neither word ends in "sh" the way sh and bash
+# do, so the shellcheck half used to skip this launcher entirely.
+branch
+hand_bom
+printf '#!/usr/bin/env dash\nmsg=%s\necho $msg\n' "'{\"ok\": true}'" >"$fx/hands/bom"
+commit
+refuses "a new hand run by env dash is shellchecked" checks
+
 branch
 cat >"$fx/brain/playbooks/ghost.md" <<'EOF'
 +++
