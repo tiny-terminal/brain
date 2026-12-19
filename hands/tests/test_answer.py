@@ -50,6 +50,22 @@ class AnswerControlCharacters(unittest.TestCase):
     def test_no_json_is_refused(self):
         self.assertIn("no JSON in the answer", self.refused("gm\nfren"))
 
+    def test_a_number_that_is_not_json_is_refused(self):
+        # Python's decoder accepts NaN and Infinity, and 1e999 overflows to
+        # one; printing any of them back is not JSON for the caller to read.
+        for text in ('{"action": "post", "n": NaN}',
+                     '{"action": "post", "n": Infinity}',
+                     '{"action": "post", "n": -Infinity}',
+                     '{"action": "post", "n": 1e999}',
+                     '[{"action": "post", "n": [NaN]}]',
+                     '{"action": "hand", "body": "one\ntwo", "n": NaN}'):
+            with self.subTest(text=text):
+                self.assertIn("not", self.refused(text))
+
+    def test_a_finite_float_is_kept(self):
+        self.assertEqual(self.items('{"action": "post", "n": 1.5e3}'),
+                         [{"action": "post", "n": 1500.0}])
+
     def test_other_control_characters_are_refused(self):
         # Raw and escaped alike, wherever they sit, once the answer needed
         # the lenient parse.

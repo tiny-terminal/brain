@@ -13,11 +13,16 @@ that: a newline or a tab may then stand in any field but a title or subject
 refuses that answer. Refused, not stripped: "ESC[31m" without its ESC is
 still not what the model meant, and bin/act asks for another draft. An answer
 that parses strictly is returned as it always was.
+
+`NaN`, `Infinity` and a number too large to be finite (`1e999`) refuse the
+answer too: they are not JSON, and printing one back would hand the caller
+text no JSON reader takes, instead of a refusal bin/act can redraft from.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import re
 import sys
 from typing import Any
@@ -42,12 +47,30 @@ def _refuse_control(value: Any, field: str = "") -> None:
             raise ValueError(f"control character U+{ord(found.group()):04X} in {field or 'the answer'}")
 
 
+def _refuse_constant(name: str) -> Any:
+    """Raise ValueError at `NaN` or `Infinity`, which Python's decoder
+    accepts by default and JSON does not have."""
+    raise ValueError(f"{name} is not JSON")
+
+
+def _finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"{text} is not a finite number")
+    return value
+
+
+def _decoder(strict: bool = True) -> json.JSONDecoder:
+    return json.JSONDecoder(strict=strict, parse_constant=_refuse_constant,
+                            parse_float=_finite_float)
+
+
 def _parse(text: str) -> Any:
     try:
-        return json.JSONDecoder().raw_decode(text)[0]
+        return _decoder().raw_decode(text)[0]
     except json.JSONDecodeError as strict:
         try:
-            value, _ = json.JSONDecoder(strict=False).raw_decode(text)
+            value, _ = _decoder(strict=False).raw_decode(text)
         except json.JSONDecodeError:
             raise strict from None
     _refuse_control(value)
