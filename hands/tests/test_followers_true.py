@@ -437,6 +437,25 @@ class FollowersTrueTest(unittest.TestCase):
         self.assertEqual(big_out[5]["verdict"], "rejected")
         self.assertEqual(big_out[6]["verdict"], "confirmed")
 
+    def test_a_key_named_twice_is_a_failed_read_not_its_last_value(self):
+        # A plain json load keeps the last duplicate: a pulse row naming
+        # value twice (100, then 99999) read as 99999, and a stored line
+        # naming raw twice the same way passed the accepted==raw check
+        # and moved the series. Both are torn readings, not readings.
+        self.pulse('{"status": "ok", "audience": [{"metric": "x.followers",'
+                   ' "value": 100, "value": 99999,'
+                   ' "read_at": "2026-12-01T00:15:00Z"}]}')
+        code, out = self.run_tool("record")
+        self.assertEqual(code, 3, out)
+        self.assertFalse(self.state.exists())
+        self.record(100)
+        with self.state.open("a") as fh:
+            fh.write('{"raw": 100, "raw": 99999, "accepted": 99999,'
+                     ' "verdict": "accepted"}\n')
+        out = self.record(101)
+        self.assertEqual(out["accepted"], 101)
+        self.assertEqual(out["median5"], 100)
+
     def test_stats_refuses_non_ascii_digits_and_underscores(self):
         self.record(333)
         for bad in ("٧", "1_0", "+7"):

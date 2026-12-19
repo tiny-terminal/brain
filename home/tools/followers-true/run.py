@@ -56,6 +56,20 @@ class ReadFailed(Exception):
 class StateError(Exception):
     pass
 
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A torn pulse answer or series line naming `value`/`raw` twice could move the series to a number its first value never said."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 
 def state_path():
     path = os.environ.get("FOLLOWERS_TRUE_FILE")
@@ -104,7 +118,7 @@ def read_raw():
     except OSError as exc:
         raise ReadFailed(f"could not run {cli}: {exc}") from None
     try:
-        answer = json.loads(proc.stdout)
+        answer = _loads(proc.stdout)
     except (ValueError, RecursionError):
         raise ReadFailed(f"pulse did not answer JSON: {(proc.stdout + proc.stderr)[:200]}") from None
     if not isinstance(answer, dict) or answer.get("status") != "ok":
@@ -148,7 +162,7 @@ def load(path):
     rows = []
     for line in raw_lines:
         try:
-            row = json.loads(line.decode("utf-8"))
+            row = _loads(line.decode("utf-8"))
         except (ValueError, RecursionError):   # UnicodeDecodeError is a ValueError too
             # A line nested deeper than this interpreter can parse is a corrupt line
             # the same way a line that is not JSON is -- skip it.
