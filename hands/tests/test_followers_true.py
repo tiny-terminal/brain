@@ -75,6 +75,13 @@ class FollowersTrueTest(unittest.TestCase):
 
     # --- the filter -------------------------------------------------------------------
 
+    def test_a_series_saved_with_a_bom_keeps_its_first_reading(self):
+        self.series(333, 334, 333, 333, 335)
+        self.state.write_bytes(b"\xef\xbb\xbf" + self.state.read_bytes())
+        out = self.record(19)
+        self.assertEqual(out["verdict"], "rejected")
+        self.assertEqual(out["accepted"], 335)
+
     def test_a_one_off_drop_is_rejected_and_the_series_keeps_its_value(self):
         out = self.series(333, 334, 333, 333, 335, 19, 336)
         self.assertEqual(out[5]["verdict"], "rejected")

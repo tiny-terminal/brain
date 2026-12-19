@@ -148,7 +148,7 @@ def load(path):
     rows = []
     for line in raw_lines:
         try:
-            row = json.loads(line.decode("utf-8"))
+            row = json.loads(line.decode("utf-8-sig"))  # utf-8-sig drops a leading BOM instead of making the first line unparseable
         except (ValueError, RecursionError):   # UnicodeDecodeError is a ValueError too
             # A line nested deeper than this interpreter can parse is a corrupt line
             # the same way a line that is not JSON is -- skip it.
