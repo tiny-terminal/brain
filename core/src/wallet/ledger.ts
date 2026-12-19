@@ -42,9 +42,19 @@ export function countsAgainstCaps(status: LedgerStatus): boolean {
   return status !== "refused";
 }
 
-/** The amount as an integer; an unparseable amount reads as huge so it can only make a cap stricter. */
+/**
+ * The amount as an integer. Leading zeros do not count toward the
+ * significant-digit limit, so a zero-padded debit of 1 counts as 1. A truly
+ * overlong or unparseable amount refuses the cap check outright: no finite
+ * sentinel stays conservative against a cap configured above it.
+ */
 export function recordAmount(record: LedgerRecord): bigint {
-  return /^\s*\d+\s*$/.test(record.amountRaw) ? BigInt(record.amountRaw.trim()) : (1n << 128n) - 1n;
+  const text = record.amountRaw.trim();
+  const significant = /^\d+$/.test(text) ? text.replace(/^0+/, "") : undefined;
+  if (significant === undefined || significant.length > 78) {
+    throw new Error("a spend-ledger amount is not a plain integer of at most 78 significant digits; refusing the cap check");
+  }
+  return significant === "" ? 0n : BigInt(significant);
 }
 
 export class SpendLedger {
