@@ -154,10 +154,16 @@ def stories(feed: str, max_results: int, api: RestApi | None = None) -> Json:
         raise hand.HandError(f"a feed is one of {', '.join(FEEDS)}")
     ids = CACHE.cached("feed", (feed,), lambda: _get(api, f"/{feed}stories.json"))
     out: list[Json] = []
-    for item_id in (ids if isinstance(ids, list) else [])[: 2 * max_results]:
-        if len(out) >= max_results:
+    read = 0
+    for entry in ids if isinstance(ids, list) else []:
+        if len(out) >= max_results or read >= 2 * max_results:
             break
-        got = raw_item(client.item_id(item_id), api)
+        try:
+            item_id = client.item_id(entry)
+        except hand.HandError:
+            continue  # not a usable id: skip it, as kids and submitted do
+        read += 1
+        got = raw_item(item_id, api)
         if alive(got):
             shaped = shape(got)
             out.append({k: shaped[k] for k in _STORY_KEYS if k in shaped})

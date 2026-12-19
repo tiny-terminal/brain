@@ -1309,7 +1309,9 @@ differ), every other tag dropped. A dead (flagged or killed) or deleted
 item is never listed, and `item` answers it as missing. An item whose
 `kids` is not a list is read as having no replies, in both `thread` and
 `inbox`, instead of crashing or walking it character by character, and
-unusable ids inside a `kids` list are skipped the same way.
+unusable ids inside a `kids` list are skipped the same way, as is an
+unusable entry in a feed's id list, which also spends none of the 2N
+item reads.
 
 | Verb | | Does |
 |---|---|---|

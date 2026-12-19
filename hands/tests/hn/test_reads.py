@@ -61,6 +61,16 @@ class FeedsTest(Scratch):
         reads.stories("new", 5)
         self.assertEqual(len(self.hn.requests("GET", "/v0/newstories.json")), 2)
 
+    def test_a_feed_id_that_is_not_an_id_is_skipped_not_the_whole_feed(self):
+        # One shape-corrupt entry in the feed list (a string, null, a bool, a
+        # number no item can have) must not fail the whole feed, the same way
+        # kids and submitted already drop entries that are not usable ids;
+        # and it is not an item read, so it does not spend the 2x budget.
+        self.feed("top", ["x", None, True, 0, 3, 9])  # type: ignore[list-item]
+        self.items(story(3, "Show HN: a crab"), story(9, "An old one"))
+        got = reads.stories("top", 2)
+        self.assertEqual([s["id"] for s in got["stories"]], [3, 9])
+
     def test_only_the_named_feeds(self):
         for name in ("top", "new", "best", "ask", "show"):
             self.feed(name, [])
