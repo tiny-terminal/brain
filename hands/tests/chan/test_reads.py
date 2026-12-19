@@ -262,6 +262,214 @@ class PlainTextTest(Scratch):
             self.assertEqual(reads.plain(text), expected, text)
 
 
+    def test_agriculture_and_rural_payments_identifiers_are_taken_out_from_one_table(self):
+        # An SFI agreement, a BPS claim or a
+        # Rural Payments customer number is
+        # a short run of letters, digits,
+        # hyphens and spaces, so none of the
+        # family reaches scrub's key-like
+        # screen and the number a farmer, an
+        # agent or a payments team asks for
+        # first, and the handle one claim,
+        # agreement or inspection is filed
+        # under, left whole. I take every
+        # spelling out from one table; the
+        # label is what tells a real one
+        # from a lookalike -- a farm count,
+        # a crop yield, a farmer count, a
+        # subsidy total, an SFI rate --
+        # which stays standing. The examples
+        # are built, not anyone's real
+        # numbers.
+        for text, expected in (
+            ('department for environment food and rural affairs reference AG12345678', 'department for environment food and rural affairs reference [key]'),
+            ('animal health and welfare pathway reference 12345678', 'animal health and welfare pathway reference [key]'),
+            ('farming equipment and technology fund reference AG12345678', 'farming equipment and technology fund reference [key]'),
+            ('environmental land management scheme reference 12345678', 'environmental land management scheme reference [key]'),
+            ('farming in protected landscapes reference AG12345678', 'farming in protected landscapes reference [key]'),
+            ('animal and plant health agency reference 12345678', 'animal and plant health agency reference [key]'),
+            ('sustainable farming incentive reference AG12345678', 'sustainable farming incentive reference [key]'),
+            ('environmental land management reference 12345678', 'environmental land management reference [key]'),
+            ('slurry infrastructure grant reference AG12345678', 'slurry infrastructure grant reference [key]'),
+            ('lump sum exit scheme reference 12345678', 'lump sum exit scheme reference [key]'),
+            ('farming investment fund reference AG12345678', 'farming investment fund reference [key]'),
+            ('basic payment scheme reference 12345678', 'basic payment scheme reference [key]'),
+            ('rural payments agency reference AG12345678', 'rural payments agency reference [key]'),
+            ('countryside stewardship reference 12345678', 'countryside stewardship reference [key]'),
+            ('higher tier stewardship reference AG12345678', 'higher tier stewardship reference [key]'),
+            ('mid tier stewardship reference 12345678', 'mid tier stewardship reference [key]'),
+            ('local nature recovery reference AG12345678', 'local nature recovery reference [key]'),
+            ('landscape recovery reference 12345678', 'landscape recovery reference [key]'),
+            ('rural payments service reference AG12345678', 'rural payments service reference [key]'),
+            ('delinked payments reference 12345678', 'delinked payments reference [key]'),
+            ('natural england reference AG12345678', 'natural england reference [key]'),
+            ('defra reference 12345678', 'defra reference [key]'),
+            ('apha reference AG12345678', 'apha reference [key]'),
+            ('fetf reference 12345678', 'fetf reference [key]'),
+            ('fipl reference AG12345678', 'fipl reference [key]'),
+            ('elms reference 12345678', 'elms reference [key]'),
+            ('bps reference AG12345678', 'bps reference [key]'),
+            ('sfi reference 12345678', 'sfi reference [key]'),
+            ('rpa reference AG12345678', 'rpa reference [key]'),
+            ('annual health and welfare review reference 12345678', 'annual health and welfare review reference [key]'),
+            ('integrated pest management plan reference AG12345678', 'integrated pest management plan reference [key]'),
+            ('fertiliser application record reference 12345678', 'fertiliser application record reference [key]'),
+            ('fertilizer application record reference AG12345678', 'fertilizer application record reference [key]'),
+            ('pesticide application record reference 12345678', 'pesticide application record reference [key]'),
+            ('hedgerow restoration reference AG12345678', 'hedgerow restoration reference [key]'),
+            ('hedgerow management reference 12345678', 'hedgerow management reference [key]'),
+            ('nutrient management plan reference AG12345678', 'nutrient management plan reference [key]'),
+            ('manure management plan reference 12345678', 'manure management plan reference [key]'),
+            ('soil management plan reference AG12345678', 'soil management plan reference [key]'),
+            ('single business identifier reference 12345678', 'single business identifier reference [key]'),
+            ('cross compliance inspection reference AG12345678', 'cross compliance inspection reference [key]'),
+            ('endemic disease follow up reference 12345678', 'endemic disease follow up reference [key]'),
+            ('fertiliser recommendation reference AG12345678', 'fertiliser recommendation reference [key]'),
+            ('fertilizer recommendation reference 12345678', 'fertilizer recommendation reference [key]'),
+            ('rural payments customer reference AG12345678', 'rural payments customer reference [key]'),
+            ('stewardship application reference 12345678', 'stewardship application reference [key]'),
+            ('stewardship agreement reference AG12345678', 'stewardship agreement reference [key]'),
+            ('agricultural holding reference 12345678', 'agricultural holding reference [key]'),
+            ('crop protection plan reference AG12345678', 'crop protection plan reference [key]'),
+            ('crop rotation plan reference 12345678', 'crop rotation plan reference [key]'),
+            ('farm assurance scheme reference AG12345678', 'farm assurance scheme reference [key]'),
+            ('organic certification reference 12345678', 'organic certification reference [key]'),
+            ('organic conversion reference AG12345678', 'organic conversion reference [key]'),
+            ('precision farming reference 12345678', 'precision farming reference [key]'),
+            ('variable rate reference AG12345678', 'variable rate reference [key]'),
+            ('young farmer payment reference 12345678', 'young farmer payment reference [key]'),
+            ('new entrant payment reference AG12345678', 'new entrant payment reference [key]'),
+            ('entitlements transfer reference 12345678', 'entitlements transfer reference [key]'),
+            ('bps entitlements reference AG12345678', 'bps entitlements reference [key]'),
+            ('basic payment claim reference 12345678', 'basic payment claim reference [key]'),
+            ('capital grant claim reference AG12345678', 'capital grant claim reference [key]'),
+            ('sfi application reference 12345678', 'sfi application reference [key]'),
+            ('sfi agreement reference AG12345678', 'sfi agreement reference [key]'),
+            ('bps claim reference 12345678', 'bps claim reference [key]'),
+            ('grant agreement reference AG12345678', 'grant agreement reference [key]'),
+            ('revenue claim reference 12345678', 'revenue claim reference [key]'),
+            ('grant claim reference AG12345678', 'grant claim reference [key]'),
+            ('farm business reference 12345678', 'farm business reference [key]'),
+            ('crop declaration reference AG12345678', 'crop declaration reference [key]'),
+            ('cropping plan reference 12345678', 'cropping plan reference [key]'),
+            ('companion crop reference AG12345678', 'companion crop reference [key]'),
+            ('cover crop reference 12345678', 'cover crop reference [key]'),
+            ('catch crop reference AG12345678', 'catch crop reference [key]'),
+            ('buffer strip reference 12345678', 'buffer strip reference [key]'),
+            ('slurry application reference AG12345678', 'slurry application reference [key]'),
+            ('slurry store reference 12345678', 'slurry store reference [key]'),
+            ('fertiliser plan reference AG12345678', 'fertiliser plan reference [key]'),
+            ('fertilizer plan reference 12345678', 'fertilizer plan reference [key]'),
+            ('spray record reference AG12345678', 'spray record reference [key]'),
+            ('seed certification reference 12345678', 'seed certification reference [key]'),
+            ('seed lot reference AG12345678', 'seed lot reference [key]'),
+            ('farm assurance reference 12345678', 'farm assurance reference [key]'),
+            ('gaec reference AG12345678', 'gaec reference [key]'),
+            ('smr reference 12345678', 'smr reference [key]'),
+            ('sbi reference AG12345678', 'sbi reference [key]'),
+            ('rural payments reference 12345678', 'rural payments reference [key]'),
+            ('rural payment reference AG12345678', 'rural payment reference [key]'),
+            ('agriculture reference 12345678', 'agriculture reference [key]'),
+            ('agricultural reference AG12345678', 'agricultural reference [key]'),
+            ('stewardship reference 12345678', 'stewardship reference [key]'),
+            ('fertiliser reference AG12345678', 'fertiliser reference [key]'),
+            ('fertilizer reference 12345678', 'fertilizer reference [key]'),
+            ('hedgerow reference AG12345678', 'hedgerow reference [key]'),
+            ('farming reference 12345678', 'farming reference [key]'),
+            ('subsidy reference AG12345678', 'subsidy reference [key]'),
+            ('farmer reference 12345678', 'farmer reference [key]'),
+            ('pasture reference AG12345678', 'pasture reference [key]'),
+            ('grazing reference 12345678', 'grazing reference [key]'),
+            ('slurry reference AG12345678', 'slurry reference [key]'),
+            ('manure reference 12345678', 'manure reference [key]'),
+            ('silage reference AG12345678', 'silage reference [key]'),
+            ('arable reference 12345678', 'arable reference [key]'),
+            ('dairy reference AG12345678', 'dairy reference [key]'),
+            ('farm reference 12345678', 'farm reference [key]'),
+            ('crop reference AG12345678', 'crop reference [key]'),
+            ('seed reference 12345678', 'seed reference [key]'),
+            ('sfi agreement reference: AG12345678', 'sfi agreement reference: [key]'),
+            ('sfi agreement reference=AG12345678', 'sfi agreement reference=[key]'),
+            ('the sfi agreement reference is AG12345678', 'the sfi agreement reference is [key]'),
+            ('"sfiAgreementReference": "AG12345678"', '"sfiAgreementReference": "[key]"'),
+            ('sfi_agreement_reference AG12345678', 'sfi_agreement_reference [key]'),
+            ('sfi-agreement-reference AG12345678', 'sfi-agreement-reference [key]'),
+            ('Sfi Agreement Reference AG12345678', 'Sfi Agreement Reference [key]'),
+            ('sfi\tagreement\treference AG12345678', 'sfi agreement reference [key]'),
+            ('sfi  agreement  reference   AG12345678', 'sfi agreement reference [key]'),
+            ('sfi\xa0agreement\xa0reference AG12345678', 'sfi agreement reference [key]'),
+            ('sfi agreement reference 1234 5678 9012', 'sfi agreement reference [key]'),
+            ('sfi agreement reference ab12 cd34 ef56', 'sfi agreement reference [key]'),
+            ('sfi agreement reference AB CD1234 EF56', 'sfi agreement reference [key]'),
+            ('sfi agreement reference AB 1234 5678', 'sfi agreement reference [key]'),
+            ('sfi agreement reference AG-1234-5678', 'sfi agreement reference [key]'),
+            ('sfi agreement reference (AG12345678)', 'sfi agreement reference [key]'),
+            ('sfi agreement reference [AG12345678]', 'sfi agreement reference [key]'),
+            ('sfi agreement reference ****-****-5678', 'sfi agreement reference [key]'),
+            ('sfi agreement reference **** **** 5678', 'sfi agreement reference [key]'),
+            ('sfi agreement reference xxxx-xxxx-5678', 'sfi agreement reference [key]'),
+            ('sfi agreement reference AG12345678?ref=abc123', 'sfi agreement reference [key]'),
+            ('sfi agreement reference AG12345678&ref=abc123', 'sfi agreement reference [key]'),
+            ('sfi agreement reference AG12345678?ref=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', 'sfi agreement reference [key]'),
+            ('sfi agreement reference https://example.com/case?id=12345678', 'sfi agreement reference [url]'),
+            ('sfi agreement reference john.doe@example.com', 'sfi agreement reference [address]'),
+            ('sfi agreement reference www.example.com/case?id=12345678', 'sfi agreement reference [key]'),
+            ('sfi agreement reference www.example.com/case?ref=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1', 'sfi agreement reference [key]'),
+            ("my sfi agreement's reference is AG12345678", "my sfi agreement's reference is [key]"),
+            ('farm count 12345678', 'farm count 12345678'),
+            ('crop yield 12345678', 'crop yield 12345678'),
+            ('farmer count 12345678', 'farmer count 12345678'),
+            ('subsidy total 12345678', 'subsidy total 12345678'),
+            ('sfi rate 12345678', 'sfi rate 12345678'),
+            ('my farm is 12345678', 'my farm is 12345678'),
+            ('farm is pending', 'farm is pending'),
+            ('sfi agreement is pending', 'sfi agreement is pending'),
+            ('sfi agreement 2026', 'sfi agreement 2026'),
+            ('sfi agreement 2026-01-01', 'sfi agreement 2026-01-01'),
+            ('sfi agreement 2026/01/01', 'sfi agreement 2026/01/01'),
+            ('sfi agreement 01/01/2026', 'sfi agreement 01/01/2026'),
+            ('sfi agreement (2026/01/01)', 'sfi agreement (2026/01/01)'),
+            ('claim number 12345678', 'claim number 12345678'),
+            ('livestock holding reference 12345678', 'livestock holding reference 12345678'),
+            ('cph reference 12345678', 'cph reference 12345678'),
+            ('herd reference 12345678', 'herd reference 12345678'),
+            ('flock reference 12345678', 'flock reference 12345678'),
+            ('land parcel reference 12345678', 'land parcel reference 12345678'),
+            ('phytosanitary certificate reference 12345678', 'phytosanitary certificate reference 12345678'),
+            ('plant health certificate reference 12345678', 'plant health certificate reference 12345678'),
+            ('pesticide licence reference 12345678', 'pesticide licence reference 12345678'),
+            ('abstraction licence reference 12345678', 'abstraction licence reference 12345678'),
+            ('flood defence reference 12345678', 'flood defence reference 12345678'),
+            ('harvest information reference 12345678', 'harvest information reference 12345678'),
+            ('company registration reference 12345678', 'company registration reference 12345678'),
+            ('sfi agreement reference AG12345 CD67890', 'sfi agreement reference [key]'),
+            ('sfi agreement reference AG12345 CD67890 500 kg', 'sfi agreement reference [key] 500 kg'),
+            ('sfi agreement AG12345678?ref=' + 'a' * 497, 'sfi agreement [key]'),
+            ('farm #12345678', 'farm #[key]'),
+            ('farm numbers 12345678', 'farm numbers 12345678'),
+            ('sfi: 12000 farmers enrolled', 'sfi: 12000 farmers enrolled'),
+            ('countryside stewardship: 12000 farmers enrolled', 'countryside stewardship: 12000 farmers enrolled'),
+            ('SBI 12345678', 'SBI [key]'),
+            ('farm business 12345678', 'farm business [key]'),
+            ('agricultural holding 12345678', 'agricultural holding [key]'),
+            ('SFI application 12345678', 'SFI application [key]'),
+            ('sfi agreement reference AB1 CD2 EF3 GH4 IJ5 KL6 MN7 ok', 'sfi agreement reference [key] ok'),
+            ('sfi agreement reference AG12345 CD67890 EF12345 GH67890 IJ12345 KL67890 ok', 'sfi agreement reference [key] ok'),
+            ('sfi agreement reference AG12345678 CD12345678 EF123456789 500 kg', 'sfi agreement reference [key] 500 kg'),
+            ('sfi reference 12000', 'sfi reference [key]'),
+            ('farm reference 123456 987654 AB12345', 'farm reference [key]'),
+            ('farm reference 123456 987654 AB12345 500 kg', 'farm reference [key] 500 kg'),
+            ('sfi agreement reference AG1234567890123 CD1234567890123', 'sfi agreement reference [key]'),
+            ('sfi agreement reference AB CD1234567890123', 'sfi agreement reference [key]'),
+            ('farmid 12345678', 'farmid [key]'),
+            ('SFIREFERENCE 12000', 'SFIREFERENCE [key]'),
+            ('sfi agreement AG12345678&ref=' + 'a' * 497, 'sfi agreement [key]'),
+            ('licence key ABCD-1234-EFGH-5678?ref=secret123', 'licence key [key]'),
+            ('12345678', '12345678'),
+        ):
+            self.assertEqual(reads.plain(text), expected, text)
+
+
 class BoardFenceTest(Scratch):
     def test_only_safe_boards_are_read_whatever_is_asked(self):
         for name in ("pol", "b", "r9k", "/pol/", "s", "../x"):
@@ -391,6 +599,20 @@ class CatalogTest(Scratch):
         self.assertEqual([t["no"] for t in got["threads"]], [2])
         self.assertEqual(got["dropped"]["screened"], 1)
         self.assertIn("[url]", got["threads"][0]["premise"])
+
+    def test_masking_below_the_visible_minimum_drops_the_premise(self):
+        # The 24-character minimum is on
+        # the visible premise: a licence
+        # mask that leaves fewer visible
+        # characters drops as empty, and a
+        # premise still long enough after
+        # masking stands.
+        self.catalog("x",
+                     op(1, com="licence key AAAA1-BBBB2-CCCC3-DDDD4"),
+                     op(2, com="the moon base licence key AAAA1-BBBB2-CCCC3 is hiding"))
+        got = reads.catalog("x", 10)
+        self.assertEqual([t["no"] for t in got["threads"]], [2])
+        self.assertEqual(got["dropped"]["empty"], 1)
 
     def test_a_profane_or_sexual_premise_is_now_a_premise(self):
         # 2026-11-22: premises were screened by the whole lexicon at its
