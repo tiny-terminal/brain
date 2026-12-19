@@ -119,6 +119,18 @@ class CountTest(Base):
                 self.assertIsNone(out)
                 self.assertIn("twice", err)
 
+    def test_a_flag_spelled_with_the_wrong_dashes_is_a_usage_error(self):
+        # The documented spellings are --flag and the bare word (days=N,
+        # json, log). Stripping every leading dash also read -days=1,
+        # ---days=1 and -json as those flags, so a mistyped call counted
+        # (or, with -log, wrote) as if it had been spelled right.
+        for argv in (("-days=1",), ("---days=1",), ("-until=yesterday",), ("-json",)):
+            with self.subTest(argv=argv):
+                code, out, err = self.run_tool(*argv)
+                self.assertEqual(code, 2)
+                self.assertIsNone(out)
+                self.assertIn("usage:", err)
+
     def test_until_9999_12_30_and_max_today_do_not_overflow_receipt_files(self):
         # 9999-12-30 passes parse_args (end + 1 day == 9999-12-31), so
         # receipt_files must stop at last without computing date.max + 1 day.

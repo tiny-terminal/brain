@@ -102,7 +102,13 @@ def parse_args(argv: list[str], today: dt.date) -> dict:
     args = list(argv)
     while args:
         arg = args.pop(0)
-        name, eq, value = arg.lstrip("-").partition("=")
+        # Only two spellings: --flag, or the bare word the box passes
+        # (days=N, json, log). Stripping every leading dash also read
+        # -days=1 and ---days=1 as --days, so a mistyped call counted
+        # as if it had been spelled right.
+        if arg.startswith("-") and not arg.startswith("--"):
+            raise Usage(f"unknown argument {arg!r}")
+        name, eq, value = arg.removeprefix("--").partition("=")
         if name in ("json",) and not eq:
             continue  # the output is always JSON; kept so the documented call works
         if name == "log" and not eq:
