@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import re
 import stat
@@ -127,7 +128,7 @@ def _jsonl(text: str) -> Iterable[Json]:
     for line in text.splitlines():
         try:
             row = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):  # a row nested too deeply is a torn line too
             continue
         if isinstance(row, dict):
             yield row
@@ -230,8 +231,10 @@ def projects() -> list[str]:
         return []
     try:
         before = json.loads(_projects_path().read_text(encoding="utf-8")).get("projects")
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, RecursionError):
         before = None
+    if isinstance(before, list):  # a title that is not text was never a project
+        before = [title for title in before if isinstance(title, str)]
     key = lambda title: re.sub(r"\W+", " ", CLOSED.sub("", title)).strip().casefold()  # noqa: E731
     still = {key(t) for t in now}
     gone = [t for t in before if key(t) not in still] if isinstance(before, list) else []
@@ -303,7 +306,8 @@ def playbook_runs(since: float) -> list[str]:
                 _count(reasons, f"{path.parent.name} skipped" + _why(run["skipped"]))
             else:
                 ok += 1
-            for action in run.get("actions") or []:
+            actions = run.get("actions")
+            for action in actions if isinstance(actions, list) else []:
                 if not isinstance(action, dict):
                     continue
                 if action.get("action") == "skip":
@@ -320,8 +324,21 @@ def playbook_runs(since: float) -> list[str]:
         did = ", ".join(f"{n} {k}" for k, n in sorted(acts.items()))
         books.append((len(runs), f"- {path.parent.name}: {len(runs)} runs ({ok} ran, {skipped} skipped, {failed} failed)"
                                  + (f"; actions: {did}" if did else "")))
+    def studio_at(row: Json) -> float:
+        at = row.get("at_unix")
+        # 0 is the unset spelling of an epoch field, not a run at 1970:
+        # read such a row by its other stamp, like a torn one.
+        if isinstance(at, (int, float)) and not isinstance(at, bool):
+            try:
+                at = float(at)
+            except OverflowError:  # an int too large for a float is torn, not fatal
+                at = 0.0
+            if math.isfinite(at) and at > 0:
+                return at
+        return _epoch(row.get("at")) or 0
+
     studio = [r for r in _jsonl(_read_tail(hand.state_dir() / "studio" / "runs.jsonl"))
-              if r.get("kind", "run") == "run" and (r.get("at_unix") or _epoch(r.get("at")) or 0) > since]
+              if r.get("kind", "run") == "run" and studio_at(r) > since]
     outcomes: dict[str, int] = {}
     for run in studio:
         outcome = str(run.get("outcome") or "unknown")
