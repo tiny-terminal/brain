@@ -186,6 +186,10 @@ describe("malformed upstream API payloads and blank env fallback", () => {
       [{ ...goodEntry, tokens: { ...goodEntry.tokens, total: -1 } }],
       [{ ...goodEntry, at: "not-a-date" }],
       ["not-an-entry"],
+      // The same call twice, and a call dated after the feed itself:
+      // loadMind refuses both shapes in its reflections.
+      [goodEntry, goodEntry],
+      [{ ...goodEntry, at: "2026-12-10T00:00:00Z" }],
     ]) {
       vi.stubGlobal("fetch", vi.fn(async () => Response.json({ generatedAt: "2026-12-09T00:00:00Z", totals: goodTotals, entries })))
 
