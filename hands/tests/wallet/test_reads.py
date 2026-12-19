@@ -3,9 +3,12 @@ living (models + x402 + bills prorated), from a fake core and chain."""
 
 from __future__ import annotations
 
+import io
+from unittest import mock
+
 from wallet.support import DAY, OWN, T0, TINY, USDC_DEVNET, VENDOR, Failure, Scratch, token_accounts
 from teeny_hands import hand  # noqa: E402
-from teeny_hands.wallet import pay, reads, store  # noqa: E402
+from teeny_hands.wallet import pay, reads, solana, store  # noqa: E402
 
 
 def iso(at: float) -> str:
@@ -206,3 +209,16 @@ class ReadsTest(Scratch):
             store.update(conn, pid, status=status)
         self.assertEqual(store.spent_since(conn, 0), 0)
         conn.close()
+
+class SolanaRpcRepeatedKeyTest(Scratch):
+    def _answer(self, raw: bytes):
+        with mock.patch.object(solana.urllib.request, "urlopen", return_value=io.BytesIO(raw)):
+            return solana.rpc("devnet", "getBalance", [])
+
+    def test_a_repeated_key_in_an_rpc_answer_is_unreadable_not_the_last_value(self):
+        self.assertEqual(self._answer(b'{"result": {"value": 42}}'), {"value": 42})
+        for raw in (b'{"result": 1, "result": 2}',
+                    b'{"error": {"message": "first"}, "error": {"message": "second"}}'):
+            with self.assertRaisesRegex(hand.HandError, "could not reach Solana RPC for getBalance"):
+                self._answer(raw)
+

@@ -97,6 +97,17 @@ def rpc_url(cluster: str) -> str:
     return hand.setting("SOLANA_RPC_URL") or caps.RPC_DEFAULTS[cluster]
 
 
+def _no_repeats(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """object_pairs_hook: a repeated key makes the answer unreadable instead
+    of silently keeping the last value (a second "result" or "error")."""
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"repeated key {key!r}")
+        out[key] = value
+    return out
+
+
 def rpc(cluster: str, method: str, params: list[Any]) -> Any:
     """One JSON-RPC call; its `result`. Errors name the method, not the URL."""
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
@@ -107,7 +118,7 @@ def rpc(cluster: str, method: str, params: list[Any]) -> Any:
     payload: Any = None
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-            payload = json.loads(response.read() or b"{}")
+            payload = json.loads(response.read() or b"{}", object_pairs_hook=_no_repeats)
     except urllib.error.HTTPError as exc:
         if exc.code == 429:
             raise RateLimited(f"Solana RPC {method} answered HTTP 429", _retry_after(exc.headers)) from None
