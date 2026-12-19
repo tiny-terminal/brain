@@ -58,6 +58,18 @@ class SourcesTest(Scratch):
         self.assertEqual(got[0]["by"], "Ethan Lin, Akanksha Sarkar et al.")
         self.assertLessEqual(len(got[0]["summary"]), sources.SUMMARY_CHARS + 1)
 
+    def test_a_count_that_is_not_a_number_reads_as_a_number_or_zero(self):
+        # A public answer may carry its counts as strings, or as words: the
+        # normalised item still holds whole numbers, so a scan can sort it.
+        self.algolia({"AI agents": [hit(80, "AI agents have a big problem", points="5", comments="3"),
+                                    hit(81, "Agents again", points="many", comments=None)]})
+        got = sources.hn("AI agents", 2, 5, topic="AI agents")
+        self.assertEqual([(i["score"], i["comments"]) for i in got], [(5, 3), (0, 0)])
+        self.sources(lobsters=[{"short_id": "abc", "title": "a sharp story", "score": "7", "comment_count": "2"}],
+                     github={"items": [{"full_name": "o/r", "stargazers_count": "12"}]})
+        self.assertEqual([(i["score"], i["comments"]) for i in sources.lobsters(5)], [(7, 2)])
+        self.assertEqual(sources.github(5)[0]["score"], 12)
+
     def test_an_unreadable_feed_or_a_failure_says_so_without_the_address(self):
         self.sources(arxiv="<feed")
         with self.assertRaisesRegex(hand.HandError, "^arXiv sent something unreadable$"):
@@ -118,6 +130,16 @@ class ScanTest(Scratch):
         self.assertTrue(all(s.query["numericFilters"] == f"created_at_i>{int(T0 - 2 * DAY)}" for s in searches))
         self.assertNotIn("tags", next(s for s in searches if s.query["query"] == "teenydroid").query)
         self.assertEqual(next(s for s in searches if s.query["query"] == "x402").query["tags"], "story")
+
+    def test_a_scan_survives_a_count_that_is_not_a_number(self):
+        # Before the fix a hit whose points came back as a string killed the
+        # whole scan at the loudest-first sort (TypeError on unary minus);
+        # now the count reads as a number and the scan orders it.
+        self.algolia({"AI agents": [hit(80, "AI agents have a big problem", points="5", comments=6),
+                                    hit(81, "Agents again", points=90, comments=40)]})
+        got = scan.scan(days=2, topics=["AI agents"], max_items=5, follow=False)
+        self.assertEqual([(i["link"], i["score"]) for i in got["heard"]["hn"]],
+                         [(ITEM + "81", 90), (ITEM + "80", 5)])
 
     def test_my_new_name_is_heard_and_the_old_one_still_is(self):
         # #793: tiny_terminal is my name now; a story still saying teenydroid is about me too.
