@@ -279,7 +279,7 @@ class BoardFenceTest(Scratch):
             client.boards("x,pol")
 
     def test_a_board_list_naming_no_board_is_refused(self):
-        for value in (",", " , "):
+        for value in ("", ",", " , "):
             with self.assertRaises(hand.HandError, msg=value):
                 client.boards(value)
         self.assertEqual(client.boards("x,,lit"), ["x", "lit"])

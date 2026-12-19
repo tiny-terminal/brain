@@ -98,7 +98,9 @@ def boards(value: str | None = None) -> list[str]:
     """The boards to read: VALUE (comma-separated), else CHAN_BOARDS, else
     DEFAULT_BOARDS. A board outside SAFE_BOARDS in CHAN_BOARDS is skipped;
     one named in VALUE is an error."""
-    if value:
+    # A named list that names no board ("", like ",") is refused, not
+    # quietly read as no list at all and replaced by the defaults.
+    if value is not None:
         names = list(dict.fromkeys(board(v) for v in value.split(",") if v.strip()))
         if not names:
             raise hand.HandError('"BOARDS" must name a board Teeny reads, like x or lit')
