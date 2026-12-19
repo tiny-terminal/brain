@@ -45,6 +45,20 @@ from teeny_hands import hand, stimuli  # noqa: E402
 
 Json = dict[str, Any]
 
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A turn answer naming `skip` then `reply` would post on its last word, a hand answer naming `ok` twice would read as its last outcome, and a stored mention post naming a field twice would be quoted on its last value."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 #: The agent every X reply is drafted by (brain/agents/x-reply.toml).
 AGENT = "x-reply"
 #: How a conversation's session is named: `agent:x-reply:x:<conversation id>`.
@@ -154,7 +168,7 @@ def _hands(name: str, args: list[str], body: Json | None) -> tuple[int, Json]:
         return 1, {"ok": False, "error": f"hands/{name} could not be run: {type(exc).__name__}"}
     lines = done.stdout.strip().splitlines()
     try:
-        out = json.loads(lines[-1]) if lines else {}
+        out = _loads(lines[-1]) if lines else {}
     except (ValueError, RecursionError):
         # json recurses per level: a hand answer nested too deeply is a
         # RecursionError, not a ValueError, so it reads as raw like any
@@ -178,7 +192,7 @@ def answer_of(text: str) -> Json:
     found = re.search(r"\{.*\}", text or "", re.S)
     if found:
         try:
-            got = json.loads(found.group())
+            got = _loads(found.group())
         except (ValueError, RecursionError):
             # json recurses per level: a turn nested too deeply is a
             # RecursionError, not a ValueError, so it skips like any
@@ -268,7 +282,7 @@ def _account() -> Json:
 def _post(post: Any) -> Any:
     """A mention's stored post as its decoded JSON, or None when unreadable."""
     try:
-        return json.loads(post) if isinstance(post, str) else post
+        return _loads(post) if isinstance(post, str) else post
     except ValueError:
         return None
 
