@@ -500,3 +500,21 @@ catch_up = true
 schedule = "30 9 * * *"
 tz = "UTC"
 command = "bin/box originals-count days=7 until=yesterday log"
+
+# My X follower count per UTC day (home/tools/followers-true), cleaned so a
+# growth issue is graded on a number that does not flip between two readings.
+# 00:45 UTC, after the daily stats snapshot (00:15 UTC) has read my X profile.
+# It appends one line to state/home/work/followers-true.jsonl; when the reading
+# matches the last line it appends nothing and says unchanged. A slot missed
+# across a restart runs once, late, within 12 hours of its slot, but only if
+# that day's snapshot was taken: the snapshot's own 6h catch-up window closes
+# about 06:15, so a run missed at 00:45 still records after an 08:00 restart
+# only when the 00:15 snapshot ran before the outage. A day missed past that is a
+# gap in the series, and the next day's snapshot has already replaced the
+# reading.
+[jobs.followers-true]
+schedule = "45 0 * * *"
+tz = "UTC"
+command = "bin/box followers-true record"
+catch_up = true
+catch_up_hours = 12
