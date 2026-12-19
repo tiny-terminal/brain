@@ -153,6 +153,40 @@ export function runKeychainFill(program: string, host: string): Promise<string> 
   });
 }
 
+/** True when any object in TEXT names a key twice (an escaped spelling counts). JSON.parse alone keeps the last value, so an answer that names a field twice is ambiguous about which value was meant. */
+function hasDuplicateKeys(text: string): boolean {
+  const stack: Array<Set<string> | null> = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i] as string;
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      const token = text.slice(i, j + 1);
+      let k = j + 1;
+      while (k < text.length && /\s/.test(text[k] as string)) k += 1;
+      const top = stack[stack.length - 1];
+      if (top && text[k] === ":") {
+        let key: string;
+        try { key = JSON.parse(token) as string; } catch { return true; }
+        if (top.has(key)) return true;
+        top.add(key);
+      }
+      i = j + 1;
+    } else if (ch === "{") { stack.push(new Set()); i += 1; }
+    else if (ch === "[") { stack.push(null); i += 1; }
+    else if (ch === "}" || ch === "]") { stack.pop(); i += 1; }
+    else i += 1;
+  }
+  return false;
+}
+
+/** The tab list the browser printed, or a throw when it names a key twice: the guard judges the page this names, so it must name one page. */
+export function tabList(stdout: string): unknown {
+  if (hasDuplicateKeys(stdout)) throw new Error("unreadable tab list");
+  return JSON.parse(stdout) as unknown;
+}
+
 /** Tab entries in whatever JSON `openclaw browser --json tabs` prints: any object with a url and a tab reference. */
 export function tabsIn(doc: unknown, out: { url: string; refs: string[] }[] = []): { url: string; refs: string[] }[] {
   if (Array.isArray(doc)) for (const v of doc) tabsIn(v, out);
@@ -182,7 +216,7 @@ export function openclawLiveUrl(cli: { cmd: string; args: string[] }): BrowserDe
       execFile(cli.cmd, [...cli.args, "browser", "--json", "--browser-profile", profile, "tabs"], { timeout: 10_000, maxBuffer: 1024 * 1024, env: process.env }, (err, stdout) => {
         if (err) return reject(new Error("the browser did not answer"));
         try {
-          resolve(pickTab(JSON.parse(stdout), targetId));
+          resolve(pickTab(tabList(stdout), targetId));
         } catch (e) {
           reject(e instanceof Error ? e : new Error("unreadable tab list"));
         }
