@@ -13,7 +13,9 @@ the release's leak probe reads a loop as a key and refuses: asked to continue
 second wrote sixty-four zeros.
 
 It refuses a run without run.json (written only when train.py finishes),
-and clears the bundle's model files, loss files and samples first, so
+and a bundle that is the run or its release folder, which the clearing
+below would empty before anything could be copied out of it. It clears
+the bundle's model files, loss files and samples first, so
 nothing from an older run is left beside the new weights. It prints the
 inputs the run used: your card and manifest must name exactly those.
 
@@ -179,6 +181,16 @@ def embed_template(release: str, bundle: str) -> None:
 
 
 def main(run: str, bundle: str) -> None:
+    # The bundle is cleared before the release is copied into it, so a
+    # bundle that is the run (its loss.csv goes) or the run's release
+    # folder (the weights themselves go) would be emptied, not bundled.
+    # realpath, so a symlink, a trailing slash or a .. cannot dress the
+    # same folder up as a different one.
+    same = [os.path.realpath(run), os.path.realpath(os.path.join(run, "release"))]
+    if os.path.realpath(bundle) in same or (os.path.isdir(bundle)
+                                            and any(os.path.isdir(p) and os.path.samefile(bundle, p) for p in same)):
+        sys.exit(f"{bundle} is the run or its release folder: give the bundle a folder of its own, "
+                 "or clearing it would delete what it is meant to copy")
     for needed in ("run.json", "evals.json", "gen.json", "loss.csv", "release/model.safetensors"):
         if not os.path.exists(os.path.join(run, needed)):
             sys.exit(f"{run} has no {needed}: the run hasn't finished (run train.py again until it says done)")
