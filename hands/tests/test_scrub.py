@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_isrc_is_taken_out(self):
+        self.assertEqual(scrub('track US-ABC-12-34567 ok'), 'track [redacted] ok')
+        self.assertEqual(scrub('track GB-X9Y-99-00001 ok'), 'track [redacted] ok')
+        self.assertEqual(scrub('track U-ABC-12-34567 ok'), 'track U-ABC-12-34567 ok')
+        self.assertEqual(scrub('track USA-ABC-12-34567 ok'), 'track USA-ABC-12-34567 ok')
+        self.assertEqual(scrub('track US-AB-12-34567 ok'), 'track US-AB-12-34567 ok')
+        self.assertEqual(scrub('track US-ABCD-12-34567 ok'), 'track US-ABCD-12-34567 ok')
+        self.assertEqual(scrub('track US-ABC-1-34567 ok'), 'track US-ABC-1-34567 ok')
+        self.assertEqual(scrub('track US-ABC-123-4567 ok'), 'track US-ABC-123-4567 ok')
+        self.assertEqual(scrub('track US-ABC-12-3456 ok'), 'track US-ABC-12-3456 ok')
+        self.assertEqual(scrub('track US-ABC-12-345678 ok'), 'track US-ABC-12-345678 ok')
+        self.assertEqual(scrub('track us-abc-12-34567 ok'), 'track us-abc-12-34567 ok')
+        self.assertEqual(scrub('track USABC1234567 ok'), 'track USABC1234567 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
