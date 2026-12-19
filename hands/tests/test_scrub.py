@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_mexican_curp_is_taken_out(self):
+        self.assertEqual(scrub('id LOAM900115HDFPRN01 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id ABCD850228MJCRSXA9 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id LOAM901315HDFPRN01 ok'), 'id LOAM901315HDFPRN01 ok')
+        self.assertEqual(scrub('id LOAM900100HDFPRN01 ok'), 'id LOAM900100HDFPRN01 ok')
+        self.assertEqual(scrub('id LOAM900132HDFPRN01 ok'), 'id LOAM900132HDFPRN01 ok')
+        self.assertEqual(scrub('id LOAM900115XDFPRN01 ok'), 'id LOAM900115XDFPRN01 ok')
+        self.assertEqual(scrub('id LOAM900115HXXPRN01 ok'), 'id LOAM900115HXXPRN01 ok')
+        self.assertEqual(scrub('id LOAM900115HDFPAN01 ok'), 'id LOAM900115HDFPAN01 ok')
+        self.assertEqual(scrub('id loam900115hdfprn01 ok'), 'id loam900115hdfprn01 ok')
+        self.assertEqual(scrub('id LOAM900115HDFPRN0 ok'), 'id LOAM900115HDFPRN0 ok')
+        self.assertEqual(scrub('id aLOAM900115HDFPRN01 ok'), 'id aLOAM900115HDFPRN01 ok')
+        self.assertEqual(scrub('id LOAM900115HDFPRN01x ok'), 'id LOAM900115HDFPRN01x ok')
+
 
 if __name__ == "__main__":
     unittest.main()
