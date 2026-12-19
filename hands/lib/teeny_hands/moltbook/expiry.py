@@ -35,6 +35,7 @@ Under DRY_RUN nothing is marked or told: no challenge was recorded.
 
 from __future__ import annotations
 
+import math
 import sqlite3
 from datetime import datetime, timezone
 from typing import Any
@@ -68,6 +69,21 @@ def when(value: Any) -> float | None:
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
     return moment.timestamp()
+
+
+def _ends(row: Json, now: float) -> float:
+    """When a pending challenge ends: its `expires_at` when that reads as a
+    plausible expiry, else 5 minutes after it was recorded, else 0 (long
+    past). An unfinite or absurd time must not leave the row
+    `needs_verification` forever: a NaN never compares due, and an infinite
+    or year-9999 expiry never arrives."""
+    ends = when(row["expires_at"])
+    if ends is not None and math.isfinite(ends) and ends <= now + 366 * 86400:
+        return ends
+    at = row["at"]
+    if isinstance(at, (int, float)) and not isinstance(at, bool) and 0 <= at <= now + 86400 and math.isfinite(at):
+        return float(at) + CHALLENGE_SECS
+    return 0.0
 
 
 def _iso(at: float) -> str:
@@ -144,9 +160,7 @@ def sweep(conn: sqlite3.Connection | None = None) -> Json:
         for row in map(dict, conn.execute(
                             "SELECT id, at, kind, content_id, note, expires_at FROM moltbook_pending"
                 " WHERE status = 'needs_verification' ORDER BY id")):
-            ends = when(row["expires_at"])
-            if ends is None:
-                ends = float(row["at"]) + CHALLENGE_SECS
+            ends = _ends(row, now)
             if ends <= now:
                 due.append((row, ends))
         if not due:
