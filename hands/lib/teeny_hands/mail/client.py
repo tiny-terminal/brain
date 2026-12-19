@@ -27,6 +27,18 @@ def base() -> str:
     parts = urllib.parse.urlsplit(value)
     if parts.scheme != "https" and (parts.hostname or "") not in _LOCAL:
         raise hand.HandError("AGENTMAIL_API_BASE must be https")
+    # The transport glues each path onto the base, so a query, a fragment
+    # or credentials in it would put every path after them (or send the
+    # credentials along with the key): a base is a scheme, a host and a
+    # path, only. urlsplit reports an empty query/fragment/userinfo as
+    # "", so the raw delimiters are refused too.
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    if not parts.hostname or "@" in parts.netloc or "?" in value or "#" in value \
+            or port is not None and not 1 <= port <= 65535:
+        raise hand.HandError("AGENTMAIL_API_BASE must be an https base with no query, fragment or credentials")
     return value
 
 

@@ -1596,7 +1596,11 @@ verbs belong to the operator and never to an agent. Reads are cached in
 ## `mail`: the only holder of the AgentMail key
 
 Teeny's inbox (`AGENTMAIL_INBOX`) is on AgentMail (`https://api.agentmail.to/v0`,
-free plan: 100 e-mails a day). Subjects and bodies go through `check_fields`
+free plan: 100 e-mails a day). An `AGENTMAIL_API_BASE` override must name a
+host over https (a local fake excepted) with a possible port and nothing
+else: no credentials (not even an empty userinfo), and no query or fragment,
+not even an empty `?` or `#`, because the transport glues each path onto
+the base. Subjects and bodies go through `check_fields`
 (surface `mail`: subject 200, body 10000).
 A label is 1 to 41 lowercase letters, digits, `_`, `.` and `-`, and
 nothing else: a label carrying a trailing newline is refused instead of

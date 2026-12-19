@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from .support import HOUR, KEY, MSGS, T0, Scratch, message, path_of
 from teeny_hands import hand
-from teeny_hands.mail import actions, codes, reads
+from teeny_hands.mail import actions, client, codes, reads
 
 
 def sent() -> list[dict]:
@@ -199,3 +199,24 @@ class CodesTest(Scratch):
         self.assertEqual(self.am.requests("GET", MSGS)[0].query["after"], "2026-09-14T06:30:00Z")
         everyone = reads.recent_codes(30, None)
         self.assertEqual([f["message_id"] for f in everyone["found"]], ["<m1@x>", "<m2@x>"])
+
+
+class BaseTest(Scratch):
+    def test_a_base_with_a_query_fragment_or_credentials_is_refused(self):
+        # The transport glues paths onto the base: after a query or a
+        # fragment every path would land in the wrong place, and
+        # credentials in the base would ride along with the key.
+        for base in ("https://api.agentmail.to/v0?x=1",
+                     "https://api.agentmail.to/v0#top",
+                     "https://api.agentmail.to/v0?",
+                     "https://api.agentmail.to/v0#",
+                     "https://user:secret@api.agentmail.to/v0",
+                     "https://@api.agentmail.to/v0",
+                     "https://api.agentmail.to:99999/v0",
+                     "https:///v0"):
+            with self.subTest(base=base):
+                self.configure(AGENTMAIL_API_BASE=base)
+                with self.assertRaises(hand.HandError):
+                    client.api()
+        self.configure(AGENTMAIL_API_BASE="https://api.agentmail.to/v0")
+        self.assertIsNotNone(client.api())
