@@ -117,6 +117,32 @@ class RunwayTest(Scratch):
         self.at(T0 + (runway.STALE_DAYS + 1) * DAY)
         self.assertEqual(runway.limits()["tier"], "low")
 
+    def test_a_measure_with_the_wrong_shape_counts_as_unmeasured_not_a_crash(self):
+        # state/runway.json that parses but holds the wrong shape: at as
+        # text crashed limits() in float(), days as text in its why-line,
+        # and at 1e999 (infinity) was fresh forever, so the low tier a
+        # stale measure falls to never applied.
+        path = runway._path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for state in ({"at": "soon", "days": 10, "tier": "low"},
+                      {"at": {"x": 1}, "days": 10, "tier": "low"},
+                      {"at": T0, "days": "many", "tier": "low"},
+                      {"at": float("inf"), "days": 999, "tier": None},
+                      {"at": 10**309, "days": 999, "tier": None},
+                      {"at": T0, "days": 10**309, "tier": None},
+                      {"at": T0 + 365 * DAY, "days": 999, "tier": None},
+                      {"at": T0, "tier": "low"},
+                      {"at": T0, "days": -1, "tier": None}):
+            path.write_text(json.dumps(state))
+            self.assertIsNone(runway.load(), state)
+            self.assertEqual(runway.limits()["tier"], "low", state)
+        path.write_text("[" * 50_000 + "]" * 50_000)
+        self.assertEqual(runway.limits()["tier"], "low")
+        # A stored tier name is never trusted over the days beside it:
+        # days of 0 is the critical tier whatever the file calls it.
+        path.write_text(json.dumps({"at": T0, "days": 0, "tier": "bogus"}))
+        self.assertEqual(runway.limits()["tier"], "critical")
+
     def test_off_by_default_nothing_is_measured_or_cut(self):
         self.hold(1)
         runway.daily()
