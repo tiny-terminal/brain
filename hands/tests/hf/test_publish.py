@@ -330,6 +330,14 @@ class ReleaseRefusedTest(Scratch):
         self.assertIn("did not publish", self.inbox()["hf-1.md"])
         self.assertNotIn(SECRET, self.inbox()["hf-1.md"])
 
+    def test_a_secret_in_utf16_training_data_stops_the_upload(self):
+        self.queued()
+        corpus = self.home / "work" / "data" / "embryo.txt"
+        corpus.write_bytes(("a story\n" + SECRET + "\nthe end\n").encode("utf-16le"))
+        code, out = self.release()
+        self.assertEqual((code, out["rule"]), (2, "secret"), out)
+        self.assertEqual(self.fakes.uploads(), [])
+
     def test_a_key_shape_in_the_training_data_stops_the_upload(self):
         self.queued(data="token sk-" + "b" * 30 + "\n")
         self.assertEqual(self.release()[1]["rule"], "secret")

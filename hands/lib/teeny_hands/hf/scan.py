@@ -47,7 +47,13 @@ def _shapes() -> re.Pattern[bytes]:
 
 
 def _values() -> list[bytes]:
-    return [v.encode() for v in receipts().secret_values()]
+    # UTF-16 as well as UTF-8: a training file saved as UTF-16 holds the
+    # same secret with a NUL between its letters, and the UTF-8 bytes
+    # alone never appear in it.
+    out = []
+    for value in receipts().secret_values():
+        out += [value.encode(), value.encode("utf-16le"), value.encode("utf-16be")]
+    return out
 
 
 def public_emails() -> set[str]:
@@ -56,7 +62,7 @@ def public_emails() -> set[str]:
 
 
 def _hit(chunk: bytes, shapes: re.Pattern[bytes], values: list[bytes]) -> str | None:
-    if shapes.search(chunk):
+    if shapes.search(chunk) or (b"\x00" in chunk and shapes.search(chunk.replace(b"\x00", b""))):
         return "something shaped like a key"
     for value in values:
         if value in chunk:
