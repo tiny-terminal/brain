@@ -63,6 +63,50 @@ def lr_at(step: int, steps: int, peak: float, warmup: int = 30) -> float:
     return peak * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * min(1.0, done))))
 
 
+def task_shares(mix, tasks: list[str]) -> list[float] | None:
+    """MIX as sampling probabilities over tasks, or None if it cannot sample.
+
+    A share is a finite number, whole or not: integer shares used to make
+    an int array the in-place normalise crashed on, and zero, negative or
+    NaN shares only crashed inside stage 2's first chat batch, after
+    stage 1 had trained. A task MIX does not mention keeps its small
+    default; a share of zero excludes only that task.
+    """
+    if not isinstance(mix, dict):
+        return None
+    shares = []
+    for task in tasks:
+        share = mix.get(task, 0.02)
+        if isinstance(share, bool) or not isinstance(share, (int, float)):
+            return None
+        try:
+            share = float(share)
+        except OverflowError:
+            return None
+        if not math.isfinite(share) or share < 0:
+            return None
+        shares.append(share)
+    peak = max(shares, default=0.0)
+    if peak <= 0:
+        return None
+    # Scale by the largest share first: two 1e308 shares are equal
+    # shares, but their unscaled total is inf and each divided by it
+    # is a zero distribution nothing can sample.
+    scaled = [share / peak for share in shares]
+    total = sum(scaled)
+    return [share / total for share in scaled]
+
+
+def mix_or_default(parsed, default):
+    """Parsed MIX, with DEFAULT only for an omitted or empty MIX.
+
+    A falsey non-object (null, false, 0, [], "") is not an omitted MIX:
+    it passes through so task_shares refuses it by name instead of
+    training silently on the default mix.
+    """
+    return default if parsed == {} else parsed
+
+
 SYSTEM = "you are teeny."
 #: SmolLM2-Instruct's default system line, which with_system replaces.
 SMOL_SYSTEM = "You are a helpful AI assistant named SmolLM, trained by Hugging Face"
