@@ -111,6 +111,19 @@ class LanesReportTest(unittest.TestCase):
         bad = subprocess.run([sys.executable, "-I", str(script), str(self.toml), str(self.ledger), "zero"], capture_output=True, text=True)
         self.assertEqual(bad.returncode, 2)
 
+    def test_i_read_days_only_as_the_plain_decimal_i_was_handed(self):
+        # "1_0" is not ten days I was asked for, and neither is a signed,
+        # spaced or non-ASCII spelling of a count; a bool or a fraction is
+        # not a day count either.
+        script = REPO / "bin" / "lib" / "lanes_report.py"
+        for spelling in ("1_0", "+2", " 2", "2 ", "\u0662"):
+            proc = subprocess.run([sys.executable, "-I", str(script), str(self.toml), str(self.ledger), spelling],
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 2, spelling)
+        for days in (True, 1.5, "2"):
+            with self.assertRaises(ValueError):
+                lanes_report.report(self.toml, self.ledger, days, today=TODAY)
+
 
 if __name__ == "__main__":
     unittest.main()

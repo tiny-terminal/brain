@@ -56,7 +56,7 @@ def rows(ledger: Path, days: list[str]) -> list[tuple[str, dict[str, Any]]]:
 
 
 def report(lanes_toml: Path, ledger: Path, days: int, today: dt.date | None = None) -> dict[str, Any]:
-    if days < 1:
+    if type(days) is not int or days < 1:
         raise ValueError("DAYS must be at least 1")
     today = today or dt.datetime.now(dt.timezone.utc).date()
     span = [(today - dt.timedelta(days=n)).isoformat() for n in range(days - 1, -1, -1)]
@@ -95,6 +95,11 @@ def main(argv: list[str]) -> int:
         print("usage: lanes_report.py LANES_TOML LEDGER_DIR [DAYS]", file=sys.stderr)
         return 2
     try:
+        # I read DAYS only as the plain decimal I was handed: int() would
+        # also take "1_0" as ten days, "+3", " 3 " and other spellings of a
+        # count nobody wrote, and quietly report a span that was not asked.
+        if len(argv) == 4 and not (argv[3].isascii() and argv[3].isdigit()):
+            raise ValueError("DAYS must be at least 1")
         days = int(argv[3]) if len(argv) == 4 else 1
         out = report(Path(argv[1]), Path(argv[2]), days)
     except ValueError as e:
