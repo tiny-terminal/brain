@@ -1456,7 +1456,10 @@ instructions.
 
 Reddit's public JSON was tried and left out: it answers 403 to a server
 without a key. The bases are settings (`LISTEN_LOBSTERS_BASE`,
-`LISTEN_GITHUB_BASE`, `LISTEN_ARXIV_BASE`, https only but for a local fake);
+`LISTEN_GITHUB_BASE`, `LISTEN_ARXIV_BASE`; https only but for a local
+fake over http, a host and a possible port required, and no query,
+fragment, credentials, whitespace or control characters — the path is
+glued onto the base, so those would glue it wrong);
 `LISTEN_CACHE_ENABLED=0` turns the cache off.
 
 | Verb | | Does |

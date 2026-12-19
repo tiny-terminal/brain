@@ -75,11 +75,25 @@ _ATOM = "{http://www.w3.org/2005/Atom}"
 
 
 def _base(spec: tuple[str, str]) -> str:
+    """One source's base: https (http only for a local fake), a host, a
+    possible port, and nothing the path would glue onto wrongly — no
+    query or fragment (empty ones included, since the raw delimiters are
+    what glue), no credentials, no whitespace or control characters."""
     name, default = spec
     value = hand.setting(name, default) or default
-    parts = urllib.parse.urlsplit(value)
-    if parts.scheme != "https" and (parts.hostname or "").lower() not in _LOCAL:
-        raise hand.HandError(f"{name} must be https")
+    refused = hand.HandError(f"{name} must be https")
+    if any(ord(c) <= 0x20 or ord(c) == 0x7F for c in value) or "?" in value or "#" in value:
+        raise refused
+    try:
+        parts = urllib.parse.urlsplit(value)
+        host = (parts.hostname or "").lower()
+        port = parts.port
+    except ValueError:
+        raise refused from None
+    if not host or "@" in parts.netloc or port == 0:
+        raise refused
+    if parts.scheme != "https" and not (parts.scheme == "http" and host in _LOCAL):
+        raise refused
     return value.rstrip("/")
 
 

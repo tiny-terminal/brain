@@ -72,6 +72,26 @@ class SourcesTest(Scratch):
         with self.assertRaisesRegex(hand.HandError, "LISTEN_LOBSTERS_BASE must be https"):
             sources.lobsters(5)
 
+    def test_a_base_that_would_glue_the_path_wrong_is_refused(self):
+        # The trailing-space base is quoted: configure() writes teeny.env
+        # unquoted otherwise, and the env parser strips the space before
+        # _base() ever sees it, so the subtest would read the real base.
+        bad = ["https://lobste.rs?x=1", "https://lobste.rs#top", "https://lobste.rs?",
+               "https://lobste.rs#", "https://lobste.rs:99999", "https://lobste.rs:0",
+               "https://lobste.rs:abc", "https://user:secret@lobste.rs", "ftp://localhost:21",
+               "https:///x", '"https://lobste.rs "', "https://lo\tbste.rs", "https://[bad]"]
+        for base in bad:
+            with self.subTest(base=base):
+                self.configure(LISTEN_LOBSTERS_BASE=base)
+                with self.assertRaisesRegex(hand.HandError, "LISTEN_LOBSTERS_BASE must be https"):
+                    sources.lobsters(5)
+        self.configure(LISTEN_GITHUB_BASE="https://api.github.com?x=1")
+        with self.assertRaisesRegex(hand.HandError, "LISTEN_GITHUB_BASE must be https"):
+            sources.github(5)
+        self.configure(LISTEN_ARXIV_BASE="https://export.arxiv.org#top")
+        with self.assertRaisesRegex(hand.HandError, "LISTEN_ARXIV_BASE must be https"):
+            sources.arxiv(5)
+
     def test_reads_are_cached(self):
         self.sources()
         sources.lobsters(3)
