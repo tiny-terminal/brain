@@ -15,14 +15,15 @@ from . import hand
 def names(relative: str, parse: Callable[[str], str]) -> tuple[list[str], list[str]]:
     """The file's names, in order and once each (compared without case), and
     the lines that are not names (left out, and said so). `parse` turns a
-    line into a name or raises `hand.HandError`. No file is no peers."""
+    line into a name or raises `hand.HandError`. No file — or no readable
+    file, such as a directory where the file should be — is no peers."""
     path = hand.root() / relative
     try:
         # utf-8-sig: a BOM is how some editors save the file, not part of
         # the first name; undecodable lines still come through as
         # replacement characters and are skipped like any other non-name.
         lines = path.read_bytes().decode("utf-8-sig", errors="replace").splitlines()
-    except FileNotFoundError:
+    except OSError:
         return [], []
     kept: list[str] = []
     seen: set[str] = set()

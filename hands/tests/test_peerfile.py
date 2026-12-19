@@ -1,5 +1,6 @@
 """teeny_hands.peerfile: a peers file line that is not UTF-8 is skipped like
-any other line that is not a name, instead of crashing the read."""
+any other line that is not a name, instead of crashing the read; and a peers
+path that cannot be read at all is no peers, like a missing file."""
 
 import os
 import sys
@@ -39,6 +40,24 @@ class Peerfile(unittest.TestCase):
             with mock.patch.dict(os.environ, {"TEENY_ROOT": str(root)}):
                 kept, skipped = peerfile.names("brain/peers.txt", parse)
             self.assertEqual(kept, ["alice", "bob"])
+            self.assertEqual(skipped, [])
+
+    def test_a_directory_where_the_file_should_be_is_no_peers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "brain" / "peers.txt").mkdir(parents=True)
+            with mock.patch.dict(os.environ, {"TEENY_ROOT": str(root)}):
+                kept, skipped = peerfile.names("brain/peers.txt", parse)
+            self.assertEqual(kept, [])
+            self.assertEqual(skipped, [])
+
+    def test_a_file_where_the_directory_should_be_is_no_peers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "brain").write_text("not a directory\n")
+            with mock.patch.dict(os.environ, {"TEENY_ROOT": str(root)}):
+                kept, skipped = peerfile.names("brain/peers.txt", parse)
+            self.assertEqual(kept, [])
             self.assertEqual(skipped, [])
 
 
