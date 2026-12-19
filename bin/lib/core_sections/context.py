@@ -39,6 +39,7 @@ its `recall_each_turn_ms` key is set here.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 #: Context tokens at which a thread folds into its next generation.
@@ -55,10 +56,13 @@ def trigger_tokens() -> int:
     given = os.environ.get("TEENY_COMPACTION_TRIGGER_TOKENS", "").strip()
     if not given:
         return COMPACTION_TRIGGER_TOKENS
-    try:
-        value = int(given)
-    except ValueError:
-        raise ValueError(f"TEENY_COMPACTION_TRIGGER_TOKENS is not a number: {given!r}") from None
+    # Plain digits only, as the core reads the same setting: int() also
+    # reads "100_000", "+64000" and other scripts' digits, and past
+    # Python's digit limit its error (echoed here) would carry the whole
+    # value. The refusal names the setting, never the value.
+    if not re.fullmatch(r"[0-9]{1,18}", given):
+        raise ValueError("TEENY_COMPACTION_TRIGGER_TOKENS is not a plain whole number")
+    value = int(given)
     if value <= KEEP_RECENT_TOKENS:
         raise ValueError(f"TEENY_COMPACTION_TRIGGER_TOKENS must exceed the kept tail ({KEEP_RECENT_TOKENS})")
     return value
