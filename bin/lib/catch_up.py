@@ -111,6 +111,7 @@ import argparse
 import datetime as dt
 import fcntl
 import json
+import math
 import os
 import subprocess
 import sys
@@ -291,8 +292,13 @@ class Ledger:
         def stamps(value: Any) -> dict[str, int]:
             if not isinstance(value, dict):
                 return {}
+            # A stamp is a finite number: json.loads reads Infinity,
+            # NaN and 1e400 back as non-finite floats, and int() of
+            # one raises -- a torn ledger must start afresh, not stop
+            # the catch-up (or the re-arm that reads the same ledger).
             return {str(k): int(v) for k, v in value.items()
-                    if isinstance(v, (int, float)) and not isinstance(v, bool)}
+                    if isinstance(v, (int, float)) and not isinstance(v, bool)
+                    and (not isinstance(v, float) or math.isfinite(v))}
 
         log = data.get("log")
         self.data = {"done": stamps(data.get("done")), "since": stamps(data.get("since")),
