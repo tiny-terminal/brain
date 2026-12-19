@@ -165,6 +165,11 @@ def listing(limit: int) -> Json:
 
 
 def cancel(brief_id: int) -> Json:
+    if not isinstance(brief_id, int) or isinstance(brief_id, bool):
+        # True and 1.0 both name brief 1 to SQLite, and a string id crashes
+        # the range check below; only a plain int names a brief (as post
+        # already reads its id).
+        raise hand.Refused("that brief is not open")
     if not -(2**63) <= brief_id <= 2**63 - 1:
         # Past SQLite's INTEGER range it names no brief; binding it would
         # crash instead of refusing. The id itself is not interpolated: an

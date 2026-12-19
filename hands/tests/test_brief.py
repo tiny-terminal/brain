@@ -139,6 +139,15 @@ class BriefTest(unittest.TestCase):
         with self.assertRaises(hand.Refused):
             briefs.cancel(brief_id)
 
+    def test_cancel_needs_a_plain_int_id(self):
+        # True and 1.0 name brief 1 to SQLite and "1" crashes a range
+        # check; none of them is the id add answered, so none cancels it.
+        brief_id = briefs.add("still mine")["brief"]["id"]
+        for bad in (True, 1.0, "1", None):
+            with self.assertRaises(hand.Refused):
+                briefs.cancel(bad)
+        self.assertEqual(self.status(brief_id), "open")
+
     def test_post_needs_an_id_and_text(self):
         with self.assertRaises(hand.Refused):
             briefs.post({"text": "no id"})
