@@ -412,15 +412,17 @@ LEAD = ("This is what your ledgers show, counted, not something you wrote down. 
 
 
 def check_text(ref: Json) -> str:
-    check = ref.get("check") or {}
+    check = ref.get("check") if isinstance(ref.get("check"), dict) else {}
     if is_growth(ref):
+        power = ref.get("power") if isinstance(ref.get("power"), dict) else {}
         moved = {"rise": "rose", "fall": "fell"}.get(str(check.get("direction")), "moved")
         return ("## how your change is checked\n\nYour check is set for you: `" + json.dumps(check)
                 + f"` ({eo.describe(check)}), the very share this finding was drawn from (over "
                 f"{ref.get('events')} items in {ref.get('days')} days). It is scored as a share before and after "
                 f"the merge, so posting more or less does not move it: `worked` will mean that share {moved}. "
-                + (f"It is scored once, {ref['power']['days']} days after the merge, the first span that holds enough "
-                   f"items to tell ({ref['power']['why']}). " if (ref.get("power") or {}).get("powered") else "") +
+                + (f"It is scored once, {power['days']} days after the merge, the first span that holds enough "
+                   f"items to tell ({power['why']}). "
+                   if power.get("powered") and "days" in power and "why" in power else "") +
                 "Answer `check` with it unchanged.")
     return ("## how your change is checked\n\nYour check is set for you: `" + json.dumps(check)
             + f"` ({eo.describe(check)}), the very count this finding was drawn from "

@@ -413,5 +413,15 @@ class AsACandidate(EvolveCase):
         self.assertEqual([c["learning"] for c in out["candidates"]], ["m36"])
 
 
+class CheckTextTorn(unittest.TestCase):
+    def test_a_torn_check_or_power_is_no_check_not_a_crash(self):
+        for ref in ({"lane": "growth", "check": "reach", "events": 6, "days": 7},
+                    {"lane": "growth", "check": {}, "power": "yes", "events": 6, "days": 7},
+                    {"lane": "growth", "check": {}, "power": {"powered": True},
+                     "events": 6, "days": 7},
+                    {"check": "act_failed", "events": 6, "days": 7}):
+            self.assertIn("how your change is checked", ef.check_text(ref))
+
+
 if __name__ == "__main__":
     unittest.main()
