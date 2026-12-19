@@ -82,6 +82,16 @@ class PromisesDueTest(unittest.TestCase):
         self.assertEqual([item["status"] for item in report["items"]],
                          ["kept", "open", "open", "open", "open"])
 
+    def test_a_negated_kept_marker_is_still_overdue(self):
+        items = self.report(HEADING + """\
+- [m1] due dec 15, not KEPT yet.
+- [m2] due dec 15, never kept dec 16.
+- [m3] due dec 15, hasn't been KEPT.
+- [m4] due dec 15. Not overdue any more, KEPT dec 16.
+""")["items"]
+        self.assertEqual([item["status"] for item in items],
+                         ["overdue", "overdue", "overdue", "kept"])
+
     def test_january_due_date_rolls_forward_from_december(self):
         item, = self.report(HEADING + "- [m8] DUE JAN 3.\n")["items"]
         self.assertEqual((item["due"], item["status"]), ("2027-01-03", "open"))

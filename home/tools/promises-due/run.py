@@ -77,6 +77,21 @@ def resolve_due(match, today):
     return date(year, month, day)
 
 
+def _kept(text):
+    """A kept marker that is not negated: 'not KEPT yet' is still owed."""
+    matches = list(KEPT.finditer(text)) + [
+        match for match in KEPT_DATE.finditer(text)
+        if 1 <= int(match["day"]) <= monthrange(2000, MONTHS[match["month"].lower()])[1]
+    ]
+    for match in matches:
+        clause = re.split(r"[.;:,\n]", text[max(0, match.start() - 40):match.start()])[-1]
+        words = re.findall(r"[a-z']+", clause.lower())
+        if not any(word in ("not", "never", "no") or word.endswith("n't")
+                   for word in words[-4:]):
+            return True
+    return False
+
+
 def promise_status(line, item_id, text, today):
     item = {"id": item_id, "line": line, "due": None, "status": "open"}
     matches = list(DUE_DATE.finditer(text))
@@ -91,10 +106,7 @@ def promise_status(line, item_id, text, today):
         else:
             item["due"] = due.isoformat()
 
-    if KEPT.search(text) or any(
-        1 <= int(match["day"]) <= monthrange(2000, MONTHS[match["month"].lower()])[1]
-        for match in KEPT_DATE.finditer(text)
-    ):
+    if _kept(text):
         item["status"] = "kept"
     elif due is not None:
         days = (due - today).days
