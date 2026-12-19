@@ -55,6 +55,20 @@ from teeny_hands import hand  # noqa: E402
 
 Json = dict[str, Any]
 
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A broker-call row naming `status` twice would tell the dream only its last outcome, and a saved project list naming `projects` twice would report only its last list as what was there before."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 #: The most of the end of a ledger that is read.
 TAIL_BYTES = 1024 * 1024
 #: The most broker writes listed (newest first), and how much of a message.
@@ -126,7 +140,7 @@ def _read_tail(path: Path, limit: int = TAIL_BYTES) -> str:
 def _jsonl(text: str) -> Iterable[Json]:
     for line in text.splitlines():
         try:
-            row = json.loads(line)
+            row = _loads(line)
         except ValueError:
             continue
         if isinstance(row, dict):
@@ -229,7 +243,7 @@ def projects() -> list[str]:
     if now is None:
         return []
     try:
-        before = json.loads(_projects_path().read_text(encoding="utf-8")).get("projects")
+        before = _loads(_projects_path().read_text(encoding="utf-8")).get("projects")
     except (OSError, ValueError, AttributeError):
         before = None
     key = lambda title: re.sub(r"\W+", " ", CLOSED.sub("", title)).strip().casefold()  # noqa: E731
