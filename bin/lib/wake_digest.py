@@ -281,7 +281,10 @@ def due_checks(text: str, now: float) -> list[str]:
         if " ".join(parts[2].lower().split()) == "last never":
             due.append(_short(parts[0]))
             continue
-        m = re.search(r"\d{4}-\d{2}-\d{2}T[\d:]+Z?", parts[2])
+        # The whole stamp, zone included: capturing only up to the
+        # offset would read `18:00+07:00` as 18:00 UTC and move the
+        # due time by the offset (parse_time reads the zone fine).
+        m = re.search(r"\d{4}-\d{2}-\d{2}T[\d:]+(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?", parts[2])
         last = parse_time(m.group(0)) if m else None
         if last is None:
             continue

@@ -46,6 +46,16 @@ class Parsing(unittest.TestCase):
         ])
         self.assertEqual(wd.due_checks(text, NOW), ["pulse"])
 
+    def test_a_check_last_run_with_a_zone_offset_is_due_by_that_zone(self):
+        # `last ...T18:00+07:00` is 11:00 UTC; reading only the part
+        # before the offset as UTC made the check due seven hours late
+        # (and a negative offset seven hours early).
+        text = "\n".join([
+            "- east | every 6h | last 2026-11-17T10:46:40+07:00",   # 03:46:40Z: 6h before NOW, due
+            "- west | every 6h | last 2026-11-17T10:46:40-07:00",   # 17:46:40Z: after NOW, not due
+        ])
+        self.assertEqual(wd.due_checks(text, NOW), ["east"])
+
     def test_a_check_added_with_last_never_is_due_at_once(self):
         # bin/teeny check {"add": ...} writes `last never`; a bare `never` stays unreadable, as above.
         text = f"- dispatch queue | every 6h | last never\n- pulse | every 6h | last {iso(NOW - 3600)}\n"
