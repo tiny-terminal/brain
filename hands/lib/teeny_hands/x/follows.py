@@ -17,6 +17,7 @@ cannot undo a later unfollow.
 
 from __future__ import annotations
 
+import math
 from datetime import datetime
 from typing import Any, Iterable, Mapping
 
@@ -59,7 +60,7 @@ def _epoch(stamp: Any) -> float | None:
 
 
 def _int(value: Any) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 10**12 else None
 
 
 def _user(side: Any) -> Mapping[str, Any]:
@@ -110,7 +111,15 @@ def record(events: Iterable[Mapping[str, Any]]) -> dict[str, int]:
     try:
         now = hand.now()
         for event in events:
-            at = float(event["at"])
+            try:
+                at = float(event["at"])
+            except (KeyError, TypeError, ValueError, OverflowError):
+                at = math.nan
+            # An infinite time would poison the row: every later event
+            # would read as stale against it, forever.
+            if not math.isfinite(at):
+                counts["stale"] += 1
+                continue
             following = event["kind"] == FOLLOW
             row = conn.execute("SELECT event_at FROM x_follows WHERE user_id = ?", (event["userId"],)).fetchone()
             if row is not None and row["event_at"] >= at:
@@ -136,7 +145,7 @@ def record(events: Iterable[Mapping[str, Any]]) -> dict[str, int]:
                     None if following else at,
                     at,
                     event.get("createdAt"),
-                    event.get("followers"),
+                    _int(event.get("followers")),
                     None if verified is None else int(verified),
                     now,
                 ),
