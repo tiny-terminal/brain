@@ -31,6 +31,16 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_angolan_bi_is_taken_out(self):
+        self.assertEqual(scrub('id 000123456LA042 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 987654321BE007 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 00123456LA042 ok'), 'id 00123456LA042 ok')
+        self.assertEqual(scrub('id 0000123456LA042 ok'), 'id 0000123456LA042 ok')
+        self.assertEqual(scrub('id 000123456L042 ok'), 'id 000123456L042 ok')
+        self.assertEqual(scrub('id 000123456LA42 ok'), 'id 000123456LA42 ok')
+        self.assertEqual(scrub('id 000123456la042 ok'), 'id 000123456la042 ok')
+        self.assertEqual(scrub('id 000123456LA0420 ok'), 'id 000123456LA0420 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
