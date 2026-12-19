@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { privateKeyToAccount } from "viem/accounts";
 import { signAndBroadcast } from "../../src/wallet/evm-chain.js";
-import { SpendLedger } from "../../src/wallet/ledger.js";
+import { recordBroadcast, SpendLedger } from "../../src/wallet/ledger.js";
 import type { EvmRpc } from "../../src/wallet/rpc.js";
 import { readJsonFile, withFileLock, writeFileAtomic } from "../../src/wallet/util.js";
 
@@ -32,6 +32,61 @@ describe("readJsonFile and the ledger readers", () => {
     expect(() => ledger.records()).toThrow(/no records list/);
     await expect(ledger.reserve(() => { throw new Error("must not decide"); })).rejects.toThrow(/no records list/);
     expect(readFileSync(file, "utf8")).toBe("{}");
+  });
+
+  it("will not read a ledger whose records are not ledger records, and leaves the file alone", () => {
+    const dir = tmp();
+    const file = join(dir, "spend-ledger.json");
+    const now = Date.now();
+    const good = {
+      id: "r1", quoteId: "q1", createdAtMs: now, updatedAtMs: now, origin: "interactive", originClass: "rpc",
+      policyApplied: true, chain: "base", assetSymbol: "USDC", toAddress: "0xabc", amountRaw: "900", status: "broadcast",
+    };
+    writeFileSync(file, JSON.stringify({ records: [good] }));
+    expect(new SpendLedger(dir).records()).toEqual([good]);
+    // Each of these used to be read as history the caps then could not see: a
+    // missing createdAtMs falls out of the rolling window, a mistyped kind or
+    // accountIndex is not the transfer the cap counts, a null crashes the sum.
+    const damaged: unknown[] = [
+      { ...good, createdAtMs: undefined },
+      { ...good, policyApplied: "yes" },
+      { ...good, kind: "Transfer" },
+      { ...good, accountIndex: "0" },
+      { ...good, status: "sent" },
+      null,
+    ];
+    for (const record of damaged) {
+      const text = JSON.stringify({ records: [record] });
+      writeFileSync(file, text);
+      expect(() => new SpendLedger(dir).records()).toThrow(/not a ledger record/);
+      expect(readFileSync(file, "utf8")).toBe(text);
+    }
+  });
+});
+
+describe("ledger writers", () => {
+  it("will not write a record the reader would refuse, and keeps a malformed broadcast hash pending", async () => {
+    const dir = tmp();
+    const file = join(dir, "spend-ledger.json");
+    const now = Date.now();
+    const good = {
+      id: "r1", quoteId: "q1", createdAtMs: now, updatedAtMs: now, origin: "interactive", originClass: "rpc",
+      policyApplied: true, chain: "base", assetSymbol: "USDC", toAddress: "0xabc", amountRaw: "900", status: "pending" as const,
+    };
+    const ledger = new SpendLedger(dir);
+    await ledger.put(good);
+    const before = readFileSync(file, "utf8");
+    // A broadcast hash an RPC node returned untyped must not be persisted:
+    // records() would refuse the whole ledger from then on.
+    await expect(ledger.put({ ...good, status: "broadcast", transactionHash: 42 as unknown as string }))
+      .rejects.toThrow(/not a ledger record/);
+    expect(readFileSync(file, "utf8")).toBe(before);
+    expect(await recordBroadcast(ledger, good, 42 as unknown as string, now)).toBe(false);
+    expect(readFileSync(file, "utf8")).toBe(before);
+    // The reserved spend stays pending and readable, so it still counts.
+    expect(ledger.records()).toEqual([good]);
+    expect(await recordBroadcast(ledger, good, "0xhash", now)).toBe(true);
+    expect(ledger.records()[0]).toMatchObject({ status: "broadcast", transactionHash: "0xhash" });
   });
 });
 
