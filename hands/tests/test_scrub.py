@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_isrctn_is_taken_out(self):
+        self.assertEqual(scrub('trial ISRCTN12345678 ok'), 'trial [redacted] ok')
+        self.assertEqual(scrub('trial ISRCTN87654321 ok'), 'trial [redacted] ok')
+        self.assertEqual(scrub('trial ISRCTN1234567 ok'), 'trial ISRCTN1234567 ok')
+        self.assertEqual(scrub('trial ISRCTN123456789 ok'), 'trial ISRCTN123456789 ok')
+        self.assertEqual(scrub('trial isrctn12345678 ok'), 'trial isrctn12345678 ok')
+        self.assertEqual(scrub('trial ISRCTN-12345678 ok'), 'trial ISRCTN-12345678 ok')
+        self.assertEqual(scrub('trial ISRCTN 12345678 ok'), 'trial ISRCTN 12345678 ok')
+        self.assertEqual(scrub('trial AISRCTN12345678 ok'), 'trial AISRCTN12345678 ok')
+        self.assertEqual(scrub('trial ISRCTN12345678A ok'), 'trial ISRCTN12345678A ok')
+        self.assertEqual(scrub('trial ISRCTN1234567A ok'), 'trial ISRCTN1234567A ok')
+        self.assertEqual(scrub('trial ISRCT12345678 ok'), 'trial ISRCT12345678 ok')
+        self.assertEqual(scrub('trial ISRCTN12345678-1 ok'), 'trial ISRCTN12345678-1 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
