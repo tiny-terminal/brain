@@ -10,9 +10,12 @@ import type { NativePolicy } from "./policy.js";
 
 /** A lock with no live owner is taken over; one whose owner cannot be told (no file) is stale after this long, as in bin/act. */
 const STALE_NO_OWNER_MS = 60 * 60 * 1000;
+/** The takeover guard lives for milliseconds; one a minute old is debris, as in bin/act. */
+const TAKEOVER_DEBRIS_MS = 60 * 1000;
 /** A native run that never ended (the gateway lost its agent_end) holds its lock no longer than this. */
 const MAX_RUN_MS = 45 * 60 * 1000;
 const MAX_RUNS_KEPT = 1024;
+
 
 interface RunState {
   playbook: string;
@@ -76,12 +79,21 @@ export class NativeState {
     }
   }
 
-  private ownerOf(dir: string): { pid: number; host: string; run?: string } | undefined {
+  private ownerOf(dir: string): { pid: number; host: string; start: string; run?: string } | undefined {
     try {
-      const [pid, host, , run] = readFileSync(join(dir, "owner"), "utf8").trim().split(/\s+/);
-      const n = Number.parseInt(pid ?? "", 10);
-      return Number.isFinite(n) ? { pid: n, host: host ?? "", ...(run ? { run } : {}) } : undefined;
-    } catch {
+      const [pid, host, start, run] = readFileSync(join(dir, "owner"), "utf8").trim().split(/\s+/);
+      // bin/act's lock_stale takes a pid of plain digits only. parseInt
+      // also reads "-1", "0" and "4242x" (a torn write's prefix) as pids,
+      // and kill(0, 0) / kill(-1, 0) succeed against a process group, so
+      // a corrupt owner line wedged the lock as held forever instead of
+      // ageing out as ownerless. A real holder's pid is a safe integer
+      // of at least 1.
+      if (!/^\d+$/.test(pid ?? "")) return undefined;
+      const n = Number(pid);
+      return Number.isSafeInteger(n) && n >= 1
+          ? { pid: n, host: host ?? "", start: start ?? "", ...(run ? { run } : {}) }
+          : undefined;
+        } catch {
       return undefined;
     }
   }
@@ -103,12 +115,82 @@ export class NativeState {
     }
     try {
       process.kill(owner.pid, 0);
-      return false;
     } catch (e) {
-      return (e as NodeJS.ErrnoException).code !== "EPERM";
+      // ESRCH: no such process, the owner is gone. EPERM: the pid exists
+      // but belongs to another user, which proves existence, not
+      // ownership: a dead owner's pid reused by another user's process
+      // answers EPERM, so the start-time comparison below must still run
+      // or that lock wedges forever. /proc/<pid>/stat stays readable.
+      if ((e as NodeJS.ErrnoException).code !== "EPERM") return true;
+    }
+    // The pid answering is not the owner if it started at a different
+    // time: the owner died and its pid was reused, and bin/act's
+    // lock_stale compares the start times for exactly this. "-" (a start
+    // time that could not be read, on either side) proves nothing.
+    const current = this.startOf(owner.pid);
+    return owner.start !== "" && owner.start !== "-" && current !== "-" && current !== owner.start;
+  }
+  /**
+  * Removes a lock judged stale, serialised by the same `.takeover` guard
+  * bin/act takes, so two runs that both judged it stale cannot both clear
+  * it: without the guard the second run's removal can delete the first * run's fresh lock after it was created, and both runs proceed. The
+  * stale verdict is rechecked inside the guard. True when the stale lock
+  * was removed and the caller may retry creating its own.
+  */
+  private takeover(dir: string, playbook: string): boolean {
+    const guard = `${dir}.takeover`;
+    const token = `${this.pid}:${this.now()}:${Math.random().toString(36).slice(2)}`;
+    const tokenFile = join(guard, "owner");
+    const holdsGuard = (): boolean => {
+      try {
+        return readFileSync(tokenFile, "utf8") === token;
+      } catch {
+        return false;
+      }
+    };
+    try {
+      mkdirSync(guard, { mode: 0o700 });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      try {
+        // Debris is a guard a minute old with no fresh holder token. The
+        // identity (inode + mtime) is rechecked right before removal: a
+        // guard another run has just created in place of the debris must
+        // never be deleted on the strength of the earlier age reading.
+        const seen = statSync(guard);
+        if (this.now() - seen.mtimeMs <= TAKEOVER_DEBRIS_MS) return false;
+        try {
+          if (this.now() - statSync(tokenFile).mtimeMs <= TAKEOVER_DEBRIS_MS) return false;
+        } catch {
+          // No token file: debris from a holder that died before writing one.
+        }
+        const again = statSync(guard);
+        if (again.ino !== seen.ino || again.mtimeMs !== seen.mtimeMs) return false;
+        rmSync(guard, { recursive: true, force: true });
+        mkdirSync(guard, { mode: 0o700 });
+      } catch {
+        return false;
+      }
+    }
+    try {
+      // Mark the guard ours, and verify the mark before clearing the
+      // lock: if another run replaced the guard in the meantime, its
+      // mark differs and this run must not clear the lock.
+      writeFileSync(tokenFile, token, { mode: 0o600 });
+      if (!this.stale(dir, playbook)) return false;
+      if (!holdsGuard()) return false;
+      const old = this.ownerOf(dir)?.run;
+      if (old) this.runs.delete(old);
+      rmSync(dir, { recursive: true, force: true });
+      return true;
+    } finally {
+      try {
+        if (holdsGuard()) rmSync(guard, { recursive: true, force: true });
+      } catch {
+        // A guard that cannot be removed ages out as debris.
+      }
     }
   }
-
   /** Takes the playbook's lock for this run. Undefined when it is held (by this run, or now), else why not. */
   begin(n: NativePolicy, runKey: string): Refusal {
     if (this.runs.has(runKey)) return undefined;
@@ -129,10 +211,7 @@ export class NativeState {
         return undefined;
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-        if (attempt === 0 && this.stale(dir, n.playbook)) {
-          const old = this.ownerOf(dir)?.run;
-          if (old) this.runs.delete(old);
-          rmSync(dir, { recursive: true, force: true });
+        if (attempt === 0 && this.stale(dir, n.playbook) && this.takeover(dir, n.playbook)) {
           continue;
         }
         return `${n.playbook} is already running (its lock is held): one run of a playbook at a time`;
