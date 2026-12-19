@@ -734,8 +734,11 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
                 out.append(change.path)
             continue
         interp, args = match.group(1), match.group(2)
+        # env's -S takes the shell attached (#!/usr/bin/env -Sbash runs
+        # bash), where there is no word boundary before the shell's name.
         if interp.endswith(("sh", "bash")) or (
-                interp.endswith("env") and re.search(r"\b(sh|bash)\b", args)):
+                interp.endswith("env")
+                and re.search(r"(?:\b|(?<=-S))(sh|bash)\b", args)):
             out.append(change.path)
     return out
 
