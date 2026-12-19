@@ -106,6 +106,23 @@ class StoreTest(Scratch):
             with self.subTest(host=host), self.assertRaises(hand.Refused):
                 store.secret_for(host)
 
+    def test_a_shared_hosting_tenant_is_its_own_site(self):
+        # alice.github.io and bob.github.io are different people's sites:
+        # the account a task on one makes is not the other's, and a password
+        # stored for the suffix itself fills no tenant under it.
+        self.assertEqual(store.site_of("alice.github.io"), "alice.github.io")
+        self.assertEqual(store.site_of("www.alice.github.io"), "alice.github.io")
+        self.assertEqual(store.site_of("myapp.netlify.app"), "myapp.netlify.app")
+        self.assertEqual(store.site_of("accounts.example.com"), "example.com")
+        store.create("alice.github.io", "teeny")
+        word = self.password("alice.github.io")
+        self.assertEqual(store.secret_for("www.alice.github.io"), word)
+        with self.assertRaises(hand.Refused):
+            store.secret_for("bob.github.io")
+        store.create("github.io", "teeny")
+        with self.assertRaises(hand.Refused):
+            store.secret_for("carol.github.io")
+
     def test_bad_sites_and_handles(self):
         for site, handle in (("localhost", "teeny"), ("example.com", "has spaces"), ("", "teeny")):
             with self.subTest(site=site, handle=handle), self.assertRaises(hand.HandError):
