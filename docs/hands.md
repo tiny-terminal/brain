@@ -3350,7 +3350,9 @@ check. Then 200 with the resource and `X-PAYMENT-RESPONSE`, one
 category `sale`, ref `x402:stats`, which the weekly accounts count. Off
 until `X402_ENDPOINT=1` (404 until then).
 
-### Runway
+## `runway`: the days the wallet's USDC lasts
+
+A stored measure that names a key twice is unmeasured, never its last tier: `load()` refuses a repeated key in `state/runway.json`, so the measure reads as not measured and `limits()` falls to the safe low tier instead of trusting a possibly fabricated tier, days or timestamp.
 
 Runway as a sense (docs/roadmap.md, S2; `teeny_hands/runway.py`, frozen).
 Once a day `bin/health runway` measures the USDC the wallet holds (Solana,

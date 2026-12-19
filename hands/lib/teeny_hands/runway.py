@@ -144,8 +144,16 @@ def daily() -> Json:
 
 
 def load() -> Json | None:
+    def no_repeats(pairs: list[tuple[str, Any]]) -> Json:
+        out: Json = {}
+        for key, value in pairs:
+            if key in out:
+                raise ValueError(f"{key!r} given twice")
+            out[key] = value
+        return out
+
     try:
-        state = json.loads(_path().read_text())
+        state = json.loads(_path().read_text(), object_pairs_hook=no_repeats)
     except (OSError, ValueError):
         return None
     return state if isinstance(state, dict) else None
