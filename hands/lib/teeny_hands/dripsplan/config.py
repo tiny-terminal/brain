@@ -84,6 +84,13 @@ def _scalar(raw):
         return decoded if isinstance(decoded, str) else text[1:-1]
     if text.startswith(("'", '"')):
         raise ConfigError([f"unterminated quoted scalar: {text!r}"])
+    # A plain scalar cannot hold ": " (or end on ":"): in YAML that
+    # colon starts a mapping value, so "note: round 2: funding" is a
+    # parse error for every YAML reader, not a note. Quote it to keep
+    # it. A spaceless colon ("12:30", a URL) is plain text and stays.
+    # A flow mapping ("{...: ...}") is not a plain scalar.
+    if not text.startswith("{") and re.search(r":(?:[ \t]|$)", text):
+        raise ConfigError([f"plain scalar cannot contain ': ': {text!r}; quote it"])
     return text
 
 

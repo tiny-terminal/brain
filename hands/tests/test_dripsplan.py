@@ -146,6 +146,25 @@ class DripsplanTest(unittest.TestCase):
                     f"note: {note}\nentries: [a/b]\nweights: [100]\n"))
             self.assertIn(message, "; ".join(ctx.exception.issues))
 
+    def test_a_plain_scalar_cannot_hold_a_colon_and_space(self):
+        # "note: round 2: funding" is not YAML: the second ": " starts a
+        # mapping value, so every YAML reader refuses the file. I refuse
+        # it too and say to quote it; quoted, the same words are my note,
+        # and a spaceless colon (a time, a URL) stays plain text.
+        for note in ("round 2: funding my repos", "funding:"):
+            with self.assertRaises(config.ConfigError) as ctx:
+                config.validate(config.read_text(
+                    f"note: {note}\nentries: [a/b]\nweights: [100]\n"))
+            self.assertIn("plain scalar", "; ".join(ctx.exception.issues))
+        got = config.validate(config.read_text(
+            "note: 'round 2: funding my repos'\n"
+            "entries: [a/b]\nweights: [100]\n"))
+        self.assertEqual(got["note"], "round 2: funding my repos")
+        got = config.validate(config.read_text(
+            "note: at 12:30, see https://example.com/x\n"
+            "entries: [a/b]\nweights: [100]\n"))
+        self.assertEqual(got["note"], "at 12:30, see https://example.com/x")
+
     def test_a_single_quoted_scalar_ending_in_an_escaped_quote_closes(self):
         # The twin of the refusal above: 'a''' does close, after its escaped
         # quote, and still reads as a'.
