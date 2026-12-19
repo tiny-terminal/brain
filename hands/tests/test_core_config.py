@@ -419,6 +419,52 @@ class CoreConfigTest(unittest.TestCase):
         (sections / "wallet.py").write_text('def tables(root):\n    return {"[wallet_policy]": "enabled = true\\n"}\n')
         self.assertEqual(core_config.collect(self.root, sections), {"[wallet_policy]": "enabled = true\n"})
 
+    def test_drop_recognises_quoted_and_spaced_headers(self):
+        for header in ('[memory."recall"]', "[ memory . 'recall' ]", '[memory."recall".deep]'):
+            text = header + "\nx = 1\n[ab]\nw = 4\n"
+            self.assertEqual(core_config.drop(text, "memory.recall"), "[ab]\nw = 4\n", header)
+
+    def test_a_header_spelling_inside_a_multiline_string_is_not_a_table(self):
+        text = ('[agent]\nnote = """\n[memory."recall"]\nexample\n"""\n'
+                "[other]\nx = 1\n")
+        self.assertEqual(core_config.drop(text, "memory.recall"), text)
+        self.assertEqual(core_config.drop(text, "agent"), "[other]\nx = 1\n")
+        lit = "[agent]\nnote = '''\n[memory]\n'''\n[memory]\ny = 2\n"
+        self.assertEqual(core_config.set_key(lit, "memory", "y", "3"),
+                         lit.replace("y = 2", "y = 3"))
+        nested = "x = [" + ", ".join('"a"' for _ in range(16)) + "],\n"
+        self.assertIsNone(core_config._HEADER.match(nested))
+
+    def test_a_delimiter_in_a_comment_or_ordinary_string_opens_nothing(self):
+        # A comment quoting a multiline opening is not a string: the
+        # tables after it are real, so replacing [context] keeps [agent].
+        text = ('[context] # example = """\n[agent]\n'
+                "max_tool_iterations = 7\n")
+        self.assertEqual(core_config.drop(text, "context"),
+                         "[agent]\nmax_tool_iterations = 7\n")
+        lit = "[context] # example = " + chr(39) * 3 + "\n[agent]\nx = 1\n"
+        self.assertEqual(core_config.drop(lit, "context"), "[agent]\nx = 1\n")
+        # An ordinary string holding the delimiter spelling, and a hash
+        # inside an ordinary string, likewise open/comment nothing.
+        text = "[agent]\nnote = '\"\"\"'\n[other]\nx = 1\n"
+        self.assertEqual(core_config.drop(text, "agent"), "[other]\nx = 1\n")
+        text = '[agent]\nnote = "a # b"\n[other]\nx = 1\n'
+        self.assertEqual(core_config.drop(text, "agent"), "[other]\nx = 1\n")
+        # A real multiline string still hides its header spellings.
+        text = '[agent]\nnote = """\n[other]\n"""\n[other]\nx = 1\n'
+        self.assertEqual(core_config.drop(text, "other"),
+                         '[agent]\nnote = """\n[other]\n"""\n')
+
+    def test_drop_leaves_a_quoted_dot_table_alone(self):
+        text = '[memory."recall.x"]\nx = 1\n[ab]\nw = 4\n'
+        self.assertEqual(core_config.drop(text, "memory.recall"), text)
+        # A TOML \U escape spells the same part, and a quoted part may
+        # hold a `]` of its own: both are the owned table.
+        text = '[memory."\\U00000072ecall"]\nx = 1\n[ab]\nw = 4\n'
+        self.assertEqual(core_config.drop(text, "memory.recall"), "[ab]\nw = 4\n")
+        text = '[memory."a]b"]\nx = 1\n[ab]\nw = 4\n'
+        self.assertEqual(core_config.drop(text, ("memory", "a]b")), "[ab]\nw = 4\n")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -37,26 +37,126 @@ import tomllib
 from pathlib import Path
 
 SECTIONS = Path(__file__).resolve().parent / "core_sections"
-_HEADER = re.compile(r"^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$")
+# A quoted key part may itself hold a `]` (`[memory."a]b"]`), so the
+# header body is a run of quoted strings and unquoted runs, not [^\]]+.
+# The unquoted run excludes both quote characters, so the alternatives are
+# disjoint: a nested-array line cannot be partitioned exponentially
+# many ways between quoted and unquoted runs.
+_HEADER = re.compile(
+    r"""^\s*\[\[?\s*((?:"(?:\\.|[^"\\])*"|'[^']*'|[^\]"'])+?)\s*\]\]?\s*(#.*)?$""")
 
 
-def _name(header: str) -> str:
+def _parts(raw: str) -> tuple[str, ...]:
+    """A dotted TOML key as its parts, however each part was spelled:
+    `[memory."recall"]`, `[ memory . 'recall' ]` and `[memory.recall]`
+    are the one table. A quoted part may itself hold a dot, so the parts
+    stay a tuple rather than being rejoined into an ambiguous string."""
+    parts: list[str] = []
+    current = ""
+    quote = ""
+    escaped = False
+    for char in raw:
+        if quote:
+            current += char
+            if escaped:
+                escaped = False
+            elif char == "\\" and quote == '"':
+                escaped = True
+            elif char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+            current += char
+        elif char == ".":
+            parts.append(current.strip())
+            current = ""
+        else:
+            current += char
+    parts.append(current.strip())
+    out = []
+    for part in parts:
+        if len(part) >= 2 and part[0] == '"' and part[-1] == '"':
+            # TOML basic strings are not JSON strings: the valid TOML
+            # escape \UXXXXXXXX (8 hex digits) is rejected by
+            # json.loads, so decode with TOML's own rules.
+            try:
+                part = tomllib.loads(f"x = {part}")["x"]
+            except ValueError:
+                pass
+        elif len(part) >= 2 and part[0] == "'" and part[-1] == "'":
+            part = part[1:-1]
+        out.append(part)
+    return tuple(out)
+
+
+def _name(header: str) -> tuple[str, ...]:
     match = _HEADER.match(header)
     if not match:
         raise ValueError(f"not a table header: {header!r}")
-    return match.group(1)
+    return _parts(match.group(1))
 
 
-def drop(text: str, name: str) -> str:
+
+def _real_headers(lines: list[str]) -> list[bool]:
+    """Which lines are table headers, ignoring header spellings inside a
+    multiline string: a note value may quote a header as text, and that
+    line is string content, not a table. Tracks basic and literal
+    multiline state across lines; a delimiter opened and closed on one
+    line opens nothing. Delimiters inside a comment or an ordinary
+    quoted string open nothing either: a comment quoting a multiline
+    opening, or a literal holding three quote characters, is not a
+    string opening."""
+    real: list[bool] = []
+    state = ""
+    for line in lines:
+        real.append(not state and bool(_HEADER.match(line)))
+        i = 0
+        while i < len(line):
+            if state:
+                at = line.find(state, i)
+                if at < 0:
+                    i = len(line)
+                else:
+                    i = at + len(state)
+                    state = ""
+                continue
+            char = line[i]
+            if char == "#":
+                break  # the rest of the line is a comment
+            if char in "\"'":
+                delim = char * 3
+                if line.startswith(delim, i):
+                    state = delim
+                    i += 3
+                    continue
+                # An ordinary string: skip to its closing quote (basic
+                # strings escape theirs, literal strings cannot).
+                i += 1
+                while i < len(line):
+                    if char == '"' and line[i] == "\\":
+                        i += 2
+                        continue
+                    if line[i] == char:
+                        i += 1
+                        break
+                    i += 1
+                continue
+            i += 1
+    return real
+
+
+def drop(text: str, name: str | tuple[str, ...]) -> str:
     """Removes table `name` and every table under it (`name.x`, `[[name.x]]`),
     each from its header line up to the next header."""
+    wanted = _parts(name) if isinstance(name, str) else name
     out: list[str] = []
     skipping = False
-    for line in text.splitlines(keepends=True):
-        match = _HEADER.match(line)
+    lines = text.splitlines(keepends=True)
+    for line, is_header in zip(lines, _real_headers(lines)):
+        match = _HEADER.match(line) if is_header else None
         if match:
-            table = match.group(1).strip().strip('"')
-            skipping = table == name or table.startswith(name + ".")
+            table = _parts(match.group(1))
+            skipping = table[:len(wanted)] == wanted
         if not skipping:
             out.append(line)
     return "".join(out)
@@ -83,7 +183,7 @@ def collect(root: Path, sections: Path = SECTIONS) -> dict[str, str]:
         for header, body in module.tables(root).items():
             name = _name(header)
             if name in owner:
-                raise ValueError(f"[{name}] is claimed by both {owner[name]} and {path.name}")
+                raise ValueError(f"[{' . '.join(name)}] is claimed by both {owner[name]} and {path.name}")
             owner[name] = path.name
             owned[header] = body
     return owned
@@ -109,10 +209,11 @@ def set_key(text: str, table: str, key: str, value: str) -> str:
     replacing the key if it is there and adding it after the table's last
     line if not. A missing table is added at the end."""
     lines = text.splitlines(keepends=True)
+    headers = _real_headers(lines)
     start = None
     for i, line in enumerate(lines):
-        match = _HEADER.match(line)
-        if match and match.group(1).strip().strip('"') == table and not line.lstrip().startswith("[["):
+        match = _HEADER.match(line) if headers[i] else None
+        if match and _parts(match.group(1)) == _parts(table) and not line.lstrip().startswith("[["):
             start = i
             break
     if start is None:
@@ -120,7 +221,7 @@ def set_key(text: str, table: str, key: str, value: str) -> str:
         return (body + "\n\n" if body else "") + f"[{table}]\n{key} = {value}\n"
     end = len(lines)
     for i in range(start + 1, len(lines)):
-        if _HEADER.match(lines[i]):
+        if headers[i]:
             end = i
             break
     assign = re.compile(rf"^\s*{re.escape(key)}\s*=")
