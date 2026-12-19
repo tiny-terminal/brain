@@ -659,6 +659,15 @@ hand_bom
 commit
 refuses "a new hand whose shebang is behind a BOM is refused" checks
 
+# pwsh ends in "sh" but is PowerShell, which shellcheck cannot read
+# (SC1071): the direct spelling must pass like #!/usr/bin/env pwsh does,
+# even with a line shellcheck would refuse in a shell script.
+branch
+mkdir -p "$fx/brain/narrative"
+printf '#!/usr/bin/pwsh\nWrite-Output $args[0]\n' >"$fx/brain/narrative/tool"
+commit
+passes "a pwsh script is not shellchecked as sh"
+
 branch
 cat >"$fx/brain/playbooks/ghost.md" <<'EOF'
 +++
