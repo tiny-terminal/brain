@@ -729,6 +729,13 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
             continue
         match = re.match(r"^#!\s*(\S+)(.*)$", first)
         if not match:
+            # No shebang, but a shellcheck directive naming a shell it
+            # reads (`# shellcheck shell=bash`, how a sourced script
+            # declares itself): shellcheck deduces the dialect from
+            # that directive, so the file is rule 8's too.
+            if re.match(r"#\s*shellcheck\b.*\bshell=(sh|bash|dash|ksh|busybox)\b", first):
+                out.append(change.path)
+                continue
             parts = change.path.split("/")
             if len(parts) == 2 and parts[0] == "hands" and parts[1] not in ("lib", "tests"):
                 out.append(change.path)

@@ -660,6 +660,11 @@ commit
 refuses "a new hand whose shebang is behind a BOM is refused" checks
 
 branch
+printf '# shellcheck shell=bash\nmsg=%s\necho $msg\n' "'x'" >"$fx/brain/narrative/tool"
+commit
+refuses "a script declaring shell=bash to shellcheck with an error is refused" checks
+
+branch
 cat >"$fx/brain/playbooks/ghost.md" <<'EOF'
 +++
 description = "a note from a hand that does not exist"
