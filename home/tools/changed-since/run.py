@@ -28,6 +28,16 @@ MAX_STDIN = 2 * 1024 * 1024
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 
+def _no_repeats(pairs):
+    """An object that names a key twice is corrupt, not its last value."""
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"key named twice: {key}")
+        out[key] = value
+    return out
+
+
 def parse_time(value):
     if not isinstance(value, str):
         return None
@@ -211,7 +221,10 @@ def command_stats(directory, flags, at):
         raw_lines = []
     for raw_line in raw_lines[-100000:]:
         try:
-            entry = json.loads(raw_line.decode("utf-8"))
+            # A log line that names a key twice is corrupt the same way:
+            # trusting its last "kind" would count a read as a due skip
+            # (or the reverse) that no call ever made.
+            entry = json.loads(raw_line.decode("utf-8"), object_pairs_hook=_no_repeats)
             timestamp = parse_time(entry["at"])
             if timestamp is None or timestamp < since or timestamp > at:
                 continue

@@ -298,6 +298,22 @@ class ChangedSinceTest(unittest.TestCase):
         self.assertEqual(result["checks_made"], 1)
         self.assertEqual(result["due_calls"], 1)
 
+    def test_a_log_line_that_names_a_key_twice_is_skipped_not_counted(self):
+        # Last-wins parsing would count this torn line as a due skip
+        # (kind named twice, due last) though it also claims to be a
+        # changed read; a line that names a key twice is corrupt data
+        # to ignore, the same as a line that is not JSON.
+        self.read(T0)
+        self.due(T1)
+        with Path(self.directory, "log.jsonl").open("a", encoding="utf-8") as handle:
+            handle.write('{"at": "2026-12-03T09:00:00Z", "kind": "read", "changed": true, "kind": "due", "due": false}\n')
+        code, result, error = self.call("stats", "--hours", "48", "--now", T2)
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual(result["checks_made"], 1)
+        self.assertEqual(result["changed"], 1)
+        self.assertEqual(result["due_calls"], 1)
+        self.assertEqual(result["skipped"], 0)
+
     def test_duration_parser_uses_real_units_and_rejects_ambiguous_values(self):
         self.assertEqual(changed_since.duration("2h").total_seconds(), 7200)
         self.assertEqual(changed_since.duration("30m").total_seconds(), 1800)
