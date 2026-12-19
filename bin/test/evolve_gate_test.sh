@@ -480,6 +480,15 @@ put "brain/narrative/my note.md" "a note with a space in its name"
 commit
 passes "a path with a space in it passes"
 
+branch
+cat >"$fx/brain/narrative/zsh-notes.md" <<'EOF'
+#!/bin/zsh
+msg='{"ok": true}'
+echo $msg
+EOF
+commit
+passes "a zsh script is not shellchecked as sh"
+
 # --- the negatives, one per rule -------------------------------------------------
 branch
 put bin/act "loosened"

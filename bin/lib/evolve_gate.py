@@ -734,7 +734,12 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
                 out.append(change.path)
             continue
         interp, args = match.group(1), match.group(2)
-        if interp.endswith(("sh", "bash")) or (
+        # The shells shellcheck can check, by exact name: zsh and fish
+        # end in "sh" too, but shellcheck refuses them as unsupported
+        # (SC1071) rather than checking them, so a zsh script must not
+        # be handed to it as if it were sh.
+        if interp.rsplit("/", 1)[-1] in ("sh", "bash", "dash", "ash", "ksh",
+                                          "mksh", "rbash", "rsh") or (
                 interp.endswith("env") and re.search(r"\b(sh|bash)\b", args)):
             out.append(change.path)
     return out
