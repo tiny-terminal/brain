@@ -78,7 +78,7 @@ def main(argv: list[str]) -> int:
     if args and args[0] == "--fix":
         do_fix = True
         args = args[1:]
-    if not 1 <= len(args) <= 2:
+    if not 1 <= len(args) <= 2 or not all(args):
         print(__doc__.strip().splitlines()[2], file=sys.stderr)
         return 2
     directory = Path(os.path.abspath(args[0]))
