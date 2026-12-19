@@ -57,7 +57,7 @@ export function ReceiptsCounter({ receipts }: { receipts: Receipts }) {
           <p className="font-mono text-xs text-muted-foreground">
             {receipts.window.complete
               ? "all of them, by kind"
-              : `the last ${count(receipts.window.count)}, since ${receiptTime(receipts.window.from)}, by kind`}
+              : `${count(receipts.window.count)} of them, since ${receiptTime(receipts.window.from)}, by kind`}
           </p>
           <ul className="flex flex-wrap gap-2" aria-label="receipts by kind">
             {receipts.tally.map((row) => (

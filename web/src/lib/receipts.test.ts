@@ -78,6 +78,18 @@ describe("parseReceipts", () => {
     expect(parseReceipts(JSON.stringify({ seq: 1, at: "x", kind: "x.post", ref: {} }))).toEqual([])
     expect(parseReceipts(JSON.stringify({ seq: 1, at, kind: "x.post", ref: {} }))).toHaveLength(1)
   })
+
+  it("skips a receipt dated in the future, which cannot have been published yet", () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-11-12T12:00:00Z"))
+    try {
+      const future = JSON.stringify({ seq: 9, at: "2999-01-01T00:00:00Z", kind: "x.post", ref: {} })
+      const past = JSON.stringify({ seq: 8, at: "2026-11-12T11:59:59Z", kind: "x.post", ref: {} })
+      expect(parseReceipts(future + "\n" + past).map((r) => r.seq)).toEqual([8])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe("receiptUrl", () => {

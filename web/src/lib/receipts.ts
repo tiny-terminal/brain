@@ -118,7 +118,12 @@ export function parseReceipts(text: string): Receipt[] {
     }
     if (!entry || typeof entry !== 'object') continue
     const { seq, at, kind, ref } = entry as Record<string, unknown>
-    if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq <= 0 || typeof at !== 'string' || Number.isNaN(Date.parse(at)) || typeof kind !== 'string' || !/^[a-z.-]{1,40}$/.test(kind)) continue
+    // A receipt is published after the action it records, so one dated in
+    // the future is not a receipt yet: shown, it would print as the latest
+    // thing I did, at a time that has not happened (and date the tally
+    // window from then). The day files and the stats snapshot already
+    // refuse a future date the same way.
+    if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq <= 0 || typeof at !== 'string' || Number.isNaN(Date.parse(at)) || Date.parse(at) > Date.now() || typeof kind !== 'string' || !/^[a-z.-]{1,40}$/.test(kind)) continue
     const url = ref && typeof ref === 'object' && !Array.isArray(ref) ? receiptUrl(kind, ref as Record<string, unknown>) : undefined
     out.push({ seq, at, kind, url })
   }
