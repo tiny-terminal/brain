@@ -205,6 +205,133 @@ class CheckOfferTest(unittest.TestCase):
             self.assertFalse(ok)
             self.assertTrue(any("README" in m for m in missing), missing)
 
+    def test_a_readme_mention_only_inside_inline_code_does_not_count(self):
+        # `docs/offer.md` in a code span is a mention, not a link: the
+        # README must link the offer page, the way a mention inside a
+        # fenced block already does not count. A link whose text is
+        # code still counts, because its target sits outside the span.
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / "offer.md"
+            shutil.copy(REPO / "docs" / "offer.md", page)
+            readme = Path(tmp) / "README.md"
+            for text, expected in (
+                ("# README\n\nSee `docs/offer.md` for the offer.\n", False),
+                ("# README\n\nSee ``docs/offer.md`` for the offer.\n", False),
+                ("# README\n\nA [`report`](docs/offer.md) for you.\n", True),
+                # A span may cross a soft line break within one paragraph.
+                ("# README\n\nSee `the offer at\ndocs/offer.md` here.\n", False),
+                # Backticks in separate blocks are unmatched literals
+                # (CommonMark parses inline content per block), so they
+                # must not pair up and swallow a real link between them.
+                (
+                    "# README\n\nAn unmatched ` here.\n\n"
+                    "[Offer](docs/offer.md)\n\nAnother unmatched ` here.\n",
+                    True,
+                ),
+                (
+                    "An unmatched ` here.\n# [Offer](docs/offer.md)\n"
+                    "Another unmatched ` here.\n",
+                    True,
+                ),
+                # Backticks inside an HTML tag attribute are part of
+                # the tag, not code-span delimiters (CommonMark raw
+                # HTML), so they must not pair up and swallow a real
+                # link; a genuine code span after such a tag is
+                # still a mention, not a link.
+                (
+                    '# README\n\n<span title="`">note</span> '
+                    "[Offer](docs/offer.md) "
+                    '<span title="`">note</span>\n',
+                    True,
+                ),
+                (
+                    '# README\n\n<span title="`">note</span> '
+                    "See `docs/offer.md` for the offer.\n",
+                    False,
+                ),
+                # `<!-->` and `<!--->` are complete HTML comments
+                # (CommonMark section 6.6), so the code span after
+                # one is still a mention, not part of the comment.
+                ("# README\n\nSee <!--> `docs/offer.md` -->.\n", False),
+                ("# README\n\nSee <!---> `docs/offer.md` -->.\n", False),
+                # `\<` is literal text, not an HTML opener (section
+                # 2.4), so the code span inside the apparent tag is
+                # still a mention; after an even number of
+                # backslashes the tag is real HTML again.
+                ('# README\n\nSee \\<span title="`docs/offer.md`">.\n', False),
+                (
+                    '# README\n\nSee \\\\<span title="`"> '
+                    '[Offer](docs/offer.md) <span title="`">\n',
+                    True,
+                ),
+                # Inside an open code span, HTML is not recognized
+                # (section 6.1, example 343): the backtick in the
+                # apparent attribute closes the span, so the real
+                # link after it counts, and a mention in the next
+                # span still does not.
+                (
+                    '# README\n\nSee `<span title="`"> '
+                    "[Offer](docs/offer.md) ` here.\n",
+                    True,
+                ),
+                (
+                    '# README\n\nSee `a <span title="`"> '
+                    "`docs/offer.md`\n",
+                    False,
+                ),
+                # A backtick inside an autolink (section 6.5) or a
+                # link title (section 6.3) is not a code-span
+                # delimiter, so it must not pair with a later
+                # backtick and swallow a real link; a code span in
+                # link text is still only a mention.
+                (
+                    "# README\n\nSee <https://example.com/`x> "
+                    "[Offer](docs/offer.md) and a final `.\n",
+                    True,
+                ),
+                (
+                    '# README\n\nSee [other](other.md "a ` title") '
+                    "[Offer](docs/offer.md) and a final `.\n",
+                    True,
+                ),
+                (
+                    '# README\n\nSee [`docs/offer.md`](other.md "a ` title").\n',
+                    False,
+                ),
+                # A link cannot contain another link (section 6.3):
+                # here only the inner [other](other.md) is a link, the
+                # outer brackets are literal text, and the backtick in
+                # their apparent title opens a code span covering the
+                # offer link, so it is only a mention.
+                (
+                    '# README\n\nSee [[other](other.md)](x "a ` title") '
+                    "[Offer](docs/offer.md) and a final `.\n",
+                    False,
+                ),
+                # Balanced brackets without a nested link are still
+                # link text, so the backtick in that link's title is
+                # not a delimiter and the offer link counts.
+                (
+                    '# README\n\nSee [[the docs]](other.md "a ` title") '
+                    "[Offer](docs/offer.md) and a final `.\n",
+                    True,
+                ),
+                # An image may contain a link in its description, so
+                # the backtick in the image title is not a delimiter
+                # and the offer link counts.
+                (
+                    '# README\n\nSee ![[other](other.md)]'
+                    '(image.png "a ` title") '
+                    "[Offer](docs/offer.md) and a final `.\n",
+                    True,
+                ),
+            ):
+                readme.write_text(text, encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertEqual(ok, expected, (text, missing))
+                if not expected:
+                    self.assertTrue(any("README" in m for m in missing), missing)
+
     def test_an_unusable_path_with_nul_byte_is_reported_cleanly_not_a_crash(self):
         with tempfile.TemporaryDirectory() as tmp:
             page = Path(tmp) / "offer.md"

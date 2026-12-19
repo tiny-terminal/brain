@@ -37,6 +37,39 @@ _THEMATIC_BREAK = re.compile(r"^(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){
 _SETEXT_UNDERLINE = re.compile(r"^(?:=+|-+)[ \t]*$")
 _ATX_HEADING = re.compile(r"^#{1,6}(?:[ \t]|$)")
 
+# CommonMark raw HTML (section 6.6): an open/closing tag, comment
+# (including the short `<!-->` and `<!--->` forms), processing
+# instruction, declaration, or CDATA section. Backticks inside one
+# recognized outside a code span (e.g. in a quoted attribute value)
+# are part of the tag, never code-span delimiters.
+_HTML_TAG = re.compile(
+    r"<[A-Za-z][A-Za-z0-9-]*"
+    r"(?:[ \t\r\n]+[A-Za-z_:][A-Za-z0-9_.:-]*"
+    r"(?:[ \t\r\n]*=[ \t\r\n]*"
+    r"(?:[^ \t\r\n\"\'=<>`]+|'[^']*'|\"[^\"]*\"))?)*"
+    r"[ \t\r\n]*/?>"
+    r"|</[A-Za-z][A-Za-z0-9-]*[ \t\r\n]*>"
+    r"|<!--(?:>|->|(?:[^-]|-(?!->))*-->)"
+    r"|<\?.*?\?>"
+    r"|<![A-Z]+[^>]*>"
+    r"|<!\[CDATA\[.*?\]\]>",
+    re.DOTALL,
+)
+
+# CommonMark autolinks (section 6.5): a URI scheme or an email
+# address in angle brackets. A backtick inside one (allowed in a
+# URI and in an email local part) is link content, never a
+# code-span delimiter.
+_AUTOLINK = re.compile(
+    r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^ \t\r\n<>\x00-\x1f\x7f]+>"
+    r"|<[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*>"
+)
+
+# ASCII punctuation a backslash can escape (section 2.4).
+_ASCII_PUNCT = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+
 
 def _indent(line):
     """Return (column, index) of the first non-space/tab char (CommonMark 4-column tab stops)."""
@@ -162,6 +195,9 @@ def _visible_lines(page):
             fence_char, fence_len = opened
             fence_base = base
             in_paragraph = False
+            # The fence interrupts any open block; keep a blank separator
+            # so inline content either side is never read as one block.
+            lines.append("")
             continue
         if _THEMATIC_BREAK.match(after) or (
             in_paragraph and not popped and _SETEXT_UNDERLINE.match(after)
@@ -198,6 +234,7 @@ def _visible_lines(page):
                     fence_char, fence_len = opened
                     fence_base = col
                     in_paragraph = False
+                    lines.append("")
                     break
                 if _THEMATIC_BREAK.match(rest) or _ATX_HEADING.match(rest):
                     in_paragraph = False
@@ -209,12 +246,273 @@ def _visible_lines(page):
                     cur_marker = nested
                     continue
                 in_paragraph = True
+                # A list item is its own block; keep a blank separator
+                # so its inline content is never read with a neighbour's.
+                lines.append("")
                 lines.append(rest)
                 break
             continue
         in_paragraph = True
         lines.append((" " * (lead - base)) + after)
     return lines
+
+
+def _code_span_end(text, i):
+    """(run, end) for the backtick run at I: END is just past the
+    closing run of the same length (section 6.1), or None when the
+    run is unmatched literal text. HTML, autolinks, and link syntax
+    are not recognized inside an open span, so a backtick in apparent
+    markup here still closes it."""
+    run = 1
+    while i + run < len(text) and text[i + run] == "`":
+        run += 1
+    j = i + run
+    while j < len(text):
+        if text[j] == "`":
+            end = j
+            while end < len(text) and text[end] == "`":
+                end += 1
+            if end - j == run:
+                return run, end
+            j = end
+        else:
+            j += 1
+    return run, None
+
+
+def _is_image_opener(text, i):
+    """True when the `[` at I opens an image: an unescaped `!`
+    immediately before it (sections 6.3 and 6.4)."""
+    if i == 0 or text[i - 1] != "!":
+        return False
+    backslashes = 0
+    j = i - 2
+    while j >= 0 and text[j] == "\\":
+        backslashes += 1
+        j -= 1
+    return backslashes % 2 == 0
+
+
+def _link_destination_end(text, close):
+    """END just past the `(destination "title")` part after the
+    `]` at CLOSE (section 6.3), or None when there is no such
+    part. A backtick in the destination or title is link syntax,
+    never a code-span delimiter, so that part is consumed whole."""
+    if close + 1 >= len(text) or text[close + 1] != "(":
+        return None
+    j = close + 2
+    while j < len(text) and text[j] in " \t\r\n\f\v":
+        j += 1
+    if j < len(text) and text[j] == ")":
+        return j + 1
+    # Link destination: pointy-bracketed, or bare with balanced
+    # parentheses and no whitespace or control characters.
+    if j < len(text) and text[j] == "<":
+        j += 1
+        while j < len(text) and text[j] not in ">\n<":
+            if text[j] == "\\" and j + 1 < len(text) and text[j + 1] in _ASCII_PUNCT:
+                j += 1
+            j += 1
+        if j >= len(text) or text[j] != ">":
+            return None
+        j += 1
+    else:
+        start = j
+        parens = 0
+        while (
+            j < len(text)
+            and text[j] not in " \t\r\n\f\v"
+            and ord(text[j]) > 31
+            and ord(text[j]) != 127
+        ):
+            ch = text[j]
+            if ch == "\\" and j + 1 < len(text) and text[j + 1] in _ASCII_PUNCT:
+                j += 2
+                continue
+            if ch == "(":
+                parens += 1
+            elif ch == ")":
+                if not parens:
+                    break
+                parens -= 1
+            j += 1
+        if j == start or parens:
+            return None
+    # Optional title, separated from the destination by whitespace:
+    # "...", '...', or (...), with backslash escapes.
+    spaced = j
+    while j < len(text) and text[j] in " \t\r\n\f\v":
+        j += 1
+    if j > spaced and j < len(text) and text[j] in "\"'(":
+        opener = text[j]
+        closer = ")" if opener == "(" else opener
+        j += 1
+        while j < len(text) and text[j] != closer:
+            if opener == "(" and text[j] == "(":
+                return None
+            if text[j] == "\\" and j + 1 < len(text) and text[j + 1] in _ASCII_PUNCT:
+                j += 1
+            j += 1
+        if j >= len(text):
+            return None
+        j += 1
+        while j < len(text) and text[j] in " \t\r\n\f\v":
+            j += 1
+    if j < len(text) and text[j] == ")":
+        return j + 1
+    return None
+
+
+def _inline_link_end(text, i):
+    """(close, end) when an inline link or image starts at the `[`
+    at I (sections 6.3 and 6.4): CLOSE is its matching `]`, END
+    just past the `(destination "title")` part, which the caller
+    copies whole so a backtick there is never a code-span
+    delimiter; the text between the brackets is still scanned for
+    code spans by the caller. None when the brackets are not an
+    inline link or image. A link may not contain another link, so
+    a `[` whose brackets hold a complete inline link does not
+    open a link: its `]` and the text after it stay literal, and
+    backticks there delimit code spans. Balanced brackets without
+    a nested link are still link text, and an image may contain
+    a link in its description."""
+    # Open brackets, outermost first: [is_image, contains_link].
+    stack = [[_is_image_opener(text, i), False]]
+    j = i + 1
+    while j < len(text):
+        ch = text[j]
+        if ch == "\\" and j + 1 < len(text) and text[j + 1] in _ASCII_PUNCT:
+            j += 2
+            continue
+        if ch == "`":
+            run, closing = _code_span_end(text, j)
+            j = closing if closing is not None else j + run
+            continue
+        if ch == "<":
+            tag = _AUTOLINK.match(text, j) or _HTML_TAG.match(text, j)
+            if tag is not None:
+                j = tag.end()
+                continue
+        if ch == "[":
+            stack.append([_is_image_opener(text, j), False])
+            j += 1
+            continue
+        if ch == "]":
+            is_image, contains_link = stack.pop()
+            if not stack:
+                if contains_link and not is_image:
+                    return None
+                end = _link_destination_end(text, j)
+                return (j, end) if end is not None else None
+            if is_image or not contains_link:
+                end = _link_destination_end(text, j)
+                if end is not None:
+                    if not is_image:
+                        # A complete inner link: no enclosing link
+                        # opener may open a link. When the outermost
+                        # bracket is a link opener it is literal text;
+                        # inside an image, only the link openers
+                        # between it and the inner link are literal,
+                        # so their apparent destinations stay literal
+                        # too and are not skipped.
+                        if not stack[0][0]:
+                            return None
+                        for opener in stack:
+                            if not opener[0]:
+                                opener[1] = True
+                    j = end
+                    continue
+            j += 1
+            continue
+        j += 1
+    return None
+
+
+def _without_code_spans(text, _depth=0):
+    """TEXT with inline code spans blanked (CommonMark section 6.1: a
+    run of backticks opens a span closed by a run of the same length;
+    an unmatched run is literal text). A mention inside a span is not
+    a link, so the README check reads this; the offer page itself is
+    not read this way, because its `[order]` title prefix is written
+    in inline code on purpose. Backticks inside raw HTML, an
+    autolink, or an inline link's destination/title are part of
+    that syntax, not delimiters; code spans in link text are still
+    blanked."""
+    out = []
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        # A backslash escape (section 2.4): \` is not a delimiter,
+        # \< is literal text, not an HTML or autolink opener, and
+        # \[ does not open a link. Consuming \\ as a pair keeps a
+        # real tag after an even run recognizable.
+        if ch == "\\" and i + 1 < len(text) and text[i + 1] in _ASCII_PUNCT:
+            out.append(text[i:i + 2])
+            i += 2
+            continue
+        if ch == "<":
+            tag = _AUTOLINK.match(text, i) or _HTML_TAG.match(text, i)
+            if tag is not None:
+                out.append(tag.group(0))
+                i = tag.end()
+                continue
+        if ch == "[" and _depth < 50:
+            link = _inline_link_end(text, i)
+            if link is not None:
+                close, end = link
+                out.append("[")
+                out.append(_without_code_spans(text[i + 1:close], _depth + 1))
+                out.append(text[close:end])
+                i = end
+                continue
+        if ch != "`":
+            out.append(ch)
+            i += 1
+            continue
+        run, closing = _code_span_end(text, i)
+        if closing is None:
+            out.append("`" * run)
+            i += run
+        else:
+            out.append(" ")
+            i = closing
+    return "".join(out)
+
+
+def _without_code_spans_in_blocks(lines):
+    """Visible LINES with inline code spans blanked, block by block.
+
+    CommonMark parses inline content separately within each block, so a
+    backtick in one paragraph cannot pair with one in another and
+    swallow a real link between them; a span may still cross a soft
+    line break inside one paragraph. Blank lines (including the
+    separators _visible_lines keeps at fences and list items), ATX
+    headings, thematic breaks, and setext underlines bound a block."""
+    blocks = []
+    current = []
+
+    def flush():
+        if current:
+            blocks.append("\n".join(current))
+            current.clear()
+
+    for line in lines:
+        if not line.strip():
+            flush()
+            continue
+        indent, first_idx = _indent(line)
+        text = line[first_idx:]
+        if indent <= 3 and (
+            _ATX_HEADING.match(text) or _THEMATIC_BREAK.match(text)
+        ):
+            flush()
+            blocks.append(line)
+            continue
+        current.append(line)
+        if indent <= 3 and _SETEXT_UNDERLINE.match(text):
+            flush()
+    flush()
+    return "\n\n".join(_without_code_spans(block) for block in blocks)
 
 
 def check_offer(page_path, readme_path):
@@ -242,7 +540,7 @@ def check_offer(page_path, readme_path):
         readme = Path(readme_path).read_text(encoding="utf-8")
     except (OSError, ValueError) as e:
         return False, missing + [f"cannot read README {readme_path}: {e}"]
-    if "docs/offer.md" not in "\n".join(_visible_lines(readme)):
+    if "docs/offer.md" not in _without_code_spans_in_blocks(_visible_lines(readme)):
         missing.append("README does not link to docs/offer.md")
     return not missing, missing
 
