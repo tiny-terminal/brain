@@ -141,7 +141,7 @@ class Facts:
     def merge(self, created_at: Any = None, followers: Any = None, follows: Any = None) -> None:
         if self.created_at is None and epoch(created_at) is not None:
             self.created_at = epoch(created_at)
-        if self.followers is None and isinstance(followers, int) and not isinstance(followers, bool):
+        if self.followers is None and isinstance(followers, int) and not isinstance(followers, bool) and 0 <= followers <= 10**12:
             self.followers = followers
         if self.follows is None and isinstance(follows, bool):
             self.follows = follows
