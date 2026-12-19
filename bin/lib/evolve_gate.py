@@ -734,7 +734,11 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
                 out.append(change.path)
             continue
         interp, args = match.group(1), match.group(2)
-        if interp.endswith(("sh", "bash")) or (
+        # busybox is a shell only with its sh/ash applet named: shellcheck
+        # reads #!/bin/busybox sh as dash, but the interpreter's own name
+        # ends in neither "sh" nor "bash", so it used to be skipped whole.
+        busybox = interp.rsplit("/", 1)[-1] == "busybox" and re.match(r"\s+(sh|ash)\b", args)
+        if busybox or interp.endswith(("sh", "bash")) or (
                 interp.endswith("env") and re.search(r"\b(sh|bash)\b", args)):
             out.append(change.path)
     return out
