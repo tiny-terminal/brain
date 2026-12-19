@@ -75,7 +75,18 @@ export async function erc20Balance(rpc: EvmRpc, token: string, owner: string): P
 export type TxState = "confirmed" | "failed" | "pending";
 
 export async function receiptStatus(rpc: EvmRpc, hash: string): Promise<{ state: TxState; blockNumber?: string }> {
-  const receipt = await rpc.call<{ status?: string; blockNumber?: string } | null>("eth_getTransactionReceipt", [hash]);
-  if (!receipt) return { state: "pending" };
-  return { state: receipt.status === "0x1" ? "confirmed" : "failed", ...(receipt.blockNumber ? { blockNumber: receipt.blockNumber } : {}) };
+  const receipt = await rpc.call<{ status?: unknown; blockNumber?: unknown } | null>("eth_getTransactionReceipt", [hash]);
+  if (!receipt || typeof receipt !== "object") return { state: "pending" };
+  // Only a status that plainly says 1 or 0 decides the outcome. A receipt
+  // whose status is missing or torn (an old chain, a proxy that rewrites
+  // it, "0x01" spelled with its leading zero) is not a failed transaction:
+  // calling it failed invites sending the payment again.
+  const quantity = (v: unknown): bigint | undefined =>
+    typeof v === "string" && /^0x[0-9a-fA-F]+$/.test(v) ? BigInt(v) : undefined;
+  const status = quantity(receipt.status);
+  const block = quantity(receipt.blockNumber);
+  return {
+    state: status === 1n ? "confirmed" : status === 0n ? "failed" : "pending",
+    ...(block !== undefined ? { blockNumber: receipt.blockNumber as string } : {}),
+  };
 }

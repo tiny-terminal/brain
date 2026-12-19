@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { privateKeyToAccount } from "viem/accounts";
-import { signAndBroadcast } from "../../src/wallet/evm-chain.js";
+import { receiptStatus, signAndBroadcast } from "../../src/wallet/evm-chain.js";
 import { SpendLedger } from "../../src/wallet/ledger.js";
 import type { EvmRpc } from "../../src/wallet/rpc.js";
 import { readJsonFile, withFileLock, writeFileAtomic } from "../../src/wallet/util.js";
@@ -127,5 +127,24 @@ describe("EVM sends from one account", () => {
     await Promise.all([1n, 2n, 3n].map((value) => signAndBroadcast(rpc, key, 8453, { to, value, data: "0x" })));
     expect(sender).toBeTruthy();
     expect(used).toEqual([0, 1, 2]);
+  });
+});
+
+describe("an EVM receipt's status", () => {
+  const rpc = (receipt: unknown): EvmRpc =>
+    ({ call: async () => receipt }) as unknown as EvmRpc;
+
+  it("reads only a plain 1 as confirmed and a plain 0 as failed, not a torn status as failed", async () => {
+    await expect(receiptStatus(rpc(null), "0xabc")).resolves.toEqual({ state: "pending" });
+    await expect(receiptStatus(rpc({ status: "0x1", blockNumber: "0x10" }), "0xabc"))
+      .resolves.toEqual({ state: "confirmed", blockNumber: "0x10" });
+    await expect(receiptStatus(rpc({ status: "0x01" }), "0xabc")).resolves.toEqual({ state: "confirmed" });
+    await expect(receiptStatus(rpc({ status: "0x0", blockNumber: "0x10" }), "0xabc"))
+      .resolves.toEqual({ state: "failed", blockNumber: "0x10" });
+    for (const torn of [{}, { status: 1 }, { status: "1" }, { status: "0x2" }, { status: "success" }, "mined"]) {
+      await expect(receiptStatus(rpc(torn), "0xabc")).resolves.toEqual({ state: "pending" });
+    }
+    await expect(receiptStatus(rpc({ status: "0x1", blockNumber: 16 }), "0xabc"))
+      .resolves.toEqual({ state: "confirmed" });
   });
 });
