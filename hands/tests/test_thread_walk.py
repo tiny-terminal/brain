@@ -318,6 +318,36 @@ class ThreadWalkFlagsTest(unittest.TestCase):
         self.assertNotIn("SHORT-ID", proc.stdout)
         self.assertIn("FOUND upper", proc.stdout)
 
+    def test_a_uuid_with_a_trailing_newline_is_not_a_full_uuid(self):
+        # $ matches before a final newline, so "<uuid>\n" (as a config
+        # value can carry) read as a full uuid: the thread went to the
+        # API with the newline in its path, and a find target so spelled
+        # never matched a row and read as MISSING. It is a SHORT-ID now,
+        # like any other spelling that is not the uuid itself; the plain
+        # and uppercase spellings still walk (the test above).
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "thread-walk.json"
+            cfg.write_text(json.dumps(
+                {"threads": ["52d1af95-51a1-4dd8-84e0-5de3d3aa334c\n"]}))
+            proc = self.run_tool("--config", str(cfg))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("SHORT-ID", proc.stdout)
+        self.assertIn("no walkable", proc.stderr)
+        answer = ('{"status": "ok", "result": {"json": {"comments": '
+                  '[{"id": "aaaaaaaa-1111-2222-3333-444444444444", '
+                  '"author": {"name": "x"}}], '
+                  '"has_more": false, "count": 1}}}')
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = self.fake_cli(tmp, answer)
+            proc = self.run_tool(
+                "52d1af95-51a1-4dd8-84e0-5de3d3aa334c",
+                "--find", "aaaaaaaa-1111-2222-3333-444444444444\n,nl",
+                TEENY_CLI=cli)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("SHORT-ID nl", proc.stdout)
+        self.assertNotIn("MISSING nl", proc.stdout)
+        self.assertNotIn("FOUND nl", proc.stdout)
+
     def test_a_reply_met_twice_is_one_row(self):
         # The walk deduped top-level comments across pages, but a reply
         # met again -- under another parent, or as a top-level comment

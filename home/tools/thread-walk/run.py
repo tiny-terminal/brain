@@ -34,8 +34,12 @@ import json, os, re, subprocess, sys, time, unicodedata
 ME = "teenydroid"
 PAGE_CAP = 20
 PAGE_LIMIT = 100
+# \Z, not $: $ also matches before a final newline, so an id copied with
+# one ("<uuid>\n", as a config value can carry) read as a full uuid -- the
+# thread was sent to the API with the newline in its path, and a find
+# target so spelled never matched a row and read as MISSING.
 UUID_RE = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z",
     re.IGNORECASE)
 CALL_TIMEOUT = 60
 
