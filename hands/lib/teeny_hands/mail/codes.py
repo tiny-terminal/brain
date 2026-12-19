@@ -18,7 +18,12 @@ _KEYWORD = re.compile(
     r"\b(?:codes?|verify|verifying|verification|otp|one[- ]time|passcode|pin|security|confirm\w*|log\s?in|sign[- ]?in|2fa|two[- ]factor|activate|activation)\b",
     re.IGNORECASE,
 )
-_CODE = re.compile(r"(?<![A-Za-z0-9/=._@-])((?=[A-Z0-9-]*\d)(?:[A-Z0-9]{4,8}|\d{3}[- ]\d{3}))(?![A-Za-z0-9/=_@-])(?!\.[A-Za-z0-9])")
+# A code stands alone: a digit group with another digit group a single
+# space away ("1234 5678") is one longer number, not two codes, the same
+# (a newline or tab is a line break, not part of the number, so only the
+# literal space counts)
+# way the "-" in the lookarounds already keeps "1234-5678" out.
+_CODE = re.compile(r"(?<![A-Za-z0-9/=._@-])(?<!\d )((?=[A-Z0-9-]*\d)(?:[A-Z0-9]{4,8}|\d{3}[- ]\d{3}))(?![A-Za-z0-9/=_@-])(?!\.[A-Za-z0-9])(?! \d)")
 _YEAR = re.compile(r"^(?:19|20)\d\d$")
 CONTEXT = 80
 
