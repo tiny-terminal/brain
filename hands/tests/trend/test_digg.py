@@ -69,6 +69,19 @@ class PostsTest(Scratch):
                                 "title": "story 7", "source": "live", "by": "rank", "count": 2,
                                 "sourcesTruncated": False})
 
+    def test_an_x_source_whose_url_is_not_an_x_status_gets_no_handle_or_post_id(self):
+        self.sources(8, post("Ana", "on x", n=80), post("Bo", "also on x", n=81), post("Cy", "legacy", n=82))
+        self.fixtures[f"post:{cluster(8)}"]["sources"][0]["url"] = "https://example.com/ana_x/status/2126359767362748777"
+        self.fixtures[f"post:{cluster(8)}"]["sources"][1]["url"] = "https://x.com/bo/status/not-a-number"
+        self.fixtures[f"post:{cluster(8)}"]["sources"][2]["url"] = "https://twitter.com/cy/status/123?s=20"
+        _, got = digg.posts(cluster(8))
+        self.assertEqual(got[0]["author"], {"display_name": "Ana"})
+        self.assertNotIn("post_x_id", got[0])
+        self.assertEqual(got[1]["author"], {"display_name": "Bo"})
+        self.assertNotIn("post_x_id", got[1])
+        self.assertEqual(got[2]["author"], {"display_name": "Cy", "username": "cy"})
+        self.assertEqual(got[2]["post_x_id"], "123")
+
     def test_every_source_is_read_a_page_at_a_time(self):
         self.sources(1, *[post(f"P{i}", f"text {i}", n=i) for i in range(45)])
         _, got = digg.posts(cluster(1))

@@ -60,6 +60,9 @@ TOPICS = ("ai", "tech", "world-business", "entertainment", "sports", "gaming")
 #: clusterUrlId).
 CLUSTER = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _TOPIC = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+#: An X post's address, as Digg lists it: the handle and the post id (the
+#: same shape x/peers.py holds a trending post to).
+_X_STATUS = re.compile(r"^https://(?:www\.|mobile\.)?(?:x|twitter)\.com/([A-Za-z0-9_]{1,15})/status/([0-9]{1,25})(?:[/?#].*)?\Z")
 _RATE = re.compile(r"temporarily unavailable|retry after|rate.?limit|too many requests|\b429\b", re.I)
 #: One response body is read to this many bytes.
 MAX_BYTES = 8 << 20
@@ -256,11 +259,13 @@ def top(topic: str, limit: int) -> list[dict]:
 
 def _x_handle(url: str) -> tuple[str, str]:
     """The handle and post id of https://x.com/<handle>/status/<id>; Digg
-    gives the handle nowhere else."""
-    parts = [p for p in urllib.parse.urlsplit(url).path.split("/") if p]
-    if len(parts) < 3 or parts[1] != "status" or parts[0] == "i":
+    gives the handle nowhere else. Only an address on X itself counts: a
+    source whose url merely has that shape on another host (or whose id is
+    not digits) names no X author and no X post, however Digg labelled it."""
+    match = _X_STATUS.match(url)
+    if not match or match.group(1) == "i":
         return "", ""
-    return parts[0], parts[2]
+    return match.group(1), match.group(2)
 
 
 def _text(value: Any) -> str:
