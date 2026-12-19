@@ -47,7 +47,9 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
+import os
 import re
+import stat
 import sqlite3
 import tomllib
 from dataclasses import dataclass
@@ -411,7 +413,8 @@ def _iso(at: float) -> str:
 
 
 def _jsonl(path: Path) -> list[Json]:
-    """A run log's records; a missing log is no runs. A line nested too
+    """A run log's records; a missing or unreadable log, or one that is
+    not a regular file, is no runs. A line nested too
     deeply or torn by a partial write is skipped, the same as a line that
     does not parse: the log is append-only and read back on every scoring,
     so one bad line must never take the run down. Decoding per line
@@ -419,9 +422,22 @@ def _jsonl(path: Path) -> list[Json]:
     inside an `id` string would otherwise read as a valid record under an
     altered id, and read_archive would key it wrong."""
     out = []
+    # Only a regular file is a log: a directory where the log belongs
+    # crashes the scoring, and a FIFO blocks opening it forever, so
+    # either reads as no runs, the same as a missing log. O_NONBLOCK
+    # keeps the open itself from waiting on a FIFO swapped in after
+    # any check; the fstat then says what was actually opened.
     try:
-        fh = open(path, "rb")
-    except FileNotFoundError:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError:
+        return []
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            return []
+        fh = os.fdopen(fd, "rb")
+    except OSError:
+        os.close(fd)
         return []
     with fh:
         for raw in fh:

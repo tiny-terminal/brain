@@ -281,6 +281,23 @@ assert "evolve" in brain and "evolve-credit" in brain and "evolve-watch" not in 
 assert "evolve" not in pinned and "evolve-credit" not in pinned and "evolve-watch" in pinned' "$repo/brain/cron.toml" "$repo/evals/cron.pinned.toml"
 check "and the schedule passes seed-cron --check" env -u TEENY_ROOT "$repo/bin/seed-cron" --check --file "$repo/brain/cron.toml"
 
+# --- a run log that is not a regular file reads as no runs --------------------------------
+check "a directory or FIFO where a run log belongs neither crashes nor hangs the scoring" \
+  timeout 10 python3 - "$repo" "$scratch" <<'PY'
+import os, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]) / "bin" / "lib"))
+import evolve_outcomes as eo
+d = Path(sys.argv[2]) / "runs-dir.jsonl"
+d.mkdir(exist_ok=True)
+assert eo._jsonl(d) == [] and eo.read_archive(d) == {}
+f = Path(sys.argv[2]) / "runs-fifo.jsonl"
+if not f.exists():
+    os.mkfifo(f)
+assert eo._jsonl(f) == [] and eo.read_archive(f) == {}
+assert eo._jsonl(Path(sys.argv[2]) / "missing.jsonl") == []
+PY
+
 if [ "$failures" -gt 0 ]; then
   printf '%d failure(s)\n' "$failures" >&2
   exit 1
