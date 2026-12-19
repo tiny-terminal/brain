@@ -134,6 +134,36 @@ class DripsplanTest(unittest.TestCase):
                 config.validate(config.read_text(
                     f"note: {note}\nentries: [a/b]\nweights: [100]\n"))
 
+    def test_a_yaml_anchor_alias_or_tag_is_refused_not_echoed(self):
+        # This subset resolves no anchors: `&who bob` echoed as the
+        # recipient and `*who` as the note are words the config never
+        # said, and `!!str 42` is not a recipient named that. Refuse
+        # each and name the way out; quoted, the same words are text,
+        # and emphasis that is not an alias stays a note.
+        for raw in ("recipient: &who bob\nnote: *who\n",
+                    "recipient: !!str 42\n",
+                    "note: !important news\n",
+                    "note: &a*b hello\n",
+                    "recipient: !<tag:yaml.org,2002:str> bob\n",
+                    "recipient: !e!foo bob\n",
+                    "entries: &e [a/one]\nweights: [100]\n",
+                    # A marker with no name is no scalar either, and an
+                    # anchor inside the flow list reaches _scalar too.
+                    "recipient: &\n",
+                    "note: & bob\n",
+                    "note: *\n",
+                    "note: * bob\n",
+                    "entries: [&e a/one]\nweights: [100]\n"):
+            body = raw if "entries:" in raw else raw + "entries: [a/one]\nweights: [100]\n"
+            with self.subTest(raw=raw):
+                with self.assertRaises(config.ConfigError):
+                    config.validate(config.read_text(body))
+        got = config.validate(config.read_text(
+            "recipient: '&who bob'\nnote: *important* news\n"
+            "entries: [a/one]\nweights: [100]\n"))
+        self.assertEqual(got["recipient"], "&who bob")
+        self.assertEqual(got["note"], "*important* news")
+
     def test_the_close_error_says_which_case_it_hit(self):
         # 'abc'' never closes, so the error says unterminated; 'a' b'
         # does close, after a, so the error names the text after the

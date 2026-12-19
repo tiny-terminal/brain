@@ -65,8 +65,26 @@ def _single_closed(text):
     return "unterminated"
 
 
+#: A YAML anchor (`&who bob`), alias (`*who`) or tag (`!!str 42`,
+#: `!important news`) at a scalar's start: this subset has no anchors to
+#: resolve, so reading one as the literal words would echo a name or note
+#: the config never said (and plan entries it never listed). Refuse it and
+#: name the way out, as for a block-scalar header. A `*` that is not an
+#: alias (`*important* news`) and a bare `!` (`!important` alone is a tag
+#: on an empty node, so it refuses too) are told apart by what follows the
+#: name: whitespace, a flow separator, or the end of the scalar.
+_YAML_NODE = re.compile(
+    r"^(?:&[^\s\[\]{},&!]+|\*[^\s\[\]{},*&!]+|[&*](?=\s|\Z)"
+    r"|!(?:<[^<>\s]+>|[A-Za-z0-9_-]+!(?:[^\s\[\]{},!]+)?"
+    r"|![A-Za-z0-9_-]+|[^\s\[\]{},!]+)?)(?:\s|\Z)")
+
+
 def _scalar(raw):
     text = raw.strip()
+    if text[:1] in "&*!" and _YAML_NODE.match(text):
+        raise ConfigError(
+            [f"YAML anchor, alias or tag is not read here: {text!r} "
+             f"(quote it for literal text)"])
     if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
         if text[0] == "'":
             closed = _single_closed(text)
