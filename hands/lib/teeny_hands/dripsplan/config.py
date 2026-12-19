@@ -312,13 +312,29 @@ def read_text(text, source="<config>"):
     except RecursionError:
         raise ConfigError([f"{source}: JSON is nested too deeply"]) from None
     except ValueError:
-        try:
-            return _read_yaml(text)
-        except ConfigError:
-            raise
-    if not isinstance(doc, dict):
-        raise ConfigError([f"{source}: top level must be a mapping, "
-                           f"got {type(doc).__name__}"])
+        doc = _read_yaml(text)
+    else:
+        if not isinstance(doc, dict):
+            raise ConfigError([f"{source}: top level must be a mapping, "
+                               f"got {type(doc).__name__}"])
+    # A "\ud800" escape (JSON, or a double-quoted YAML scalar read as
+    # JSON) is not a character: no UTF-8 file can hold it, so a note
+    # carrying one validated and emit wrote the escape back out for a
+    # signer to choke on, and in a key or entry the error line naming
+    # it could not itself be encoded. A paired escape is one real
+    # character by the time it gets here and stays legal.
+    stack = [doc]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, str):
+            if any(0xD800 <= ord(ch) <= 0xDFFF for ch in value):
+                raise ConfigError(
+                    [f"{source}: a lone surrogate escape is not text"])
+        elif isinstance(value, dict):
+            stack.extend(value)
+            stack.extend(value.values())
+        elif isinstance(value, list):
+            stack.extend(value)
     return doc
 
 

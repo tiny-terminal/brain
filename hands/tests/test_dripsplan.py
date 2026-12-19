@@ -457,6 +457,26 @@ class DripsplanTest(unittest.TestCase):
                 got = config.validate(config.read(path), path)
                 self.assertEqual(got["weights"], [70, 30])
 
+    def test_a_lone_surrogate_escape_is_not_text(self):
+        # A "\ud800" escape is not a character and no UTF-8 file can
+        # hold it: in a note it validated and emit wrote the escape
+        # back out, and in a key the error line naming it could not
+        # itself be encoded. A paired escape is one real character.
+        for text in (r'{"entries": ["a/b"], "weights": [100], '
+                     r'"note": "\ud800"}',
+                     r'{"entries": ["a/b"], "weights": [100], '
+                     r'"\ud800": 1}',
+                     'entries: [a/b]\nweights: [100]\n'
+                     'note: "\\ud800"\n'):
+            with self.subTest(text=text):
+                with self.assertRaises(config.ConfigError) as ctx:
+                    config.read_text(text)
+                self.assertIn("lone surrogate", ctx.exception.issues[0])
+        got = config.validate(config.read_text(
+            r'{"entries": ["a/b"], "weights": [100], '
+            r'"note": "\ud83d\ude00"}'))
+        self.assertEqual(got["note"], "\U0001f600")
+
     def test_a_quoted_yaml_key_is_the_key_it_names(self):
         # YAML lets a mapping key be quoted, as JSON always does: the
         # quotes are spelling, not part of the name. Reading them as part
