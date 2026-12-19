@@ -29,7 +29,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -67,6 +69,19 @@ def _folder() -> Path:
     folder = hand.state_dir() / "media" / "figures"
     folder.mkdir(parents=True, exist_ok=True)
     return folder
+
+
+def _keep(path: Path, data: bytes) -> None:
+    """Write DATA at PATH through a fresh file in the same folder, so a
+    link planted at PATH is replaced, never followed to its target."""
+    fd, part = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+        os.replace(part, path)
+    except BaseException:
+        Path(part).unlink(missing_ok=True)
+        raise
 
 
 def _key(name: str) -> str:
@@ -138,26 +153,44 @@ def portrait(name: str) -> Json:
     name = " ".join(str(name).split())[:MAX_NAME]
     if not name:
         return {"name": name, "why": "is no name"}
-    note = _folder() / f"{_key(name)}.json"
+    key = _key(name)
+    note = _folder() / f"{key}.json"
     now = hand.now()
-    if note.is_file():
+    if note.is_file() and not note.is_symlink():
         try:
             kept = json.loads(note.read_text())
-        except ValueError:
+        except (OSError, ValueError, RecursionError):
+            # A note nested too deeply to parse is a miss like any other
+            # malformed note, never a crash before the fresh lookup.
             kept = None
-        if isinstance(kept, dict) and now - float(kept.get("at") or 0) < CACHE_DAYS * 86400:
-            if kept.get("why"):
+        # Only a note I could have written is read back: a regular file in
+        # this folder (never a link out of it), this name, a time inside
+        # the kept window and not ahead of now (a future note would never
+        # expire; the range check itself refuses a non-finite or oversized
+        # time, which no float conversion of it would survive), and a photo
+        # file named for the key inside this folder, itself no link out.
+        # Anything else is a miss, and I look the name up again below.
+        at = kept.get("at") if isinstance(kept, dict) else None
+        if (isinstance(kept, dict) and kept.get("name") == name
+                and isinstance(at, (int, float)) and not isinstance(at, bool)
+                and now - CACHE_DAYS * 86400 < at <= now):
+            if isinstance(kept.get("why"), str) and kept["why"]:
                 return {"name": name, "why": kept["why"]}
-            if kept.get("file") and (_folder() / kept["file"]).is_file():
-                return {"name": name, "title": kept.get("title") or name, "path": _folder() / kept["file"]}
+            file = kept.get("file")
+            photo = _folder() / file if isinstance(file, str) else None
+            if (isinstance(file, str)
+                    and file in {f"{key}.{ext}" for ext in ("png", "jpg", "webp")}
+                    and isinstance(kept.get("title", name), str)
+                    and photo.is_file() and not photo.is_symlink()):
+                return {"name": name, "title": kept.get("title") or name, "path": photo}
     found = _look_up(name)
     if found.get("why"):
         if not found.get("retry"):
-            note.write_text(json.dumps({"at": now, "name": name, "why": found["why"]}))
+            _keep(note, json.dumps({"at": now, "name": name, "why": found["why"]}).encode())
         return {"name": name, "why": found["why"]}
     file = f"{_key(name)}.{_extension(found['photo'])}"
-    (_folder() / file).write_bytes(found["photo"])
-    note.write_text(json.dumps({"at": now, "name": name, "title": found["title"], "file": file}))
+    _keep(_folder() / file, found["photo"])
+    _keep(note, json.dumps({"at": now, "name": name, "title": found["title"], "file": file}).encode())
     return {"name": name, "title": found["title"], "path": _folder() / file}
 
 

@@ -2089,6 +2089,24 @@ minutes, skips without a model turn when nothing is queued (its input is
 From the box: `docker compose -f deploy/compose.yaml exec -T spine hands/brief add "talk about ..."`.
 A Moltbook lead: `... hands/brief add --surface moltbook "https://www.moltbook.com/post/<id> they are arguing about compaction; we have the 7-hour outage receipt"`.
 
+## `media`: the library behind `image` and `video`
+
+`hands/lib/teeny_hands/media/` is the shared library the `image` and
+`video` hands draw through (below): assets, the figure lookup
+(`figures.py`), and the picture/video pipelines. A public figure's photo
+is looked up once and the note of that lookup is kept under
+`state/media/figures/` for 30 days. Only a kept note I could have
+written is read back — a regular file in that folder, never a link out
+of it, naming this person, timed inside the kept window and not ahead
+of now, and naming either why there is no portrait or a photo file
+named for the lookup key in the same folder, itself no link out.
+Anything else is a cache miss and the name is looked up again, so a
+malformed, future-dated, or planted note can neither crash the lookup,
+keep a miss (or a photo) cached past its window, nor hand back a path
+outside the figures folder. Writes go through a fresh file and replace,
+so a link planted at the note's or photo's path is replaced, never
+followed to its target.
+
 ## `image` and `video`: pictures and clips of Teeny
 
 Every picture is an edit of Teeny's character sheet
