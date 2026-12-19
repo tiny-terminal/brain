@@ -94,7 +94,8 @@ BEAT_CAUSE = "no playbook's words are behind it: the hand answered a beat"
 SCRIPT_CAUSE = "no playbook's words are behind it: every run failed at an input script, before the model was asked"
 MAX_REASONS = 3
 #: Taken out of whatever a hand echoes: links, emails, handles.
-SCRUB = (re.compile(r"https?://\S+|www\.\S+"), re.compile(r"\S+@\S+\.\S+"), re.compile(r"(?<!\w)@\w+"))
+SCRUB = (re.compile(r"https?://\S+|www\.\S+"), re.compile(r"\S+@\S+\.\S+"),
+         re.compile(r"(?<!\w)@\w+(?:[.-]\w+)*"))
 #: An id (a UUID, a long number or hex run): the same refusal for another
 #: post reads as the same reason.
 IDS = re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[0-9a-f]{8,}\b|\b\d{6,}\b", re.I)
