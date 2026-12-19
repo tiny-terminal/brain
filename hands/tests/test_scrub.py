@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_iswc_is_taken_out(self):
+        self.assertEqual(scrub('id T-123.456.789-0 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id T-987.654.321-9 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 123.456.789-0 ok'), 'id 123.456.789-0 ok')
+        self.assertEqual(scrub('id t-123.456.789-0 ok'), 'id t-123.456.789-0 ok')
+        self.assertEqual(scrub('id T1234567890 ok'), 'id T1234567890 ok')
+        self.assertEqual(scrub('id T-12.3456.789-0 ok'), 'id T-12.3456.789-0 ok')
+        self.assertEqual(scrub('id T-1234.456.789-0 ok'), 'id T-1234.456.789-0 ok')
+        self.assertEqual(scrub('id T-123.456.789-01 ok'), 'id T-123.456.789-01 ok')
+        self.assertEqual(scrub('id AT-123.456.789-0 ok'), 'id AT-123.456.789-0 ok')
+        self.assertEqual(scrub('id T-123.456.789-0A ok'), 'id T-123.456.789-0A ok')
+        self.assertEqual(scrub('id T-123/456/789-0 ok'), 'id T-123/456/789-0 ok')
+        self.assertEqual(scrub('id T-123.456.789 ok'), 'id T-123.456.789 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
