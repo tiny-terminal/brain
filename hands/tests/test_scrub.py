@@ -31,6 +31,14 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_connection_password_is_taken_out(self):
+        self.assertEqual(scrub('conn Server=db;Password=hunter2;User=app ok'), 'conn Server=db;[redacted];User=app ok')
+        self.assertEqual(scrub('conn pwd = hunter2 ok'), 'conn [redacted] ok')
+        self.assertEqual(scrub("conn password='my secret' ok"), 'conn [redacted] ok')
+        self.assertEqual(scrub('conn password=; ok'), 'conn password=; ok')
+        self.assertEqual(scrub('conn passwords=hunter2 ok'), 'conn passwords=hunter2 ok')
+        self.assertEqual(scrub('conn password hunter2 ok'), 'conn password hunter2 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
