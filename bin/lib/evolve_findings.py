@@ -377,6 +377,9 @@ def mix(learnings: Sequence[Any], findings: Sequence[Any], n: int, slots: int, g
     are ranked by their events, and a refusal counted in the hundreds
     outranks every post a week holds (2026-11-22: 116 duplicate upvotes
     against 6 posts of a format)."""
+    # A negative count is none of them: slicing by it would keep nearly
+    # every growth finding, past both SLOTS and the run's N.
+    n, growth = max(0, n), max(0, growth)
     if slots <= 0:
         return list(learnings[:n])
     k = min(slots, n)
