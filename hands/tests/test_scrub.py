@@ -31,6 +31,15 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_zambian_nrc_is_taken_out(self):
+        self.assertEqual(scrub('id 654321/11/1 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 123456/61/2 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 654321/11/4 ok'), 'id 654321/11/4 ok')
+        self.assertEqual(scrub('id 65432/11/1 ok'), 'id 65432/11/1 ok')
+        self.assertEqual(scrub('id 6543214/11/1 ok'), 'id 6543214/11/1 ok')
+        self.assertEqual(scrub('id 654321/1/1 ok'), 'id 654321/1/1 ok')
+        self.assertEqual(scrub('id 654321111 ok'), 'id 654321111 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
