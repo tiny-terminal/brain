@@ -30,6 +30,12 @@ describe("agent definitions from brain/agents/*.toml", () => {
     expect(toolPolicy(SIMPLE_AGENT)).toEqual({ allow: [], deny: ["*"] });
   });
 
+  it("a memory-only agent denies everything while the memory plugin is out, and holds only memory with it in", () => {
+    const memoryOnly = { ...SIMPLE_AGENT, tools: ["memory"] };
+    expect(toolPolicy(memoryOnly)).toEqual({ allow: [], deny: ["*"] });
+    expect(toolPolicy(memoryOnly, true).allow).toEqual(["memory_recall", "memory_list", "memory_store", "memory_forget"]);
+  });
+
   it("the mind keeps its shell, files, browser, memory and its worker, and loses config and messaging", () => {
     const mind = defs.find((d) => d.id === "mind")!;
     const policy = toolPolicy(mind) as { allow: string[]; deny: string[] };

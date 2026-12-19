@@ -146,11 +146,14 @@ export function loadAgentDefs(brainDir: string): AgentDef[] {
 
 /** The OpenClaw tool policy for one agent: tool-less means every tool denied. */
 export function toolPolicy(def: AgentDef, memoryTools = false): AgentEntry["tools"] {
-  if (def.tools.length === 0) {
+  const allow = toolIds(def.tools, memoryTools);
+  if (allow.length === 0) {
+    // Tool-less, or memory-only with the memory plugin out (memory maps to
+    // nothing then): either way the agent holds no tool, so deny everything
+    // rather than only the always-denied groups.
     // docs: tools.allow/deny are case-insensitive and support `*`; deny wins.
     return { allow: [], deny: ["*"] };
   }
-  const allow = toolIds(def.tools, memoryTools);
   return { allow, deny: ALWAYS_DENIED.filter((d) => !allow.includes(d)) };
 }
 
