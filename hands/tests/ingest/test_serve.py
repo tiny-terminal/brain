@@ -369,6 +369,46 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(conn.getresponse().status, 400)
         conn.close()
 
+    def test_a_content_length_that_is_not_plain_digits_is_400_not_500(self):
+        # "²".isdigit() is True but int("²") raises ValueError, and a
+        # 5000-digit length passes isdigit() but int() refuses it past
+        # Python's digit limit. Both used to escape _body's guard and come
+        # back as the generic 500; the length is refused as 400 instead.
+        # Sent raw: http.client would normalise the header.
+        for value in ("²".encode("latin-1"), b"9" * 5000):
+            with socket.create_connection(("127.0.0.1", self.port), timeout=5) as conn:
+                conn.sendall(
+                    b"POST /teeny/v1/probes HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\n"
+                    b"content-length: " + value + b"\r\n\r\n{}"
+                )
+                conn.settimeout(5)
+                raw = b""
+                while True:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    raw += chunk
+            self.assertIn(b" 400 ", raw.split(b"\r\n"), 1)[0], value)
+            self.assertIn(b"'status": 400', raw)
+
+    def test_a_content_length_with_leading_zeros_still_works(self):
+        # Leading zeros are not a refusal: a zero-padded length still names
+        # the body's bytes, so a valid probe is answered 200, not 400.
+        body = json.dumps({"url": URL}).encode()
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as conn:
+            conn.sendall(
+                b"POST /teeny/v1/probes HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\n"
+                b"content-length: " + str(len(body)).zfill(20).encode() + b"\r\n\r\n" + body
+            )
+            conn.settimeout(5)
+            raw = b""
+            while True:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                raw += chunk
+        self.assertIn(b" 200 ", raw.split(b"\r\n"), 1)[0])
+
     def test_a_listing_and_a_probe_answer_in_the_envelope(self):
         status, _, raw = self.call("POST", "/teeny/v1/listings", {"url": "https://www.tiktok.com/@someone"})
         self.assertEqual(json.loads(raw)["data"]["entries"][0]["video_id"], "1")

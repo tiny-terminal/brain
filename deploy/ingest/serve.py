@@ -307,7 +307,15 @@ def make_server(service: Service, host: str, port: int, timeout: float = SOCKET_
 
         def _body(self) -> Any:
             length = self.headers.get("content-length")
-            if length is None or not length.isdigit() or int(length) > policy.MAX_BODY_BYTES:
+            if length is None or not length.isascii() or not length.isdigit():
+                raise Failure(400, f"a body is JSON of at most {policy.MAX_BODY_BYTES} bytes, with a content-length")
+            # A digit string longer than the cap, leading zeros ignored, is
+            # over the cap: refuse it from the header alone, before int().
+            # Past Python's digit limit int() raises ValueError instead.
+            digits = length.lstrip("0") or "0"
+            if len(digits) > len(str(policy.MAX_BODY_BYTES)):
+                raise Failure(400, f"a body is JSON of at most {policy.MAX_BODY_BYTES} bytes, with a content-length")
+            if int(length) > policy.MAX_BODY_BYTES:
                 raise Failure(400, f"a body is JSON of at most {policy.MAX_BODY_BYTES} bytes, with a content-length")
             try:
                 return json.loads(self.rfile.read(int(length)) or b"null")
