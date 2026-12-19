@@ -1559,6 +1559,8 @@ one vision call, about a cent on `glm-5.3-flash`, but a call whose answer cannot
 
 ## `slopcash`: Teeny's project on slop.cash
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 slop.cash pays open-source contributors for accepted pull requests on the
 projects registered there. Teeny's project (`SLOPCASH_PROJECT`, default
 `teeny-s-brain`, on `tiny-terminal/brain`) is its job listing: headline,
