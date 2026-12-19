@@ -123,6 +123,26 @@ class UpstreamTest(unittest.TestCase):
         with self.assertRaises(hand.HandError):
             cli.pin()
 
+    def test_a_pin_file_whose_sections_are_not_objects_is_an_error_not_a_crash(self):
+        # A torn package.json or lockfile whose `dependencies`, `packages`
+        # or openclaw entry is a list or a word holds no pin I can read:
+        # a HandError naming the pin, never an AttributeError escaping
+        # the hand. The same for a file nested too deeply to parse.
+        for package, lock in (
+            ({"dependencies": ["openclaw"]}, LOCK),
+            ({"dependencies": "openclaw"}, LOCK),
+            (json.loads(PACKAGE % PIN), {"packages": []}),
+            (json.loads(PACKAGE % PIN), {"packages": {"node_modules/openclaw": PIN}}),
+        ):
+            (self.root / "core" / "package.json").write_text(json.dumps(package))
+            (self.root / "core" / "package-lock.json").write_text(json.dumps(lock))
+            with self.assertRaises(hand.HandError):
+                cli.pin()
+        (self.root / "core" / "package.json").write_text("[" * 100_000 + "]" * 100_000)
+        (self.root / "core" / "package-lock.json").write_text(json.dumps(LOCK))
+        with self.assertRaises(hand.HandError):
+            cli.pin()
+
     def test_releases_reads_the_registry_and_the_changelog_and_screens_the_lines(self):
         out = cli.releases(gh=self.gh, fetch=registry())
         self.assertEqual((out["pin"], out["latest"], out["newer"]), (PIN, NEW, True))

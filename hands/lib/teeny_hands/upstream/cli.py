@@ -70,12 +70,23 @@ def pin() -> str:
     try:
         package = json.loads((root / PACKAGE_PATH).read_text(encoding="utf-8"))
         lock = json.loads((root / LOCK_PATH).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise hand.HandError(f"could not read the pin in {PACKAGE_PATH} and {LOCK_PATH}") from exc
-    wanted = ((package.get("dependencies") or {}).get("openclaw")) if isinstance(package, dict) else None
+
+    def section(doc: Any, *keys: str) -> Mapping[str, Any]:
+        # Each step down is an object or there is no pin to read: a
+        # `dependencies` (or `packages`, or the openclaw entry) that is a
+        # list or a word is a file I cannot read the pin from, not a
+        # crash out of the hand.
+        got: Any = doc
+        for key in keys:
+            got = got.get(key) if isinstance(got, Mapping) else None
+        return got if isinstance(got, Mapping) else {}
+
+    wanted = section(package, "dependencies").get("openclaw")
     if not isinstance(wanted, str) or not VERSION.fullmatch(wanted):
         raise hand.HandError(f"{PACKAGE_PATH} does not pin openclaw to an exact version")
-    locked = (((lock.get("packages") or {}).get("node_modules/openclaw")) or {}).get("version") if isinstance(lock, dict) else None
+    locked = section(lock, "packages", "node_modules/openclaw").get("version")
     if locked != wanted:
         raise hand.HandError(f"{LOCK_PATH} resolves openclaw {locked}, not the pinned {wanted}")
     return wanted
