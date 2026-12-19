@@ -16,7 +16,7 @@ const HOME = {
     source: "live",
     url: "https://github.com/tiny-terminal/diary/blob/main/stats/latest.json",
     date: "2026-11-28",
-    stats: [],
+    stats: [{ source: "x", metric: "followers", value: 120 }],
   },
 }
 
@@ -63,6 +63,9 @@ describe("checkSnapshot", () => {
     expect(checkSnapshot({ ...HOME, stats: { ...HOME.stats, source: "bogus" } })).toBeUndefined()
     expect(checkSnapshot({ ...HOME, stats: { source: "live" } })).toBeUndefined()
     expect(checkSnapshot({ ...HOME, stats: { ...HOME.stats, stats: "not-an-array" } })).toBeUndefined()
+    // parseStats is live only with at least one metric read; a live
+    // section with no rows would print its date over no numbers.
+    expect(checkSnapshot({ ...HOME, stats: { ...HOME.stats, stats: [] } })).toBeUndefined()
     expect(checkSnapshot({ ...HOME, stats: { ...HOME.stats, date: "yesterday" } })).toBeUndefined()
     expect(
       checkSnapshot({

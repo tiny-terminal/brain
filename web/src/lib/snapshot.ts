@@ -224,6 +224,11 @@ export function checkSnapshot(body: unknown): HomeSnapshot | undefined {
       // a snapshot carrying one is not one it produced.
       stats.date > new Date().toISOString().slice(0, 10) ||
       !Array.isArray(stats.stats) ||
+      // parseStats answers live only when it read at least one allowed
+      // metric (an empty read is unavailable), so a live section with no
+      // rows is not one it produced: the page would print "as of" over
+      // no numbers at all.
+      stats.stats.length === 0 ||
       !stats.stats.every(isStatEntry) ||
       // parseStats reads each source's metric once, so a repeated
       // source-and-metric row is not a snapshot it produced: the page
