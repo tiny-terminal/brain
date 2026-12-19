@@ -19,6 +19,7 @@ The rules:
 
 from __future__ import annotations
 
+import math
 import sqlite3
 import sys
 from typing import Any, Mapping
@@ -74,6 +75,14 @@ def _int(body: Mapping[str, Any], key: str, required: bool = True) -> int | None
     if not isinstance(value, int) or isinstance(value, bool) or abs(value) >= 10**18:
         raise hand.HandError(f'"{key}" must be a number')
     return value
+
+
+def _wait_detail(error: RestError) -> dict[str, Any]:
+    # A wait Telegram names can be infinite in its JSON; int() of it
+    # raised instead of refusing. Finite only, capped at a day.
+    if error.retry_after is not None and math.isfinite(error.retry_after):
+        return {"wait_seconds": max(0, min(int(error.retry_after) + 1, 86_400))}
+    return {}
 
 
 def guarded(text: str, kind: str, context: Mapping[str, Any]) -> str:
@@ -139,7 +148,7 @@ def send(body: Any, bot: client.Bot | None = None) -> Json:
             got = bot.call("sendMessage", **params)
         except RestError as error:
             if error.status == 429:
-                detail = {"wait_seconds": int(error.retry_after) + 1} if error.retry_after is not None else {}
+                detail = _wait_detail(error)
                 raise hand.Refused("Telegram says slow down (429); nothing was retried", rule="rate_limit", **detail) from None
             raise
         sent_id = got.get("message_id") if isinstance(got, Mapping) else None
