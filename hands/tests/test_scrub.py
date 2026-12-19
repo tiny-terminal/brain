@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_un_number_is_taken_out(self):
+        self.assertEqual(scrub('cargo UN1203 ok'), 'cargo [redacted] ok')
+        self.assertEqual(scrub('cargo UN3480 ok'), 'cargo [redacted] ok')
+        self.assertEqual(scrub('cargo UN120 ok'), 'cargo UN120 ok')
+        self.assertEqual(scrub('cargo UN12034 ok'), 'cargo UN12034 ok')
+        self.assertEqual(scrub('cargo un1203 ok'), 'cargo un1203 ok')
+        self.assertEqual(scrub('cargo UN-1203 ok'), 'cargo UN-1203 ok')
+        self.assertEqual(scrub('cargo UN 1203 ok'), 'cargo UN 1203 ok')
+        self.assertEqual(scrub('cargo AUN1203 ok'), 'cargo AUN1203 ok')
+        self.assertEqual(scrub('cargo UN1203A ok'), 'cargo UN1203A ok')
+        self.assertEqual(scrub('cargo UN12A3 ok'), 'cargo UN12A3 ok')
+        self.assertEqual(scrub('cargo UN1203-1 ok'), 'cargo UN1203-1 ok')
+        self.assertEqual(scrub('cargo U1203 ok'), 'cargo U1203 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
