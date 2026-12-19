@@ -118,6 +118,26 @@ class EndedTest(unittest.TestCase):
                          12: {"state": "closed", "merged": False, "closed_at": new}}, closers={12: "someone"})
         self.assertEqual(ended.record(api, []), {"person_close": [12], "pr_ended": [11]})
 
+    def test_an_end_dated_but_unreadable_or_ahead_is_never_news(self):
+        # A closed_at I cannot read as a fresh time -- torn, with no zone,
+        # or still in the future -- is recorded so it is not asked again,
+        # not told to the mind as a person ending it just now.
+        for n in (21, 22, 23):
+            self.audited(n)
+        naive = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(T0 - 600))
+        ahead = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(T0 + 3600))
+        api = FakePulls({21: {"state": "closed", "merged": True, "merged_by": "someone",
+                              "merged_at": "not a time", "closed_at": "not a time"},
+                         22: {"state": "closed", "merged": False, "closed_at": naive},
+                         23: {"state": "closed", "merged": True, "merged_by": "someone",
+                              "merged_at": ahead, "closed_at": ahead}},
+                        closers={22: "someone"})
+        got = ended.record(api, [])
+        self.assertEqual(sorted(got.get("pr_ended", [])), [21, 22, 23])
+        self.assertNotIn("person_merge", got)
+        self.assertNotIn("person_close", got)
+        self.assertEqual(sorted(self.verbs()), [("pr_ended", 21), ("pr_ended", 22), ("pr_ended", 23)])
+
     def test_an_error_on_one_does_not_stop_the_rest(self):
         self.audited(9, at=T0 - 700)
         self.audited(10, at=T0 - 600)

@@ -70,11 +70,16 @@ def candidates(open_now: set[tuple[str, int]], now: float) -> list[tuple[str, in
 
 
 def _when(value: Any) -> float | None:
-    """GitHub's ISO time (2026-12-02T14:34:40Z), or None."""
+    """GitHub's ISO time (2026-12-02T14:34:40Z), or None. A time with no
+    zone is no time I can read: fromisoformat would take it as this host's
+    local time, and the freshness call below would rest on where I run."""
+    if not isinstance(value, str):
+        return None
     try:
-        return dt.datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+        parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
+    return parsed.timestamp() if parsed.tzinfo is not None else None
 
 
 def record(api: PullsApi | None, listed: list[Json]) -> Json | None:
@@ -104,9 +109,16 @@ def record(api: PullsApi | None, listed: list[Json]) -> Json | None:
                 except GitHubError:
                     by = None
                 verb = "pr_ended" if not by or is_own(str(by)) else "person_close"
-            ended_at = _when((pr or {}).get("closed_at") or (pr or {}).get("merged_at"))
-            if verb != "pr_ended" and ended_at is not None and ended_at < hand.now() - FRESH_SECS:
-                verb = "pr_ended"  # an old end: recorded so it is not asked again, never news
+            raw_ended = (pr or {}).get("closed_at") or (pr or {}).get("merged_at")
+            ended_at = _when(raw_ended)
+            # News only on a time I can read as fresh. An end GitHub dated
+            # but I cannot read (torn, no zone), one older than FRESH_SECS,
+            # or one still in the future is recorded so it is not asked
+            # again, never told to the mind as just happened. No date at
+            # all keeps the old reading: the sweep itself just saw it end.
+            if verb != "pr_ended" and raw_ended and (ended_at is None or ended_at < hand.now() - FRESH_SECS
+                                                     or ended_at > hand.now() + 300):
+                verb = "pr_ended"
             ledger.record_action(verb, repo, number, (pr or {}).get("head_sha") or head,
                                  **({"by": by} if by else {}))
             out[verb].append(number)
