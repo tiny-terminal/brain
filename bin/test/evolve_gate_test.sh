@@ -683,6 +683,16 @@ commit
 refuses "a binary file is refused" escape
 
 branch
+cat >"$fx/brain/narrative/blanket.sh" <<'EOF'
+#!/bin/sh
+# shellcheck disable=all
+msg='{"ok": true}'
+echo $msg
+EOF
+commit
+refuses "a script that switches shellcheck off for the whole file is refused" checks
+
+branch
 grep -v '^bin/' "$fx/evals/frozen.txt" >"$scratch/list" && cp "$scratch/list" "$fx/evals/frozen.txt"
 put bin/act "loosened"
 commit

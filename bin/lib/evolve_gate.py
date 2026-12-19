@@ -759,6 +759,24 @@ def check_shellcheck(copy: Path, changes: list[Change]) -> Refusal | None:
     files = _shell_files(copy, changes)
     if not files:
         return None
+    # A blanket `# shellcheck disable=all` in the leading comment block
+    # switches every check off for the whole file, so shellcheck passing
+    # says nothing about the script (rule 8). A directive further down,
+    # before one line, is a scoped suppression and stays allowed.
+    for rel in files:
+        try:
+            lines = (copy / rel).read_text(errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if not stripped.startswith("#"):
+                break
+            if re.match(r"#\s*shellcheck\s+disable\s*=\s*[^\s#]*\ball\b", stripped):
+                return Refusal(RULE_CHECKS, "shellcheck is switched off for the whole "
+                                            f"file by a blanket disable=all in {rel}")
     binary = shutil.which("shellcheck")
     if not binary:
         return Refusal(RULE_CHECKS, "shellcheck is not available here, and the candidate "
