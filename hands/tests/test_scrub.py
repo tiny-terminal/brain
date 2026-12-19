@@ -31,6 +31,19 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_italian_codice_fiscale_is_taken_out(self):
+        self.assertEqual(scrub('id RSSMRA80A01H501U ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id BNCLSN85T45F205X ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id RSSMRA80F01H501U ok'), 'id RSSMRA80F01H501U ok')
+        self.assertEqual(scrub('id RSSMRA80A00H501U ok'), 'id RSSMRA80A00H501U ok')
+        self.assertEqual(scrub('id RSSMRA80A32H501U ok'), 'id RSSMRA80A32H501U ok')
+        self.assertEqual(scrub('id RSSMRA80A40H501U ok'), 'id RSSMRA80A40H501U ok')
+        self.assertEqual(scrub('id RSSMRA80A72H501U ok'), 'id RSSMRA80A72H501U ok')
+        self.assertEqual(scrub('id rssmra80a01h501u ok'), 'id rssmra80a01h501u ok')
+        self.assertEqual(scrub('id RSSMR80A01H501U ok'), 'id RSSMR80A01H501U ok')
+        self.assertEqual(scrub('id RSSMRA80A01H501 ok'), 'id RSSMRA80A01H501 ok')
+        self.assertEqual(scrub('id aRSSMRA80A01H501U ok'), 'id aRSSMRA80A01H501U ok')
+
 
 if __name__ == "__main__":
     unittest.main()
