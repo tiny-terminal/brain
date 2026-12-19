@@ -23,6 +23,20 @@ from typing import Any
 TOP_THREADS = 10
 
 
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A ledger row naming `total` twice (5000, then 1) would count as 1 and hide a day over its cap."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 def caps(lanes_toml: Path) -> dict[str, dict[str, int | None]]:
     """Each lane's daily caps from brain/lanes.toml; none when it is missing or broken."""
     try:
@@ -46,8 +60,8 @@ def rows(ledger: Path, days: list[str]) -> list[tuple[str, dict[str, Any]]]:
             continue
         for line in text.splitlines():
             try:
-                row = json.loads(line)
-            except json.JSONDecodeError:
+                row = _loads(line)
+            except ValueError:
                 continue
             if isinstance(row, dict) and isinstance(row.get("lane"), str) and isinstance(row.get("session"), str) \
                     and isinstance(row.get("total"), int) and not isinstance(row.get("total"), bool) and row["total"] >= 0:
