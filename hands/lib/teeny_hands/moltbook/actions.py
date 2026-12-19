@@ -1024,7 +1024,7 @@ def subscribe(body: Any, api: RestApi | None = None) -> Json:
 
 # --- operator verbs -----------------------------------------------------------------------------------------
 
-_NAME = re.compile(r"^[A-Za-z0-9_-]{2,40}$")
+_NAME = re.compile(r"^[A-Za-z0-9_-]{2,40}\Z")
 
 
 def register(name: str, description: str, api: RestApi | None = None) -> Json:

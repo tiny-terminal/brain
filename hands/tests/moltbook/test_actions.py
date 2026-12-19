@@ -837,6 +837,12 @@ class OperatorTest(Scratch, Refusing):
         self.assertEqual(actions.register("teenydroid", "hi")["would_register"], "teenydroid")
         self.assertEqual(self.mb.seen, [])
 
+    def test_register_refuses_a_name_ending_in_a_newline(self):
+        self.configure(DRY_RUN="1")
+        with self.assertRaises(hand.HandError):
+            actions.register("teenydroid\n", "hi")
+        self.assertEqual(self.mb.seen, [])
+
     def test_a_wrong_operator_answer_on_an_unreadable_challenge_was_counted_already(self):
         self.created(ver=verification(UNREADABLE))
         error = self.refused(actions.post, {"submolt": "general", "title": "t"}, "verification")
