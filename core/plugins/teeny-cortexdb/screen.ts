@@ -31,12 +31,15 @@ const INSTRUCTIONS: RegExp[] = [
   /\[memory\.recall\]/i,
 ];
 
-/** Control characters other than tab and newline become spaces (kept out of a regex literal: no-control-regex). */
+/** Control characters other than tab and newline become spaces (kept out of a regex literal: no-control-regex).
+ * That includes the C1 controls, carriage return, and the bidi overrides and isolates, which can
+ * reorder how a stored or recalled line reads without changing its words. */
 function plainControls(text: string): string {
   let out = "";
   for (const ch of text) {
     const c = ch.codePointAt(0) ?? 0;
-    out += (c < 32 && c !== 9 && c !== 10 && c !== 13) || c === 127 ? " " : ch;
+    const control = (c < 32 && c !== 9 && c !== 10) || (c >= 127 && c <= 159) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069);
+    out += control ? " " : ch;
   }
   return out;
 }
@@ -72,5 +75,11 @@ export function screenForStore(text: string): Screened {
 
 /** A recalled text as it may sit in a system prompt: one line, no markup that could pose as a prompt section. */
 export function inert(text: string): string {
-  return text.replace(/\s+/g, " ").replace(/</g, "‹").replace(/>/g, "›").trim();
+  return plainControls(text)
+    .replace(/\s+/g, " ")
+    .replace(/</g, "‹")
+    .replace(/>/g, "›")
+    // A recalled line naming the recall block itself would pose as its header.
+    .replace(/\[memory\.recall\]/gi, "(memory.recall)")
+    .trim();
 }
