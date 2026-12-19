@@ -42,6 +42,19 @@ class TagsTest(Scratch):
                 actions.post({"submolt": "general", "title": "t", **tags})
         self.assertEqual(self.mb.seen, [])
 
+    def test_a_tag_spelled_outside_plain_ascii_is_an_error(self):
+        # int()/isdecimal() read Arabic-Indic and fullwidth digits as
+        # an experiment id, a digit string past the conversion limit
+        # crashed instead of being refused, an id past the INTEGER
+        # column would only fail at the ledger, and the Kelvin sign
+        # lowers to "k" so it slipped in as a format letter.
+        for tags in ({"experiment": "\u0661\u0662"}, {"experiment": "\uff11\uff12"},
+                     {"experiment": "9" * 5000}, {"experiment": 2**63},
+                     {"format": "\u212am"}):
+            with self.assertRaises(hand.HandError):
+                actions.post({"submolt": "general", "title": "t", **tags})
+        self.assertEqual(self.mb.seen, [])
+
     def test_an_old_ledger_gains_the_columns_and_keeps_its_rows(self):
         conn = hand.db()
         conn.executescript(
