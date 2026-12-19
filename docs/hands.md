@@ -1631,6 +1631,8 @@ reply goes through `hands/mail reply` and is marked.
 
 ## `telegram`: the only holder of the Telegram bot token
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 Teeny on Telegram is a bot (Bot API). A user account would need a phone
 number and would break Telegram's rules for automation. Added to a group with
 privacy mode off in @BotFather, the bot reads the whole room; in a DM it
