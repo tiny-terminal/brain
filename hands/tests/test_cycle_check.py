@@ -399,6 +399,12 @@ class Heartbeats(CheckCase):
         (cycle_beat.cycles_dir() / "STOP").touch()
         self.assertEqual(cycle_beat.alarm(T0 + 27 * HOUR)[0], "warn")
 
+    def test_a_heartbeat_nested_too_deeply_is_no_heartbeat(self):
+        cycle_beat.path(True).parent.mkdir(parents=True, exist_ok=True)
+        cycle_beat.path(True).write_text("[" * 20000 + "]" * 20000)
+        self.assertIsNone(cycle_beat.read_at(True))
+        self.assertEqual(cycle_beat.alarm(T0)[0], "warn")
+
     def test_a_heartbeat_from_the_future_is_not_fresh(self):
         cycle_beat.write(True, {"ok": True})
         cycle_beat.write(False, {"ok": True})

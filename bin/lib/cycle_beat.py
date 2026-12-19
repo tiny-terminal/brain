@@ -64,7 +64,9 @@ def write(daily: bool, record: Mapping[str, Any]) -> None:
 def read_at(daily: bool) -> float | None:
     try:
         return _epoch(json.loads(path(daily).read_text()).get("at"))
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, RecursionError):
+        # A heartbeat nested too deeply to decode is no heartbeat, like a
+        # torn one: the doctor warns it never ran instead of crashing.
         return None
 
 
