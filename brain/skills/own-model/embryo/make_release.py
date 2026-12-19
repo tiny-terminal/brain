@@ -178,10 +178,44 @@ def embed_template(release: str, bundle: str) -> None:
         json.dump(config, fh, indent=1)
 
 
+def _run_inputs(run: str) -> tuple[dict, dict, object]:
+    """gen/evals/run parsed and shape-checked, before the bundle is cleared:
+    a torn one refuses the release with the old bundle still whole, instead
+    of crashing on samples.txt after the old model files are gone."""
+    try:
+        with open(os.path.join(run, "gen.json"), encoding="utf-8") as fh:
+            gen = json.load(fh)
+        with open(os.path.join(run, "evals.json"), encoding="utf-8") as fh:
+            ev = json.load(fh)
+        with open(os.path.join(run, "run.json"), encoding="utf-8") as fh:
+            made = json.load(fh)
+    except (OSError, ValueError) as exc:
+        sys.exit(f"{run} has an unreadable gen/evals/run.json ({exc}): the run hasn't finished "
+                 "(run train.py again until it says done)")
+
+    def number(value: object) -> bool:
+        return (isinstance(value, int) and not isinstance(value, bool)
+                or isinstance(value, float) and math.isfinite(value))
+
+    if (not isinstance(gen, dict) or not all(
+            isinstance(d, dict) and all(isinstance(d.get(who), list)
+                                        and all(isinstance(t, str) for t in d[who])
+                                        for who in ("embryo", "base"))
+            for d in gen.values())
+            or not isinstance(ev, dict)
+            or not number(ev.get("base_books")) or not number(ev.get("final_books"))
+            or not all(isinstance(ev.get(k), dict) and number(ev[k].get("voice"))
+                       for k in ("base_chat", "final_chat"))):
+        sys.exit(f"{run} has a gen.json or evals.json I cannot write samples from: the run hasn't finished "
+                 "(run train.py again until it says done)")
+    return gen, ev, made
+
+
 def main(run: str, bundle: str) -> None:
     for needed in ("run.json", "evals.json", "gen.json", "loss.csv", "release/model.safetensors"):
         if not os.path.exists(os.path.join(run, needed)):
             sys.exit(f"{run} has no {needed}: the run hasn't finished (run train.py again until it says done)")
+    gen, ev, made = _run_inputs(run)
     os.makedirs(os.path.join(bundle, "data"), exist_ok=True)
     release = os.path.join(run, "release")
     for name in MODEL_FILES + ("loss.png", "samples.txt", "loss.csv"):  # nothing from an older run survives
@@ -214,10 +248,6 @@ def main(run: str, bundle: str) -> None:
         rows = list(csv.DictReader(fh))
     with open(os.path.join(bundle, "loss.png"), "wb") as fh:
         fh.write(png(held_out_series(rows)))
-    with open(os.path.join(run, "gen.json"), encoding="utf-8") as fh:
-        gen = json.load(fh)
-    with open(os.path.join(run, "evals.json"), encoding="utf-8") as fh:
-        ev = json.load(fh)
     with open(os.path.join(bundle, "samples.txt"), "w", encoding="utf-8") as fh:
         fh.write("embryo vs base, unpicked (temperature 0.8, top_p 0.9, repetition_penalty 1.1, no_repeat_ngram_size 4).\n")
         fh.write(f"Held-out loss: books {ev['base_books']:.3f} -> {ev['final_books']:.3f}; "
@@ -228,8 +258,6 @@ def main(run: str, bundle: str) -> None:
                 fh.write(f"--- {who}\n")
                 fh.writelines(f"{i + 1:2}. {t}\n" for i, t in enumerate(d[who]))
             fh.write("\n")
-    with open(os.path.join(run, "run.json"), encoding="utf-8") as fh:
-        made = json.load(fh)
     print(json.dumps({"bundle": bundle, "files": sorted(os.listdir(bundle)), "trained_on": made,
                       "check": "README.md and data/MANIFEST.json must describe trained_on; rewrite them if they're older",
                       "still_to_write": [f for f in ("README.md", "data/MANIFEST.json")

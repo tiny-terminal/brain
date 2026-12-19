@@ -243,6 +243,28 @@ class Release(unittest.TestCase):
             self.assertIn("run.json", str(stop.exception))
             self.assertFalse((Path(tmp) / "bundle").exists())
 
+    def test_a_torn_evals_or_gen_is_refused_before_the_old_bundle_is_cleared(self):
+        release = load("make_release")
+        for name, torn in (("evals.json", "{}"), ("gen.json", '{"say:": {"embryo": "ok", "base": []}}')):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                run, bundle = Path(tmp) / "run", Path(tmp) / "bundle"
+                (run / "release").mkdir(parents=True)
+                (run / "release" / "model.safetensors").write_bytes(b"new")
+                (run / "loss.csv").write_text("stage,step,train_loss,eval_loss\nbase,0,,2.9\n", encoding="utf-8")
+                (run / "gen.json").write_text(json.dumps({"say:": {"embryo": ["ok"], "base": ["ok"]}}), encoding="utf-8")
+                (run / "evals.json").write_text(json.dumps({"base_books": 2.9, "final_books": 2.8,
+                                                            "base_chat": {"voice": 4.6}, "final_chat": {"voice": 3.4}}),
+                                               encoding="utf-8")
+                (run / "run.json").write_text('{"fingerprint": "x"}', encoding="utf-8")
+                (run / name).write_text(torn, encoding="utf-8")
+                bundle.mkdir()
+                (bundle / "model.safetensors").write_bytes(b"old")
+                (bundle / "samples.txt").write_text("old samples", encoding="utf-8")
+                with self.assertRaises(SystemExit):
+                    release.main(str(run), str(bundle))
+                self.assertEqual((bundle / "model.safetensors").read_bytes(), b"old")
+                self.assertEqual((bundle / "samples.txt").read_text(encoding="utf-8"), "old samples")
+
     def test_block_at_bans_added_tokens_and_list_vocab(self):
         release = load("make_release")
         with tempfile.TemporaryDirectory() as tmp:
