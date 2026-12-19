@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import sqlite3
 import sys
@@ -207,7 +208,8 @@ def _value(row: Any) -> float | None:
     values."""
     if row is None or isinstance(row[0], bool) or not isinstance(row[0], (int, float)):
         return None
-    return float(row[0])
+    value = float(row[0])
+    return value if math.isfinite(value) else None
 
 
 def audience() -> list[Json]:
