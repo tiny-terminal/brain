@@ -42,6 +42,24 @@ TOP_FILES = (
 #: The one folder a bundle may hold, and what may be in it.
 DATA_DIR = "data"
 MANIFEST = "MANIFEST.json"
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A safetensors header naming one tensor twice would be checked on its last span alone, so the first tensor's bytes would never be accounted for, and a bundle JSON naming a key twice would be read on its last value."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 #: Architectures `transformers` loads with no code of mine.
 MODEL_TYPES = frozenset({"gpt2", "llama"})
 #: A LoRA adapter: these two files instead of a whole model's weights and config.
@@ -278,7 +296,7 @@ def safetensors_params(path: Path) -> tuple[int, dict[str, str]]:
         if length < 2 or length > MAX_HEADER or 8 + length > size:
             raise hand.Refused(f"{path.name} has no readable safetensors header", rule="weights")
         try:
-            header = json.loads(fh.read(length).decode("utf-8"))
+            header = _loads(fh.read(length).decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
             raise hand.Refused(f"{path.name} has no readable safetensors header", rule="weights") from None
     if not isinstance(header, dict):
@@ -315,7 +333,7 @@ def safetensors_params(path: Path) -> tuple[int, dict[str, str]]:
 
 def _json(path: Path) -> Any:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return _loads(path.read_text(encoding="utf-8"))
     except (UnicodeDecodeError, ValueError):
         raise hand.Refused(f"{path.name} is not JSON", rule="files") from None
 
