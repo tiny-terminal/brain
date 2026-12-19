@@ -29,6 +29,12 @@ failures=0
 pass() { printf 'ok   %s\n' "$1"; }
 fail() { printf 'FAIL %s\n' "$1" >&2; failures=$((failures + 1)); }
 check() { local name="$1"; shift; if "$@"; then pass "$name"; else fail "$name"; fi; }
+check "an eval task named for a skipped surface does not gate, dash or not" python3 -c "
+import sys; sys.path.insert(0, '$repo/bin/lib')
+import evolve_selection as es
+got = es.gating_tasks(['moltbook', 'moltbook_daily', 'moltbook-daily', 'gm-story', 'moltbookish'], ['moltbook'])
+assert got == ['gm-story', 'moltbookish'], got
+"
 
 # This repository's HEAD, pushed into a scratch bare repository: what the
 # candidates branch from. A push, not a clone, so CI's detached, shallow

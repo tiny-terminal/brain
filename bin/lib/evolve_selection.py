@@ -109,8 +109,9 @@ def gating_tasks(tasks: Iterable[str], skip: Iterable[str]) -> list[str]:
     """TASKS without those drafting for a skipped surface (`moltbook-*`): a
     regression there says nothing about where I grow, and gm, replies and
     the studio are where a change shows."""
-    skip = tuple(skip)
-    return [t for t in tasks if not any(str(t).lower().startswith(f"{s}-") for s in skip)]
+    skip = tuple(str(s).strip().lower() for s in skip if str(s).strip())
+    return [t for t in tasks
+            if not any(str(t).lower() == s or str(t).lower().startswith((f"{s}-", f"{s}_")) for s in skip)]
 
 
 # --- kinds ------------------------------------------------------------------------------------------------
