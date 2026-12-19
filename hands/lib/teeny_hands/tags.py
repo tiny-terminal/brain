@@ -37,7 +37,19 @@ def split(body: Any) -> tuple[Any, dict[str, Any]]:
     experiment = body.get("experiment")
     if experiment is not None:
         if isinstance(experiment, str) and experiment.strip().isdecimal():
-            experiment = int(experiment.strip())
-        if isinstance(experiment, bool) or not isinstance(experiment, int) or experiment < 1:
+            # isdecimal admits every Unicode decimal digit (fullwidth,
+            # Arabic-Indic, ...), which int() also accepts; normalize to
+            # ASCII first so zero padding in any of them strips the same
+            # way ("０"*30 + "７" is 7, not a 31-digit id).
+            digits = "".join(str(int(ch)) for ch in experiment.strip())
+            digits = digits.lstrip("0") or "0"
+            # The ledger column is a SQLite INTEGER; a longer id cannot be
+            # stored, and int() itself refuses strings past Python's digit
+            # limit. Refuse it here, as a bad id, not as a crash later.
+            if len(digits) > 19:
+                raise hand.HandError('"experiment" is a lab experiment id (a positive whole number)')
+            experiment = int(digits)
+        if (isinstance(experiment, bool) or not isinstance(experiment, int)
+                or not 1 <= experiment <= 9223372036854775807):
             raise hand.HandError('"experiment" is a lab experiment id (a positive whole number)')
     return rest, {"format": fmt, "experiment": experiment}
