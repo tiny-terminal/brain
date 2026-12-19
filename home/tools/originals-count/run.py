@@ -447,8 +447,17 @@ def log_path() -> str:
 def append_log(out: dict) -> None:
     path = log_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(out, sort_keys=True) + "\n")
+    with open(path, "a+b") as fh:
+        # A line cut short by an earlier failed write must not swallow
+        # this one: glued onto it, neither count can be read back.
+        # Binary mode, so the last byte is a real byte even if it is
+        # not ASCII.
+        fh.seek(0, os.SEEK_END)
+        lead = b""
+        if fh.tell():
+            fh.seek(-1, os.SEEK_END)
+            lead = b"" if fh.read(1) == b"\n" else b"\n"
+        fh.write(lead + (json.dumps(out, sort_keys=True) + "\n").encode("utf-8"))
 
 
 def main(argv: list[str], now: dt.datetime | None = None, read=None) -> int:

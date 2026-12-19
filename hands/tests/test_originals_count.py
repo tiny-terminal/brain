@@ -482,6 +482,26 @@ class LogTest(Base):
         self.assertEqual(json.loads(lines[0])["days"][0]["originals"], 1)
 
 
+    def test_a_torn_log_line_does_not_swallow_the_next_count(self):
+        # A log append cut short leaves a partial line with no newline.
+        # The next daily count must start on its own line, or it is glued
+        # onto the torn one and no reader can parse either count.
+        home = Path(self.tmp.name) / "home"
+        (home / "bin").mkdir(parents=True)
+        (home / "work").mkdir()
+        (home / "work" / "originals-count.jsonl").write_bytes(b'{"at": "2026-12-04T09:30:00Z", "days": [{"da')
+        self.diary.write("2026-12-04", [receipt(1, "2026-12-03T08:00:00Z", "x.post", id="1"),
+                                        receipt(2, "2026-12-04T08:00:00Z", "github.comment", id=1)], head=2)
+        old = os.environ.get("TEENY_CLI")
+        os.environ["TEENY_CLI"] = str(home / "bin" / "teeny")
+        self.addCleanup(lambda: os.environ.pop("TEENY_CLI") if old is None else os.environ.update(TEENY_CLI=old))
+        code, out, _ = self.run_tool("days=1", "until=2026-12-03", "log")
+        self.assertEqual(code, 0)
+        lines = (home / "work" / "originals-count.jsonl").read_text().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(json.loads(lines[1])["days"][0]["originals"], 1)
+
+
 class CronTest(unittest.TestCase):
     def test_cron_job_runs_the_tool_after_the_morning_receipts(self):
         jobs = tomllib.loads((REPO / "brain" / "cron.toml").read_text())["jobs"]
