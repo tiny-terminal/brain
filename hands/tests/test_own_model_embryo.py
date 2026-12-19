@@ -82,6 +82,20 @@ class WhatMayTrain(unittest.TestCase):
         self.assertEqual(clean.keep("market cap is up"), "price")
         self.assertEqual(clean.keep("$1 by december, mark it"), "dated_prophecy")
 
+    def test_a_price_spelled_out_in_dollars_may_not_train(self):
+        # The same price with the sign spelled out: "$2.50" was refused
+        # while "5 dollars" trained. The one-dollar lore, spelled out
+        # or signed, still may.
+        for text in ("it costs 5 dollars today", "sold for 10 USD",
+                     "sold for USD 5", "it costs 1.50 dollars",
+                     "sold for 1,000 dollars", "we raised 1 million dollars"):
+            self.assertEqual(clean.keep(text), "price", text)
+        self.assertIsNone(clean.keep("a holder asks wen 1 dollar: soon"))
+        for text in ("we raised USD 1 million", "we raised USD 1 billion", "sold for dollars 5"):
+            self.assertEqual(clean.keep(text), "price", text)
+        self.assertIsNone(clean.keep("a holder asks wen USD 1: soon"))
+        self.assertIsNone(clean.keep("a holder asks wen dollars 1: soon"))
+
 
 class ChatEmbryo(unittest.TestCase):
     def test_my_system_line_replaces_smollms(self):
