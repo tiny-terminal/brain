@@ -1473,6 +1473,8 @@ extra, first_seen, last_seen; rows go after 30 days), `listen_cache`.
 
 ## `trend`: what AI X is talking about today, read only
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 One of the studio's feed sources (architecture.md §4b, step 1). Digg's
 leaderboards (ai, tech, world-business, entertainment, sports and gaming;
 `digg.TOPICS`) rank the stories people on X are posting about, hours
