@@ -206,6 +206,12 @@ from teeny_hands.build import verify; sys.exit(0 if verify.landlock_abi() >= 1 a
   out="$(run withjob)" || true
   check "a data job that tries the network is killed and the playbook drafts nothing" test ! -s "$FAKE_CALLS"
   check "and the run says so" test "$(jq -r .killed "$scratch/state/datajobs/runs.jsonl")" = true
+  # The stdout cap is bytes, not characters: 15,000 two-byte characters are
+  # under 20,000 characters and over the 20,000-byte cap.
+  printf '%s\n' 'import json' 'print(json.dumps("\u00e9" * 15000, ensure_ascii=False))' >"$brain/datajobs/count.py"
+  reset
+  out="$(run withjob)" || true
+  check "a data job output over the byte cap is refused, however few characters" test ! -s "$FAKE_CALLS"
   rm -rf "$brain/datajobs" "$brain/playbooks/withjob.md"
 else
   echo "skip: no Landlock or seccomp here, so no data job runs"

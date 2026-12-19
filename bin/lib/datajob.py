@@ -186,8 +186,8 @@ def run(brain: Path, name: str, stdin: str, timeout: float = MAX_SECS) -> Json:
                 out.update(killed=True, error="killed: it tried to open a network socket")
             elif proc.returncode != 0:
                 out["error"] = f"exited {proc.returncode}: {proc.stderr.strip()[-300:]}"
-            elif len(proc.stdout) > MAX_STDOUT:
-                out["error"] = f"its output is over {MAX_STDOUT} characters"
+            elif len(proc.stdout.encode("utf-8")) > MAX_STDOUT:
+                out["error"] = f"its output is over {MAX_STDOUT} bytes"
             else:
                 try:
                     out.update(ok=True, output=json.loads(proc.stdout))
