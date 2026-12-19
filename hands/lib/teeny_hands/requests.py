@@ -493,17 +493,22 @@ def pick(body: Any) -> Mapping[str, Any]:
                 _event(conn, request_id, "pick", "skipped", note)
                 # The skip above is the guard's decision and is kept; the
                 # refusal below is raised after the commit.
+            else:
+                # The pick is written in the same transaction as the
+                # checks above: written after it commits, a second pick
+                # landing in between would pass the one-at-a-time check
+                # against a slot this pick had not taken yet, and both
+                # requests would end up picked.
+                conn.execute("UPDATE build_requests SET status = 'picked', note = ? WHERE id = ?", (reason, request_id))
+                _event(conn, request_id, "pick", "picked", reason)
+                if winner:
+                    votes.honour(conn, request_id)
         if held or category:
             raise hand.Refused(
                 "the guard held the words this request came in; it is skipped, not built",
                 rule="held",
                 id=request_id,
             )
-        with hand.transaction(conn):
-            conn.execute("UPDATE build_requests SET status = 'picked', note = ? WHERE id = ?", (reason, request_id))
-            _event(conn, request_id, "pick", "picked", reason)
-            if winner:
-                votes.honour(conn, request_id)
     finally:
         conn.close()
     return {"id": request_id, "status": "picked", "reason": reason}

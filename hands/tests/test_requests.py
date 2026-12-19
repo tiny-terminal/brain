@@ -2,6 +2,7 @@
 to the agentic mind as a note in its inbox, and the decisions on them: one
 at a time, never one the guard held, every decision in the ledger."""
 
+import contextlib
 import json
 import os
 from unittest import mock
@@ -89,6 +90,31 @@ class PickTest(Scratch):
         requests.mark(first, "shipped", "https://github.com/tiny-terminal/timer")
         requests.pick({"id": second, "reason": "second"})
         self.assertEqual(self.status(second), "picked")
+
+    def test_a_pick_cannot_interleave_between_the_checks_and_the_pick(self):
+        # The one-at-a-time check and the update that takes the slot are
+        # one step: a second pick landing after the checks commit but
+        # before the first pick is written must not take the slot too,
+        # leaving two requests picked at once.
+        first, second = self.add("1"), self.add("2")
+        real_transaction = hand.transaction
+        interleaved = []
+
+        @contextlib.contextmanager
+        def transaction(conn):
+            with real_transaction(conn):
+                yield conn
+            if not interleaved:
+                interleaved.append(True)
+                try:
+                    requests.pick({"id": second, "reason": "second, meanwhile"})
+                except hand.Refused as refused:
+                    interleaved.append(refused.detail["rule"])
+
+        with mock.patch.object(hand, "transaction", transaction):
+            requests.pick({"id": first, "reason": "first"})
+        self.assertEqual(interleaved, [True, "one_at_a_time"])
+        self.assertEqual((self.status(first), self.status(second)), ("picked", "pending"))
 
     def test_a_failed_build_frees_the_slot_too(self):
         first, second = self.add("1"), self.add("2")
