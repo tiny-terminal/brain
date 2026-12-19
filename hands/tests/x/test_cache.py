@@ -118,6 +118,23 @@ class CacheTest(Scratch):
         self.assertEqual(self.calls(self.get7), 2)
         self.assertIn("could not read", warned.getvalue())
 
+    def test_a_cached_value_nested_too_deeply_is_a_miss_not_a_crash(self):
+        reads = cache.reads()
+        reads.get_post("7")
+        hand.db().execute("UPDATE x_cache SET value = ? WHERE key = 'post:7'",
+                          ("[" * 20000 + "]" * 20000,))
+        self.assertEqual(reads.get_post("7")["id"], "7")
+        self.assertEqual(self.calls(self.get7), 2)
+
+    def test_a_post_the_store_cannot_write_is_only_a_later_miss(self):
+        # Half a surrogate pair, as a webhook body can carry one: the store
+        # cannot encode it, and remembering the post must not crash the
+        # ingest that brought it.
+        with contextlib.redirect_stderr(io.StringIO()):
+            cache.remember([{"id": "8", "text": "half a pair \ud800"}])
+        rows = hand.db().execute("SELECT key FROM x_cache WHERE key = 'post:8'").fetchall()
+        self.assertEqual(rows, [])
+
     def test_a_failed_read_is_not_cached(self):
         failing = self.x.route("GET", "/2/tweets/search/recent", {"title": "Service Unavailable"}, status=503)
         with self.assertRaisesRegex(XError, "503"):

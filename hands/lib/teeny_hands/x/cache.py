@@ -156,7 +156,9 @@ class CachedReads:
             return _MISS
         try:
             return json.loads(row[0])
-        except ValueError:
+        except (ValueError, RecursionError):
+            # A value nested too deeply to read back is a miss, like one
+            # that is not JSON at all: the store costs a hit, never a read.
             return _MISS
 
     def _write(self, key: str, kind: str, value: Any) -> None:
@@ -169,7 +171,10 @@ class CachedReads:
             )
             # The table keeps itself small: what has expired is never a hit.
             conn.execute("DELETE FROM x_cache WHERE expires_at <= ?", (stored_at,))
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, TypeError, ValueError, RecursionError) as exc:
+            # A value that cannot be written down (a lone surrogate the
+            # store cannot encode, a shape JSON cannot hold) is a later
+            # miss, never a failed read.
             _warn(f"x cache: could not write ({type(exc).__name__})")
 
     def _remember(self, posts: list[Json]) -> None:
