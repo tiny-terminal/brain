@@ -26,8 +26,10 @@ ADDRESS = re.compile(r"\b[1-9A-HJ-NP-Za-km-z]{32,44}\b|0x[0-9a-fA-F]{40}")
 HANDLE = re.compile(r"@\w{2,}")
 PRICE = re.compile(r"\$0[.,]\d|\$\d+\.\d+\b|\$\d{1,3}(?:,\d{3})+\.\d+\b|\$\d[\d,.]*\s?[kmb]\b|market ?cap|mcap|\bfdv\b|\b\d[\d,.]*\s?(k|m|b)?\s?mc\b|supply",
                    re.IGNORECASE)
+# DOTALL: a dated prophecy split over two lines ("$1\nby december") is
+# still dated; without it `.` stops at the newline and the line trains.
 DATED = re.compile(r"\$1\b.{0,40}\b(by|before|in|on)\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|q[1-4]|20\d\d"
-                   r"|next|this)", re.IGNORECASE)
+                   r"|next|this)", re.IGNORECASE | re.DOTALL)
 
 
 def keep(text: str) -> str | None:
