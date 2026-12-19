@@ -165,6 +165,22 @@ class VoiceDataGateTest(unittest.TestCase):
         reports = [self.mix(85)[1], self.mix(31)[1]]
         self.assertEqual(self.log(), reports)
 
+    def test_the_log_never_appends_to_an_input_it_just_checked(self):
+        # The report is appended to the log after the check: a log that
+        # names the dataset (or its manifest, under any spelling of the
+        # path) would write the report into the input itself, so the
+        # digest no longer names the file and the next check reads a
+        # record nobody labelled. Refuse it and leave the input alone.
+        self.mix(85)
+        for log in ("data.jsonl", "./data.jsonl", "labels.json"):
+            before = {name: (self.home / name).read_bytes()
+                      for name in ("data.jsonl", "labels.json")}
+            code, out = self.run_tool("--log", log)
+            self.assertEqual((code, out["pass"]), (2, False), log)
+            self.assertIn("log", out["error"])
+            self.assertEqual({name: (self.home / name).read_bytes()
+                              for name in before}, before, log)
+
     def test_a_report_that_cannot_be_logged_does_not_pass(self):
         (self.home / "work").rmdir()
         code, out = self.mix(85)

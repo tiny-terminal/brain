@@ -19,6 +19,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import os
 import sys
 import unicodedata
 from pathlib import Path
@@ -150,6 +151,29 @@ def main():
 
     report = {"at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "data": args.data, "min_own": args.min_own, "digest": None, "pass": False}
+    # The report is appended to the log, so a log that names an input
+    # (the dataset at the default log path, a manifest, a holdout file,
+    # under any spelling or link) would write the report into the very
+    # file just checked: its digest would stop naming it and the next
+    # check would read the report as data. Refuse before reading, and
+    # write nothing anywhere.
+    inputs = [args.data, args.manifest, args.holdout_data, args.holdout_manifest]
+    def same_file(one, other):
+        try:
+            return os.path.samefile(one, other)
+        except OSError:
+            try:
+                return Path(one).resolve() == Path(other).resolve()
+            except (OSError, RuntimeError):
+                # A symlink loop resolves nowhere; the read below
+                # refuses it as unreadable, so only the spelling
+                # can still say the log is that input.
+                return os.path.abspath(one) == os.path.abspath(other)
+    if any(name is not None and same_file(args.log, name) for name in inputs):
+        report.update({"pass": False,
+                       "error": "the log is one of the inputs it checks"})
+        print(json.dumps(report))
+        return 2
     code = 2
     try:
         data = read(args.data, "dataset")
