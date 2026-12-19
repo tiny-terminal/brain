@@ -105,7 +105,9 @@ def is_night(at: float | None = None) -> bool:
 
 
 def urgent(s: Mapping[str, Any]) -> bool:
-    payload = s.get("payload") or {}
+    payload = s.get("payload")
+    if not isinstance(payload, Mapping):
+        payload = {}  # a torn payload names no status and no owner: not urgent, not a crash
     if s.get("surface") == "host":
         return True  # the operator, from the host (deploy/tell.sh): asked for now
     if s.get("surface") == "telegram" and payload.get("owner"):

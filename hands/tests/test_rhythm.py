@@ -214,6 +214,15 @@ class WanderTest(unittest.TestCase):
         self.assertEqual(len(self.reads()), 1)
 
 
+class UrgentTest(unittest.TestCase):
+    def test_a_payload_that_is_not_a_table_is_not_urgent(self):
+        for payload in ("pending", ["pending"], 3):
+            self.assertFalse(rhythm.urgent({"surface": "operator", "payload": payload}))
+            self.assertFalse(rhythm.urgent({"surface": "telegram", "payload": payload}))
+        self.assertTrue(rhythm.urgent({"surface": "operator", "payload": {"status": "pending"}}))
+        self.assertTrue(rhythm.urgent({"surface": "telegram", "payload": {"owner": True}}))
+
+
 class TimeOfDayTest(unittest.TestCase):
     def test_after_midnight_is_night_not_afternoon(self):
         os.environ.update(CALENDAR_TZ="UTC", TEENY_QUIET_HOURS="off")
