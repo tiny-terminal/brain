@@ -31,6 +31,7 @@ mentions from the tick and bin/reply-queue leaves them out of the inbox pass.
 from __future__ import annotations
 
 import json
+import math
 import re
 import subprocess
 import sys
@@ -495,11 +496,23 @@ def _held() -> dict[str, Json]:
 
 def _fresh(kept: object) -> bool:
     """Whether a held draft still goes out as it is: HELD_SECS, or as long as
-    a mention is answered at all when X's credit pause held it."""
+    a mention is answered at all when X's credit pause held it. A torn
+    stamp (not a finite time already past) is no held draft at all: it
+    never crashes the answer, and never keeps a draft fresh forever."""
     if not isinstance(kept, dict) or not isinstance(kept.get("text"), str):
         return False
+    at = kept.get("at")
+    if not isinstance(at, (int, float)) or isinstance(at, bool):
+        return False
+    try:
+        at = float(at)
+    except OverflowError:
+        return False
+    now = hand.now()
+    if not math.isfinite(at) or not 0 < at <= now:
+        return False
     keep = MAX_AGE_HOURS * 3600 if kept.get("paused") else HELD_SECS
-    return hand.now() - float(kept.get("at") or 0) < keep
+    return now - at < keep
 
 
 def _hold(mention_id: str, text: str | None, paused: bool = False) -> None:
