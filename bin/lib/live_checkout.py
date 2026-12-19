@@ -58,6 +58,11 @@ def prepare(checkout: Path, sha: str) -> tuple[str | None, str | None]:
         if git(checkout, "checkout", "-q", "main").returncode != 0:
             return None, "the live checkout is detached and main cannot be checked out"
         head = git(checkout, "rev-parse", "HEAD").stdout.strip()
+        # Main is not the detached HEAD the check above measured: it may have
+        # moved somewhere the target cannot fast-forward from, and saying so
+        # here is prepare's whole job.
+        if git(checkout, "merge-base", "--is-ancestor", head, sha).returncode != 0:
+            return None, f"the live checkout ({head[:12]}) cannot fast-forward to {sha[:12]}"
     return head, None
 
 

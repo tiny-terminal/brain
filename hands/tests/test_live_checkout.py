@@ -1,9 +1,11 @@
-"""term_spine (bin/lib/live_checkout.py): the pid in state/spine.pid is the
-one process a deploy restarts, never a process group or every process."""
+"""bin/lib/live_checkout.py: term_spine's pid is the one process a deploy
+restarts, never a process group or every process; prepare only promises a
+fast-forward the checkout it leaves behind can actually make."""
 
 from __future__ import annotations
 
 import signal
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -42,6 +44,37 @@ class TermSpineTest(unittest.TestCase):
                 error, kill = self.term(contents)
                 self.assertIsNone(error)
                 kill.assert_called_once_with(pid, signal.SIGTERM)
+
+
+class PrepareTest(unittest.TestCase):
+    def test_a_detached_head_whose_main_cannot_fast_forward_is_refused(self):
+        # A last-good boot leaves HEAD detached at an old commit, and main
+        # has since moved somewhere else: the detached HEAD could reach the
+        # target, main cannot, and prepare must not promise the move.
+        def git(cwd, *args):
+            return subprocess.check_output(["git", "-C", str(cwd), *args], text=True).strip()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            subprocess.check_call(["git", "init", "-q", "-b", "main", str(repo)])
+            git(repo, "config", "user.email", "a@b.c")
+            git(repo, "config", "user.name", "a")
+            (repo / "f").write_text("1")
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "one")
+            one = git(repo, "rev-parse", "HEAD")
+            (repo / "f").write_text("2")
+            git(repo, "commit", "-qam", "two")
+            two = git(repo, "rev-parse", "HEAD")
+            git(repo, "checkout", "-q", "-b", "side", one)
+            (repo / "g").write_text("3")
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "three")
+            git(repo, "branch", "-f", "main", git(repo, "rev-parse", "HEAD"))
+            git(repo, "checkout", "-q", one)  # detached, as a last-good boot leaves it
+            head, why = live_checkout.prepare(repo, two)
+            self.assertIsNone(head)
+            self.assertIn("cannot fast-forward", why)
 
 
 if __name__ == "__main__":
