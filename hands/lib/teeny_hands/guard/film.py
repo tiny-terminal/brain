@@ -186,6 +186,21 @@ def screen(raw: Any, story: Any) -> list[str]:
     if not words.strip():
         return ["a film goes out with the post's own words, and there are none"]
     reasons: list[str] = []
+    if not any(beat["subject"] == "figure" for beat in film["beats"]):
+        # A figure beat reaches the post's own words through the skit
+        # screen below; a film of Teeny beats alone never did, so its words
+        # could carry a link, a real-footage claim or a token pitch past
+        # the code screen (and past the skit's length cap) to the judge
+        # alone. Screen them here, with the skit's own patterns and words.
+        if len(words) > rules.MAX_WORDS:
+            reasons.append(f"the post's words are over {rules.MAX_WORDS} characters")
+        if (hit := rules._found(rules.REAL_CLAIM, words)):
+            reasons.append(f"the post's words frame it as real ({hit!r}): "
+                           "a film is an obvious parody, never footage")
+        if (hit := rules._found(rules.LINKS, words)):
+            reasons.append(f"the post's words carry a link or a handle ({hit!r})")
+        if (hit := rules._found(rules.ENDORSE_WORDS, words)):
+            reasons.append(f"the post's words pitch {hit!r} beside a real figure (the scam pattern)")
     cap = task_cap()
     for i, beat in enumerate(film["beats"]):
         name = beat["id"]
