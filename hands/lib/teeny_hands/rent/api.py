@@ -40,10 +40,32 @@ class Uncertain(hand.HandError):
 
 
 def base() -> str:
+    """`RENTAHUMAN_API_BASE`, checked before the key is sent to it: https (or
+    a local fake over http), a host, a possible port, and no query, fragment
+    or credentials. `/api/mcp` is glued onto this base, so a query or
+    fragment in it would put the paid path after them -- a call carrying the
+    key to the wrong address -- and credentials, an impossible port,
+    whitespace one parse strips but another may not, or an authority
+    `urlsplit` itself refuses would only fail later and stranger. Empty
+    query/fragment/userinfo count: `urlsplit` reports those as "", so the
+    raw delimiters are refused too."""
     value = (hand.setting("RENTAHUMAN_API_BASE", API_BASE) or API_BASE).rstrip("/")
-    parts = urllib.parse.urlsplit(value)
-    if parts.scheme != "https" and (parts.hostname or "") not in _LOCAL:
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise hand.HandError("RENTAHUMAN_API_BASE must be an https base with no query, fragment or credentials")
+    try:
+        parts = urllib.parse.urlsplit(value)
+    except ValueError:
+        raise hand.HandError("RENTAHUMAN_API_BASE must be an https base with no query, fragment or credentials") from None
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" and not (parts.scheme == "http" and host in _LOCAL):
         raise hand.HandError("RENTAHUMAN_API_BASE must be https")
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    if not host or "@" in parts.netloc or "?" in value or "#" in value \
+            or port is not None and not 1 <= port <= 65535:
+        raise hand.HandError("RENTAHUMAN_API_BASE must be an https base with no query, fragment or credentials")
     return value
 
 

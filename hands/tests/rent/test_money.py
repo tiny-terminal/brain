@@ -271,5 +271,38 @@ class PayTest(Hired):
         self.assertEqual(self.jobs()[0]["status"], "hired")
 
 
+class BaseTest(Scratch):
+    def test_a_base_that_would_glue_the_paid_path_wrong_is_refused(self) -> None:
+        # /api/mcp is glued onto RENTAHUMAN_API_BASE and the call carries
+        # the key, so a query/fragment in the base puts the path after it;
+        # credentials, an impossible port, whitespace, a non-http local
+        # scheme and an authority urlsplit itself refuses must not be
+        # handed the key either.
+        for bad in (
+            "https://rentahuman.ai?x=1",
+            "https://rentahuman.ai#top",
+            "https://rentahuman.ai?",
+            "https://rentahuman.ai#",
+            "https://user:secret@rentahuman.ai",
+            "https://@rentahuman.ai",
+            "https://rentahuman.ai:99999",
+            "https://rentahuman.ai:0",
+            "https:///api",
+            "http://rentahuman.ai",
+            "ftp://localhost:21",
+            "https://rentahuman.ai\t/api",
+            "https://rentahuman.ai /api",
+            "https://user:s@rentahuman.ai\uff0fevil:443",
+        ):
+            self.configure(RENTAHUMAN_API_BASE=bad)
+            with self.subTest(base=bad), self.assertRaises(hand.HandError):
+                api.base()
+        self.assertEqual(self.rah.calls, [])
+        for good in ("https://rentahuman.ai", "https://rentahuman.ai/",
+                     "https://rentahuman.test", "http://127.0.0.1:8123"):
+            self.configure(RENTAHUMAN_API_BASE=good)
+            self.assertEqual(api.base(), good.rstrip("/"))
+
+
 if __name__ == "__main__":
     unittest.main()
