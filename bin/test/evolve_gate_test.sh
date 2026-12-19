@@ -430,6 +430,27 @@ rm "$fx/hands/tests/test_sparrow.py"
 commit
 passes "a new hand whose test lives in a test package passes"
 
+# Both homes at once is two suites: the flat file passing must not hide a
+# failing test in the package beside it.
+branch
+hand_sparrow
+mkdir -p "$fx/hands/tests/sparrow"
+printf '' >"$fx/hands/tests/sparrow/__init__.py"
+cat >"$fx/hands/tests/sparrow/test_sparrow.py" <<'EOF'
+"""hands/tests/sparrow/test_sparrow.py: a failing package test."""
+import unittest
+
+class TestSparrowPackage(unittest.TestCase):
+    def test_package_suite_runs(self):
+        self.assertTrue(False)
+EOF
+commit
+if [ "$have_sandbox" = 1 ]; then
+  refuses "a failing test package beside a passing flat test is refused" checks
+else
+  passes "a failing test package beside a passing flat test passes without a sandbox (tests skipped)"
+fi
+
 branch
 hand_sparrow wren
 commit

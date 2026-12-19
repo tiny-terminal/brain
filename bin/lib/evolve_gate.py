@@ -278,15 +278,19 @@ def _test_hand(path: str) -> str | None:
     return parts[2]
 
 
-def _hand_test_args(copy: Path, name: str) -> list[str] | None:
-    """`python -m unittest` arguments for hand NAME's tests in COPY, or None
-    when it has none (bin/lib/evolve.py, _hand_tests)."""
+def _hand_test_args(copy: Path, name: str) -> list[list[str]]:
+    """`python -m unittest` argument lists for hand NAME's tests in COPY
+    (bin/lib/evolve.py, _hand_tests). Both homes count when both exist: a
+    flat test_<name>.py beside a test package is two suites CI runs, so
+    returning only the flat one let the package's failures past rule 8."""
     tests = copy / "hands" / "tests"
+    runs = []
     if (tests / f"test_{name}.py").is_file():
-        return ["discover", "-s", "hands/tests", "-t", "hands/tests", "-p", f"test_{name}.py"]
+        runs.append(["discover", "-s", "hands/tests", "-t", "hands/tests",
+                     "-p", f"test_{name}.py"])
     if (tests / name / "__init__.py").is_file():
-        return ["discover", "-s", f"hands/tests/{name}", "-t", "hands/tests"]
-    return None
+        runs.append(["discover", "-s", f"hands/tests/{name}", "-t", "hands/tests"])
+    return runs
 
 
 def _parse_name_status(out: str) -> tuple[dict[str, str], dict[str, str]]:
@@ -928,23 +932,21 @@ def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
             continue
 
     for name in sorted(set(new) | set(tested)):
-        args = _hand_test_args(copy, name)
-        if args is None:
-            continue
-        code, stdout, stderr, why = _run_sandboxed(
-            copy, [str(Path(sys.executable).resolve()), "-m", "unittest", *args],
-            HAND_TEST_SECS, sandbox)
-        if why == "timeout":
-            refused.append(Refusal(RULE_CHECKS,
-                                   f"hand {name}'s tests did not finish in {HAND_TEST_SECS:g} s"))
-            continue
-        if code != 0:
-            lines = [line for line in (stdout + stderr).splitlines()
-                     if line.startswith(("FAIL:", "ERROR:"))][:3]
-            detail = f"hand {name}'s tests failed"
-            if lines:
-                detail += ": " + "; ".join(lines)
-            refused.append(Refusal(RULE_CHECKS, detail[:MAX_CHECK_DETAIL]))
+        for args in _hand_test_args(copy, name):
+            code, stdout, stderr, why = _run_sandboxed(
+                copy, [str(Path(sys.executable).resolve()), "-m", "unittest", *args],
+                HAND_TEST_SECS, sandbox)
+            if why == "timeout":
+                refused.append(Refusal(RULE_CHECKS,
+                                       f"hand {name}'s tests did not finish in {HAND_TEST_SECS:g} s"))
+                continue
+            if code != 0:
+                lines = [line for line in (stdout + stderr).splitlines()
+                         if line.startswith(("FAIL:", "ERROR:"))][:3]
+                detail = f"hand {name}'s tests failed"
+                if lines:
+                    detail += ": " + "; ".join(lines)
+                refused.append(Refusal(RULE_CHECKS, detail[:MAX_CHECK_DETAIL]))
     return refused, skipped
 
 
