@@ -18,6 +18,7 @@ to fix on X, not a reason to refuse a boot.
 
 from __future__ import annotations
 
+import math
 import re
 import sqlite3
 import time
@@ -98,7 +99,13 @@ def check(state_db: Path, settings: Mapping[str, str], now: float | None = None)
     if row is None:
         return "warn", f"no cached profile for @{handle} yet (bin/stats-snapshot keeps it daily); the bio is unchecked"
     description, read_at = row
-    age_days = ((now if now is not None else time.time()) - float(read_at)) / 86400
+    try:
+        read_at = float(read_at)
+    except (TypeError, ValueError, OverflowError):
+        read_at = math.nan
+    if not math.isfinite(read_at):
+        return "warn", f"the cached profile for @{handle} has no readable read time; the bio is unchecked"
+    age_days = ((now if now is not None else time.time()) - read_at) / 86400
     ok, why = disclosure(description or "", operator)
     label = "; the Automated label is not in the API: confirm it in X's settings"
     stale = f" (read {age_days:.0f} days ago: stale)" if age_days > STALE_DAYS else ""
