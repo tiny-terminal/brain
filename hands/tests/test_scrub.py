@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_figi_is_taken_out(self):
+        self.assertEqual(scrub('security BBG000BX9RY4 ok'), 'security [redacted] ok')
+        self.assertEqual(scrub('security BBGABCDEFG12 ok'), 'security [redacted] ok')
+        self.assertEqual(scrub('security BBG000BX9RY ok'), 'security BBG000BX9RY ok')
+        self.assertEqual(scrub('security BBG000BX9RY44 ok'), 'security BBG000BX9RY44 ok')
+        self.assertEqual(scrub('security bbg000BX9RY4 ok'), 'security bbg000BX9RY4 ok')
+        self.assertEqual(scrub('security BBG000bx9ry4 ok'), 'security BBG000bx9ry4 ok')
+        self.assertEqual(scrub('security BBG000BX9RYA ok'), 'security BBG000BX9RYA ok')
+        self.assertEqual(scrub('security ABBG000BX9RY4 ok'), 'security ABBG000BX9RY4 ok')
+        self.assertEqual(scrub('security BBG000BX9RY4A ok'), 'security BBG000BX9RY4A ok')
+        self.assertEqual(scrub('security BBG-000BX9RY4 ok'), 'security BBG-000BX9RY4 ok')
+        self.assertEqual(scrub('security BBG 000BX9RY4 ok'), 'security BBG 000BX9RY4 ok')
+        self.assertEqual(scrub('security BBH000BX9RY4 ok'), 'security BBH000BX9RY4 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
