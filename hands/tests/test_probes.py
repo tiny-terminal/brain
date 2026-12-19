@@ -207,6 +207,20 @@ class LastGood(unittest.TestCase):
             os.environ.pop("SPINE_LAB")
         self.assertEqual(git(self.root, "rev-parse", "HEAD"), self.bad)
 
+    def test_a_state_file_that_names_a_key_twice_is_no_last_good(self):
+        # A plain json load keeps the last duplicate, so a state file
+        # naming commit twice (the recorded good commit, then the bad
+        # promoted one) would fall back to the bad commit. record never
+        # writes that: the file is no last-good at all.
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "last-good").write_text(
+            '{"commit": "%s", "commit": "%s", "gen": "gen-1"}'
+            % (self.good, self.bad))
+        ok, why = last_good.fallback(self.root, self.state, "boot failed")
+        self.assertFalse(ok)
+        self.assertIn("no state/last-good", why)
+        self.assertEqual(git(self.root, "rev-parse", "HEAD"), self.bad)
+
     def test_the_command_line(self):
         script = REPO / "bin" / "lib" / "last_good.py"
         run = lambda *a: subprocess.run([sys.executable, str(script), *a], capture_output=True, text=True)  # noqa: E731
