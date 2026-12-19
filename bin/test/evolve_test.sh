@@ -166,6 +166,12 @@ check "and never calls hands/gh" bash -c "! grep -q '^gh ' '$FAKE_CALLS'"
 check "there is no latch to resume" bash -c "! '$evolve' resume >/dev/null 2>&1"
 check "and status names no halt" test "$("$evolve" status 2>/dev/null | jq 'has("halt")')" = false
 check "a bad threshold refuses the run" bash -c "printf 'EVOLVE_CANDIDATES=99\n' >'$root/secrets/evolve.env'; ! '$evolve' run 2>/dev/null"
+check "a bare bin/moltbook tool is Moltbook code, like bin/moltbook-prune" \
+  env PYTHONPATH="$repo/bin/lib" python3 -c 'import evolve_route as route
+assert route.is_moltbook_code("bin/moltbook")
+assert route.is_moltbook_code("bin/moltbook/tool.py")
+assert route.is_moltbook_code("bin/moltbook-prune")
+assert not route.is_moltbook_code("bin/act")' 
 
 # --- the publish rule: no detectable difference is not a pass ---------------------------------
 # A fresh root with the same stand-in hands, and the rule at its defaults.
