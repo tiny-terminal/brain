@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { agentEntry, loadAgentDef, loadAgentDefs, toolIds, toolPolicy } from "../../src/agents/definitions.js";
+import { bareModel, toModelRef } from "../../src/agents/model.js";
 import { AgentCatalog, SIMPLE_AGENT } from "../../src/agents/provision.js";
 import { REPO } from "../helpers.js";
 
@@ -73,6 +74,21 @@ describe("agent definitions from brain/agents/*.toml", () => {
   it("carries temperature, and names each agent", () => {
     const act = defs.find((d) => d.id === "act")!;
     expect(agentEntry(act, "/w")).toMatchObject({ name: "Teeny (playbook draft)", params: { temperature: 0.8 } });
+  });
+});
+
+describe("model names", () => {
+  it("reads a bare name, a stored provider string and a ref as the same model", () => {
+    expect(toModelRef("glm-5.3-flash")).toBe("local-openai/glm-5.3-flash");
+    expect(toModelRef("local-openai:glm-5.3-flash")).toBe("local-openai/glm-5.3-flash");
+    expect(bareModel("local-openai/glm-5.3-flash")).toBe("glm-5.3-flash");
+  });
+
+  it("refuses a provider prefix with no model after it, not an empty model", () => {
+    expect(() => toModelRef("local-openai:")).toThrow(/names no model/);
+    expect(() => toModelRef("local-openai/")).toThrow(/names no model/);
+    expect(() => bareModel("local-openai:")).toThrow(/names no model/);
+    expect(() => toModelRef("")).toThrow(/names no model/);
   });
 });
 
