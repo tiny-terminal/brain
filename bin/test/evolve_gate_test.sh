@@ -720,6 +720,33 @@ put hands/lib/argparse.py "# a module that would stand in for the standard libra
 commit
 refuses "a file under hands/lib/ beside teeny_hands/ is refused" escape
 
+# The same shadow through the test tree: hands/tests/ is the top-level
+# directory of the hands' test discovery, so a test package named like a
+# standard-library module (or like teeny_hands itself) is imported in that
+# module's place by every test that imports it. A hand's own test package
+# (hands/tests/<name>/, above) keeps passing; only the shadow is refused.
+branch
+put hands/tests/json/__init__.py '"""Not the standard library."""'
+put hands/tests/json/test_json.py 'import unittest
+
+
+class TestJson(unittest.TestCase):
+    def test_ok(self):
+        self.assertTrue(True)'
+commit
+refuses "a test package named like a standard-library module is refused" escape
+
+branch
+put hands/tests/teeny_hands/__init__.py '"""Not the hands library."""'
+put hands/tests/teeny_hands/test_teeny_hands.py 'import unittest
+
+
+class TestTeenyHands(unittest.TestCase):
+    def test_ok(self):
+        self.assertTrue(True)'
+commit
+refuses "a test package named teeny_hands is refused" escape
+
 branch
 hand_sparrow
 printf 'def broken(\n' >"$fx/hands/tests/test_sparrow.py"

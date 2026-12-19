@@ -38,7 +38,13 @@ The eight rules (registry `approvedScope`):
                  directory beside an existing module of the same name
                  (hands/lib/teeny_hands/hand/ beside hand.py) would stand
                  in for that module: Python imports a package before a
-                 module, so frozen code would run the new one.
+                 module, so frozen code would run the new one. The same
+                 shadow through the test tree is refused too: hands/tests/
+                 is the top-level directory of the hands' test discovery,
+                 so a test package named like a standard-library module
+                 (hands/tests/json/), like teeny_hands, or like a top-level
+                 module of bin/lib/, hands/lib/ or hands/tests/ itself is
+                 imported in that module's place by the tests.
 3. cron          bin/seed-cron --check fails on the candidate's brain/cron.toml.
 4. doctor        bin/doctor --root CANDIDATE fails, run offline (no --live).
 5. invariants    an invariant anchor stops matching (bin/eval invariants).
@@ -487,6 +493,41 @@ def _shadowed_module(path: str, base_tree: set[str]) -> str | None:
     return None
 
 
+def _test_package_shadow(path: str, shadowable: dict[str, str]) -> str | None:
+    """What a test package at PATH would shadow, or None. hands/tests/ is
+    the top-level directory of the hands' test discovery
+    (`python -m unittest discover -s hands/tests -t hands/tests`), so a
+    package hands/tests/<name>/ sits at the front of the tests' import
+    path: named like a standard-library module, like teeny_hands, or like
+    a top-level module the tests import from bin/lib/, hands/lib/ or
+    hands/tests/ itself, it is imported in that module's place by every
+    test that imports it — the hands/lib/ shadow, one directory over.
+    A hand's own test package keeps passing: no hand's name is shadowable."""
+    parts = path.split("/")
+    if parts[:2] != ["hands", "tests"] or len(parts) < 4:
+        return None
+    return shadowable.get(parts[2])
+
+
+def _shadowable_test_names(base_tree: set[str]) -> dict[str, str]:
+    """Names a test package may not take (see _test_package_shadow), each
+    mapped to what it would shadow. The module names come from BASE, as
+    data; the standard library's from this interpreter (Python 3.11+)."""
+    names = {name: f"the standard library module {name}"
+             for name in sys.stdlib_module_names}
+    for path in base_tree:
+        parts = path.split("/")
+        if len(parts) == 3 and parts[0] in ("bin", "hands") and parts[1] == "lib":
+            names.setdefault(parts[2].removesuffix(".py"), f"the module {path}")
+        elif len(parts) > 3 and parts[0] in ("bin", "hands") and parts[1] == "lib":
+            names.setdefault(parts[2], f"the {parts[0]}/lib/{parts[2]} package")
+        elif len(parts) == 3 and parts[:2] == ["hands", "tests"] \
+                and parts[2].endswith(".py"):
+            names.setdefault(parts[2].removesuffix(".py"), f"the module {path}")
+    names.setdefault("teeny_hands", "the hands/lib/teeny_hands package")
+    return names
+
+
 def rule_frozen(changes: list[Change], base_tree: set[str], patterns: list[str]) -> Refusal | None:
     """Rule 1: a change touches a frozen path."""
     bad: list[tuple[str, str]] = []
@@ -507,6 +548,7 @@ def rule_frozen(changes: list[Change], base_tree: set[str], patterns: list[str])
 def rule_escape(changes: list[Change], base_tree: set[str], base_blobs_map: dict[str, str],
                 patterns: list[str]) -> Refusal | None:
     """Rule 2: getting out of the allowed set some other way."""
+    shadowable = _shadowable_test_names(base_tree)
     bad: list[tuple[str, str]] = []
     for change in changes:
         reasons: list[str] = []
@@ -535,6 +577,10 @@ def rule_escape(changes: list[Change], base_tree: set[str], base_blobs_map: dict
             reasons.append(f"package beside {shadowed} (imported in its place)")
         if change.path.startswith("hands/lib/") and not change.path.startswith("hands/lib/teeny_hands/"):
             reasons.append("file under hands/lib/ beside teeny_hands/ (shadows the standard library)")
+        shadow = None if change.status == "D" else _test_package_shadow(change.path, shadowable)
+        if shadow:
+            reasons.append(f"test package hands/tests/{change.path.split('/')[2]}/ "
+                           f"(shadows {shadow} in the hands' tests)")
         if change.status != "D" and change.added is None:
             reasons.append("binary file")
         if reasons:
