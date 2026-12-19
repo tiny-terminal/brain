@@ -58,7 +58,10 @@ export function buildCaptchaPluginConfig(input: CaptchaInput): Record<string, un
   const keyFile = captchaKeyFile(input.openclawDir);
   writeFileSync(keyFile, `${safe(provider) ?? "unset"}\n`, { mode: 0o600 });
   chmodSync(keyFile, 0o600);
-  const attempts = Number.parseInt(input.env.TEENY_CAPTCHA_ATTEMPTS ?? "", 10);
+  // Plain digits only: parseInt also reads "9abc" and "9.9" as 9, so a
+  // mistyped value silently became a different attempt count.
+  const rawAttempts = (input.env.TEENY_CAPTCHA_ATTEMPTS ?? "").trim();
+  const attempts = /^\d{1,3}$/.test(rawAttempts) ? Number(rawAttempts) : Number.NaN;
   return {
     agents: input.defs.filter((d) => d.tools.includes("captcha")).map((d) => d.id),
     cdpUrl: `http://127.0.0.1:${BROWSER_CDP_PORTS[BROWSER_PROFILES.operator]}`,
