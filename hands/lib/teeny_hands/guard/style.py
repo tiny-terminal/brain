@@ -38,13 +38,13 @@ def x_max_length() -> int:
     raw = hand.setting("X_MAX_POST_LENGTH")
     if raw is None or not raw.strip():
         return X_LONG_POST_LIMIT
-    try:
-        value = float(raw.strip())
-    except ValueError:
+    # Plain digits only: float() also reads "inf" (which clamped to the long
+    # limit, lifting a 280 cap an operator meant to set), "1e2", "280.9"
+    # (truncated) and "1_000". Anything else is unreadable, so the default.
+    text = raw.strip()
+    if not re.fullmatch(r"[0-9]{1,18}", text):
         return X_LONG_POST_LIMIT
-    if value != value:  # NaN
-        return X_LONG_POST_LIMIT
-    return int(min(max(value, MAX_POST_LENGTH), X_LONG_POST_LIMIT))
+    return int(min(max(int(text), MAX_POST_LENGTH), X_LONG_POST_LIMIT))
 
 # `\p{Extended_Pictographic}` as the Rust regex crate had it (Unicode 16.0,
 # regex-syntax 0.8.11). Python's `re` has no Unicode properties, and its
