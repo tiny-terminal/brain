@@ -30,6 +30,18 @@ case "$*" in
       answer) printf '{"ok": true, "kind": "beat", "tick": "t1", "host": ["%s"], "thought": "posting it", "results": [{"do": "post_x", "status": "done", "result": {"id": "42"}}]}\n' "$ref" ;;
       failed) printf '{"ok": false, "kind": "failed", "tick": "t1", "host": ["%s"], "error": "the turn failed: boom"}\n' "$ref" ;;
       none) : ;;
+      other)
+        n=0; [ -f "$FAKE_ROOT/tick-count" ] && n="$(cat "$FAKE_ROOT/tick-count")"
+        n=$((n + 1)); echo "$n" >"$FAKE_ROOT/tick-count"
+        if [ "$n" = 1 ]; then
+          printf '{"ok": true, "kind": "beat", "tick": "t0", "host": []}\n'
+        else
+          printf '{"ok": true, "kind": "beat", "tick": "t1", "host": ["%s"], "thought": "posting it", "results": []}\n' "$ref"
+        fi ;;
+      rotate)
+        # The runs file is replaced while tell waits: shorter than the
+        # offset it measured before sending, with my beat's record in it.
+        printf '{"ok": true, "kind": "beat", "tick": "t1", "host": ["%s"], "thought": "posting it", "results": []}\n' "$ref" >"$FAKE_ROOT/state/tick/runs.jsonl" ;;
     esac >>"$FAKE_ROOT/state/tick/runs.jsonl"
     ;;
   *"bin/broker operator-note host-"*)
@@ -118,6 +130,19 @@ check "it says where the note went" grep -q "left for the mind" <<<"$out"
 fresh mindempty
 set +e; tell --mind "  " >/dev/null 2>&1; code=$?; set -e
 check "--mind refuses an empty note" [ "$code" = 1 ]
+
+# --- another beat first, then mine -------------------------------------------
+fresh other
+set +e; out="$(FAKE_BEAT=other tell --timeout 5 "post it" 2>&1)"; code=$?; set -e
+check "a beat without my ref first does not lose my answer" [ "$code" = 0 ]
+check "it still prints the thought" grep -q "thought: posting it" <<<"$out"
+
+# --- the runs file replaced while waiting ------------------------------------
+fresh rotate
+printf '{"ok": true, "kind": "idle", "pad": "%s"}\n' "$(printf 'x%.0s' $(seq 1 500))" >"$root/state/tick/runs.jsonl"
+set +e; out="$(FAKE_BEAT=rotate tell --timeout 5 "post it" 2>&1)"; code=$?; set -e
+check "a replaced runs file shorter than my offset still answers" [ "$code" = 0 ]
+check "it prints the thought from the new file" grep -q "thought: posting it" <<<"$out"
 
 if [ "$failures" -gt 0 ]; then
   printf '%d failure(s)\n' "$failures" >&2

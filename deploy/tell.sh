@@ -111,15 +111,26 @@ kick
 
 # Reads the records written since `offset`. Prints the one that held our ref
 # and exits 0 (answered) or 1 (failed); exits 3 if none yet, 4 if a beat
-# without it finished (another was running: worth starting one more).
+# without it finished (another was running: worth starting one more),
+# printing where it read to so the next poll starts there.
 check() {
   REF="$ref" OFFSET="$offset" RUNS="$RUNS" python3 -c '
 import json, os, sys
 ref, path = os.environ["REF"], os.environ["RUNS"]
 try:
     with open(path, "rb") as fh:
-        fh.seek(int(os.environ["OFFSET"]))
-        lines = fh.read().decode("utf-8", "replace").splitlines()
+        offset = int(os.environ["OFFSET"])
+        fh.seek(0, os.SEEK_END)
+        # A runs file replaced or truncated while I wait is shorter than
+        # my offset: seeking there reads nothing for ever, though the
+        # beat that held my ref may already be recorded in the new file.
+        start = offset if offset <= fh.tell() else 0
+        fh.seek(start)
+        raw = fh.read()
+        lines = raw.decode("utf-8", "replace").splitlines()
+        # Where I read to, counting only whole lines: a record still
+        # being written at the end is read again next poll, not skipped.
+        read_to = start + raw.rfind(b"\n") + 1
 except OSError:
     sys.exit(3)
 other = False
@@ -141,15 +152,22 @@ for line in lines:
         result = json.dumps(r.get("result"), ensure_ascii=False)[:300]
         print("- %s: %s  %s" % (r.get("do"), r.get("status"), result))
     sys.exit(0)
-sys.exit(4 if other else 3)'
+if other:
+    print(read_to)
+    sys.exit(4)
+sys.exit(3)'
 }
 
 deadline=$(( $(date +%s) + timeout ))
 while :; do
-  set +e; check; got=$?; set -e
+  set +e; checked="$(check)"; got=$?; set -e
   case "$got" in
-    0|1) exit "$got" ;;
-    4) offset="$(wc -c <"$RUNS" | tr -d ' ')"; kick ;;  # the beat that was running is done; ours is next
+    0|1) [ -z "$checked" ] || printf '%s\n' "$checked"; exit "$got" ;;
+    # Advance only to where check read: measuring the file again here
+    # would jump past a record written between the two, and the beat
+    # that held my ref would never be seen. The beat that was running
+    # is done; ours is next.
+    4) offset="$checked"; kick ;;
   esac
   if [ "$(date +%s)" -ge "$deadline" ]; then
     printf 'tell: no beat has answered %s after %ss; it is still in the inbox.\n' "$ref" "$timeout" >&2
