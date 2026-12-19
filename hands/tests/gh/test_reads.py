@@ -4,6 +4,7 @@ log, against the fake GitHub."""
 from __future__ import annotations
 
 from .support import TOKEN, Scratch
+from teeny_hands import hand
 from teeny_hands.gh import contributing, reads
 from teeny_hands.gh.client import GitHubApi, GitHubError, split_repo, where
 
@@ -42,6 +43,36 @@ class ClientTest(Scratch):
         # A repository named "contents" keeps its pull request and endpoint.
         self.assertEqual(where("/repos/o/contents/pulls/12/files"), "/repos/o/contents/pulls/12/files")
         self.assertEqual(where("/repos/o/contents/contents/a.md"), "/repos/o/contents/contents/…")
+
+    def test_a_base_that_would_carry_the_token_wrong_is_refused(self):
+        # The token rides in the authorization header and the path is glued
+        # onto the base: plain http would send the token in the clear, and
+        # after a query or a fragment the path would land in the wrong place.
+        for base in ("http://api.github.com",
+                     "file://localhost/tmp",
+                     "ftp://127.0.0.1",
+                     "ws://localhost",
+                     "https://api.github.com?x=1",
+                     "https://api.github.com#top",
+                     "https://api.github.com?",
+                     "https://api.github.com#",
+                     "https://user:secret@api.github.com",
+                     "https://@api.github.com",
+                     "https://api.github.com:99999",
+                     "https:///v1",
+                     "https://api.github.com\t/v3",
+                     "https://api.github.com /v3",
+                     "https://user:s@api.github.com\uff0fevil:443"):
+            with self.subTest(base=base):
+                self.configure(GITHUB_API_BASE=base)
+                with self.assertRaises(hand.HandError):
+                    GitHubApi.from_settings()
+        self.assertEqual(self.gh.requests("GET", "/user"), [])
+        self.configure(GITHUB_API_BASE="https://api.github.com")
+        GitHubApi.from_settings()
+        self.configure()  # the local fake again
+        self.me()
+        self.assertEqual(GitHubApi.from_settings().whoami()["login"], "tiny-terminal")
 
     def test_needs_the_token(self):
         self.configure(GITHUB_TOKEN=None)

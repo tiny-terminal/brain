@@ -550,7 +550,9 @@ A branch or base name a push or pull request is asked for must be one git
 can have (no component starting with a dot or ending in `.lock`, no
 trailing dot, no leading `-`, at most 200 characters) and a parent sha
 must be 40 lowercase hex digits; such a name is refused before it reaches
-git or the API instead of failing inside them.
+git or the API instead of failing inside them. `GITHUB_API_BASE` must be an
+https base (or a local fake) with no query, fragment or credentials, since
+the token rides in every call's authorization header.
 
 | Verb | | Does |
 |---|---|---|

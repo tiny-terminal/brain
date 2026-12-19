@@ -27,6 +27,36 @@ from .. import hand
 
 #: Where GitHub's API lives. `GITHUB_API_BASE` moves it (the tests' fake).
 GITHUB_API_BASE = "https://api.github.com"
+_LOCAL = ("127.0.0.1", "localhost", "::1")
+
+
+def _base(value: str | None) -> str:
+    base = (value or GITHUB_API_BASE).rstrip("/")
+    # Whitespace/control characters are stripped by urlsplit's parse but
+    # would ride in the raw base the path is glued onto, and an authority
+    # urlsplit itself refuses (NFKC-invalid) must read as a refused base,
+    # not an uncaught ValueError naming it.
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in base):
+        raise hand.HandError("GITHUB_API_BASE must be an https base with no query, fragment or credentials")
+    try:
+        parts = urllib.parse.urlsplit(base)
+    except ValueError:
+        raise hand.HandError("GITHUB_API_BASE must be an https base with no query, fragment or credentials") from None
+    if parts.scheme != "https" and not (parts.scheme == "http" and (parts.hostname or "") in _LOCAL):
+        raise hand.HandError("GITHUB_API_BASE must be https")
+    # The token rides in every call's authorization header and the path is
+    # glued onto the base, so a query, a fragment or credentials in it would
+    # put the path after them, or send the credentials along: a base is a
+    # scheme, a host and a path, only. urlsplit reports an empty
+    # query/fragment/userinfo as "", so the raw delimiters are refused too.
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    if not parts.hostname or "@" in parts.netloc or "?" in base or "#" in base \
+            or port is not None and not 1 <= port <= 65535:
+        raise hand.HandError("GITHUB_API_BASE must be an https base with no query, fragment or credentials")
+    return base
 #: The account Teeny codes as.
 DEFAULT_USER = "tiny-terminal"
 #: The name that account had until I renamed it (#793). Anyone may claim it
@@ -151,7 +181,7 @@ class GitHubApi:
 
     @classmethod
     def from_settings(cls) -> "GitHubApi":
-        return cls(hand.setting("GITHUB_API_BASE", GITHUB_API_BASE) or GITHUB_API_BASE, hand.require("GITHUB_TOKEN"))
+        return cls(_base(hand.setting("GITHUB_API_BASE", GITHUB_API_BASE)), hand.require("GITHUB_TOKEN"))
 
     # --- transport ----------------------------------------------------------------------
 
