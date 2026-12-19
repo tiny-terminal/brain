@@ -34,6 +34,11 @@ FINALIZED = {"commitment": "finalized"}
 SLOT_SECONDS = 0.4
 #: How far getBlocks is asked to look in one call.
 WINDOW = 1000
+#: The most of one RPC answer read: a getBlocks window is a thousand slot
+#: numbers and a getBlock with no transactions is smaller still, so a
+#: megabyte is already far more than a real answer. A bigger one is
+#: unreadable, not a reason to read it all into memory first.
+MAX_RESPONSE_BYTES = 1024 * 1024
 
 
 def seed_hash(round_id: int, blockhash: str) -> str:
@@ -66,7 +71,10 @@ def _http(method: str, params: list[Any]) -> Any:
     request = urllib.request.Request(url, data=body, headers={"content-type": "application/json"}, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=solana.TIMEOUT_SECONDS) as response:
-            payload = json.loads(response.read() or b"{}")
+            body = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(body) > MAX_RESPONSE_BYTES:
+                raise hand.HandError(f"{method}: the giveaway RPC sent something unreadable")
+            payload = json.loads(body or b"{}")
     except urllib.error.HTTPError as exc:
         raise hand.HandError(f"{method}: the giveaway RPC answered HTTP {exc.code}") from None
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):

@@ -227,6 +227,29 @@ class DrawOrderTest(unittest.TestCase):
                         draw._http("getSlot", [draw.FINALIZED])
         self.assertIn("sent something unreadable", str(caught.exception))
 
+    def test_an_rpc_answer_over_the_bound_is_unreadable_not_read_whole(self):
+        # The RPC is a setting, not a trusted host: an answer with no end
+        # must not be read into memory whole before it is judged.
+        from unittest import mock
+
+        from teeny_hands import hand
+
+        asked = []
+        body = b"x" * (draw.MAX_RESPONSE_BYTES + 1)
+
+        def read(n=-1):
+            asked.append(n)
+            return body if n < 0 else body[:n]
+
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.side_effect = read
+        with mock.patch.object(draw.hand, "setting", return_value="http://127.0.0.1/rpc"), \
+                mock.patch.object(draw.urllib.request, "urlopen", return_value=response):
+            with self.assertRaises(hand.HandError) as caught:
+                draw._http("getSlot", [draw.FINALIZED])
+        self.assertIn("sent something unreadable", str(caught.exception))
+        self.assertEqual(asked, [draw.MAX_RESPONSE_BYTES + 1])
+
     def test_a_slot_that_is_not_a_plain_number_is_no_seed(self):
         # The seed slot decides the draw, so an RPC answer that names it
         # with a bool, a fraction, a string or a slot outside the range
