@@ -34,12 +34,32 @@ _REPO = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
 
 
 def _base(name: str, default: str) -> str:
+    """A base (`SLOPCASH_API_BASE`/`SLOPCASH_IDENTITY_BASE`/`GITHUB_API_BASE`),
+    checked before the session cookie or the GitHub token is sent to it:
+    https (or a local fake over http), a host, a possible port, and no
+    query, fragment or credentials. Paths are glued onto this base, so a
+    query or fragment in it would put the path after them -- a call to the
+    wrong address -- and an impossible port, whitespace one parse strips
+    but another may not, or an authority `urlsplit` itself refuses would
+    only fail later and stranger. Empty query/fragment count: `urlsplit`
+    reports those as "", so the raw delimiters are refused too."""
     value = (hand.setting(name, default) or default).rstrip("/")
-    parts = urllib.parse.urlsplit(value)
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise hand.HandError(f"{name} must be an https base with no query, fragment or credentials")
+    try:
+        parts = urllib.parse.urlsplit(value)
+    except ValueError:
+        raise hand.HandError(f"{name} must be an https base with no query, fragment or credentials") from None
     host = (parts.hostname or "").lower()
-    ok_scheme = parts.scheme == "https" or (parts.scheme == "http" and host in _LOCAL)
-    if not ok_scheme or not host or parts.username is not None or parts.password is not None:
+    if parts.scheme != "https" and not (parts.scheme == "http" and host in _LOCAL):
         raise hand.HandError(f"{name} must be https")
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    if not host or "@" in parts.netloc or "?" in value or "#" in value \
+            or port is not None and not 1 <= port <= 65535:
+        raise hand.HandError(f"{name} must be an https base with no query, fragment or credentials")
     return value
 
 

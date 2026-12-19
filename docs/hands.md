@@ -1568,7 +1568,12 @@ Contributors open pull requests against the repository and Slopbot
 because slop.cash has none by design. Reads are public. `GITHUB_TOKEN` is
 optional, only raises GitHub's read rate limit, and is sent only to
 `api.github.com`. Posting a review comment on GitHub stays with
-`hands/gh comment`.
+`hands/gh comment`. The bases (`SLOPCASH_API_BASE`,
+`SLOPCASH_IDENTITY_BASE`, `GITHUB_API_BASE`) must be https (or a local fake
+over http) with a host and a possible port, and carry no query, fragment,
+credentials or whitespace: paths are glued onto them, so anything else
+would put the path -- and the session cookie or token -- at the wrong
+address, and such a base is refused before any call is built.
 
 | Verb | | Does |
 |---|---|---|

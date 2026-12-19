@@ -8,7 +8,7 @@ from .support import (
     GITHUB_TOKEN, PROJECT, REPO, SLOPBOT, SLOPBOT_REVIEW, Scratch, comment, listed, manifest, pull,
 )  # fmt: skip
 from teeny_hands import hand
-from teeny_hands.slopcash import reads
+from teeny_hands.slopcash import client, reads
 
 
 class ProjectTest(Scratch):
@@ -213,3 +213,44 @@ class SubmissionTest(Scratch):
         sha = "a" * 40
         self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/check-runs", {"total_count": 0, "check_runs": []})
         self.assertEqual(reads.submission(7, REPO)["checks"]["state"], "none")
+
+class BaseTest(Scratch):
+    def test_a_base_that_would_glue_the_path_wrong_is_refused(self):
+        # Paths are glued onto SLOPCASH_API_BASE/SLOPCASH_IDENTITY_BASE/
+        # GITHUB_API_BASE and the calls carry the session cookie or the
+        # GitHub token, so a query/fragment in the base puts the path
+        # after it; an impossible port, whitespace and an authority
+        # urlsplit itself refuses must not be handed either.
+        for bad in (
+            "https://slop.cash?x=1",
+            "https://slop.cash#top",
+            "https://slop.cash?",
+            "https://slop.cash#",
+            "https://slop.cash:99999",
+            "https://slop.cash:0",
+            "https://slop.cash:abc",
+            "https://slop.cash\t/x",
+            "https://slop.cash /x",
+            "https://user:s@slop.cash\uff0fevil:443",
+            "https://[bad]",
+            "http://slop.cash",
+            "https://user:secret@slop.cash",
+            "https:///x",
+        ):
+            self.configure(SLOPCASH_API_BASE=bad)
+            with self.subTest(base=bad), self.assertRaises(hand.HandError):
+                client.site()
+        self.configure(SLOPCASH_IDENTITY_BASE="https://identity.slop.cash?x=1")
+        with self.assertRaises(hand.HandError):
+            client.identity()
+        self.configure(GITHUB_API_BASE="https://api.github.com#top")
+        with self.assertRaises(hand.HandError):
+            client.github()
+        self.assertEqual(self.slop.seen, [])
+        self.assertEqual(self.idp.seen, [])
+        self.assertEqual(self.gh.seen, [])
+        for good in ("https://slop.cash", "https://slop.cash/", "http://127.0.0.1:8123", "http://localhost:8123"):
+            self.configure(SLOPCASH_API_BASE=good)
+            self.assertEqual(client.api_base(), good.rstrip("/"))
+        self.configure(SLOPCASH_IDENTITY_BASE="https://identity.slop.cash")
+        self.assertEqual(client.identity_base(), "https://identity.slop.cash")
