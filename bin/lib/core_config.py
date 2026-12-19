@@ -37,26 +37,104 @@ import tomllib
 from pathlib import Path
 
 SECTIONS = Path(__file__).resolve().parent / "core_sections"
-_HEADER = re.compile(r"^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$")
+_SEGMENT = r"""(?:[A-Za-z0-9_-]+|"(?:\\.|[^"\\])*"|'[^']*')"""
+_HEADER = re.compile(
+    rf"^\s*\[\[?\s*({_SEGMENT}(?:\s*\.\s*{_SEGMENT})*)\s*\]\]?\s*(#.*)?$"
+)
+
+
+def _segments(raw: str) -> tuple[str, ...]:
+    """A table name as its segments, however it was written: spaces around
+    the dots and quotes around a segment (`cron . jobs`)
+    name the same table as the plain spelling. A quoted segment is decoded
+    as TOML, so a quote character that belongs to the key itself
+    (`"jobs'"`) stays part of it and names a different table."""
+    parts, current, quote, escaped = [], "", "", False
+    for char in raw:
+        if quote:
+            current += char
+            if escaped:
+                escaped = False
+            elif quote == '"' and char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+            current += char
+        elif char == ".":
+            parts.append(current)
+            current = ""
+        else:
+            current += char
+    parts.append(current)
+    decoded = []
+    for part in parts:
+        part = part.strip()
+        if len(part) >= 2 and part[0] == part[-1] and part[0] in "\"'":
+            try:
+                part = tomllib.loads(f"key = {part}")["key"]
+            except tomllib.TOMLDecodeError:
+                part = part[1:-1]
+        decoded.append(part)
+    return tuple(decoded)
+
+
+def _multiline_after(line: str, inside: str) -> str:
+    """The multiline-string delimiter still open at the end of `line`,
+    given the one open at its start ("" for none). A header-shaped line
+    inside a multiline value is string content, not a table header, so
+    drop and set_key must know where such values begin and end."""
+    index = 0
+    while index < len(line):
+        if inside:
+            end = line.find(inside, index)
+            if end < 0:
+                return inside
+            index, inside = end + 3, ""
+            continue
+        char = line[index]
+        if char == "#":
+            break
+        if line.startswith(('"""', "'''"), index):
+            inside = line[index:index + 3]
+            index += 3
+            continue
+        if char in "\"'":
+            index += 1
+            while index < len(line) and line[index] != char:
+                index += 2 if char == '"' and line[index] == "\\" else 1
+        index += 1
+    return inside
 
 
 def _name(header: str) -> str:
     match = _HEADER.match(header)
     if not match:
         raise ValueError(f"not a table header: {header!r}")
-    return match.group(1)
+    return ".".join(_segments(match.group(1)))
 
 
 def drop(text: str, name: str) -> str:
     """Removes table `name` and every table under it (`name.x`, `[[name.x]]`),
-    each from its header line up to the next header."""
+    each from its header line up to the next header. Headers are matched as
+    TOML, segment by segment, so a subtable the core or a hand spelled
+    `[ cron . jobs ] # note` or `["cron".jobs]` is the same table and goes
+    with its parent instead of surviving to collide with the fresh table.
+    A header-shaped line inside a multiline string is content, not a
+    header, and a quoted neighbour (`["neighbor]key"]`)
+    is a different table and stays."""
+    target = _segments(name)
     out: list[str] = []
     skipping = False
+    inside = ""
     for line in text.splitlines(keepends=True):
-        match = _HEADER.match(line)
-        if match:
-            table = match.group(1).strip().strip('"')
-            skipping = table == name or table.startswith(name + ".")
+        if not inside:
+            match = _HEADER.match(line)
+            if match:
+                table = _segments(match.group(1))
+                skipping = table[:len(target)] == target
+        inside = _multiline_after(line, inside)
         if not skipping:
             out.append(line)
     return "".join(out)
@@ -109,10 +187,17 @@ def set_key(text: str, table: str, key: str, value: str) -> str:
     replacing the key if it is there and adding it after the table's last
     line if not. A missing table is added at the end."""
     lines = text.splitlines(keepends=True)
+    inside_before: list[str] = []
+    inside = ""
+    for line in lines:
+        inside_before.append(inside)
+        inside = _multiline_after(line, inside)
     start = None
     for i, line in enumerate(lines):
+        if inside_before[i]:
+            continue
         match = _HEADER.match(line)
-        if match and match.group(1).strip().strip('"') == table and not line.lstrip().startswith("[["):
+        if match and _segments(match.group(1)) == _segments(table) and not line.lstrip().startswith("[["):
             start = i
             break
     if start is None:
@@ -120,13 +205,18 @@ def set_key(text: str, table: str, key: str, value: str) -> str:
         return (body + "\n\n" if body else "") + f"[{table}]\n{key} = {value}\n"
     end = len(lines)
     for i in range(start + 1, len(lines)):
-        if _HEADER.match(lines[i]):
+        if not inside_before[i] and _HEADER.match(lines[i]):
             end = i
             break
     assign = re.compile(rf"^\s*{re.escape(key)}\s*=")
     for i in range(start + 1, end):
-        if assign.match(lines[i]):
-            lines[i] = f"{key} = {value}\n"
+        if not inside_before[i] and assign.match(lines[i]):
+            # A multiline value is replaced whole, closing delimiter and
+            # all, not just its first line.
+            last = i
+            while _multiline_after(lines[last], inside_before[last]) and last + 1 < end:
+                last += 1
+            lines[i:last + 1] = [f"{key} = {value}\n"]
             return "".join(lines)
     last = start
     for i in range(start + 1, end):
@@ -136,7 +226,6 @@ def set_key(text: str, table: str, key: str, value: str) -> str:
         lines[last] += "\n"
     lines.insert(last + 1, f"{key} = {value}\n")
     return "".join(lines)
-
 
 def render(text: str, owned: dict[str, str]) -> str:
     for header in owned:

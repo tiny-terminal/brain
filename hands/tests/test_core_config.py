@@ -403,6 +403,28 @@ class CoreConfigTest(unittest.TestCase):
         text = "[a]\nx = 1\n[a.b]\ny = 2\n[[a.c]]\nz = 3\n[ab]\nw = 4\n"
         self.assertEqual(core_config.drop(text, "a"), "[ab]\nw = 4\n")
 
+    def test_drop_and_set_key_read_headers_as_toml(self):
+        # A subtable spelled with spaces around its dots is the same table
+        # and goes with the drop; a quoted neighbour and a header-shaped
+        # line inside a multiline string are not that table and stay.
+        text = (
+            '[agent]\nnote = """\n[cron.jobs]\n"""\n'
+            "[cron]\nx = 1\n[ cron . jobs ] # by hand\ny = 2\n"
+            '["neighbor]key"]\nz = 3\n[cron."jobs\'"]\nw = 4\n')
+        doc = tomllib.loads(core_config.drop(text, "cron.jobs"))
+        self.assertIn("[cron.jobs]", doc["agent"]["note"])
+        self.assertEqual(doc["cron"], {"x": 1, "jobs'": {"w": 4}})
+        self.assertEqual(doc["neighbor]key"], {"z": 3})
+        # set_key neither replaces an assignment inside a multiline value
+        # nor leaves the tail of a multiline value it replaces behind.
+        text = '[memory]\nnote = """\nembedding_model = "fake"\n"""\nembedding_model = "old"\n'
+        doc = tomllib.loads(core_config.set_key(text, "memory", "embedding_model", '"new"'))
+        self.assertEqual(doc["memory"]["embedding_model"], "new")
+        self.assertIn("fake", doc["memory"]["note"])
+        text = '[memory]\nembedding_model = """\nold\n"""\nother = 1\n'
+        doc = tomllib.loads(core_config.set_key(text, "memory", "embedding_model", '"new"'))
+        self.assertEqual(doc["memory"], {"embedding_model": "new", "other": 1})
+
     def test_two_sections_cannot_claim_one_table(self):
         sections = Path(self.tmp.name) / "sections"
         sections.mkdir()
