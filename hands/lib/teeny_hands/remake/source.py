@@ -17,6 +17,7 @@ folder root, state/media/<root>/ (`remake`), one folder per video.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -106,7 +107,12 @@ def source_fields(got: Json, url: str) -> Json:
         out[key] = clean_text(source.get(key), cap) or None
     for key in ("seconds", "views", "age_limit", "width", "height"):
         value = source.get(key)
-        out[key] = value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+        # A plain finite non-negative number, or unknown: an infinite views
+        # count would win every chart ordering and write invalid JSON, and a
+        # negative length or size is not a fact about the source.
+        plain = (isinstance(value, (int, float)) and not isinstance(value, bool)
+                 and 0 <= value <= 10**15 and math.isfinite(value))
+        out[key] = value if plain else None
     out["live"] = source.get("live") is True
     return out
 
