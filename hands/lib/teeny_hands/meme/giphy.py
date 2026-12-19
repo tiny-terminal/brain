@@ -33,6 +33,27 @@ from typing import Any, Mapping
 from .. import hand
 
 GIPHY_API_BASE = "https://api.giphy.com"
+_LOCAL = ("127.0.0.1", "localhost", "::1")
+
+
+def _base(value: str | None) -> str:
+    base = (value or GIPHY_API_BASE).rstrip("/")
+    parts = urllib.parse.urlsplit(base)
+    if parts.scheme != "https" and (parts.hostname or "") not in _LOCAL:
+        raise hand.HandError("GIPHY_API_BASE must be https")
+    # The key rides in every call's query and the path is glued onto the
+    # base, so a query, a fragment or credentials in it would put the path
+    # (and the key) after them, or send the credentials along: a base is a
+    # scheme, a host and a path, only. urlsplit reports an empty
+    # query/fragment/userinfo as "", so the raw delimiters are refused too.
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    if not parts.hostname or "@" in parts.netloc or "?" in base or "#" in base \
+            or port is not None and not 1 <= port <= 65535:
+        raise hand.HandError("GIPHY_API_BASE must be an https base with no query, fragment or credentials")
+    return base
 TIMEOUT_SECONDS = 20.0
 MAX_ANSWER_BYTES = 2 * 1024 * 1024
 #: What `x post` accepts as gif_id.
@@ -120,7 +141,7 @@ def search(query: Any, limit: int = DEFAULT_RESULTS) -> dict[str, Any]:
     key = hand.setting("GIPHY_API_KEY")
     if not key:
         raise hand.Refused("GIF search is unavailable: no Giphy key is configured (GIPHY_API_KEY)", rule="unavailable")
-    base = (hand.setting("GIPHY_API_BASE", GIPHY_API_BASE) or GIPHY_API_BASE).rstrip("/")
+    base = _base(hand.setting("GIPHY_API_BASE", GIPHY_API_BASE))
     params = urllib.parse.urlencode({"api_key": key, "q": query, "limit": str(limit), "offset": "0",
                                      "rating": "pg", "lang": "en"})
     status, body = _get(f"{base}/v1/gifs/search?{params}")

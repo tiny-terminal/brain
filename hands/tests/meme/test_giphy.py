@@ -140,6 +140,31 @@ class GifSearchTest(Scratch):
         self.assertIn("could not reach Giphy", str(caught.exception))
         self.assertNotIn(KEY, str(caught.exception))
 
+    def test_a_base_that_would_carry_the_key_wrong_is_refused(self):
+        # The key rides in the query and the path is glued onto the base:
+        # plain http would send the key in the clear, and after a query or
+        # a fragment the path (and the key) would land in the wrong place.
+        fake = FakeGiphy()
+        for base in ("http://api.giphy.com",
+                     "https://api.giphy.com?x=1",
+                     "https://api.giphy.com#top",
+                     "https://api.giphy.com?",
+                     "https://api.giphy.com#",
+                     "https://user:secret@api.giphy.com",
+                     "https://@api.giphy.com",
+                     "https://api.giphy.com:99999",
+                     "https:///v1"):
+            with self.subTest(base=base):
+                self.env(GIPHY_API_BASE=base)
+                with self.assertRaises(hand.HandError):
+                    self.search(fake)
+        self.assertEqual(fake.urls, [])
+        self.env(GIPHY_API_BASE="https://api.giphy.com")
+        self.search(fake)
+        self.env(GIPHY_API_BASE="http://127.0.0.1:9")
+        self.search(fake)
+        self.assertEqual(len(fake.urls), 2)
+
     def test_the_cli_takes_the_query_and_a_bounded_max(self):
         from teeny_hands.meme import cli
 
