@@ -281,6 +281,13 @@ assert "evolve" in brain and "evolve-credit" in brain and "evolve-watch" not in 
 assert "evolve" not in pinned and "evolve-credit" not in pinned and "evolve-watch" in pinned' "$repo/brain/cron.toml" "$repo/evals/cron.pinned.toml"
 check "and the schedule passes seed-cron --check" env -u TEENY_ROOT "$repo/bin/seed-cron" --check --file "$repo/brain/cron.toml"
 
+check "an abbreviation in a where names no path, a file name does" python3 -c 'import sys
+sys.path.insert(0, sys.argv[1] + "/bin/lib")
+import evolve_route as r
+assert r.where_paths("e.g. the gate, i.e. version 1.2") == [], r.where_paths("e.g. the gate")
+assert r.names_fence("e.g. the gate") is True
+assert r.where_paths("fix bin/lib/evolve_gate.py or README.md") == ["bin/lib/evolve_gate.py", "README.md"]' "$repo"
+
 if [ "$failures" -gt 0 ]; then
   printf '%d failure(s)\n' "$failures" >&2
   exit 1

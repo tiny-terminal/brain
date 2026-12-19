@@ -357,9 +357,11 @@ def destination(item: Any, tree: Path, patterns: Sequence[str], frozen_to_mind: 
 
 
 def where_paths(text: str) -> list[str]:
-    """The paths a proposer's `where` (free words) names."""
+    """The paths a proposer's `where` (free words) names. An abbreviation
+    (`e.g.`, `i.e.`) or a version (`1.2`) is dotted but names no path."""
     found = (p.rstrip(".") for p in re.findall(r"[A-Za-z0-9_.][A-Za-z0-9_./*-]*", text))
-    return [p for p in found if "/" in p or "." in p]
+    return [p for p in found if "/" in p or ("." in p and not re.fullmatch(
+        r"(?:[A-Za-z]\.)+[A-Za-z]|[0-9]+(?:\.[0-9]+)+", p))]
 
 
 def names_fence(text: str) -> bool:
