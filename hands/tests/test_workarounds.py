@@ -222,6 +222,15 @@ class FileTest(Scratch):
         self.assertIsNone(requests.release_pr(filed["id"], "x"))
 
 
+class ToolConfigTest(Scratch):
+    def test_a_tool_config_that_names_a_key_twice_names_no_stand_in(self):
+        got = workarounds._tool('{"stands_in_for": "guard check links"}', "link-dodge")
+        self.assertEqual((got.kind, got.name, got.key), ("tool", "link-dodge", "guard:check:links"))
+        for text in ('{"stands_in_for": "moltbook dispatch ids", "stands_in_for": "guard check links"}',
+                     '{"stands_in_for": "guard check links", "note": 1, "note": 2}'):
+            self.assertIsNone(workarounds._tool(text, "link-dodge"))
+
+
 class DigestTest(Scratch):
     def test_only_asks_open_for_seven_days_are_listed(self):
         self.skill("id-gate")

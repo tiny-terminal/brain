@@ -177,9 +177,20 @@ def _text(fd: int, *path: str) -> str | None:
         os.close(folder)
 
 
+def _no_repeats(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """object_pairs_hook: a repeated key makes the config unreadable instead
+    of silently keeping the last value (a second "stands_in_for")."""
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"repeated key {key!r}")
+        out[key] = value
+    return out
+
+
 def _tool(text: str | None, name: str) -> StandIn | None:
     try:
-        value = json.loads(text) if text else None
+        value = json.loads(text, object_pairs_hook=_no_repeats) if text else None
     except ValueError:
         return None
     if isinstance(value, dict) and isinstance(value.get(FIELD), str):
