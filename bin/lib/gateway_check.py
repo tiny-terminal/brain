@@ -210,11 +210,15 @@ def audit(text: str) -> tuple[str, str]:
     by = {"critical": [], "warn": []}
     info = 0
     for f in findings:
-        sev = str(f.get("severity", "")) if isinstance(f, dict) else ""
+        sev = str(f.get("severity", "")).strip().lower() if isinstance(f, dict) else ""
         if sev in by:
             by[sev].append(str(f.get("checkId", "?")))
-        else:
+        elif sev == "info":
             info += 1
+        else:
+            # A severity this code does not know is the operator's to read,
+            # never silently informational.
+            by["warn"].append(str(f.get("checkId", "?")) if isinstance(f, dict) else "?")
     if by["critical"]:
         return "fail", "critical finding(s): " + ", ".join(sorted(set(by["critical"])))
     if by["warn"]:

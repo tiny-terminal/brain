@@ -811,6 +811,13 @@ audit_doctor '{"summary": {"critical": 0, "warn": 0, "info": 1}, "findings": [{"
 check "a clean security audit passes" grep -q '^ok   openclaw security audit: no critical or warning findings (1 informational)' "$scratch/doctor.log"
 audit_doctor '{"findings": [{"checkId": "tools.exec.fs_tools_disabled_but_exec_enabled", "severity": "warn"}]}' || true
 check "an audit warning only warns" grep -q '^warn openclaw security audit: warning(s): tools.exec.fs_tools_disabled_but_exec_enabled' "$scratch/doctor.log"
+if audit_doctor '{"findings": [{"checkId": "gateway.bind_no_auth", "severity": "Critical"}]}'; then
+  fail "a critical audit finding spelled Critical fails the doctor (it passed)"
+else
+  check "a critical audit finding spelled Critical fails the doctor" grep -q '^FAIL openclaw security audit: critical finding(s): gateway.bind_no_auth' "$scratch/doctor.log"
+fi
+audit_doctor '{"findings": [{"checkId": "x.odd", "severity": "error"}]}' || true
+check "an audit severity the doctor does not know warns, not passes as informational" grep -q '^warn openclaw security audit: warning(s): x.odd' "$scratch/doctor.log"
 if audit_doctor '{"findings": [{"checkId": "gateway.bind_no_auth", "severity": "critical"}]}'; then
   fail "a critical audit finding fails the doctor (it passed)"
 else
