@@ -36,6 +36,20 @@ from teeny_hands import hand  # noqa: E402
 
 Json = dict[str, Any]
 
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A wallet answer naming `sol` twice would show only its last balance as true right now, and an x402 answer naming `base_usdc` twice would state only its last rail balance."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 #: The beat's block, at most.
 BLOCK_CHARS = 1500
 #: Each dream section, at most.
@@ -141,7 +155,7 @@ def _run_hand(*argv: str) -> Json:
     hands = Path(os.environ.get("TEENY_HANDS") or CODE / "hands")
     proc = subprocess.run([str(hands / argv[0]), *argv[1:]], capture_output=True, text=True, timeout=HAND_TIMEOUT,
                           stdin=subprocess.DEVNULL)
-    got = json.loads(proc.stdout or "{}")
+    got = _loads(proc.stdout or "{}")
     if proc.returncode != 0 or not isinstance(got, dict):
         raise RuntimeError(str(got.get("error") or got.get("refused") or "failed") if isinstance(got, dict) else "failed")
     return got
