@@ -156,8 +156,10 @@ def _folders(fd: int) -> list[str]:
     return out
 
 
-def _text(fd: int, *path: str) -> str | None:
-    """A plain file under FD, at most MAX_BYTES, as text; None otherwise."""
+def _text(fd: int, *path: str, strict: bool = False) -> str | None:
+    """A plain file under FD, at most MAX_BYTES, as text; None otherwise.
+    STRICT refuses a file that is not UTF-8 instead of reading it with
+    replacement characters."""
     folder = os.dup(fd)
     try:
         for step in path[:-1]:
@@ -168,10 +170,10 @@ def _text(fd: int, *path: str) -> str | None:
         try:
             if not stat.S_ISREG(os.fstat(f).st_mode):
                 return None
-            return os.read(f, MAX_BYTES).decode("utf-8", "replace")
+            return os.read(f, MAX_BYTES).decode("utf-8", "strict" if strict else "replace")
         finally:
             os.close(f)
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
     finally:
         os.close(folder)
@@ -210,14 +212,22 @@ def scan() -> list[StandIn]:
             os.close(skills)
     named = {s.name for s in found if s.kind == "skill"}
     found += [s for s in SEEDS if s.name in present and s.name not in named]
-    merged = hand.root() / "home" / "tools"
-    for path in sorted(merged.glob("*/config.json")) if merged.is_dir() else []:
+    # A merged tool is read the way the mind's own are: never through a
+    # link (a linked folder or config names a file outside home/tools),
+    # at most MAX_BYTES of it, and only a plain file, so a FIFO cannot
+    # hold the scan open and a huge config is not read whole first.
+    try:
+        merged = os.open(hand.root() / "home" / "tools", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        merged = None
+    if merged is not None:
         try:
-            got = _tool(path.read_text(encoding="utf-8")[:MAX_BYTES], path.parent.name)
-        except OSError:
-            got = None
-        if got:
-            found.append(got)
+            for name in _folders(merged):
+                got = _tool(_text(merged, name, "config.json", strict=True), name)
+                if got:
+                    found.append(got)
+        finally:
+            os.close(merged)
     tools = _dir(TOOLS)
     if tools is not None:
         try:

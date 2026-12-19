@@ -111,6 +111,17 @@ class ScanTest(Scratch):
         self.assertEqual(self.found(), [])
         self.assertTrue((self.skills / "linked").is_symlink(), "a link the mind left is not touched")
         self.assertFalse((self.home / "repo").exists(), "reading the tools makes no repo/ folder")
+        # A merged tool is read the same way: a linked folder, or a real
+        # folder whose config.json is a link, names a file outside
+        # home/tools and names no stand-in.
+        merged = self.root / "home" / "tools"
+        merged.mkdir(parents=True)
+        (outside / "config.json").write_text(json.dumps({"stands_in_for": "gh comment owner"}))
+        (merged / "linked-tool").symlink_to(outside, target_is_directory=True)
+        real_tool = merged / "real-tool"
+        real_tool.mkdir()
+        (real_tool / "config.json").symlink_to(outside / "config.json")
+        self.assertEqual(self.found(), [])
 
     def test_the_two_old_workarounds_are_seeded_while_their_skill_is_there(self):
         self.assertEqual(self.found(), [])
