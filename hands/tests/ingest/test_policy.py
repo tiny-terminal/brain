@@ -267,6 +267,18 @@ class ListingEntryTest(unittest.TestCase):
         self.assertIsNone(policy.listing_entry({"url": "https://www.tiktok.com/@a/video/1"}))
         self.assertIsNone(policy.listing_entry("nope"))
 
+    def test_a_torn_duration_is_an_unknown_length_not_a_crash_or_a_non_number(self):
+        # A listing is not refused for length, so Infinity, NaN, a negative
+        # or a number too large to read is seconds: null, the entry kept.
+        for bad in (float("inf"), float("nan"), -5, 10**400, True, "12"):
+            with self.subTest(duration=bad):
+                got = policy.listing_entry({"url": "https://www.tiktok.com/@a/video/1", "id": "1",
+                                            "duration": bad})
+                self.assertIsNone(got["seconds"])
+        got = policy.probe_fields({"id": "1", "duration": float("inf")}, "tiktok",
+                                  "https://www.tiktok.com/@a/video/1")
+        self.assertIsNone(got["seconds"])
+
     def test_a_listing_may_not_be_a_video_on_a_host_off_the_list(self):
         self.assertEqual(policy.listing_entry({"webpage_url": "https://www.tiktok.com/@a/video/1", "id": "1"})["video_id"], "1")
 

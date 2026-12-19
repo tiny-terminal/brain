@@ -19,6 +19,7 @@ it runs.
 from __future__ import annotations
 
 import datetime as _dt
+import math
 import re
 import secrets
 from typing import Any, Iterable
@@ -224,6 +225,23 @@ def _count(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 10**13 else None
 
 
+def _seconds(value: Any) -> float | None:
+    """A duration yt-dlp reported, to three decimals; None when it is not a
+    length (missing, not a number, negative, or not finite). A listing entry
+    is not refused for its length the way a probed video is, so a torn
+    duration there is an unknown length, not Infinity or NaN in the answer
+    (neither is JSON) and not a crash on a number too large to read."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        seconds = float(value)
+    except OverflowError:
+        return None
+    if not math.isfinite(seconds) or seconds < 0:
+        return None
+    return round(seconds, 3) or 0.0
+
+
 def _published(info: dict) -> str | None:
     stamp = info.get("timestamp")
     if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) and 0 < stamp < 4_102_444_800:
@@ -264,7 +282,7 @@ def probe_fields(info: dict, source: str, url: str) -> dict[str, Any]:
         "url": _own_url(info, url),
         "title": _text(info.get("title")),
         "uploader": _text(info.get("uploader") or info.get("channel") or info.get("creator"), 100),
-        "seconds": round(float(seconds), 3) if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) else None,
+        "seconds": _seconds(seconds),
         "views": _count(info.get("view_count")),
         "age_limit": info.get("age_limit") if isinstance(info.get("age_limit"), int) and not isinstance(info.get("age_limit"), bool) else 0,
         "live": bool(info.get("is_live")) or info.get("live_status") in ("is_live", "is_upcoming", "post_live"),
@@ -300,7 +318,7 @@ def listing_entry(entry: Any) -> dict[str, Any] | None:
         "video_id": video_id,
         "title": _text(entry.get("title")),
         "uploader": _text(entry.get("uploader") or entry.get("channel") or entry.get("creator"), 100),
-        "seconds": round(float(seconds), 3) if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) else None,
+        "seconds": _seconds(seconds),
         "views": _count(entry.get("view_count")),
         "published_at": _published(entry),
     }
