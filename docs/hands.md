@@ -3581,6 +3581,8 @@ that; at Exa's $0.007 to $0.012 a search it is under $0.05 a day.
 
 ## `surplus`: spare SOL, swept to the surplus wallet
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 The surplus wallet (`SURPLUS_ADDRESS`, an EVM address) is what funds Teeny,
 and it takes only USDC on Base. `hands/surplus` moves Teeny's spare SOL there
 in two steps, each through `hands/wallet` and every rule and cap it keeps.
