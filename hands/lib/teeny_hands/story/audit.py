@@ -104,6 +104,12 @@ class Resolver:
                 target = (root / key).resolve()
                 if not target.is_relative_to(root):
                     return "outside the checkout"
+                # secrets/ sits inside the checkout on the box, and
+                # .git/config can carry a token in its remote: a beat
+                # citing either -- directly or through a link -- is not
+                # sourced from a file anyone may check.
+                if target.relative_to(root).parts[:1] in (("secrets",), (".git",)):
+                    return "not a file a beat may cite"
                 return None if target.is_file() else "no such file"
             except (ValueError, OSError, RuntimeError):
                 return "no such file"

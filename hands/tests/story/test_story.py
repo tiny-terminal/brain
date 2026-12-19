@@ -608,6 +608,27 @@ class AuditTest(StoryScratch):
         self.assertEqual(flagged, {bad_ref: "no such file"})
         self.assertFalse(got["clean"])
 
+    def test_a_secret_file_inside_the_checkout_is_not_a_source(self):
+        # secrets/ sits inside my checkout on the box (hand.secrets_dir),
+        # so the inside-the-checkout check alone let a beat cite
+        # file:secrets/teeny.env -- or a link to it, or .git/config, whose
+        # remote can carry a token -- and pass the audit as sourced from a
+        # file nobody may read. A plain state file still resolves.
+        (self.root / "secrets").mkdir(exist_ok=True)
+        (self.root / "secrets" / "teeny.env").write_text("KEY=dummy\n")
+        (self.root / ".git").mkdir(exist_ok=True)
+        (self.root / ".git" / "config").write_text("[remote \"origin\"]\n")
+        (self.root / "notes.md").symlink_to(self.root / "secrets" / "teeny.env")
+        (self.root / "state" / "health.json").write_text("{}\n")
+        store.beat({**BEAT, "refs": ["file:secrets/teeny.env", "file:notes.md",
+                                     "file:.git/config", "file:state/health.json"]})
+        got = audit.audit("rent")
+        flagged = {u["ref"]: u["why"] for u in got["storylines"][0]["unsourced"]}
+        self.assertEqual(flagged, {"file:secrets/teeny.env": "not a file a beat may cite",
+                                   "file:notes.md": "not a file a beat may cite",
+                                   "file:.git/config": "not a file a beat may cite"})
+        self.assertFalse(got["clean"])
+
     def test_a_ledger_table_i_cannot_read_is_unsourced_instead_of_crashing(self):
         # A table left in an older shape (no id column, no source/metric)
         # resolves nothing: the audit flags the refs it cannot check and
