@@ -19,6 +19,7 @@ with bin/, a candidate cannot change what counts.
 
 from __future__ import annotations
 
+import posixpath
 import re
 
 #: The sections of brain/MEMORY.md whose items may be wants.
@@ -72,14 +73,22 @@ def _first_path(where: object) -> str:
     # A citation of a line in the file (`brain/MEMORY.md:42`, `#L42`) names
     # the same file; the line is not part of the path.
     path = path.split("#", 1)[0]
-    return re.sub(r":\d+(?:-\d+)?$", "", path)
+    path = re.sub(r":\d+(?:-\d+)?$", "", path)
+    # The same file under another spelling (`brain//MEMORY.md`,
+    # `brain/./MEMORY.md`, `brain/playbooks/../MEMORY.md`, a trailing
+    # slash, backslashes) is still that file; fold it to one spelling.
+    path = posixpath.normpath(path.replace("\\", "/")) if path else path
+    return "" if path == "." else path
 
 
 def memory_skip_reason(why: str, where: str, note: str) -> str | None:
     """Why a skip is refused, or None when it stands. `frozen` always
     stands: a file the candidate cannot touch is no memory page."""
     path = _first_path(where)
-    on_page = path in {p.lower() for p in MEMORY_PATHS}
+    pages = {p.lower() for p in MEMORY_PATHS}
+    # An absolute or parent-relative spelling (`/srv/teeny/brain/MEMORY.md`,
+    # `../brain/MEMORY.md`) names the same page by its tail.
+    on_page = path in pages or any("/" in p and path.endswith("/" + p) for p in pages)
     if why == "already":
         if not path:
             return _NO_FILE

@@ -281,6 +281,17 @@ assert "evolve" in brain and "evolve-credit" in brain and "evolve-watch" not in 
 assert "evolve" not in pinned and "evolve-credit" not in pinned and "evolve-watch" in pinned' "$repo/brain/cron.toml" "$repo/evals/cron.pinned.toml"
 check "and the schedule passes seed-cron --check" env -u TEENY_ROOT "$repo/bin/seed-cron" --check --file "$repo/brain/cron.toml"
 
+# A skip resting on the memory page under another spelling of its path
+# (bin/lib/wants_rules.py) is still resting on the page.
+check "a skip on the memory page under another path spelling is refused" python3 -c 'import sys
+sys.path.insert(0, sys.argv[1] + "/bin/lib")
+import wants_rules as wr
+for where in ("brain//MEMORY.md", "brain/./MEMORY.md", "brain/playbooks/../MEMORY.md",
+              "/srv/teeny/brain/MEMORY.md", "brain\\MEMORY.md", "brain/MEMORY.md/"):
+    assert wr.memory_skip_reason("already", where, "it is written down"), where
+assert wr.memory_skip_reason("already", "docs/MEMORY.md", "it is written down") is None
+assert wr.memory_skip_reason("already", "brain/playbooks/moltbook.md", "the beat does it") is None' "$repo"
+
 if [ "$failures" -gt 0 ]; then
   printf '%d failure(s)\n' "$failures" >&2
   exit 1
