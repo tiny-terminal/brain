@@ -19,6 +19,18 @@ _MISS = object()
 _TABLE = re.compile(r"^[a-z][a-z0-9_]*_cache$")
 
 
+def _no_repeats(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """A stored value that names a key twice has no one meaning: keeping
+    the last would silently drop the first, so it is unreadable — a miss,
+    and the service is asked again."""
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate key {key!r}")
+        out[key] = value
+    return out
+
+
 class ReadCache:
     """`table` (`<hand>_cache`), the secret whose digest scopes it, the TTL of
     each kind in seconds, and the setting that turns it off."""
@@ -52,7 +64,7 @@ class ReadCache:
                 ).fetchone()
             finally:
                 conn.close()
-            return _MISS if row is None else json.loads(row[0])
+            return _MISS if row is None else json.loads(row[0], object_pairs_hook=_no_repeats)
         except (sqlite3.Error, TypeError, ValueError, RecursionError) as exc:
             self._warn(f"cache unreadable ({type(exc).__name__}); asking the service")
             return _MISS
