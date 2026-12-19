@@ -259,7 +259,7 @@ def fit(limit: int, cap: int, sold: list[int] | None, rate: int | None) -> int |
     None when no length fits."""
     most = ONE_TAKE_SECONDS_RANGE[1]
     top = min(limit, most)
-    lengths = [t for t in (sorted(set(sold)) if sold else range(1, top + 1)) if t <= most]
+    lengths = [t for t in (sorted(set(sold)) if sold else range(1, top + 1)) if 1 <= t <= most]
     affordable = [t for t in lengths if rate is None or t * rate <= cap]
     under = [t for t in affordable if t <= top]
     if under:
@@ -272,6 +272,8 @@ def fit(limit: int, cap: int, sold: list[int] | None, rate: int | None) -> int |
 def split(total: int, asked: list[int]) -> list[int]:
     """`total` seconds shared among the shots in proportion to what each
     asked (largest remainder; a tie goes to the later shot, the payoff)."""
+    if any(not isinstance(a, int) or isinstance(a, bool) or a < 1 for a in asked):
+        return []
     whole = sum(asked)
     if whole == total:
         return list(asked)
