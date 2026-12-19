@@ -734,8 +734,11 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
                 out.append(change.path)
             continue
         interp, args = match.group(1), match.group(2)
-        if interp.endswith(("sh", "bash")) or (
-                interp.endswith("env") and re.search(r"\b(sh|bash)\b", args)):
+        # zsh1 is the versioned name of the first zsh: like the plain
+        # name (which the "sh" ending catches), it names a shell script
+        # for rule 8, not a script to skip for its versioned name.
+        if interp.endswith(("sh", "bash", "zsh1")) or (
+                interp.endswith("env") and re.search(r"\b(sh|bash|zsh1)\b", args)):
             out.append(change.path)
     return out
 
