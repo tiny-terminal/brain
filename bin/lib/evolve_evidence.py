@@ -396,10 +396,14 @@ def outside(db: Ledgers, since: float, now: float) -> Json | None:
             item = json.loads(r["value"])
         except ValueError:
             continue
-        if isinstance(item, dict) and item.get("title") and (item.get("time") or 0) >= since \
-                and str(item.get("id")) not in known:
-            stories.append({"title": short(item["title"], 120), "points": item.get("score"),
-                            "comments": item.get("descendants")})
+        at = item.get("time") if isinstance(item, dict) else None
+        if isinstance(item, dict) and item.get("title") and isinstance(at, (int, float)) \
+                and not isinstance(at, bool) and at >= since and str(item.get("id")) not in known:
+            points = item.get("score")
+            comments = item.get("descendants")
+            stories.append({"title": short(item["title"], 120),
+                            "points": points if isinstance(points, (int, float)) and not isinstance(points, bool) else None,
+                            "comments": comments if isinstance(comments, (int, float)) and not isinstance(comments, bool) else None})
     stories.sort(key=lambda s: -(s.get("points") or 0))
     if not notes and not stories and not ears:
         return None
