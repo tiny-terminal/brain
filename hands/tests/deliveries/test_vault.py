@@ -146,6 +146,15 @@ class SealTest(VaultTest):
         self.assertIsNone(vault.awaiting(CID))
         self.assertFalse(vault.listing()["deliveries"][0]["address_on_file"])
 
+    def test_a_cancel_with_room_between_its_words_still_closes_it(self):
+        # "never — mind" and "no  thanks": the dash and the double space
+        # used to leave a double space the cancel words never match, so the
+        # withdrawal was sealed as if it were the address.
+        for said in ("never \u2014 mind", "no  thanks"):
+            number = vault.open_({"conversation_id": CID, "for": "a cake"})["delivery"]
+            self.assertEqual(vault.take(number, said)["status"], "cancelled", said)
+            self.assertFalse(vault.listing()["deliveries"][0]["address_on_file"])
+
     def test_another_key_cannot_open_it(self):
         number = self.sealed()
         job = self.job()

@@ -261,7 +261,10 @@ def awaiting(conversation_id: str) -> int | None:
 
 
 def is_cancel(text: str) -> bool:
-    return re.sub(r"[^a-z ]", "", text.lower()).strip() in CANCEL_WORDS
+    # Collapsing the spaces matters: "never — mind" and "no  thanks" lose
+    # their punctuation to a double space, and sealing either as an address
+    # would keep the very answer the person just withdrew.
+    return " ".join(re.sub(r"[^a-z ]", "", text.lower()).split()) in CANCEL_WORDS
 
 
 def taken(event_id: str) -> bool:
