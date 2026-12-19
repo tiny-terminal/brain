@@ -17,6 +17,11 @@ class PlainTextTest(Scratch):
                'it&#039;s &quot;listening&quot; <wbr>to me')
         self.assertEqual(reads.plain(com), ">be me\n>a toaster\n\nit's \"listening\" to me")
 
+    def test_script_and_style_bodies_are_not_post_text(self):
+        self.assertEqual(reads.plain("<script>alert(1)</script> hello"), "hello")
+        self.assertEqual(reads.plain("<style>.x{color:red}</style> hello"), "hello")
+        self.assertEqual(reads.plain("hello <b>world</b>"), "hello world")
+
     def test_addresses_and_cross_board_links_are_taken_out(self):
         self.assertEqual(reads.plain("see https://example.com/a?b=1 and &gt;&gt;&gt;/x/9999 ok"),
                          "see [url] and ok")
