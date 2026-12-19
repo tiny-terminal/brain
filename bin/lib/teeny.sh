@@ -40,10 +40,20 @@ need() {
 # The core's RPC bearer: the environment wins, then secrets/core.token. Never
 # printed; a missing token is an error, not an unauthenticated call.
 core_token() {
+  # Whitespace is stripped from either source, exactly as
+  # core/src/config/token.ts resolveToken does: a token pasted with a
+  # trailing newline (or an env value that is only whitespace) must read
+  # the same here as in the core, or every bin/oh call is refused with a
+  # bearer the core never agreed to. An empty result falls through.
+  local token=""
   if [ -n "${OPENHUMAN_CORE_TOKEN:-}" ]; then
-    printf '%s' "$OPENHUMAN_CORE_TOKEN"
-  elif [ -r "$TEENY_SECRETS/core.token" ]; then
-    tr -d '[:space:]' <"$TEENY_SECRETS/core.token"
+    token="$(printf '%s' "$OPENHUMAN_CORE_TOKEN" | tr -d '[:space:]')"
+  fi
+  if [ -z "$token" ] && [ -r "$TEENY_SECRETS/core.token" ]; then
+    token="$(tr -d '[:space:]' <"$TEENY_SECRETS/core.token")"
+  fi
+  if [ -n "$token" ]; then
+    printf '%s' "$token"
   else
     die "no core token: set OPENHUMAN_CORE_TOKEN or write $TEENY_SECRETS/core.token"
   fi

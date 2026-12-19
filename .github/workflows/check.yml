@@ -72,6 +72,7 @@ jobs:
       - run: bin/test/pr_agent_budget_test.sh
       - run: bin/test/seed_cron_test.sh
       - run: bin/test/boot_cron_test.sh
+      - run: bin/test/core_token_test.sh
       - run: bin/test/act_test.sh
       - run: bin/test/studio_test.sh
       - run: bin/test/model_windows_test.sh
