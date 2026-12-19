@@ -260,7 +260,11 @@ def _hand_rows_in(text: str) -> set[str]:
 def _hand_name(path: str) -> str | None:
     """The hand PATH belongs to (bin/lib/evolve.py, _hand_name), or None."""
     parts = path.split("/")
-    if len(parts) == 2 and parts[0] == "hands" and parts[1] not in ("lib", "tests"):
+    if len(parts) >= 2 and parts[0] == "hands" \
+            and parts[1] not in ("lib", "tests", "README.md"):
+        # The launcher itself (hands/<name>) or a file under the hand's
+        # directory (hands/<name>/...), which the allowlist also names:
+        # either way the diff names that hand, so it owes a test.
         return parts[1]
     if len(parts) >= 4 and parts[:3] == ["hands", "lib", "teeny_hands"]:
         return parts[3].removesuffix(".py") if len(parts) == 4 else parts[3]

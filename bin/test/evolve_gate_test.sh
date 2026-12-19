@@ -612,6 +612,14 @@ hand_sparrow finch
 commit
 refuses "a launcher added to a library already on main still needs its row" hand-contract
 
+# A hand that is only a directory (hands/<name>/..., which the allowlist
+# names) still names a hand: without a test it is refused, not waved
+# through because no launcher file carries its name.
+branch
+put hands/oriole/run.py 'print("{}")'
+commit
+refuses "a new hand that is only a directory still needs its test" hand-contract
+
 # The exemption the other way: a candidate that only touches the library
 # of a hand with no launcher adds no row to CI's table, so the gate must
 # not refuse it for the missing row.
