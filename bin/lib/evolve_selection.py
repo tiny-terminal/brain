@@ -293,7 +293,7 @@ def unproven(ev: Mapping[str, Any] | None, check_power: Any, *, growth: bool = F
     better than main, or its check powered; for a GROWTH one, only a reach
     CHECK whose baseline holds the items it takes (evolve_reach.power)."""
     ev = ev or {}
-    powered = isinstance(check_power, Mapping) and bool(check_power.get("powered"))
+    powered = isinstance(check_power, Mapping) and check_power.get("powered") is True
     if growth:
         # A draft judged better is no reach: only its own thick stream is.
         if powered and "items" in check_power and (check or {}).get("kind") == "reach":
@@ -327,6 +327,6 @@ def proof_text(cand: Mapping[str, Any]) -> str:
     p = cand.get("check_power")
     if ev.get("verdict") == "pass" and ev.get("signal") == BETTER:
         return "**Published because** the eval found it better than main."
-    if isinstance(p, Mapping) and p.get("powered"):
+    if isinstance(p, Mapping) and p.get("powered") is True:
         return f"**Published because** its check is powered: {p.get('why')}."
     return ""
