@@ -10,10 +10,11 @@ import hmac
 import json
 import os
 import socket
+import threading
 import time
 from unittest import mock
 
-from .support import T0, Scratch, me
+from .support import SECRETS, T0, Scratch, me
 from guard.support import FakeCore, error, result, verdict
 from teeny_hands import hand
 from teeny_hands.guard import holds, judge
@@ -173,6 +174,75 @@ def closed_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
+
+
+class ContentLengthTest(Scratch):
+    """The HTTP layer answers a Content-Length that is not a number with a
+    clean 400, not a traceback and a dropped connection: the header is
+    strangers' bytes, and int() alone refuses a superscript digit in it
+    (and a negative one reaches rfile.read() as a length it refuses)."""
+    settings = {"X_BOT_USER_ID": "1000", "X_BOT_USERNAME": "tinyterminal_"}
+
+    def setUp(self):
+        super().setUp()
+        self.servers: list = []
+        real = webhook.ThreadingHTTPServer
+
+        def capturing(*args, **kwargs):
+            server = real(*args, **kwargs)
+            self.servers.append(server)
+            return server
+
+        patch = mock.patch.object(webhook, "ThreadingHTTPServer", capturing)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.port = closed_port()
+        threading.Thread(target=webhook.serve, args=("127.0.0.1", self.port), daemon=True).start()
+        deadline = time.monotonic() + 5
+        while not self.servers and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(self.servers, "the webhook did not start")
+        self.addCleanup(self.servers[0].shutdown)
+        self.addCleanup(self.servers[0].server_close)
+
+    def raw(self, request: bytes) -> bytes:
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+            sock.sendall(request)
+            sock.settimeout(5)
+            out = b""
+            try:
+                while True:
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        break
+                    out += chunk
+            except socket.timeout:
+                pass
+            return out
+
+    def test_a_content_length_that_is_not_a_number_is_a_400(self):
+        for value in (b"\xc2\xb2", b"abc", b"-5"):
+            out = self.raw(b"POST /webhooks/x HTTP/1.1\r\nHost: x\r\nContent-Length: " + value
+                           + b"\r\nConnection: close\r\n\r\n{}")
+            self.assertTrue(out.startswith(b"HTTP/1.0 400"), out)
+            self.assertIn(b"content-length is not a number", out)
+
+    def test_a_request_without_a_content_length_still_answers(self):
+        out = self.raw(b"GET /webhooks/x?crc_token=abc123 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        self.assertTrue(out.startswith(b"HTTP/1.0 200"), out)
+        self.assertIn(b"response_token", out)
+
+    def test_a_valid_delivery_still_queues(self):
+        body = json.dumps(event("post.reply.create", "613", "7", "@tinyterminal_ gm")).encode()
+        # The server reads its secret from settings (support.SECRETS), not
+    # from this file's SECRET, which is only the Receiver-level tests'.
+        sig = "sha256=" + base64.b64encode(
+            hmac.new(SECRETS["X_API_SECRET"].encode(), body, hashlib.sha256).digest()).decode()
+        out = self.raw(b"POST /webhooks/x HTTP/1.1\r\nHost: x\r\nContent-Length: " + str(len(body)).encode()
+                       + b"\r\nx-twitter-webhooks-signature: " + sig.encode()
+                       + b"\r\nConnection: close\r\n\r\n" + body)
+        self.assertTrue(out.startswith(b"HTTP/1.0 200"), out)
+        self.assertIn(b'"queued": 1', out)
 
 
 class ScreenedWhereTheCoreIsTest(Scratch):
