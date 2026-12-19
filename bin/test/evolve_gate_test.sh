@@ -761,6 +761,16 @@ code=0
 "$checker" >"$scratch/out" 2>"$scratch/err" || code=$?
 check "no arguments is a usage error" test "$code" = 2
 
+# A frozen list holding only comments names no pattern: like
+# bin/lib/frozen.py, the gate fails closed instead of reading the
+# comment lines as patterns and waving the candidate through.
+branch
+printf '# nothing is frozen, says this comment\n\n# bin/** neither\n' >"$fx/evals/frozen.txt"
+commit
+code=0
+run HEAD HEAD || code=$?
+check "a comments-only frozen list is an error, not a pass" test "$code" = 2
+
 if [ "$failures" -gt 0 ]; then
   printf '%d failure(s)\n' "$failures" >&2
   exit 1

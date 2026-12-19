@@ -422,9 +422,14 @@ def _changes_commits(root: Path, base: str, head: str) -> list[Change]:
 
 
 def _frozen_patterns(root: Path, base: str) -> list[str]:
-    """evals/frozen.txt as of BASE (git objects only)."""
-    text = base_show(root, base, "evals/frozen.txt")
-    return [line.strip() for line in text.splitlines() if line.strip()]
+    """evals/frozen.txt as of BASE (git objects only), parsed the way
+    bin/lib/frozen.py parses it: `#` lines are comments, not patterns,
+    and a list holding no pattern at all is an error, not an empty
+    fence the candidate walks through (frozen.base_patterns)."""
+    patterns = frozen.parse_patterns(base_show(root, base, "evals/frozen.txt"))
+    if not patterns:
+        raise GateError(f"the frozen list at {base}:evals/frozen.txt is empty")
+    return patterns
 
 
 def _matches_frozen(path: str, patterns: list[str]) -> str | None:
