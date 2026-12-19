@@ -644,6 +644,16 @@ else
 fi
 
 branch
+hand_bom
+printf '#!/bin/sh\necho %s\n' "'{\"ok\": NaN}'" >"$fx/hands/bom"
+commit
+if [ "$have_sandbox" = 1 ]; then
+  refuses "a new hand printing NaN is refused" hand-contract
+else
+  passes "a new hand printing NaN passes without a sandbox (probe skipped)"
+fi
+
+branch
 hand_bare
 commit
 refuses "a new hand with no shebang is refused" checks

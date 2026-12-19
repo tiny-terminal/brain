@@ -919,7 +919,12 @@ def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
         # hand is refused for breaking the contract, the same as a malformed
         # answer.
         try:
-            parsed = json.loads(stdout.strip())
+            # parse_constant: Python's json accepts NaN and Infinity,
+            # which are not JSON; a hand printing them has not printed
+            # one JSON object, whatever json.loads alone would say.
+            def _not_json(token: str) -> None:
+                raise ValueError(f"not JSON: {token}")
+            parsed = json.loads(stdout.strip(), parse_constant=_not_json)
             if not isinstance(parsed, dict):
                 raise ValueError("not an object")
         except (json.JSONDecodeError, ValueError, RecursionError):
