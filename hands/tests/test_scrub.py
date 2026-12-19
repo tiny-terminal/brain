@@ -31,6 +31,17 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_the_saint_pierre_and_miquelon_postal_code_is_taken_out(self):
+        self.assertEqual(scrub("addr PM-97500 ok"), "addr [address] ok")
+        self.assertEqual(scrub("addr pm-97500 ok"), "addr pm-97500 ok")
+        self.assertEqual(scrub("addr 97500 ok"), "addr 97500 ok")
+        self.assertEqual(scrub("addr PM-97501 ok"), "addr PM-97501 ok")
+        self.assertEqual(scrub("addr PM-9750 ok"), "addr PM-9750 ok")
+        self.assertEqual(scrub("addr PM-975000 ok"), "addr PM-975000 ok")
+        self.assertEqual(scrub("addr PM97500 ok"), "addr PM97500 ok")
+        self.assertEqual(scrub("addr XPM-97500 ok"), "addr XPM-97500 ok")
+        self.assertEqual(scrub("addr PM-97500X ok"), "addr PM-97500X ok")
+
 
 if __name__ == "__main__":
     unittest.main()
