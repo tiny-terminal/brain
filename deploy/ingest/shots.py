@@ -129,7 +129,7 @@ def parse_probe(text: str) -> dict[str, Any]:
     ValueError when it is not a clip with a picture and a length."""
     try:
         info = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise ValueError("ffprobe's answer is not JSON") from None
     if not isinstance(info, dict):
         raise ValueError("ffprobe's answer is not an object")
@@ -140,8 +140,10 @@ def parse_probe(text: str) -> dict[str, Any]:
     width, height = video.get("width"), video.get("height")
     if not all(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in (width, height)):
         raise ValueError("the clip has no size")
+    fmt = info.get("format") if isinstance(info.get("format"), dict) else {}
     try:
-        seconds = float((info.get("format") or {}).get("duration"))
+        # A bool is not a length, however float() reads it.
+        seconds = float("nan") if isinstance(fmt.get("duration"), bool) else float(fmt.get("duration"))
     except (TypeError, ValueError):
         raise ValueError("the clip has no length") from None
     if not math.isfinite(seconds) or seconds <= 0:

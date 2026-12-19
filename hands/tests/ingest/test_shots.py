@@ -177,6 +177,9 @@ class ReadTest(unittest.TestCase):
         for text in ('{"streams":[{"codec_type":"audio"}],"format":{"duration":"3"}}',
                      '{"streams":[{"codec_type":"video","width":10,"height":10}],"format":{}}',
                      '{"streams":[{"codec_type":"video","width":0,"height":10}],"format":{"duration":"3"}}',
+                     '{"streams":[{"codec_type":"video","width":10,"height":10}],"format":"3"}',
+                     '{"streams":[{"codec_type":"video","width":10,"height":10}],"format":{"duration":true}}',
+                     "[" * 10000 + "]" * 10000,
                      "not json", "[]"):
             with self.subTest(text=text):
                 with self.assertRaises(ValueError):
