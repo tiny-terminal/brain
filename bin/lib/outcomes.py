@@ -23,7 +23,8 @@ def target(entry: Mapping[str, Any]) -> str:
     """What the intent was aimed at: a post, a comment, a message, a repo."""
     intent = entry.get("intent") if isinstance(entry.get("intent"), Mapping) else {}
     if entry.get("do") == "comment_gh" and intent.get("repo"):
-        return f"{intent['repo']}#{intent.get('number')}"
+        number = intent.get("number")
+        return f"{intent['repo']}#{number}" if number is not None and number != "" else str(intent["repo"])
     found = next((intent.get(k) for k in ("to", "post_id", "comment_id", "message_id", "chat_id", "id", "who") if intent.get(k)), "")
     return str(found)
 
