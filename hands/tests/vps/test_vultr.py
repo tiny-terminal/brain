@@ -8,6 +8,8 @@ import json
 import unittest
 
 from vps.support import IID, OPEN, PASSWORD, PUBKEY, VULTR_KEY, Scratch, instance  # noqa: F401
+from teeny_hands import hand
+from teeny_hands.vps import client
 
 
 class VultrTest(Scratch):
@@ -123,6 +125,46 @@ class VultrTest(Scratch):
         self.assertEqual((code, out["destroyed"]), (0, IID))
         self.assertEqual([r["status"] for r in self.orders()], ["released"])
         self.assertEqual(self.bills(), [])
+
+
+class BaseTest(Scratch):
+    def test_a_base_that_would_glue_the_paid_path_wrong_is_refused(self):
+        # Paths are glued onto VULTR_API_BASE/EQVPS_API_BASE and the call
+        # carries the key/token, so a query/fragment in the base puts the
+        # path after it; credentials, an impossible port, whitespace, a
+        # non-http local scheme and an authority urlsplit itself refuses
+        # must not be handed the key either.
+        for bad in (
+            "https://api.vultr.com/v2?x=1",
+            "https://api.vultr.com/v2#top",
+            "https://api.vultr.com/v2?",
+            "https://api.vultr.com/v2#",
+            "https://user:secret@api.vultr.com/v2",
+            "https://@api.vultr.com/v2",
+            "https://api.vultr.com:99999/v2",
+            "https://api.vultr.com:0/v2",
+            "https:///v2",
+            "http://api.vultr.com/v2",
+            "ftp://localhost:21",
+            "https://api.vultr.com\t/v2",
+            "https://api.vultr.com /v2",
+            "https://user:s@api.vultr.com\uff0fevil:443/v2",
+        ):
+            self.configure(VULTR_API_BASE=bad)
+            with self.subTest(base=bad), self.assertRaises(hand.HandError):
+                client.api("vultr")
+        self.configure(EQVPS_API_BASE="https://api.eqvps.com/api/v1/eqvps?x=1")
+        with self.assertRaises(hand.HandError):
+            client.api("eqvps")
+        self.assertEqual(self.vultr.requests(), [])
+        self.assertEqual(self.eq.requests(), [])
+        for good in ("https://api.vultr.com/v2", "https://api.vultr.test/v2",
+                     "http://127.0.0.1:8123", "http://localhost:8123"):
+            self.configure(VULTR_API_BASE=good)
+            self.assertEqual(client._base("VULTR_API_BASE", "https://api.vultr.com/v2"), good)
+        self.configure(EQVPS_API_BASE="https://api.eqvps.com/api/v1/eqvps")
+        self.assertEqual(client._base("EQVPS_API_BASE", "https://api.eqvps.com/api/v1/eqvps"),
+                         "https://api.eqvps.com/api/v1/eqvps")
 
 
 if __name__ == "__main__":

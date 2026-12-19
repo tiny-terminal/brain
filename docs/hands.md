@@ -3658,6 +3658,12 @@ One hand, two providers, one ledger (`vps_orders`) and one set of caps.
 | `vultr` | `VULTR_API_BASE`, default `https://api.vultr.com/v2` | `VULTR_API_KEY` | Hourly, against the account's credit. A person opens the account, funds it (card, PayPal, or crypto through BitPay) and makes the key; Vultr's key also needs this box's address on its access list. |
 | `eqvps` | `EQVPS_API_BASE`, default `https://api.eqvps.com/api/v1/eqvps` | `EQVPS_API_TOKEN` | From a prepaid balance that a crypto checkout tops up (USDC or USDT on Base, Ethereum or Tron). `register` makes the account. EQVPS places the server itself (Germany or Finland). |
 
+The bases must be https (or a local fake over http) with a host and a
+possible port, and carry no query, fragment, credentials or whitespace:
+paths are glued onto them, so anything else would put the paid path -- and
+the key or token -- at the wrong address, and such a base is refused
+before any call is built.
+
 Every cap is closed until the operator opens it in `secrets/teeny.env`:
 
 | Setting | Default | Caps |
