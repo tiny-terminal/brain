@@ -27,6 +27,17 @@ class _Handler(BaseHTTPRequestHandler):
     routes: dict[str, tuple[int, dict[str, str], bytes]] = {}
 
     def do_GET(self):
+        if self.path in ("/torn", "/torn-error"):
+            # A body shorter than its Content-Length, then the close: the
+            # read is torn, not merely short.
+            body = b'{"ok": true'
+            self.send_response(200 if self.path == "/torn" else 500)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body) + 50))
+            self.end_headers()
+            self.wfile.write(body)
+            self.close_connection = True
+            return
         status, headers, body = self.routes[self.path]
         self.send_response(status)
         for name, value in headers.items():
@@ -63,6 +74,16 @@ class RestTest(unittest.TestCase):
         with self.assertRaises(RestError) as caught:
             self.api.call("GET", "/deep", auth=False)
         self.assertEqual(caught.exception.status, 429)
+
+    def test_a_torn_answer_is_a_rest_error_not_a_crash(self):
+        with self.assertRaises(RestError) as caught:
+            self.api.call("GET", "/torn", auth=False)
+        self.assertIn("could not reach", str(caught.exception))
+
+    def test_a_torn_error_answer_keeps_its_status(self):
+        with self.assertRaises(RestError) as caught:
+            self.api.call("GET", "/torn-error", auth=False)
+        self.assertEqual(caught.exception.status, 500)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,9 @@ What it promises, as hands/gh's client does:
 - It never follows a redirect. urllib would replay the Authorization header
   to wherever a 3xx points (Moltbook's bare domain redirects to www and the
   key would go with it), so a redirect is an error naming its status only.
+- A torn answer (a body shorter than its Content-Length, a status line
+  that is not one) is a `RestError` like any other unreadable answer,
+  never a crash out of the hand.
 - A 429 is a `RestError` with `retry_after` (seconds) read from the
   `Retry-After` header or the body; the hand turns it into a refusal with the
   wait, and never retries a write itself.
@@ -20,6 +23,7 @@ What it promises, as hands/gh's client does:
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.parse
@@ -174,7 +178,7 @@ class RestApi:
             try:
                 # With a LIMIT, an error's body is held to it as well.
                 error_body = exc.read() if limit is None else exc.read(limit + 1)
-            except OSError:
+            except (OSError, http.client.HTTPException):
                 error_body = b""
             finally:
                 exc.close()
@@ -191,7 +195,7 @@ class RestApi:
                     _retry_after(exc.headers, parsed) if exc.code == 429 else None,
                     parsed,
                 )
-        except (urllib.error.URLError, OSError, ValueError) as exc:
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
             failure = RestError(f"could not reach {self.name} ({type(getattr(exc, 'reason', exc)).__name__})")
         if failure is not None:
             raise failure
