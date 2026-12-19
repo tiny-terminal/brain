@@ -31,6 +31,18 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_chilean_rut_is_taken_out(self):
+        self.assertEqual(scrub('id 12.345.678-5 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 1.234.567-K ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 12345678-5 ok'), 'id 12345678-5 ok')
+        self.assertEqual(scrub('id 123.456.789-0 ok'), 'id 123.456.789-0 ok')
+        self.assertEqual(scrub('id 12.345.678-k ok'), 'id 12.345.678-k ok')
+        self.assertEqual(scrub('id 12.345.678-55 ok'), 'id 12.345.678-55 ok')
+        self.assertEqual(scrub('id 112.345.678-5 ok'), 'id 112.345.678-5 ok')
+        self.assertEqual(scrub('id 1.12.345.678-5 ok'), 'id [host]-5 ok')
+        self.assertEqual(scrub('id 12.345.678-5-1 ok'), 'id 12.345.678-5-1 ok')
+        self.assertEqual(scrub('id 12.345.67-5 ok'), 'id 12.345.67-5 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
