@@ -11,7 +11,7 @@ from .support import MSGS, Scratch, message
 from guard.support import FakeCore, result
 from teeny_hands import hand
 from teeny_hands import requests as build_requests
-from teeny_hands.mail import inbox
+from teeny_hands.mail import inbox, reads
 
 
 class IngestBase(Scratch):
@@ -147,3 +147,13 @@ class BuildRequestsTest(Scratch):
         self.assertEqual(build_requests.listing("picked")["requests"][0]["note"], "doing it")
         with self.assertRaises(hand.HandError):
             build_requests.mark(rid, "maybe")
+
+
+class WhoamiTest(Scratch):
+    def test_an_inbox_id_that_is_not_text_does_not_match_not_a_crash(self):
+        self.am.route("GET", "/auth/me", {"inbox_id": 123})
+        self.assertEqual(reads.whoami()["matches"], False)
+
+    def test_the_named_inbox_matches_whatever_its_case(self):
+        self.am.route("GET", "/auth/me", {"inbox_id": "Teeny@AgentMail.to"})
+        self.assertEqual(reads.whoami()["matches"], True)

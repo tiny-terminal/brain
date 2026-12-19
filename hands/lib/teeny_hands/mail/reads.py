@@ -36,11 +36,13 @@ def whoami(api: RestApi | None = None) -> Json:
     me = CACHE.cached("whoami", (), lambda: _api(api).call("GET", "/auth/me"))
     inbox = client.inbox()
     scoped = me.get("inbox_id") if isinstance(me, Mapping) else None
-    return {
-        "auth": me,
-        "inbox": inbox,
-        "matches": None if not scoped else scoped.lower() == inbox.lower(),
-    }
+    if isinstance(scoped, str) and scoped:
+        matches: bool | None = scoped.lower() == inbox.lower()
+    else:
+        # No inbox named is unknown; one named as something that is not an
+        # address at all does not match, and must not crash the answer.
+        matches = None if scoped is None or scoped == "" else False
+    return {"auth": me, "inbox": inbox, "matches": matches}
 
 
 def list_page(api: RestApi | None, limit: int, labels: list[str] = (), after: str | None = None, ascending: bool = False) -> list[Json]:
