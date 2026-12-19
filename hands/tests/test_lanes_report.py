@@ -103,6 +103,24 @@ class LanesReportTest(unittest.TestCase):
         top = {t["lane"]: t for t in out["top_threads"]}
         self.assertEqual(top["zero"]["days_over"], ["2026-11-28"])
 
+    def test_a_line_torn_through_a_character_is_skipped_not_the_whole_day(self):
+        # A ledger write cut through a multi-byte character left bytes
+        # that are not UTF-8 at all. Reading the day as text raised
+        # UnicodeDecodeError and lost every good row around the torn
+        # one; a lanes.toml torn the same way crashed caps() instead
+        # of reading as the broken file it is.
+        (self.ledger / "usage-2026-11-28.jsonl").write_bytes(
+            row("locked", "agent:x-reply:x:1", 400).encode() + b"\n"
+            + b'{"lane": "locked", "session": "caf\xc3' + b"\n"
+            + row("locked", "agent:x-reply:x:2", 700).encode() + b"\n")
+        out = lanes_report.report(self.toml, self.ledger, 1, today=TODAY)
+        self.assertEqual((out["lanes"]["locked"]["tokens"],
+                          out["lanes"]["locked"]["calls"]), (1100, 2))
+        self.toml.write_bytes(b'[[lane]]\nid = "caf\xc3"\n')
+        out = lanes_report.report(self.toml, self.ledger, 1, today=TODAY)
+        self.assertEqual(out["lanes"]["locked"]["tokens"], 1100)
+        self.assertIsNone(out["lanes"]["locked"]["daily_cap"])
+
     def test_the_cli_prints_json_and_refuses_a_bad_day_count(self):
         script = REPO / "bin" / "lib" / "lanes_report.py"
         proc = subprocess.run([sys.executable, "-I", str(script), str(self.toml), str(self.ledger), "2"], capture_output=True, text=True)

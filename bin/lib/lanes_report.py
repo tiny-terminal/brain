@@ -27,7 +27,7 @@ def caps(lanes_toml: Path) -> dict[str, dict[str, int | None]]:
     """Each lane's daily caps from brain/lanes.toml; none when it is missing or broken."""
     try:
         lanes = tomllib.loads(lanes_toml.read_text(encoding="utf-8")).get("lane", [])
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
         return {}
     out: dict[str, dict[str, int | None]] = {}
     for lane in lanes if isinstance(lanes, list) else []:
@@ -41,10 +41,17 @@ def rows(ledger: Path, days: list[str]) -> list[tuple[str, dict[str, Any]]]:
     out = []
     for day in days:
         try:
-            text = (ledger / f"usage-{day}.jsonl").read_text(encoding="utf-8")
+            raw = (ledger / f"usage-{day}.jsonl").read_bytes()
         except OSError:
             continue
-        for line in text.splitlines():
+        for raw_line in raw.split(b"\n"):
+            try:
+                line = raw_line.decode("utf-8")
+            except UnicodeDecodeError:
+                # A write torn through a multi-byte character (a session
+                # or model name cut in half) is one torn line, like the
+                # torn JSON below: skip it, not the whole day's spend.
+                continue
             try:
                 row = json.loads(line)
             except json.JSONDecodeError:
