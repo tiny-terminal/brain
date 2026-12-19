@@ -276,6 +276,7 @@ class DripsplanTest(unittest.TestCase):
         too_long_owner = "a" * 40 + "/repo"
         too_long_repo = "owner/" + "r" * 101
         for entry in ("owner/répo", "owner/\u0663", "owner/repo.git",
+                      "owner/repo.GIT", "owner/repo.Git",
                       too_long_owner, too_long_repo):
             with self.assertRaises(config.ConfigError, msg=repr(entry)) as ctx:
                 config.validate({"entries": [entry], "weights": [100]})

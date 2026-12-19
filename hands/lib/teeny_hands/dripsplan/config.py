@@ -26,11 +26,11 @@ MAX_ENTRIES = 200
 TOTAL_WEIGHT = 100
 # GitHub's shapes: an owner is 1-39 ASCII letters, digits and single inner
 # hyphens (never two in a row); a repo name is 1-100 ASCII letters, digits,
-# `.`, `_` and `-`, never `.`, `..` or ending in `.git`. `\Z`, not `$`, so a
+# `.`, `_` and `-`, never `.`, `..` or ending in `.git` (any case). `\Z`, not `$`, so a
 # trailing newline does not slip by.
 _SLUG = re.compile(
     r"(?=[^/]{1,39}/)[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9]))*"
-    r"/(?!\.{1,2}\Z)(?![^\n]*\.git\Z)[A-Za-z0-9._-]{1,100}\Z")
+    r"/(?!\.{1,2}\Z)(?![^\n]*(?i:\.git)\Z)[A-Za-z0-9._-]{1,100}\Z")
 _ADDR = re.compile(r"^0x[0-9a-fA-F]{40}\Z")
 _INT = re.compile(r"^[+-]?[0-9]+\Z")
 _MAX_YAML_DEPTH = 32
