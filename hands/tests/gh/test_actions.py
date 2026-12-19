@@ -11,7 +11,7 @@ from unittest import mock
 
 from .support import T0, TOKEN, Scratch, git
 from teeny_hands import hand
-from teeny_hands.gh import actions
+from teeny_hands.gh import actions, gitpush
 from teeny_hands.guard import holds
 
 
@@ -59,6 +59,34 @@ class CreateRepoTest(Scratch):
                      {"name": "hello\n"}, {"name": "hello.git\n"}):
             with self.assertRaises(hand.HandError, msg=body):
                 actions.create_repo(body)
+
+
+class RemoteUrlTest(Scratch):
+    def test_a_git_base_that_would_carry_the_token_wrong_is_refused(self):
+        # The repo path is glued onto GITHUB_GIT_BASE and the token reaches
+        # git through askpass: plain http would hand it over in the clear,
+        # credentials would ride in the remote URL, and after a query or a
+        # fragment the path would land in the wrong place.
+        bad = ["http://github.com", "https://github.com?x=1", "https://github.com#top",
+               "https://github.com?", "https://github.com#", "https://user:secret@github.com",
+               "https://@github.com", "https://github.com:99999", "https://github.com:0",
+               "https://github.com:abc", "ftp://github.com", "ssh://git@github.com",
+               "git://github.com", "https:///x", '"https://github.com "', "https://git\thub.com",
+               "https://[bad]", "file://evil.example/remotes", "file:relative/remotes", "file:/tmp/remotes"]
+        for base in bad:
+            with self.subTest(base=base):
+                self.configure(GITHUB_GIT_BASE=base)
+                with self.assertRaisesRegex(hand.HandError, "GITHUB_GIT_BASE must be https"):
+                    gitpush.remote_url("tiny-terminal", "hello")
+        for base, want in [("https://github.com", "https://github.com/tiny-terminal/hello.git"),
+                           ("https://github.com/", "https://github.com/tiny-terminal/hello.git"),
+                           ("http://127.0.0.1:8080", "http://127.0.0.1:8080/tiny-terminal/hello.git"),
+                           ("file:///tmp/remotes", "file:///tmp/remotes/tiny-terminal/hello.git")]:
+            with self.subTest(base=base):
+                self.configure(GITHUB_GIT_BASE=base)
+                self.assertEqual(gitpush.remote_url("tiny-terminal", "hello"), want)
+        self.configure()  # the tests' local bare remotes again
+        self.assertTrue(gitpush.remote_url("tiny-terminal", "hello").endswith("/remotes/tiny-terminal/hello.git"))
 
 
 class PushTest(Scratch):

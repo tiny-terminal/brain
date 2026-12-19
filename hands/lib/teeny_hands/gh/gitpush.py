@@ -12,6 +12,7 @@ Teeny's own code fills) can run on push or read the token.
 from __future__ import annotations
 
 import re
+import urllib.parse
 import shutil
 import subprocess
 import tempfile
@@ -66,9 +67,46 @@ def _git(cwd: Path, *args: str, token: str | None = None, user: str | None = Non
     return git.run(cwd, *args, token=token, user=user, check=check)
 
 
+_LOCAL = ("127.0.0.1", "localhost", "::1")
+
+
+def _base() -> str:
+    """Where pushes go: an https base (http only for a local fake, file://
+    only for a local path, as the tests' bare remotes use — the file://
+    form itself, since git reads file:/path as ssh to a host named file), a host and a
+    possible port, and nothing the repo path would glue onto wrongly — no
+    query or fragment (empty ones included, since the raw delimiters are
+    what glue), no credentials, no whitespace or control characters. The
+    token reaches git through askpass, so plain http would hand it over in
+    the clear, and credentials in the base would ride in the remote URL
+    this module promises never to put a secret in."""
+    value = hand.setting("GITHUB_GIT_BASE", GITHUB_GIT_BASE) or GITHUB_GIT_BASE
+    refused = hand.HandError("GITHUB_GIT_BASE must be https (or a local file:// base) "
+                             "with no query, fragment or credentials")
+    if any(ord(c) <= 0x20 or ord(c) == 0x7F for c in value) or "?" in value or "#" in value:
+        raise refused
+    try:
+        parts = urllib.parse.urlsplit(value)
+        host = (parts.hostname or "").lower()
+        port = parts.port
+    except ValueError:
+        raise refused from None
+    if "@" in parts.netloc or port == 0:
+        raise refused
+    if parts.scheme == "https" and host:
+        pass
+    elif parts.scheme == "http" and host in _LOCAL:
+        pass
+    elif (parts.scheme == "file" and value.lower().startswith("file://")
+          and host in ("", "localhost") and parts.path.startswith("/")):
+        pass
+    else:
+        raise refused
+    return value.rstrip("/")
+
+
 def remote_url(owner: str, name: str) -> str:
-    base = hand.setting("GITHUB_GIT_BASE", GITHUB_GIT_BASE) or GITHUB_GIT_BASE
-    return f"{base.rstrip('/')}/{owner}/{name}.git"
+    return f"{_base()}/{owner}/{name}.git"
 
 
 def remote_heads(owner: str, name: str, refs: tuple[str, ...], token: str | None = None,
