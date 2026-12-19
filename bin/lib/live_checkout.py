@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import re
 import signal
 import subprocess
 from contextlib import contextmanager
@@ -41,9 +42,17 @@ def git(checkout: Path, *args: str) -> subprocess.CompletedProcess:
                           capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
 
+#: A commit's own name: 40 hex (64 in a sha256 repository), never a ref
+#: like `main` or `HEAD` that would move under the deploy, and never a
+#: word git would read as an option.
+SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
 def prepare(checkout: Path, sha: str) -> tuple[str | None, str | None]:
     """(the checkout's HEAD, None) when it can fast-forward to SHA, else
     (None, why). May fetch origin and leave a detached HEAD on main."""
+    if not isinstance(sha, str) or not SHA.fullmatch(sha):
+        return None, f"{sha!r} is not a commit sha; the live checkout moves only to a commit it can name"
     head = git(checkout, "rev-parse", "HEAD").stdout.strip()
     if git(checkout, "status", "--porcelain", "--untracked-files=no").stdout.strip():
         return None, "the live checkout has tracked edits; restart it by hand"
@@ -63,6 +72,8 @@ def prepare(checkout: Path, sha: str) -> tuple[str | None, str | None]:
 
 def fast_forward(checkout: Path, sha: str) -> str | None:
     """None once the checkout is at SHA, else why not."""
+    if not isinstance(sha, str) or not SHA.fullmatch(sha):
+        return f"{sha!r} is not a commit sha; the live checkout moves only to a commit it can name"
     merged = git(checkout, "merge", "-q", "--ff-only", sha)
     if merged.returncode != 0:
         return f"git merge --ff-only failed: {merged.stderr.strip()[-200:]}"

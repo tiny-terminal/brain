@@ -44,5 +44,18 @@ class TermSpineTest(unittest.TestCase):
                 kill.assert_called_once_with(pid, signal.SIGTERM)
 
 
+class ShaTest(unittest.TestCase):
+    def test_a_ref_or_an_option_is_not_a_deploy_target(self):
+        # `main` and `HEAD` name whatever they point at when git reads
+        # them, not the commit the deploy was asked for; a word starting
+        # with a dash is an option to git, not a commit.
+        for sha in ("main", "HEAD", "--help", "abc123", "A" * 40, ""):
+            with self.subTest(sha=sha):
+                head, error = live_checkout.prepare(Path("/nonexistent"), sha)
+                self.assertIsNone(head)
+                self.assertIn("not a commit sha", error)
+                self.assertIn("not a commit sha", live_checkout.fast_forward(Path("/nonexistent"), sha))
+
+
 if __name__ == "__main__":
     unittest.main()
