@@ -1513,6 +1513,8 @@ four story reads, all free.
 
 ## `remake`: popular short videos, studied shot by shot
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 The first half of the `remake` format: find a short video that is popular
 right now, fetch it, and study it shot by shot, so a later step can re-create
 each shot with public figures and Teeny in it. This hand finds, fetches and
