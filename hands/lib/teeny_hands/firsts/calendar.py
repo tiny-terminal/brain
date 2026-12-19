@@ -147,8 +147,11 @@ def _stat_rows(conn: sqlite3.Connection) -> dict[str, list[tuple[str, float]]]:
 
 
 def rounds_due(conn: sqlite3.Connection, announced: Mapping[str, Any]) -> list[Json]:
-    """Round numbers crossed in the last ROUND_WINDOW_DAYS, per metric: the
-    highest one only, and never one already announced."""
+    """Round numbers crossed in the last ROUND_WINDOW_DAYS, per metric:
+    each one not already announced, lowest first, so two crossed in the
+    same week are announced in turn. A mark at or below the highest
+    already announced for its metric is not due again: announcing 100
+    after 250 would read as going backwards."""
     today = datetime.fromtimestamp(hand.now(), timezone.utc).date().isoformat()
     due = []
     for name, series in _stat_rows(conn).items():
@@ -156,20 +159,36 @@ def rounds_due(conn: sqlite3.Connection, announced: Mapping[str, Any]) -> list[J
         if not series:
             continue
         last_date, value = series[-1]
-        before_day = (date.fromisoformat(last_date) - timedelta(days=ROUND_WINDOW_DAYS)).isoformat()
+        if (date.fromisoformat(today) - date.fromisoformat(last_date)).days > ROUND_WINDOW_DAYS:
+            continue  # stats stopped after the crossing: not crossed this week
+        # The window is measured from today, like the guard above: measured
+        # from the last row, a crossing already a week old when stats last
+        # landed could still be announced as this week's.
+        before_day = (date.fromisoformat(today) - timedelta(days=ROUND_WINDOW_DAYS)).isoformat()
         earlier = [v for d, v in series if d <= before_day]
         if not earlier:
             continue
         was = earlier[-1]
         crossed = [n for n in ROUNDS if was < n <= value]
-        if not crossed:
-            continue
-        mark = int(max(crossed))
-        key = f"round:{name}:{mark}"
-        if key in announced:
-            continue
-        due.append({"key": key, "round": f"{name}:{mark}", "metric": name, "crossed": mark,
-                    "value": _plain(value), "was": _plain(was), "date": last_date})
+        # The highest mark already announced for this metric: a lower
+        # crossed mark left unannounced (250 went out, 100 never did)
+        # must not be announced after it.
+        highest = 0
+        prefix = f"round:{name}:"
+        for key in announced:
+            if key.startswith(prefix):
+                try:
+                    highest = max(highest, int(key[len(prefix):]))
+                except ValueError:
+                    continue
+        for mark in (int(n) for n in crossed):
+            if mark <= highest:
+                continue
+            key = f"round:{name}:{mark}"
+            if key in announced:
+                continue
+            due.append({"key": key, "round": f"{name}:{mark}", "metric": name, "crossed": mark,
+                        "value": _plain(value), "was": _plain(was), "date": last_date})
     return due
 
 
