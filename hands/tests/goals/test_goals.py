@@ -399,6 +399,15 @@ class NearDuplicateTest(Scratch):
         self.assertEqual(rank.words("Gain the followers on X"), frozenset({"follower", "x"}))
         self.assertAlmostEqual(rank.jaccard({"a", "b"}, {"b", "c"}), 1 / 3)
 
+    def test_a_stemmed_stopword_is_dropped_like_its_base(self):
+        # "gain" is a stopword, so "gains" stemming to it must not leave a
+        # content word behind: the two phrasings read as the same goal.
+        self.assertEqual(rank.words("Gains the followers on X"), frozenset({"follower", "x"}))
+        self.assertEqual(rank.words("get ones more"), frozenset())
+        mine = g(1, "f", "open", instruction="gain followers")
+        theirs = g(2, "f", "open", instruction="gains followers")
+        self.assertTrue(rank.near_duplicate(mine, theirs))
+
 
 # --- ranking math -------------------------------------------------------------------------------------
 

@@ -62,6 +62,8 @@ def words(text: str) -> frozenset[str]:
             continue
         if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
             word = word[:-1]
+            if word in _STOP:
+                continue
         out.add(word)
     return frozenset(out)
 
