@@ -78,15 +78,33 @@ def run(name: str, settle: Callable[[Any], Mapping[str, Any]], claim: Callable[[
         discarded = f"{report_path.name} named no {OFFERED[name]} and none was offered"
     elif report_path.exists():
         try:
-            report = json.loads(report_path.read_text())
-            settled = dict(settle(report))
-            report_path.unlink()
-            rejected_path.unlink(missing_ok=True)
-            reason_path.unlink(missing_ok=True)
-        except (ValueError, hand.Refused, hand.HandError) as exc:
-            rejected = exc.reason if isinstance(exc, hand.Refused) else str(exc)
-            os.replace(report_path, rejected_path)
+            raw = report_path.read_text()
+        except OSError as exc:
+            # A report that cannot even be read (a folder where the file
+            # should be, a permission the desk does not hold) is turned
+            # away like a refused one: left where it is, it crashes every
+            # pass before the next claim is written, and the desk loops
+            # on it forever instead of offering the work again.
+            rejected = f"the report could not be read ({type(exc).__name__})"
+            try:
+                os.replace(report_path, rejected_path)
+            except OSError:
+                pass  # the reason still reaches the agent, and the claim still goes out
             _write(reason_path, {"reason": rejected})
+        else:
+            try:
+                report = json.loads(raw)
+                settled = dict(settle(report))
+                report_path.unlink()
+                try:
+                    rejected_path.unlink(missing_ok=True)
+                except OSError:
+                    pass  # a turned-away folder cannot be unlinked; it blocks nothing
+                reason_path.unlink(missing_ok=True)
+            except (ValueError, hand.Refused, hand.HandError) as exc:
+                rejected = exc.reason if isinstance(exc, hand.Refused) else str(exc)
+                os.replace(report_path, rejected_path)
+                _write(reason_path, {"reason": rejected})
     if rejected is None and not rejected_path.exists():
         # A reason with no refused report beside it is about an earlier job.
         # The agent lists this folder, and on 2026-11-22 the (since retired) builder took a

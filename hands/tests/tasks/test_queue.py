@@ -438,6 +438,29 @@ class UnreportedRunTest(Scratch):
             self.assertEqual(offer["last_report_rejected"], "unknown task")
             self.assertEqual((self.row(tid)["status"], self.row(tid)["attempts"]), ("claimed", 1))
 
+    def test_a_report_that_cannot_be_read_is_turned_away_not_a_crash(self):
+        # A folder where the report file should be: reading it raises
+        # IsADirectoryError, which the desk did not catch, so every pass
+        # crashed before writing the next claim and looped on it forever.
+        # It is turned away like a refused report, with the reason on the
+        # next offer, and the claim still goes out.
+        tid = self.add()["task_id"]
+        queue.desk()
+        desk = self.root / "state" / "workbench" / "desk"
+        (desk / "task-done.json").mkdir()
+        out = queue.desk()
+        self.assertIn("could not be read", out["rejected"])
+        offer = json.loads((desk / "task.json").read_text())
+        self.assertEqual(offer["task"]["task_id"], tid)
+        self.assertIn("could not be read", offer["last_report_rejected"])
+        self.assertTrue((desk / "task-done.rejected.json").is_dir())
+        # And a real report after it still settles: the turned-away folder
+        # beside it cannot be unlinked, and must not crash that pass either.
+        (desk / "task-done.json").write_text(json.dumps({"task_id": tid, "outcome": "ok", "notes": "n"}))
+        out = queue.desk()
+        self.assertIsNone(out["rejected"])
+        self.assertEqual(self.row(tid)["status"], "ok")
+
     def test_no_storage_leaves_the_claim_to_the_stale_cutoff(self):
         tid = self.claimed()
         self.db.close()
