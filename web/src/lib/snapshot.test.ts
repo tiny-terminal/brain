@@ -463,6 +463,35 @@ describe("checkSnapshot", () => {
       }),
   ).toBeUndefined()
   })
+  it("refuses a receipt link that is not the one its kind names", () => {
+    // receiptUrl builds one link per kind (an x.post links to the post on
+    // x.com, a mail.sent to nothing), and the page prints a latest
+    // receipt's url as that real post: any other https address riding on
+    // the kind would send a reader somewhere the receipt never named.
+    const live = (latest: unknown[]) => ({
+      ...HOME,
+      receipts: {
+        ...HOME.receipts,
+        head: 1,
+        latest,
+        tally: [{ kind: (latest[0] as { kind: string }).kind, count: 1 }],
+        window: { from: "2026-11-28T00:00:00Z", count: 1, complete: true },
+      },
+    })
+    const at = "2026-11-28T00:00:00Z"
+    expect(checkSnapshot(live([{ seq: 1, kind: "x.post", at, url: "https://x.com/i/status/123" }]))).toBeTruthy()
+    expect(
+      checkSnapshot(live([{ seq: 1, kind: "x.post", at, url: "https://evil.example/i/status/123" }])),
+    ).toBeUndefined()
+    expect(checkSnapshot(live([{ seq: 1, kind: "x.post", at, url: "https://x.com/i/status/123?next=evil" }]))).toBeUndefined()
+    expect(
+      checkSnapshot(live([{ seq: 1, kind: "wallet.paid", at, url: "https://x.com/i/status/123" }])),
+    ).toBeUndefined()
+    expect(
+      checkSnapshot(live([{ seq: 1, kind: "mail.sent", at, url: "https://evil.example/" }])),
+    ).toBeUndefined()
+    expect(checkSnapshot(live([{ seq: 1, kind: "mail.sent", at }]))).toBeTruthy()
+  })
   })
 
 describe("building the snapshot", () => {

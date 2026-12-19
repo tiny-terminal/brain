@@ -28,14 +28,41 @@ const RECEIPT_SOURCES = new Set(['live', 'unavailable'])
 const STATS_SOURCES = new Set(['live', 'missing', 'unavailable'])
 const STAT_SOURCES = new Set<string>(Object.keys(STAT_METRICS))
 
-function isSafeHttpsUrl(value: unknown): value is string {
-  if (typeof value !== 'string') return false
-  try {
-    const parsed = new URL(value)
-    return parsed.protocol === 'https:' && !parsed.username && !parsed.password
-  } catch {
-    return false
-  }
+/** The link receiptUrl (receipts.ts) builds for each kind, and no other:
+ * the page prints a latest receipt's url as the real post or payment it
+ * names, so an x.post carrying any other https address is a snapshot
+ * parseReceipts never produced, however safe the address looks. A kind
+ * with no entry here (mail.sent, telegram.sent, an unknown kind) is
+ * shown without a link, so it may carry none. */
+const X_STATUS = /^https:\/\/x\.com\/(?:i|[A-Za-z0-9_]{1,15})\/status\/\d{1,25}$/
+const MOLTBOOK_POST = /^https:\/\/www\.moltbook\.com\/post\/[A-Za-z0-9_-]{1,64}$/
+const GITHUB_REPO =
+  '[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}/(?![A-Za-z0-9._-]*\\.git(?:/|$))(?!\\.{1,2}(?:/|$))[A-Za-z0-9._-]{1,100}'
+const RECEIPT_URLS = new Map<string, RegExp>([
+  ['x.post', X_STATUS],
+  ['x.reply', X_STATUS],
+  ['x.quote', X_STATUS],
+  ['x.like', X_STATUS],
+  ['bounty.opened', X_STATUS],
+  ['bounty.picked', X_STATUS],
+  ['moltbook.post', MOLTBOOK_POST],
+  ['moltbook.comment', MOLTBOOK_POST],
+  ['moltbook.upvote', MOLTBOOK_POST],
+  ['moltbook.follow', /^https:\/\/www\.moltbook\.com\/u\/[a-z0-9_-]{1,40}$/],
+  ['moltbook.subscribe', /^https:\/\/www\.moltbook\.com\/m\/[a-z0-9_-]{1,40}$/],
+  ['wallet.paid', /^https:\/\/solscan\.io\/tx\/[1-9A-HJ-NP-Za-km-z]{64,90}(\?cluster=devnet)?$/],
+  ['github.push', new RegExp(`^https://github\\.com/${GITHUB_REPO}/commit/[0-9a-f]{7,40}$`)],
+  ['build.shipped', new RegExp(`^https://github\\.com/${GITHUB_REPO}/commit/[0-9a-f]{7,40}$`)],
+  ['github.open-pr', new RegExp(`^https://github\\.com/${GITHUB_REPO}/pull/[1-9]\\d*$`)],
+  ['github.comment', new RegExp(`^https://github\\.com/${GITHUB_REPO}/issues/[1-9]\\d*#issuecomment-[1-9]\\d*$`)],
+  ['github.create-repo', new RegExp(`^https://github\\.com/${GITHUB_REPO}$`)],
+  ['github.fork', new RegExp(`^https://github\\.com/${GITHUB_REPO}$`)],
+])
+
+function isReceiptUrl(kind: unknown, value: unknown): boolean {
+  if (value === undefined) return true
+  const pattern = typeof kind === 'string' ? RECEIPT_URLS.get(kind) : undefined
+  return pattern !== undefined && typeof value === 'string' && pattern.test(value)
 }
 
 function isReceiptEntry(value: unknown): boolean {
@@ -52,7 +79,7 @@ function isReceiptEntry(value: unknown): boolean {
     /^[a-z.-]{1,40}$/.test(value.kind) &&
     typeof value.at === 'string' &&
     !Number.isNaN(Date.parse(value.at)) &&
-    (value.url === undefined || isSafeHttpsUrl(value.url))
+    isReceiptUrl(value.kind, value.url)
   )
 }
 
