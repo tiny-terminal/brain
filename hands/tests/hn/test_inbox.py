@@ -368,3 +368,16 @@ class WatchListTest(Inbox):
         self.at(T0 + watch.WATCH_DAYS * DAY + 1)
         self.assertEqual(watch.add(200, "")["watch"]["item_id"], 200)
         self.assertEqual([w["item_id"] for w in watch.listing()["watches"]], [200])
+
+
+class LapsedWatchListingTest(Inbox):
+    def test_a_lapsed_watch_is_not_listed_as_followed(self):
+        # A watch added at T0, read past WATCH_DAYS, has lapsed:
+        # `watch list` must not still name it as a thread I follow
+        # (the inbox already stops reading it).
+        self.items(story(50, "a thread worth following"))
+        watch.add(50, "the crab thread")
+        self.assertEqual([w["item_id"] for w in watch.listing()["watches"]], [50])
+        self.at(T0 + watch.WATCH_DAYS * DAY + 1)
+        self.assertEqual(watch.listing()["watches"], [])
+        self.assertFalse(watch.any_active())

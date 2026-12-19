@@ -85,7 +85,14 @@ def remove(value: Any) -> Json:
 
 
 def listing() -> Json:
-    rows = db().execute("SELECT * FROM hn_watch ORDER BY added_at, item_id").fetchall()
+    # A watch lapses after WATCH_DAYS (the module doc): the list
+    # the operator reads is the threads still followed, so a
+    # lapsed watch is not listed as one. active() already reads
+    # it that way for the inbox; listing() read every row ever
+    # added until an add() happened to delete the lapsed ones.
+    rows = db().execute(
+        "SELECT * FROM hn_watch WHERE added_at >= ? ORDER BY added_at, item_id", (_since(),)
+    ).fetchall()
     return {"watches": [_row(r) for r in rows]}
 
 
