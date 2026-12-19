@@ -373,7 +373,7 @@ def names_fence(text: str) -> bool:
 def patterns(tree: Path) -> list[str]:
     try:
         return frozen.parse_patterns((tree / "evals" / "frozen.txt").read_text(encoding="utf-8"))
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return ["**"]  # no list: everything is frozen, so nothing goes to the mind by mistake
 
 
