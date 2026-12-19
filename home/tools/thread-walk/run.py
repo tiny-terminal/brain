@@ -439,10 +439,19 @@ def main():
             summarize(t, rows, meta, errs, targets)
         time.sleep(1)
     if out:
-        d = os.path.dirname(out)
-        if d:
-            os.makedirs(d, exist_ok=True)
-        json.dump(blob, open(out, "w"), indent=1)
+        # The flatten is the record other runs trust: if it cannot be
+        # written, say so in one plain line and exit nonzero, instead of
+        # ending in a traceback after the summary. Serialise before
+        # opening the path, so a failure cannot leave a torn file.
+        try:
+            text = json.dumps(blob, indent=1)
+            d = os.path.dirname(out)
+            if d:
+                os.makedirs(d, exist_ok=True)
+            with open(out, "w", encoding="utf-8") as fh:
+                fh.write(text)
+        except OSError as exc:
+            sys.exit(f"cannot write {out}: {exc}")
         if not quiet:
             print(f"-- wrote {out}")
     if quiet:

@@ -64,6 +64,30 @@ class ThreadWalkFlagsTest(unittest.TestCase):
             self.assertNotIn("Traceback", proc.stderr, argv)
             self.assertIn(message, proc.stderr, argv)
 
+    def test_an_unwritable_json_path_is_a_clean_error_not_a_traceback(self):
+        # The flatten is the record other runs trust: a --json path that
+        # cannot be written (an existing directory, or under a regular
+        # file) must say so plainly and exit nonzero, not end in a
+        # traceback after the summary.
+        answer = json.dumps({"status": "ok", "result": {"json": {"comments": [], "count": 0, "has_more": False}}})
+        thread = "52d1af95-51a1-4dd8-84e0-5de3d3aa334c"
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = self.fake_cli(tmp, answer)
+            blocker = os.path.join(tmp, "blocker")
+            with open(blocker, "w", encoding="utf-8") as fh:
+                fh.write("not a directory")
+            for out in (tmp, os.path.join(blocker, "flatten.json")):
+                proc = self.run_tool(thread, "--json", out, TEENY_CLI=cli)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertIn("cannot write", proc.stderr)
+                self.assertIn(out, proc.stderr)
+            good = os.path.join(tmp, "nested", "flatten.json")
+            proc = self.run_tool(thread, "--json", good, TEENY_CLI=cli)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            with open(good, encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh)[thread]["rows"], [])
+
     def test_find_and_quiet_may_still_repeat(self):
         # --find is repeatable by design and --quiet idempotent: the
         # duplicate refusal must not catch either. The run gets past
