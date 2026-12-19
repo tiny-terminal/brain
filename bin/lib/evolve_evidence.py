@@ -159,6 +159,13 @@ def x_outcomes(db: Ledgers, since: float, now: float) -> Json | None:
     for r in replies:
         if r["conversation_id"] is None:
             continue
+        if not r["author_id"]:
+            # No author on record: an empty author_id would match every
+            # other empty-author mention in the conversation, so nobody
+            # in particular answered back (as evolve_reach._replied).
+            if now - r["created_at"] >= SETTLE_SECONDS:
+                silent.append({"at": _day(r["created_at"]), "text": short(r["text"])})
+            continue
         back = db.rows("SELECT count(*) AS n FROM x_mentions WHERE conversation_id = ? AND author_id = ? AND id != ? "
                        "AND seen_at > ?", (r["conversation_id"], r["author_id"], r["mention"], r["created_at"]))
         row = {"at": _day(r["created_at"]), "text": short(r["text"])}
