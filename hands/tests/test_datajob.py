@@ -116,6 +116,22 @@ class RunTest(DataJobCase):
         # 9,998 levels is 19,996 characters, under MAX_STDOUT (20,000).
         self.job("nested", "print('['*9998 + ']'*9998)\n")
         self.assertIn("not JSON", datajob.run(self.brain, "nested", "{}")["error"])
+
+    @needs_jail
+    def test_an_output_that_is_not_json_is_not_handed_on(self):
+        # Python's json reads NaN and Infinity and turns 1e999 into an
+        # infinity, and it keeps a lone surrogate from an escape: none of
+        # those is JSON the playbook can be handed, so each fails the run
+        # as not JSON instead of passing as ok.
+        self.job("nan", "import json\nprint(json.dumps({'rise': float('nan')}))\n")
+        self.job("huge", "print('{\"rise\": 1e999}')\n")
+        self.job("surrogate", "print(r'\"\\ud800\"')\n")
+        for name in ("nan", "huge", "surrogate"):
+            got = datajob.run(self.brain, name, "{}")
+            self.assertFalse(got["ok"], got)
+            self.assertIn("not JSON", got["error"])
+        self.assertEqual([row["ok"] for row in self.runs()], [False, False, False])
+
     def test_names_and_sizes_are_checked_before_anything_runs(self):
         self.assertIn("bad data job name", datajob.run(self.brain, "../secrets", "{}")["error"])
         self.assertIn("no data job", datajob.run(self.brain, "missing", "{}")["error"])

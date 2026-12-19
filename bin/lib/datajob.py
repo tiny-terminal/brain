@@ -152,6 +152,20 @@ def script_path(brain: Path, name: str) -> Path:
     return brain / FOLDER / f"{name}.py"
 
 
+def _output(text: str) -> Any:
+    """The job's stdout as the JSON value it must be. Python's json also
+    reads NaN and Infinity, turns 1e999 into an infinity, and keeps a lone
+    surrogate from a lone-surrogate escape: none of those is JSON I can hand
+    on (the first two print back as the same non-JSON, the last cannot even
+    be encoded), so each is refused here as not JSON."""
+    def refuse(value: str) -> Any:
+        raise ValueError(f"{value} is not JSON")
+
+    value = json.loads(text, parse_constant=refuse)
+    json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    return value
+
+
 def run(brain: Path, name: str, stdin: str, timeout: float = MAX_SECS) -> Json:
     """`{ok, output?, error?, killed?, exit?}`. `output` is the script's JSON."""
     if not NAME.fullmatch(name):
@@ -190,7 +204,7 @@ def run(brain: Path, name: str, stdin: str, timeout: float = MAX_SECS) -> Json:
                 out["error"] = f"its output is over {MAX_STDOUT} characters"
             else:
                 try:
-                    out.update(ok=True, output=json.loads(proc.stdout))
+                    out.update(ok=True, output=_output(proc.stdout))
                 except (ValueError, RecursionError):
                     # json recurses per level: an output nested too deeply
                     # is a RecursionError, not a ValueError, and it is
