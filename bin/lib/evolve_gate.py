@@ -369,6 +369,22 @@ def _apply_numstat(changes: dict[str, Change], out: str) -> None:
 def _changes_worktree(root: Path, base: str) -> list[Change]:
     """Staged, unstaged and untracked changes vs BASE."""
     changes: dict[str, Change] = {}
+    # The working tree is what the copy and the checkers read, so a staged
+    # version the working tree no longer holds -- staged, then reverted or
+    # deleted on disk -- is a change no diff below names and no checker
+    # sees, yet committing the index would ship it. A path changed in the
+    # index against BASE and again between index and working tree is
+    # exactly that divergence: fail closed until index and tree agree.
+    cached = {p for p in _git(root, "diff", "--cached", "--name-only", "-z",
+                              base, "--").split("\0") if p}
+    if cached:
+        unstaged = {p for p in _git(root, "diff", "--name-only", "-z",
+                                    "--").split("\0") if p}
+        diverged = sorted(cached & unstaged)
+        if diverged:
+            raise GateError("staged change differs from the working tree "
+                            "(the gate checks the working tree): "
+                            + ", ".join(diverged[:5]))
     statuses, _ = _parse_name_status(_git(root, "diff", "--name-status", "-z", "--no-renames", base, "--"))
     raw = _parse_raw(_git(root, "diff", "--raw", "--abbrev=40", "-z", "--no-renames", base, "--"))
     for path, status in statuses.items():

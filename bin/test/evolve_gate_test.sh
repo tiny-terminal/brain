@@ -746,6 +746,27 @@ check "an uncommitted edit and an untracked file are refused" test "$code" = 1
 check "the uncommitted edit names frozen-path" sh -c "jq -e '.refused[].rule == \"frozen-path\"' '$scratch/out' >/dev/null"
 g reset -q --hard && g clean -qfd
 
+# A staged version the working tree no longer holds is a change no checker
+# sees, yet committing the index would ship it: staged then reverted, or
+# staged then deleted on disk, the gate fails closed.
+branch
+put bin/act "staged only"
+g add bin/act
+printf 'x\n' >"$fx/bin/act"
+code=0
+run "$base" || code=$?
+check "a staged edit the working tree no longer holds is an error" test "$code" = 2
+g reset -q --hard && g clean -qfd
+
+branch
+put brain/playbooks/staged.md
+g add brain/playbooks/staged.md
+rm "$fx/brain/playbooks/staged.md"
+code=0
+run "$base" || code=$?
+check "a staged file deleted from the working tree is an error" test "$code" = 2
+g reset -q --hard && g clean -qfd
+
 # --- it fails closed ----------------------------------------------------------------
 code=0
 run no-such-ref HEAD || code=$?
