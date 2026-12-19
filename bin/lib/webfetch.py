@@ -65,6 +65,9 @@ REDIRECTS = (301, 302, 303, 307, 308)
 TEXT_TYPES = ("application/json", "application/xml")
 ACCEPT = "text/*, application/json, application/xml, application/*+json, application/*+xml"
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
+#: The IPv4-compatible block: ::127.0.0.1 embeds an IPv4 address with no
+#: ffff marker, so ipv4_mapped misses it and is_global reads it as public.
+_COMPAT = ipaddress.ip_network("::/96")
 
 
 class Refused(Exception):
@@ -103,7 +106,7 @@ def public(address: str) -> bool:
     except ValueError:
         return False
     if isinstance(ip, ipaddress.IPv6Address):
-        if ip.ipv4_mapped is not None or ip.sixtofour is not None or ip.teredo is not None:
+        if ip in _COMPAT or ip.ipv4_mapped is not None or ip.sixtofour is not None or ip.teredo is not None:
             return False
         if ip in _NAT64:
             return public(str(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)))
