@@ -101,6 +101,22 @@ class ThreadWalkFlagsTest(unittest.TestCase):
             self.assertNotIn("Traceback", proc.stderr, raw)
             self.assertIn("config", proc.stderr, raw)
 
+    def test_a_config_saved_with_a_bom_is_read_whole(self):
+        # The work/ config is the file a scheduled run is pointed at,
+        # and an editor that saves it with a UTF-8 BOM used to make
+        # the whole walk fail as a config error, though the JSON
+        # after the mark is the config I wrote.
+        answer = json.dumps({"status": "ok", "result": {"json": {
+            "comments": [], "count": 0, "has_more": False}}})
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "thread-walk.json"
+            cfg.write_bytes(b"\xef\xbb\xbf" + json.dumps(
+                {"threads": ["aaaaaaaa-1111-2222-3333-444444444444"]}).encode())
+            proc = self.run_tool("--config", str(cfg), "--quiet",
+                                 TEENY_CLI=self.fake_cli(tmp, answer))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("rows=0", proc.stdout)
+
     def fake_cli(self, tmp, answer):
         # A stand-in broker that always answers the given JSON, whatever
         # it is asked: the shape of its answer is what is under test.

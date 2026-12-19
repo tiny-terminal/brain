@@ -270,7 +270,9 @@ def summarize(post_id, rows, meta, errors, targets):
 
 def _load_config(path):
     try:
-        with open(path, encoding="utf-8") as fh:
+        # utf-8-sig reads a config saved with a BOM whole; plain
+        # utf-8 would fail the walk as a config error on the mark.
+        with open(path, encoding="utf-8-sig") as fh:
             return json.load(fh)
     except FileNotFoundError:
         raise
