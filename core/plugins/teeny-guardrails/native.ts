@@ -54,7 +54,11 @@ export class NativeState {
       // No file is an unused day; a file that cannot be read is not known to be unused.
       return (e as NodeJS.ErrnoException).code === "ENOENT" ? 0 : Number.POSITIVE_INFINITY;
     }
-    const n = Number.parseInt(text.trim(), 10);
+    // Plain digits only: parseInt reads a torn count like "3abc" as 3, which
+    // would undercount the day and let the cap be passed. A count that is
+    // not plain digits is not known to be unused, like an unreadable file.
+    const raw = text.trim();
+    const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
     return Number.isFinite(n) && n >= 0 ? n : Number.POSITIVE_INFINITY;
   }
 
@@ -79,7 +83,7 @@ export class NativeState {
   private ownerOf(dir: string): { pid: number; host: string; run?: string } | undefined {
     try {
       const [pid, host, , run] = readFileSync(join(dir, "owner"), "utf8").trim().split(/\s+/);
-      const n = Number.parseInt(pid ?? "", 10);
+      const n = /^\d+$/.test(pid ?? "") ? Number(pid) : Number.NaN;
       return Number.isFinite(n) ? { pid: n, host: host ?? "", ...(run ? { run } : {}) } : undefined;
     } catch {
       return undefined;
