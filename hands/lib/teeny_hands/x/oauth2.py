@@ -148,7 +148,8 @@ def _take(conn: sqlite3.Connection, answer: Json, what: str) -> Json:
     if not isinstance(access, str) or not access:
         raise hand.HandError(f"X's {what} answer had no access token")
     expires_in = answer.get("expires_in")
-    expires_in = float(expires_in) if isinstance(expires_in, (int, float)) and expires_in > 0 else 7200.0
+    expires_in = float(expires_in) if isinstance(expires_in, (int, float)) \
+        and not isinstance(expires_in, bool) and expires_in > 0 else 7200.0
     pair = {"access": access, "refresh": refresh if isinstance(refresh, str) and refresh else ""}
     _store(conn, "token", pair, hand.now() + expires_in)
     return pair

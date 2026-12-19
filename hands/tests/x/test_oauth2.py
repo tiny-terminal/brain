@@ -107,3 +107,14 @@ class OAuth2Test(Scratch):
         self.assertEqual((form["grant_type"], form["code"]), ("authorization_code", "c1"))
         self.assertEqual([r[0] for r in self.stored()], ["token"])
         self.assertEqual(oauth2.access_token(Post()), "at-C")
+
+    def test_a_true_expiry_is_no_expiry_not_one_second(self):
+        # A bool is an int in Python, so a `true` expires_in used to store the
+        # fresh token as expiring one second out -- inside the refresh margin,
+        # so every later use refreshed (and rotated) it again. An unreadable
+        # expiry already falls back to the two hours a token lives.
+        post = Post((200, {"access_token": "at-NEW", "refresh_token": "rt-TWO", "expires_in": True}))
+        self.assertEqual(oauth2.access_token(post), "at-NEW")
+        [(name, sealed, expires_at)] = self.stored()
+        self.assertEqual((name, expires_at), ("token", NOW + 7200))
+        self.assertEqual(oauth2.access_token(Post()), "at-NEW")
