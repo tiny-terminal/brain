@@ -9,6 +9,9 @@ function normalizeBase(raw: string, stripMind: boolean): string | undefined {
     (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
     parsed.username ||
     parsed.password ||
+    // An empty `@` is still a credentials marker, but URL reads its
+    // username and password as "" -- the same as no credentials at all.
+    /\/\/[^/?#]*@/.test(raw) ||
     parsed.search ||
     parsed.hash ||
     raw.includes('?') ||

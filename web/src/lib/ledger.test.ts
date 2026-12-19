@@ -63,6 +63,8 @@ describe("malformed upstream API payloads and blank env fallback", () => {
       "javascript:alert(1)",
       "not a url",
       "https://user:pass@bot.example",
+      "https://@bot.example",
+      "https://:@bot.example",
       "https://bot.example/api?token=secret",
       "https://bot.example/api#frag",
     ]
