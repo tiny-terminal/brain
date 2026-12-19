@@ -39,7 +39,7 @@ _MISSING = object()
 MEMORY_PLUGIN = "teeny-cortexdb"
 #: Keys that would be a secret value in a plugin's config: the CortexDB key stays sealed in state/memory-engine.json.
 _SECRET_KEY_PARTS = ("apikey", "api_key", "bearer", "password", "secret", "token")
-_LOOPBACK = ("localhost", "::1")
+_LOOPBACK = ("localhost", "localhost.", "::1")
 
 
 def _safe_endpoint(url: str) -> bool:
