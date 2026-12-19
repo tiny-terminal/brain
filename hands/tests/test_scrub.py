@@ -12,6 +12,16 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("mail me at jane.doe@example.com please"),
                          "mail me at [address] please")
 
+    def test_a_brazilian_cep_is_taken_out(self):
+        self.assertEqual(scrub("send it to 01310-100 Sao Paulo please"),
+                         "send it to [address] Sao Paulo please")
+        self.assertEqual(scrub("cep 20040-020, Rio"), "cep [address], Rio")
+        # No hyphen, no CEP: a bare number and a ZIP+4 stay standing.
+        self.assertEqual(scrub("order 01310100 shipped"),
+                         "order 01310100 shipped")
+        self.assertEqual(scrub("zip 12345-6789 here"), "zip 12345-6789 here")
+        self.assertEqual(scrub("range 1234-567 stays"), "range 1234-567 stays")
+
     def test_an_ipv6_address_is_taken_out(self):
         self.assertEqual(scrub("my server is 2001:db8:85a3::8a2e:370:7334 ok"),
                          "my server is [host] ok")
