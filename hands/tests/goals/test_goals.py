@@ -226,6 +226,25 @@ class WalletInflowTest(Scratch):
         self.assertEqual(moved[0]["status"], "solved")
         self.assertEqual(moved[0]["evidence"]["inflow_usdc"], 5.0)
 
+    def test_payments_out_on_another_chain_do_not_count_as_solana_inflow(self):
+        # The balance a wallet_inflow goal measures is the Solana USDC
+        # balance (checks.usdc_balance), so only Solana payments out are
+        # added back to it. A USDC payment on an EVM chain never left
+        # that balance: adding it back would solve the goal on money
+        # that never arrived.
+        from teeny_hands.wallet import store
+
+        conn = store.db()
+        with hand.transaction(conn):
+            for chain, amount in (("base", 5_000_000), ("solana", 1_000_000)):
+                conn.execute(
+                    "INSERT INTO wallet_payments (created_at, updated_at, cluster, chain, asset,"
+                    " amount_raw, usd_micro, to_address, purpose, ref, status)"
+                    " VALUES (?, ?, 'mainnet', ?, 'USDC', ?, ?, 'someone', 'vendor', ?, 'paid')",
+                    (T0, T0, chain, amount, amount, f"ref-{chain}"))
+        conn.close()
+        self.assertEqual(checks.usdc_paid_out(T0), 1_000_000)
+
     def test_an_unreadable_wallet_takes_the_baseline_later(self):
         with mock.patch.object(checks, "usdc_balance", side_effect=hand.HandError("no wallet")):
             out = self.propose_inflow()

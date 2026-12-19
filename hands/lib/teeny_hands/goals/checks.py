@@ -132,11 +132,15 @@ def usdc_balance() -> int:
 
 
 def usdc_paid_out(since: float) -> int:
+    """USDC paid out of the balance `usdc_balance` measures: Solana's.
+    A USDC payment on an EVM chain never left that balance, so adding
+    it back would count money that never arrived as inflow."""
     from ..wallet import store
 
     conn = store.db()
     try:
         row = conn.execute("SELECT COALESCE(SUM(amount_raw), 0) FROM wallet_payments WHERE asset = 'USDC'"
+                           " AND chain = 'solana'"
                            " AND status IN ('paid', 'in_doubt') AND created_at >= ?", (since,)).fetchone()
     finally:
         conn.close()
