@@ -42,6 +42,7 @@ never leave xchat.py.
 
 from __future__ import annotations
 
+import math
 import re
 import sqlite3
 import sys
@@ -125,6 +126,21 @@ CREATE TABLE IF NOT EXISTS x_dm_polls (
 """
 
 Json = dict[str, Any]
+
+
+def _sent_at(message: Mapping[str, Any]) -> float | None:
+    """When a DM was sent, from its `created_at_msec`: a plain finite epoch
+    millisecond count, or None. An unfinite or absurd one must not be
+    stored: `last_inbound_at` takes the max, so one infinite value would
+    hold the reply window open forever."""
+    value = message.get("created_at_msec")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, int) and not 0 <= value <= 253_402_300_799_999:
+        return None
+    if not math.isfinite(value) or not 0 <= value <= 253_402_300_799_999:
+        return None
+    return value / 1000
 
 
 def db() -> sqlite3.Connection:
@@ -393,7 +409,7 @@ def ingest(poll: bool = False, api: XApi | None = None, session: xchat.Session |
                     status, note, hold_id = "held", verdict.reason, verdict.hold_id
             status = status or "pending"
             now = hand.now()
-            sent_at = message["created_at_msec"] / 1000 if isinstance(message.get("created_at_msec"), (int, float)) else None
+            sent_at = _sent_at(message)
             with hand.transaction(conn):
                 if participant is not None:
                     conn.execute(
