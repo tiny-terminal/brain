@@ -25,7 +25,13 @@ export function ensureGatewayToken(openclawDir: string): string {
   const file = gatewayTokenFile(openclawDir);
   if (existsSync(file)) {
     const token = readFileSync(file, "utf8").trim();
-    if (token.length >= 32) return token;
+    if (token.length >= 32) {
+      // A token file restored or copied in with loose permissions stays
+      // readable by everyone until it is made private again: keeping the
+      // token must not keep the mode it arrived with.
+      chmodSync(file, 0o600);
+      return token;
+    }
   }
   const token = randomBytes(32).toString("hex");
   writeFileSync(file, `${token}\n`, { mode: 0o600 });

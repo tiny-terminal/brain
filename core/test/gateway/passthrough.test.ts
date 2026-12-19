@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { passthroughCommand, ensureGatewayToken, gatewayTokenFile, openclawEnv } from "../../src/gateway/passthrough.js";
@@ -24,6 +24,15 @@ describe("teeny-core openclaw", () => {
     writeFileSync(gatewayTokenFile(openclawDir), `${first}\n`);
     expect(openclawEnv({ TEENY_ROOT: "/r", TEENY_STATE: state })).not.toHaveProperty("OPENCLAW_GATEWAY_TOKEN");
     expect(readFileSync(gatewayTokenFile(openclawDir), "utf8").trim()).toBe(first);
+  });
+
+  it("makes a kept Gateway token private again when its file arrived readable by everyone", () => {
+    const dir = mkdtempSync(join(tmpdir(), "oc-token-loose-"));
+    const kept = "a".repeat(64);
+    writeFileSync(gatewayTokenFile(dir), `${kept}\n`);
+    chmodSync(gatewayTokenFile(dir), 0o644);
+    expect(ensureGatewayToken(dir)).toBe(kept);
+    expect(statSync(gatewayTokenFile(dir)).mode & 0o777).toBe(0o600);
   });
 
   it("runs the bundled package even when OPENCLAW_BIN names bin/openclaw, which calls it (no wrapper running itself)", () => {
