@@ -293,7 +293,13 @@ def collect(conn: sqlite3.Connection, row: sqlite3.Row, exclude: set[str]) -> Js
         by_author.setdefault(str(reply["author_id"]), []).append({**dict(reply), "at": created})
     now = hand.now()
     for user_id, items in by_author.items():
-        items.sort(key=lambda r: (r["at"], int(r["id"]) if str(r["id"]).isdigit() else 0))
+        # isdigit() is wider than int(): a superscript post id passes it and
+        # then raises, as does one past Python's conversion limit, and
+        # another script's digits order as a number they are not. A torn id
+        # sorts as no number, like any other unreadable one; the reply still
+        # counts, and no other entrant's collection is lost with it.
+        items.sort(key=lambda r: (r["at"], int(str(r["id"])) if str(r["id"]).isascii()
+                                  and str(r["id"]).isdigit() and len(str(r["id"])) <= 19 else 0))
         first = items[0]
         held = any(r["status"] == "held" or r["hold_id"] is not None for r in items)
         unscreened = any(r["status"] == "unscreened" for r in items)

@@ -116,6 +116,19 @@ class EntriesTest(RoundCase):
         conn.close()
         self.assertEqual(handles, {"alice", "bob", "carol", "dave", "gina"})
 
+    def test_a_reply_whose_id_is_not_plain_digits_still_collects(self):
+        # isdigit() accepts a superscript and a digit string past Python's
+        # conversion limit, but int() raises on both: ordering one torn
+        # reply must not lose every entrant's collection with it.
+        self.opened()
+        self.reply("²", "alice", f"drop #1 {address(1)}", T0 + HOUR, user_id="1")
+        self.reply("9" * 5000, "bob", f"drop #1 {address(2)}", T0 + HOUR, user_id="2")
+        self.reply("7003", "carol", f"drop #1 {address(3)}", T0 + HOUR, user_id="3")
+        rounds.entries(1)
+        self.assertEqual(self.entry("alice")["post_id"], "²")
+        self.assertEqual(self.entry("bob")["post_id"], "9" * 5000)
+        self.assertEqual(self.entry("carol")["post_id"], "7003")
+
 
 class JudgeTest(RoundCase):
     def setUp(self):
