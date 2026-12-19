@@ -250,6 +250,15 @@ class ProbeFieldsTest(unittest.TestCase):
     def test_an_upload_date_stands_in_for_a_timestamp(self):
         got = policy.probe_fields({"id": "x", "upload_date": "20261117"}, "youtube", "https://youtu.be/x")
         self.assertEqual(got["published_at"], "2026-11-17T00:00:00Z")
+        # A shape is not a day: February 30 and month 13 are no date at all,
+        # not a published_at no calendar holds.
+        for day in ("20260230", "20261301", "20260010", "20261100", "20991231"):
+            got = policy.probe_fields({"id": "x", "upload_date": day}, "youtube", "https://youtu.be/x")
+            self.assertIsNone(got["published_at"], day)
+        # Nor is a timestamp decades out a publication: it would sort as
+        # the newest thing forever.
+        got = policy.probe_fields({"id": "x", "timestamp": 4_102_444_799}, "youtube", "https://youtu.be/x")
+        self.assertIsNone(got["published_at"])
 
 
 class ListingEntryTest(unittest.TestCase):
