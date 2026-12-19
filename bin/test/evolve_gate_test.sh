@@ -659,6 +659,15 @@ hand_bom
 commit
 refuses "a new hand whose shebang is behind a BOM is refused" checks
 
+# env -Sdash runs dash with the shell's name attached to -S, so there is
+# no word boundary before it: the shellcheck half used to skip this
+# launcher entirely, unquoted variable and all.
+branch
+hand_bom
+printf '#!/usr/bin/env -Sdash\nmsg=%s\necho $msg\n' "'{\"ok\": true}'" >"$fx/hands/bom"
+commit
+refuses "a new hand run by env -Sdash is shellchecked" checks
+
 branch
 cat >"$fx/brain/playbooks/ghost.md" <<'EOF'
 +++
