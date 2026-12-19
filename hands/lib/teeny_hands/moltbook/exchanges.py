@@ -27,6 +27,24 @@ from . import client, reads, rules
 
 Json = dict[str, Any]
 
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A stored payload naming a key twice would be read on its last value, so who an exchange was with could rest on whichever value came last."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 
 def _iso(at: float) -> str:
     return datetime.fromtimestamp(at, timezone.utc).isoformat().replace("+00:00", "Z")
@@ -34,7 +52,7 @@ def _iso(at: float) -> str:
 
 def _payload(raw: Any) -> dict[str, Any]:
     try:
-        got = json.loads(raw) if isinstance(raw, str) else {}
+        got = _loads(raw) if isinstance(raw, str) else {}
     except ValueError:
         return {}
     return got if isinstance(got, dict) else {}
