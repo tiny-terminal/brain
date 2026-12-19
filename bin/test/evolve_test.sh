@@ -281,6 +281,27 @@ assert "evolve" in brain and "evolve-credit" in brain and "evolve-watch" not in 
 assert "evolve" not in pinned and "evolve-credit" not in pinned and "evolve-watch" in pinned' "$repo/brain/cron.toml" "$repo/evals/cron.pinned.toml"
 check "and the schedule passes seed-cron --check" env -u TEENY_ROOT "$repo/bin/seed-cron" --check --file "$repo/brain/cron.toml"
 
+check "a publisher TypeError after creating an issue is not retried into a second one" python3 -c 'import sys, tempfile
+from pathlib import Path
+sys.path.insert(0, sys.argv[1] + "/bin/lib")
+import evolve_route as r
+class Boom:
+    calls = 0
+    def open_issue(self, repo, title, text, judge=True, labels=None):
+        Boom.calls += 1
+        raise TypeError("response shape")
+class Plain:
+    calls = 0
+    def open_issue(self, repo, title, text, judge=True):
+        Plain.calls += 1
+        return {"number": 7, "html_url": "https://example.invalid/7"}
+route = {"family": "refusals:x:y", "findings": ["f1"], "title": "t", "text": "body"}
+with tempfile.TemporaryDirectory() as d:
+    rec = r.file_issue(route, "o/r", Boom(), Path(d) / "a.jsonl", "2026-12-19T00:00:00Z")
+    assert Boom.calls == 1 and rec["error"] == "response shape", (Boom.calls, rec)
+    rec = r.file_issue(route, "o/r", Plain(), Path(d) / "b.jsonl", "2026-12-19T00:00:00Z")
+    assert Plain.calls == 1 and rec["issue"] == 7, (Plain.calls, rec)' "$repo"
+
 if [ "$failures" -gt 0 ]; then
   printf '%d failure(s)\n' "$failures" >&2
   exit 1

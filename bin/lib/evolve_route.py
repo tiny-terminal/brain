@@ -68,6 +68,7 @@ Frozen with bin/: a candidate cannot change what is routed or where.
 
 from __future__ import annotations
 
+import inspect
 import json
 import math
 import re
@@ -586,9 +587,17 @@ def file_issue(route: Json, repo: str, publisher: Any, log_path: Path, at: str,
                     **({"recurred_after": after} if after else {})}
     labels = issue_labels(route) if labels is None else list(labels)
     try:
+        # Decide from the signature, never by retrying: a TypeError raised
+        # after the publisher created the issue would otherwise file it twice.
         try:
+            params = inspect.signature(publisher.open_issue).parameters
+            takes_labels = "labels" in params or any(
+                p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+        except (TypeError, ValueError):
+            takes_labels = True
+        if takes_labels:
             opened = publisher.open_issue(repo, route["title"], text, judge=True, labels=labels)
-        except TypeError:  # a publisher that takes no labels
+        else:  # a publisher that takes no labels
             opened = publisher.open_issue(repo, route["title"], text, judge=True)
         record.update(issue=opened.get("number"), url=opened.get("html_url"))
     except Exception as exc:  # noqa: BLE001 - the finding stays routed; the next run tries again
