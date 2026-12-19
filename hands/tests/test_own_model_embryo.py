@@ -94,6 +94,13 @@ class ChatEmbryo(unittest.TestCase):
     def test_the_cleaning_scars_are_tidied(self):
         self.assertEqual(clean.tidy("\U0001F604 the rack is hot, a holder. ship it \u2014 now #ai"), "the rack is hot. ship it, now")
 
+    def test_a_number_range_keeps_its_dash_when_tidied(self):
+        # A dash between numbers is a range, not a pause: turning it into
+        # a comma reads "3-5" as a list. A dash between words still does.
+        self.assertEqual(clean.tidy("the rack holds 3\u20135 servers tonight"), "the rack holds 3-5 servers tonight")
+        self.assertEqual(clean.tidy("it ran 1.5 \u2014 2.5 hours, then died"), "it ran 1.5-2.5 hours, then died")
+        self.assertEqual(clean.tidy("ship it \u2014 now"), "ship it, now")
+
     def test_lines_past_innuendo_or_about_real_harm_never_train(self):
         self.assertTrue(clean.explicit("pressed against her thigh"))
         self.assertFalse(clean.explicit("say dick as calmly as quarterly revenue"))

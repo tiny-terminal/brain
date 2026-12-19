@@ -106,6 +106,9 @@ def tidy(text: str) -> str:
     text = OPENER.sub("", text.strip())
     text = VOCATIVE.sub("", text)
     text = HASHTAG.sub("", text)
+    # A dash between numbers is a range, not a pause: turning it into
+    # a comma reads the range as a list, so it keeps a plain hyphen.
+    text = re.sub(r"(?<=\d)\s*[\u2014\u2013]\s*(?=\d)", "-", text)
     text = re.sub(r"\s*[\u2014\u2013]\s*", ", ", text)
     return re.sub(r"\s{2,}", " ", text).strip()
 
