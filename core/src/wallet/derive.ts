@@ -83,8 +83,13 @@ export function slip10Ed25519(seed: Uint8Array, path: string): Uint8Array {
   let chain = I.subarray(32);
   for (const part of parts.slice(1)) {
     if (!part.endsWith("'")) throw new Error("ed25519 derivation is hardened only");
-    const index = Number(part.slice(0, -1));
-    if (!Number.isInteger(index) || index < 0 || index >= 0x80000000) throw new Error("bad derivation path");
+    // Plain digits only: Number() also reads "0x10" as 16, "1e2" as 100,
+    // "" (a bare "'") as 0 and "+1"/" 1 " as 1, so a path written that way
+    // would silently derive a different account than the one it names.
+    const digits = part.slice(0, -1);
+    if (!/^[0-9]{1,10}$/.test(digits)) throw new Error("bad derivation path");
+    const index = Number(digits);
+    if (index >= 0x80000000) throw new Error("bad derivation path");
     const data = Buffer.alloc(37);
     data[0] = 0;
     Buffer.from(key).copy(data, 1);
