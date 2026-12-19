@@ -14,7 +14,8 @@ scripts/langfuse/lf.py tools --agent mind        # tool calls inside an agent's 
 scripts/langfuse/lf.py sql "SELECT ..."          # anything else
 ```
 
-Every command takes `--hours N` and `--tsv`. `LF_COMPOSE` points at another
+Every command takes `--tsv`, and every command but `sql` takes
+`--hours N`. `LF_COMPOSE` points at another
 compose file (default `~/teeny/deploy/compose.yaml`).
 
 How the data is laid out, so a new query is quick to write:

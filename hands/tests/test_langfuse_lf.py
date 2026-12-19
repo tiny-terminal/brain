@@ -60,6 +60,26 @@ class LangfuseLfTest(unittest.TestCase):
                     self.assertEqual(caught.exception.code, 2)
                     self.assertNotIn("Traceback", err.getvalue())
 
+    def test_a_flag_a_command_cannot_honour_is_refused_not_ignored(self) -> None:
+        # --limit only bounds prompts/runs/tools, and --hours cannot filter
+        # an arbitrary sql query: accepting either where it does nothing
+        # answers a different question than the one asked (all spend, or
+        # all time) while looking like it honoured the flag.
+        bad_invocations = [
+            ["cost", "--limit", "1"],
+            ["prices", "--limit", "1"],
+            ["sql", "SELECT 1", "--hours", "1"],
+            ["sql", "SELECT 1", "--limit", "1"],
+        ]
+        with mock.patch.object(lf, "run_sql", side_effect=AssertionError("run_sql must not be called")):
+            for argv in bad_invocations:
+                with self.subTest(argv=argv):
+                    err = io.StringIO()
+                    with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as caught:
+                        lf.main(argv)
+                    self.assertEqual(caught.exception.code, 2)
+                    self.assertNotIn("Traceback", err.getvalue())
+
     def test_a_fraction_of_an_hour_still_asks_for_a_second(self) -> None:
         # --hours 0.0001 is 0.36 seconds: rounded to a whole INTERVAL it was
         # 0, and the query asked for charges from now on, so none at all.

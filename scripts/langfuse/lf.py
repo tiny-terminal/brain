@@ -12,8 +12,9 @@ packages. Read only. See README.md beside it.
   scripts/langfuse/lf.py prices                  # each model's fitted $/M tokens
   scripts/langfuse/lf.py sql "SELECT count() FROM events_core"
 
-Every command takes --hours N (only charges from the last N hours) and
---tsv (machine-readable output).
+Every command takes --tsv (machine-readable output), and every command
+but `sql` takes --hours N (only charges from the last N hours): a flag a
+command cannot honour is refused, never silently ignored.
 """
 from __future__ import annotations
 
@@ -188,26 +189,32 @@ def cmd_sql(args) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="lf", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    # Only the flags a command honours: --limit bounds prompts/runs/tools
+    # alone, and --hours cannot filter an arbitrary sql query, so neither
+    # is offered where accepting it would silently answer another question.
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--hours", type=_positive_hours, help="only the last N hours")
     common.add_argument("--tsv", action="store_true", help="tab-separated output with a header")
-    common.add_argument("--limit", type=_positive_int, default=40)
+    limited = argparse.ArgumentParser(add_help=False)
+    limited.add_argument("--limit", type=_positive_int, default=40)
+    tsv_only = argparse.ArgumentParser(add_help=False)
+    tsv_only.add_argument("--tsv", action="store_true", help="tab-separated output with a header")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("cost", parents=[common], help="spend by agent and model").set_defaults(fn=cmd_cost)
-    p = sub.add_parser("prompts", parents=[common], help="spend grouped by how each run's prompt starts")
+    p = sub.add_parser("prompts", parents=[common, limited], help="spend grouped by how each run's prompt starts")
     p.add_argument("--agent")
     p.add_argument("--width", type=_positive_int, default=90, help="prompt characters to group on")
     p.set_defaults(fn=cmd_prompts)
-    p = sub.add_parser("runs", parents=[common], help="spend run by run")
+    p = sub.add_parser("runs", parents=[common, limited], help="spend run by run")
     p.add_argument("--agent")
     p.add_argument("--width", type=_positive_int, default=60)
     p.add_argument("--sort", default="cost", choices=["cost", "started", "calls", "uncached_in", "max_ctx"])
     p.set_defaults(fn=cmd_runs)
-    p = sub.add_parser("tools", parents=[common], help="tool calls, by agent")
+    p = sub.add_parser("tools", parents=[common, limited], help="tool calls, by agent")
     p.add_argument("--agent")
     p.set_defaults(fn=cmd_tools)
     sub.add_parser("prices", parents=[common], help="fitted $/M tokens per model, and the spend split").set_defaults(fn=cmd_prices)
-    p = sub.add_parser("sql", parents=[common], help="any read query against Langfuse's ClickHouse")
+    p = sub.add_parser("sql", parents=[tsv_only], help="any read query against Langfuse's ClickHouse")
     p.add_argument("query")
     p.set_defaults(fn=cmd_sql)
     args = ap.parse_args(argv)
