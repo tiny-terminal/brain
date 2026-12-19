@@ -80,6 +80,40 @@ CREATE INDEX IF NOT EXISTS babysit_actions_verb_at ON babysit_actions (verb, at)
 """
 
 
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A ledger detail naming `verdict` twice would be read on its last word, and findings naming a rule twice on theirs."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
+def _detail(raw):
+    try:
+        value = _loads(raw or "{}")
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _findings(raw):
+    try:
+        value = _loads(raw)
+    except ValueError:
+        return []
+    return value if isinstance(value, list) else []
+
 def connect():
     return hand.open_db(SCHEMA)
 
@@ -163,7 +197,7 @@ def sitter_rows(repo: str, number: int) -> list[dict[str, Any]]:
         rows = conn.execute(
             "SELECT at, verb, head_sha, detail FROM babysit_actions WHERE substr(verb, 1, 7) = 'sitter_'"
             " AND repo IN (?, ?) AND number = ? ORDER BY id DESC", (*recorded_slugs(repo), number)).fetchall()
-        return [{**dict(row), "detail": json.loads(row["detail"] or "{}")} for row in rows]
+        return [{**dict(row), "detail": _detail(row["detail"])} for row in rows]
     finally:
         conn.close()
 
@@ -188,7 +222,7 @@ def actions_since(verbs: str | tuple[str, ...], since: float) -> list[dict[str, 
         marks = ", ".join("?" for _ in verbs)
         rows = conn.execute(f"SELECT id, at, verb, repo, number, head_sha, detail FROM babysit_actions"
                             f" WHERE verb IN ({marks}) AND at >= ? ORDER BY at DESC, id DESC", (*verbs, since)).fetchall()
-        return [{**dict(row), "repo": current_slug(row["repo"]), "detail": json.loads(row["detail"] or "{}")}
+        return [{**dict(row), "repo": current_slug(row["repo"]), "detail": _detail(row["detail"])}
                 for row in rows]
     finally:
         conn.close()
@@ -215,6 +249,6 @@ def audits(max_rows: int) -> list[dict[str, Any]]:
             " ORDER BY at DESC, id DESC LIMIT ?",
             (max_rows,),
         ).fetchall()
-        return [{**dict(row), "findings": json.loads(row["findings"])} for row in rows]
+        return [{**dict(row), "findings": _findings(row["findings"])} for row in rows]
     finally:
         conn.close()

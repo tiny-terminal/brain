@@ -589,6 +589,8 @@ request to Teeny's own repository goes by `teeny pr`, never `/gh`.
 
 ## `babysit`: reviews, triages and merges pull requests on Teeny's own repositories
 
+A ledger detail or findings list that names a key twice is read as unreadable (`{}` / `[]`), never on its last value.
+
 The babysitter watches the open pull requests on `BABYSIT_REPOS` (default
 `tiny-terminal/brain` and `tiny-terminal/diary`; a repository `GITHUB_USER` does
 not own is never watched). It reads through hands/gh's transport, so the
