@@ -42,12 +42,24 @@ def _refuse_control(value: Any, field: str = "") -> None:
             raise ValueError(f"control character U+{ord(found.group()):04X} in {field or 'the answer'}")
 
 
+def _object(pairs: list[tuple[str, Any]]) -> dict:
+    """One object, refusing a key named twice: JSON's last-wins would
+    silently drop the first `action` or `text` the model wrote, and the
+    item that goes out is then not the one it first said."""
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate key {key!r} in the answer")
+        out[key] = value
+    return out
+
+
 def _parse(text: str) -> Any:
     try:
-        return json.JSONDecoder().raw_decode(text)[0]
+        return json.JSONDecoder(object_pairs_hook=_object).raw_decode(text)[0]
     except json.JSONDecodeError as strict:
         try:
-            value, _ = json.JSONDecoder(strict=False).raw_decode(text)
+            value, _ = json.JSONDecoder(strict=False, object_pairs_hook=_object).raw_decode(text)
         except json.JSONDecodeError:
             raise strict from None
     _refuse_control(value)

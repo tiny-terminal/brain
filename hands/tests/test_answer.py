@@ -47,6 +47,18 @@ class AnswerControlCharacters(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIn("every item needs an action", self.refused(text))
 
+    def test_a_key_named_twice_is_refused_not_last_wins(self):
+        # {"action": "skip", "action": "post"} used to keep only the
+        # second action, silently dropping the first thing the model
+        # said; the same key in two different items is fine.
+        for text in ('{"action": "skip", "action": "post", "text": "hi"}',
+                     '[{"action": "hand", "meme": {"lines": [], "lines": ["x"]}}]'):
+            with self.subTest(text=text):
+                self.assertIn("duplicate key", self.refused(text))
+        self.assertEqual(
+            self.items('[{"action": "post", "text": "a"}, {"action": "skip"}]'),
+            [{"action": "post", "text": "a"}, {"action": "skip"}])
+
     def test_no_json_is_refused(self):
         self.assertIn("no JSON in the answer", self.refused("gm\nfren"))
 
