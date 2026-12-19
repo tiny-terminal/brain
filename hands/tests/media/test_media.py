@@ -364,6 +364,36 @@ class MediaTest(unittest.TestCase):
         figures._get = working
         self.assertIn("path", figures.portrait("Sam Altman"))
 
+    def test_a_wiki_answer_in_the_wrong_shape_is_a_failed_lookup_not_a_crash(self):
+        # A thumbnail or a Wikidata claim sent as a bare string used to
+        # raise AttributeError out of portrait(), losing the whole picture
+        # instead of refusing the figure and trying again next time.
+        from teeny_hands.media import figures
+        page = {"type": "standard", "title": "Sam Altman", "wikibase_item": "Q1",
+                "thumbnail": "https://upload.wikimedia.org/Q1.png"}
+        entity = {"entities": {"Q1": {"claims": {"P31": [
+            {"mainsnak": {"datavalue": {"value": "Q5"}}}]}}}}
+
+        def get(url, limit, timeout=30.0):
+            if url.startswith(figures.SUMMARY):
+                return json.dumps(page).encode()
+            if url.startswith(figures.ENTITY):
+                return json.dumps(entity).encode()
+            raise AssertionError(f"unexpected url {url}")
+
+        working = figures._get
+        figures._get = get
+        self.addCleanup(lambda: setattr(figures, "_get", working))
+        self.assertEqual(figures.portrait("Sam Altman")["why"], "lookup failed (ValueError)")
+        self.assertEqual(list(figures._folder().iterdir()), [])  # nothing kept: it may retry
+
+        # A human, but the photo field is a bare string: the other field
+        # is absent, so this is a photo that could not be fetched, not a
+        # page with no photo kept for a month.
+        entity["entities"]["Q1"]["claims"]["P31"][0]["mainsnak"]["datavalue"]["value"] = {"id": "Q5"}
+        self.assertEqual(figures.portrait("Sam Altman")["why"], "has a photo that could not be fetched")
+        self.assertEqual(list(figures._folder().iterdir()), [])
+
     def test_a_picture_with_nobody_real_in_it_is_asked_for_as_before(self):
         self.image()
         _, _, body = next(c for c in self.api.calls if c[1] == "/v1/images/edits")

@@ -84,10 +84,32 @@ def _extension(data: bytes) -> str | None:
 
 
 def _is_human(item: str) -> bool:
-    entity = json.loads(_get(f"{ENTITY}{urllib.parse.quote(item)}.json", JSON_MAX_BYTES))
-    claims = ((entity.get("entities") or {}).get(item) or {}).get("claims") or {}
-    kinds = {((c.get("mainsnak") or {}).get("datavalue") or {}).get("value", {}).get("id")
-             for c in claims.get("P31") or [] if isinstance(c, dict)}
+    """Whether Wikidata says the item is a human. An answer in a shape this
+    does not read raises ValueError, so the caller answers a failed lookup
+    it may retry: a torn answer is not proof the person is not a person,
+    and that miss would be kept for CACHE_DAYS."""
+    node: Any = json.loads(_get(f"{ENTITY}{urllib.parse.quote(item)}.json", JSON_MAX_BYTES))
+    for key in ("entities", item, "claims"):
+        if not isinstance(node, dict):
+            raise ValueError("the Wikidata answer is not in the shape it is read in")
+        node = node.get(key) or {}
+    if not isinstance(node, dict):
+        raise ValueError("the Wikidata answer is not in the shape it is read in")
+    claims = node.get("P31") or []
+    if not isinstance(claims, list):
+        raise ValueError("the Wikidata answer is not in the shape it is read in")
+    kinds = set()
+    for claim in claims:
+        if not isinstance(claim, dict):
+            continue
+        value: Any = claim
+        for key in ("mainsnak", "datavalue", "value"):
+            if not isinstance(value, dict):
+                raise ValueError("the Wikidata answer is not in the shape it is read in")
+            value = value.get(key) or {}
+        if not isinstance(value, dict):
+            raise ValueError("the Wikidata answer is not in the shape it is read in")
+        kinds.add(value.get("id"))
     return HUMAN in kinds
 
 
@@ -116,7 +138,14 @@ def _look_up(name: str) -> Json:
     # host turns away automated fetches of full-size originals (429).
     failed = False
     for field in ("thumbnail", "originalimage"):
-        source = (page.get(field) or {}).get("source")
+        image = page.get(field)
+        if image is not None and not isinstance(image, dict):
+            # A photo field in a shape this does not read is a fetch that
+            # failed, not a page with no photo: the second would be kept
+            # for CACHE_DAYS. The other field may still answer.
+            failed = True
+            continue
+        source = (image or {}).get("source")
         if not (isinstance(source, str) and urllib.parse.urlsplit(source).scheme == "https"
                 and urllib.parse.urlsplit(source).hostname in PHOTO_HOSTS):
             continue
