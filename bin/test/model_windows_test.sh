@@ -119,6 +119,10 @@ register_windows
 check "a model the endpoint does not list is logged, not written" \
   bash -c "[ '$(ids)' = glm-5.3-flash ] && grep -q 'no window for the studio.s not-listed' '$scratch/log'"
 
+check "a boolean context_window is not a known window" python3 -c \
+  'import sys; sys.path.insert(0, sys.argv[1]); from model_window import known; raise SystemExit(0 if known([{"id": "m", "context_window": True}]) == set() and known([{"id": "m", "context_window": 200000}]) == {"m"} else 1)' \
+  "$here/../lib"
+
 if [ "$failures" -gt 0 ]; then
   printf '%d failure(s)\n' "$failures" >&2
   exit 1
