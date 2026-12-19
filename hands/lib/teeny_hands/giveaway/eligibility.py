@@ -58,7 +58,10 @@ UNVERIFIABLE = "unverifiable: the round's x lookups are spent"
 NOT_FOUND = "account not found on x"
 NO_AGE = "account age unknown"
 
-_ADDRESS = re.compile(r"(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{32,44}(?![1-9A-HJ-NP-Za-km-z])")
+# An address stands alone: a word character glued to either end (the 0, O, I
+# or l base58 leaves out, an underscore, another letter) makes the whole
+# token something else, not the address inside it.
+_ADDRESS = re.compile(r"(?<!\w)[1-9A-HJ-NP-Za-km-z]{32,44}(?!\w)")
 _HANDLE = re.compile(r"@\w+")
 _LINK = re.compile(r"https?://\S+")
 _TAG = re.compile(r"\bdrop\s*#\d+", re.IGNORECASE)

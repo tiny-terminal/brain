@@ -116,6 +116,16 @@ class EntriesTest(RoundCase):
         conn.close()
         self.assertEqual(handles, {"alice", "bob", "carol", "dave", "gina"})
 
+    def test_an_address_glued_to_a_word_does_not_bind(self):
+        a = address(1)
+        # The characters base58 leaves out (0, O, I, l) and an underscore are
+        # still word characters: glued to either end, the token is not the
+        # address inside it, so nothing binds.
+        for glued in (f"0{a}", f"{a}O", f"l{a}", f"{a}I", f"_{a}", f"{a}_"):
+            self.assertEqual(eligibility.addresses(f"drop #1 {glued}"), set(), glued)
+            self.assertIsNone(eligibility.bind([("7001", f"drop #1 {glued}")], ()), glued)
+        self.assertEqual(eligibility.addresses(f"drop #1 ({a})."), {a})
+
 
 class JudgeTest(RoundCase):
     def setUp(self):
