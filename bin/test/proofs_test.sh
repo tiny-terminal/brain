@@ -227,6 +227,30 @@ check "an unknown proof id is refused with exit 2" test "$code" = 2
 TEENY_ROOT="$root" "$repo/bin/proofs" --text >"$scratch/out.txt"
 check "--text prints a table" grep -q '^met .*L2.x_replies' "$scratch/out.txt"
 
+check "a diary chain naming one day twice does not verify" python3 - "$repo" "$scratch" <<'PYEOF'
+import sys
+from pathlib import Path
+repo, scratch = Path(sys.argv[1]), Path(sys.argv[2])
+sys.path.insert(0, str(repo / "hands" / "lib")); sys.path.insert(0, str(repo / "bin" / "lib"))
+import diary_days
+from teeny_hands import hand
+root = scratch / "diary-dup"; (root / "days").mkdir(parents=True)
+page = "# a day\n"; (root / "days" / "2026-12-01.md").write_text(page)
+prev, lines = diary_days.GENESIS, []
+for seq in (1, 2):
+    line = diary_days.canonical({"seq": seq, "date": "2026-12-01",
+                                 "sha256": diary_days.page_hash(page), "prev": prev})
+    lines.append(line); prev = diary_days.line_hash(line)
+(root / "days" / "chain.jsonl").write_text("\n".join(lines) + "\n")
+(root / "days" / "head.json").write_text(diary_days.canonical({"seq": 2, "hash": prev}) + "\n")
+try:
+    diary_days.verify(root)
+except hand.Refused:
+    pass
+else:
+    raise AssertionError("a duplicated day verified")
+PYEOF
+
 if [ "$failures" -gt 0 ]; then
   printf '%d failure(s)\n' "$failures" >&2
   exit 1
