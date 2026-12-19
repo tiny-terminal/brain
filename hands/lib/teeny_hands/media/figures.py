@@ -135,9 +135,14 @@ def _look_up(name: str) -> Json:
 def portrait(name: str) -> Json:
     """{name, title, path} when NAME is a public figure with a photo, else
     {name, why}. Cached: a miss that was not a failed lookup is kept too."""
-    name = " ".join(str(name).split())[:MAX_NAME]
+    name = " ".join(str(name).split())
     if not name:
         return {"name": name, "why": "is no name"}
+    if len(name) > MAX_NAME:
+        # Never truncated to fit: two people whose names share their
+        # first MAX_NAME characters would share one cache key, and the
+        # second would be drawn from the first one's photo.
+        return {"name": name, "why": f"is longer than {MAX_NAME} characters"}
     note = _folder() / f"{_key(name)}.json"
     now = hand.now()
     if note.is_file():
@@ -163,7 +168,7 @@ def portrait(name: str) -> Json:
 
 def stylised(name: str) -> Path | None:
     """NAME's stylised portrait, if one was made; kept for good."""
-    for path in sorted(_folder().glob(f"{_key(' '.join(str(name).split())[:MAX_NAME])}-stylised.*")):
+    for path in sorted(_folder().glob(f"{_key(' '.join(str(name).split()))}-stylised.*")):
         if _extension(path.read_bytes()[:16]):
             return path
     return None
@@ -174,7 +179,7 @@ def keep_stylised(name: str, data: bytes) -> Path:
     ext = _extension(data)
     if not ext:
         raise ValueError("a stylised portrait must be an image")
-    path = _folder() / f"{_key(' '.join(str(name).split())[:MAX_NAME])}-stylised.{ext}"
+    path = _folder() / f"{_key(' '.join(str(name).split()))}-stylised.{ext}"
     part = path.with_name(path.name + ".part")
     part.write_bytes(data)
     part.replace(path)

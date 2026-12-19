@@ -18,7 +18,7 @@ sys.path.insert(0, str(HERE.parent))
 
 from pillow_support import needs_pillow  # noqa: E402
 from teeny_hands import hand  # noqa: E402
-from teeny_hands.media import assets, fit  # noqa: E402
+from teeny_hands.media import assets, figures, fit  # noqa: E402
 
 T0 = 1_789_369_200.0  # 2026-09-14T07:00:00Z
 REPO = HERE.parents[2]
@@ -244,5 +244,31 @@ class ScenesTest(PictureTest):
         self.assertEqual(len(assets.scenes(2)["scenes"]), 2)
 
 
+class FigureNameTest(unittest.TestCase):
+    def test_a_name_too_long_is_refused_not_truncated_onto_another_person(self):
+        # Two names sharing their first MAX_NAME characters used to share
+        # one cache key (and one stylised file): the second person would
+        # be drawn from the first one's photo.
+        first = "A" * figures.MAX_NAME + " Alice"
+        second = "A" * figures.MAX_NAME + " Bob"
+        for name in (first, second):
+            got = figures.portrait(name)
+            self.assertIn("longer than", got["why"], name)
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ)
+            os.environ["TEENY_ROOT"] = tmp
+            hand._ENV_CACHE = None
+            try:
+                one = figures.keep_stylised(first, SMALL_PNG)
+                two = figures.keep_stylised(second, SMALL_PNG)
+                self.assertNotEqual(one, two)
+                self.assertEqual(figures.stylised(first), one)
+                self.assertEqual(figures.stylised(second), two)
+            finally:
+                os.environ.clear()
+                os.environ.update(env)
+                hand._ENV_CACHE = None
+
 if __name__ == "__main__":
     unittest.main()
+
