@@ -113,12 +113,15 @@ export class SettingsStore {
   }
 
   storeCredential(provider: string, token: string, active: boolean): void {
-    this.data.credentials[provider] = { tokenSealed: this.need().seal(token), active };
+    // Spread, not assignment: a provider named "__proto__" assigned with
+    // brackets sets the record's prototype instead of an entry, so the
+    // credential vanishes from the saved JSON.
+    this.data.credentials = { ...this.data.credentials, [provider]: { tokenSealed: this.need().seal(token), active } };
     this.save();
   }
 
   credential(provider: string): string | undefined {
-    const c = this.data.credentials[provider];
+    const c = Object.hasOwn(this.data.credentials, provider) ? this.data.credentials[provider] : undefined;
     return c ? this.need().open(c.tokenSealed) : undefined;
   }
 }
