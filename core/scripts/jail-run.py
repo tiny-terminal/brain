@@ -24,12 +24,43 @@ sanctioned key holders, with their own in-process key filtering
 from __future__ import annotations
 
 import os
+import stat
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bin" / "lib"))
 
 import jail  # noqa: E402
+
+
+def _scratch(grant: str) -> str | None:
+    """GRANT/.tmp, made for the jailed program's TMPDIR, or None.
+
+    The grant is the agent's own folder, so what `.tmp` names there is the
+    agent's to choose: a `.tmp` link left by an earlier run could name a
+    folder outside the grant, and making it with parents, here, before the
+    jail is entered, would create that folder (and everything above it)
+    with this process's reach. So the scratch folder is made through a
+    descriptor on the grant itself and read back without following a
+    link: only a plain folder of the grant is ever named as TMPDIR.
+    """
+    try:
+        Path(grant).mkdir(parents=True, exist_ok=True)
+        fd = os.open(grant, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return None
+    try:
+        try:
+            os.mkdir(".tmp", dir_fd=fd)
+        except FileExistsError:
+            pass
+        if not stat.S_ISDIR(os.stat(".tmp", dir_fd=fd, follow_symlinks=False).st_mode):
+            return None
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    return str(Path(grant) / ".tmp")
 
 
 def main(argv: list[str]) -> int:
@@ -58,12 +89,9 @@ def main(argv: list[str]) -> int:
     # A jailed program's scratch space: /tmp is not granted, so point
     # TMPDIR at a folder inside the first writable grant.
     if rw:
-        tmp = Path(rw[0]) / ".tmp"
-        try:
-            tmp.mkdir(parents=True, exist_ok=True)
-            os.environ["TMPDIR"] = str(tmp)
-        except OSError:
-            pass
+        tmp = _scratch(rw[0])
+        if tmp is not None:
+            os.environ["TMPDIR"] = tmp
     try:
         jail.enter(ro=ro, rw=rw, protect=protect)
     except jail.Unavailable as exc:

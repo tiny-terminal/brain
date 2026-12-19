@@ -91,6 +91,23 @@ class JailRun(Scratch):
 
 
 class JailRunUsage(Scratch):
+    def test_a_tmp_link_in_the_grant_is_not_made_outside_it(self):
+        # The scratch folder is made before the jail is entered, in the
+        # agent's own folder: a `.tmp` link left there naming a folder
+        # outside the grant must not have that folder created for it, and
+        # must not be named as the program's TMPDIR. This holds whether
+        # or not this kernel can enter the jail (126), because the making
+        # happens first either way.
+        outside = self.root / "outside" / "nested"
+        (self.work / ".tmp").symlink_to(outside)
+        proc = self.run_jailed(sys.executable, "-c",
+                               "import os; print(os.environ.get('TMPDIR', ''))")
+        self.assertIn(proc.returncode, (0, 126), proc.stderr)
+        self.assertFalse(outside.exists())
+        self.assertFalse((self.root / "outside").exists())
+        self.assertTrue((self.work / ".tmp").is_symlink())
+        self.assertNotIn(str(outside), proc.stdout)
+
     def test_a_bad_invocation_runs_nothing(self):
         for argv in ([], ["--ro"], ["--bogus", "x", "--", "true"], ["--ro", str(self.work)]):
             proc = subprocess.run([sys.executable, "-I", str(RUNNER), *argv],
