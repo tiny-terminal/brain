@@ -139,6 +139,16 @@ class SendTest(Scratch):
         self.assertEqual((code, out["ok"], out["status"]), (1, False, 401))
         self.assertNotIn(KEY[:6], json.dumps(out))
 
+    def test_an_answer_with_a_lone_surrogate_is_an_error_not_a_crash(self):
+        # Measuring the answer encoded it as UTF-8, which a lone
+        # surrogate cannot survive: the hand died on the service's
+        # text instead of answering with the error.
+        self.svc.route("GET", "/api/v1/posts", raw=b'{"text": "bad \\ud800"}')
+        code, out = self.get("/posts")
+        self.assertEqual((code, out["ok"]), (1, False), out)
+        self.assertIn("not valid Unicode", out["error"])
+        self.assertNotIn("json", out)
+
     def test_without_the_key_in_secrets_nothing_is_sent(self):
         self.configure(FAKE_SVC_API_KEY=None)
         code, out = self.get("/posts")

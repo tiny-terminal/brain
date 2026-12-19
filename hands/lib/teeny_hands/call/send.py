@@ -48,7 +48,11 @@ def _send(svc: services.Service, call: request.Call, key: str) -> Json:
     text = json.dumps(parsed, ensure_ascii=False)
     if key in text:
         raise hand.Refused(f"{svc.name}'s answer carries the key; it is not passed on", rule="key")
-    size = len(text.encode())
+    try:
+        size = len(text.encode())
+    except UnicodeEncodeError:
+        raise hand.HandError(f"{svc.name}'s answer holds text that is not valid Unicode (a lone surrogate); "
+                             "it is not passed on", status=status) from None
     if size > MAX_ANSWER:
         raise hand.Refused(f"{svc.name} answered {size} bytes of JSON; at most 256 KiB is passed on. Ask for "
                            "less (a smaller page, a narrower query)", rule="size", status=status)
