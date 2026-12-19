@@ -84,7 +84,7 @@ def count(conn: sqlite3.Connection, vote: Mapping[str, Any]) -> Json:
     """The tally of one vote, from the replies stored so far."""
     options = json.loads(vote["options"])
     me = hand.x_handle().lower()
-    ballots: dict[str, tuple[float, int]] = {}
+    ballots: dict[tuple[str, str], tuple[float, int]] = {}
     if _has(conn, "x_mentions"):
         rows = conn.execute(
             "SELECT author_id, author_username, text, seen_at, status FROM x_mentions"
@@ -107,11 +107,15 @@ def count(conn: sqlite3.Connection, vote: Mapping[str, Any]) -> Json:
             name = str(r["author_username"] or "").strip().lower()
             if name == me:
                 continue
+            # An id and a username are different namespaces: a username can
+            # be all digits, so a name-only ballot keyed by the bare name
+            # would merge into the ballot of the account whose id happens
+            # to spell that name.
             if aid:
-                who = aid
+                who = ("id", aid)
             elif name:
                 ids = owners.get(name, set())
-                who = next(iter(ids)) if len(ids) == 1 else name
+                who = ("id", next(iter(ids))) if len(ids) == 1 else ("name", name)
             else:
                 continue
             picked = choice(str(r["text"]), len(options))

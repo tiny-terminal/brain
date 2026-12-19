@@ -468,6 +468,17 @@ class VoteTest(Scratch):
                     ("r2", "id-b", "bob", "1", T0 + 200)])
         self.assertEqual(self.votes.current()["vote"]["so_far"]["accounts"], 2)
 
+    def test_a_numeric_username_is_not_the_account_whose_id_spells_it(self):
+        # A username can be all digits. A name-only reply from @12345 is a
+        # different account from the one whose author id is "12345", so
+        # the two ballots must not merge into one.
+        self.opened()
+        self._rows([("r1", "12345", "ann", "1", T0 + 100),
+                    ("r2", None, "12345", "2", T0 + 200)])
+        got = self.votes.current()["vote"]["so_far"]
+        self.assertEqual(got["accounts"], 2)
+        self.assertEqual([t["votes"] for t in got["tally"]], [1, 1, 0])
+
     def test_the_winner_is_the_next_pick_and_nothing_else(self):
         self.opened()
         self.reply("ann", "2", T0 + 100)
