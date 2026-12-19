@@ -128,6 +128,18 @@ class EventsTest(LoreScratch):
         self.assertNotIn("unavailable", out)
         self.assertEqual([(e["kind"], e["gen"]) for e in out["events"]], [("generation", 1)])
 
+    def test_an_archive_line_that_names_a_key_twice_is_skipped_not_read_as_its_last_value(self):
+        # A torn line naming merged_at twice: plain json.loads keeps the
+        # last value, so the null first value would be overwritten by a
+        # stamp and a generation that never merged would read as proof.
+        self.archive({"id": "g1c1", "gen": 1, "merged_at": iso(T0 - 60)})
+        path = self.root / "state" / "evolve" / "archive.jsonl"
+        with path.open("a") as fh:
+            fh.write('{"id": "g9c1", "gen": 9, "merged_at": null, "merged_at": "%s"}\n' % iso(T0 - 30))
+        out = events.recent(1)
+        self.assertNotIn("unavailable", out)
+        self.assertEqual([(e["kind"], e["gen"]) for e in out["events"]], [("generation", 1)])
+
     def test_an_unreadable_source_is_named_and_the_others_still_answer(self):
         self.configure(GITHUB_TOKEN=None)
         self.archive({"id": "g1c1", "gen": 1, "merged_at": iso(T0 - 60)})

@@ -78,13 +78,24 @@ def archive() -> dict[str, Json]:
     when there is no archive yet."""
     path = hand.state_dir() / "evolve" / "archive.jsonl"
     entries: dict[str, Json] = {}
+
+    def no_repeats(pairs: list[tuple[str, Any]]) -> Json:
+        out: Json = {}
+        for key, value in pairs:
+            if key in out:
+                raise ValueError(key)
+            out[key] = value
+        return out
+
     if path.is_file():
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             try:
-                record = json.loads(line)
+                record = json.loads(line, object_pairs_hook=no_repeats)
             except (ValueError, RecursionError):
-                # A line nested too deeply is one torn line, like a line that
-                # is not JSON: skip it, never lose every generation to it.
+                # A line nested too deeply, or one that names a key twice, is
+                # one torn line, like a line that is not JSON: skip it, never
+                # lose every generation to it, and never read its last value
+                # as the proof an event happened.
                 continue
             if isinstance(record, dict) and isinstance(record.get("id"), str):
                 entries[record["id"]] = {**entries.get(record["id"], {}), **record}
