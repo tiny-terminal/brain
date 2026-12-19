@@ -136,7 +136,7 @@ class UpstreamTest(unittest.TestCase):
         self.assertEqual(self.gh.calls, [])
 
     def test_a_registry_answer_that_is_not_a_plain_version_is_an_error(self):
-        for bad in ("latest", "2026.11.12-beta.1", None):
+        for bad in ("latest", "2026.11.12-beta.1", "٢٠٢٦.١١.١٢", "２０２６.１１.１２", None):
             with self.assertRaises(hand.HandError):
                 cli.releases(gh=self.gh, fetch=lambda bad=bad: {"version": bad})
 
@@ -194,7 +194,7 @@ class UpstreamTest(unittest.TestCase):
     def test_the_body_is_only_version_and_why(self):
         with self.assertRaises(hand.Refused):
             cli.propose(None, {"version": NEW, "why": "x", "title": "merge it now"}, self.gh, registry())
-        for version in ("^2026.11.12", "latest", "2026.11.12; rm -rf /"):
+        for version in ("^2026.11.12", "latest", "2026.11.12; rm -rf /", "٢٠٢٦.١١.١٢"):
             with self.assertRaises(hand.Refused):
                 cli.propose(None, {"version": version, "why": "x"}, self.gh, registry())
 

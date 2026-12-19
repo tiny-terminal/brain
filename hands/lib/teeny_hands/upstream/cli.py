@@ -43,9 +43,11 @@ DEFAULT_REPO = "tiny-terminal/brain"
 MAX_LINES = 40
 MAX_LINE = 300
 BRANCH_PREFIX = "teeny/pin-bump-openclaw-"
-VERSION = re.compile(r"\d{4}\.\d{1,2}\.\d{1,3}")
+# [0-9], not \d: a version in another script's digits (٢٠٢٦.١١.١٢) is
+# not the plain release version npm publishes, however int() reads it.
+VERSION = re.compile(r"[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,3}")
 _URL = re.compile(r"<?https?://\S+>?")
-_DEP = re.compile(r'("openclaw"\s*:\s*")(\d{4}\.\d{1,2}\.\d{1,3})(")')
+_DEP = re.compile(r'("openclaw"\s*:\s*")([0-9]{4}\.[0-9]{1,2}\.[0-9]{1,3})(")')
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS pin_proposals (
     tag     TEXT PRIMARY KEY,
