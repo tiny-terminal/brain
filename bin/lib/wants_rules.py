@@ -44,6 +44,7 @@ BUILD_INTENT = re.compile(
 MEMORY_CARRIER = re.compile(
     r"\blive page\b|\blive memory page\b"
     r"|\b(?:on|in|by|from|of) (?:my |the )?(?:brain/)?memory(?:\.md\b| page\b)"
+    r"|\b(?:my |the )?(?:brain/)?memory(?:\.md\b| page\b)\s+(?:carries|carrying)\b"
     r"|\brides\s+(?:into\s+)?(?:every|each)\b",
     re.I)
 

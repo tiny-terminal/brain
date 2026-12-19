@@ -114,6 +114,15 @@ class SkipsThatLeanOnTheMemoryPage(unittest.TestCase):
                 self.assertIsNotNone(reason)
                 self.assertIn("memory page", reason)
 
+    def test_a_note_that_says_the_page_carries_it_is_refused(self):
+        for note in ("the memory page carries the thing out",
+                     "my memory page carries it",
+                     "MEMORY.md carries it"):
+            with self.subTest(note=note):
+                reason = wr.memory_skip_reason("already", "brain/playbooks/morning.md", note)
+                self.assertIsNotNone(reason)
+                self.assertIn("memory page", reason)
+
     def test_not_actionable_on_the_memory_page_is_refused(self):
         self.assertIsNotNone(wr.memory_skip_reason("not-actionable", "brain/MEMORY.md", "nothing a file could change"))
 
