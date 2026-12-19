@@ -52,6 +52,17 @@ def _positive_hours(text: str) -> float:
         raise argparse.ArgumentTypeError(f"hours is too large, got {text!r}")
     return value
 
+
+def _agent(text: str) -> str:
+    # An empty --agent is no agent named, not every agent: left through,
+    # runs_cte reads "" as unset and the report covers all agents while
+    # looking like the one that was asked for (an unset shell variable
+    # expands to exactly this). A real name is kept as written.
+    if not text.strip():
+        raise argparse.ArgumentTypeError("--agent must name an agent")
+    return text
+
+
 COMPOSE = os.environ.get("LF_COMPOSE", os.path.expanduser("~/teeny/deploy/compose.yaml"))
 SERVICE = os.environ.get("LF_CLICKHOUSE_SERVICE", "langfuse-clickhouse")
 
@@ -195,16 +206,16 @@ def main(argv: list[str] | None = None) -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("cost", parents=[common], help="spend by agent and model").set_defaults(fn=cmd_cost)
     p = sub.add_parser("prompts", parents=[common], help="spend grouped by how each run's prompt starts")
-    p.add_argument("--agent")
+    p.add_argument("--agent", type=_agent)
     p.add_argument("--width", type=_positive_int, default=90, help="prompt characters to group on")
     p.set_defaults(fn=cmd_prompts)
     p = sub.add_parser("runs", parents=[common], help="spend run by run")
-    p.add_argument("--agent")
+    p.add_argument("--agent", type=_agent)
     p.add_argument("--width", type=_positive_int, default=60)
     p.add_argument("--sort", default="cost", choices=["cost", "started", "calls", "uncached_in", "max_ctx"])
     p.set_defaults(fn=cmd_runs)
     p = sub.add_parser("tools", parents=[common], help="tool calls, by agent")
-    p.add_argument("--agent")
+    p.add_argument("--agent", type=_agent)
     p.set_defaults(fn=cmd_tools)
     sub.add_parser("prices", parents=[common], help="fitted $/M tokens per model, and the spend split").set_defaults(fn=cmd_prices)
     p = sub.add_parser("sql", parents=[common], help="any read query against Langfuse's ClickHouse")

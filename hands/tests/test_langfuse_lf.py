@@ -33,6 +33,22 @@ class LangfuseLfTest(unittest.TestCase):
                         lf.main([cmd, "--agent", agent])
                         self.assertIn(lf.quote(agent), captured[-1])
 
+    def test_an_empty_agent_is_refused_not_read_as_every_agent(self) -> None:
+        # --agent "" (an unset shell variable expands to it) used to reach
+        # runs_cte as unset, so prompts/runs/tools reported every agent
+        # while looking like the one that was asked for.
+        with mock.patch.object(lf, "run_sql", side_effect=AssertionError("run_sql must not be called")):
+            for cmd in ("prompts", "runs", "tools"):
+                for agent in ("", "   "):
+                    with self.subTest(cmd=cmd, agent=agent):
+                        err = io.StringIO()
+                        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as caught:
+                            lf.main([cmd, "--agent", agent])
+                        self.assertEqual(caught.exception.code, 2)
+                        self.assertIn("--agent must name an agent", err.getvalue())
+        # A real name still filters, exactly as written.
+        self.assertIn("= 'mind'", lf.runs_cte(lf._agent("mind")))
+
     def test_non_finite_or_non_positive_hours_limit_width_are_rejected_cleanly(self) -> None:
         bad_invocations = [
             ["cost", "--hours", "nan"],
