@@ -37,6 +37,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import math
 import ipaddress
 import os
 import re
@@ -231,11 +232,27 @@ def _idem(*parts: Any) -> str:
 
 
 def _amount(value: Any) -> int | None:
+    """A cost RentAHuman named, in cents, exactly: a whole number my
+    ledger can store, or None when it is not one. int() alone crashes
+    on NaN, truncates 1800.9 cents to 1800, and hands the ledger a
+    number past SQLite's INTEGER range only after the bounty or the
+    hire already exists, stranding the job unrecorded."""
     if isinstance(value, Mapping):
         value = value.get("amount")
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value if -(2**63) <= value <= 2**63 - 1 else None
+    if isinstance(value, float):
+        # A float's exact value is int(value), not its shortest decimal spelling: Decimal(str(1e18+128))
+        # reads 1000000000000000100 where the float holds 1000000000000000128, a cost 28 cents off.
+        if not math.isfinite(value) or not value.is_integer():
+            return None
+        number = int(value)
+        return number if -(2**63) <= number <= 2**63 - 1 else None
+    exact = _exact(value)
+    if exact is None or exact != exact.to_integral_value():
         return None
-    return int(value)
+    number = int(exact)
+    return number if -(2**63) <= number <= 2**63 - 1 else None
 
 
 def _fresh(conn, job_id: int) -> dict[str, Any]:
