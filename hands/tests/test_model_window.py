@@ -56,6 +56,32 @@ class EnsureTest(unittest.TestCase):
         self.assertEqual([(e["id"], e["provider"], e["context_window"]) for e in core.registry[1:]],
                          [("claude-fable-5.2", "local-openai", 1000000), ("claude-opus-5.5", "local-openai", 1000000)])
 
+    def test_a_registry_entry_i_cannot_read_is_kept_on_the_write_back(self):
+        # The write replaces the whole array: an entry that is not an
+        # object must ride through it, not be dropped on the way.
+        written = {}
+
+        def core(method, params):
+            if method == "get_config":
+                return {"config": {"model_registry": [GLM, "kept", None, 7]}}
+            written.update(params)
+            return {}
+
+        out = model_window.ensure(["claude-fable-5.2"], core, self.listing)
+        self.assertEqual(out["added"], {"claude-fable-5.2": 1000000})
+        self.assertEqual(written["model_registry"][:4], [GLM, "kept", None, 7])
+        self.assertEqual(written["model_registry"][4]["id"], "claude-fable-5.2")
+
+    def test_a_true_window_is_no_window(self):
+        # `context_window: true` is not a one-token window: the model
+        # is still missing one and gets the endpoint's, in place.
+        core = FakeCore([{"id": "claude-fable-5.2", "provider": "local-openai",
+                          "context_window": True, "vision": True}])
+        out = model_window.ensure(["claude-fable-5.2"], core, self.listing)
+        self.assertEqual(out["added"], {"claude-fable-5.2": 1000000})
+        self.assertEqual(core.registry[0]["context_window"], 1000000)
+        self.assertEqual(core.registry[0]["vision"], True)
+
     def test_a_model_the_core_knows_costs_one_read_and_no_listing(self):
         core = FakeCore([GLM])
         self.assertEqual(model_window.ensure(["glm-5.3-flash", "", "glm-5.3-flash"], core, self.listing),

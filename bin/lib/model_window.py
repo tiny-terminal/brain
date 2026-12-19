@@ -54,23 +54,30 @@ class WindowError(RuntimeError):
     """The core could not be read or written."""
 
 
-def registry_of(config: Any) -> list[Json]:
+def registry_of(config: Any) -> list[Any]:
     """The `model_registry` out of a get_config answer (`{config: {...}}`
-    or the config itself)."""
+    or the config itself), every entry as the core sent it: the write
+    replaces the whole array, so an entry I cannot read here is kept
+    for the write back, never dropped on the way through."""
     if isinstance(config, dict) and isinstance(config.get("config"), dict):
         config = config["config"]
     entries = config.get("model_registry") if isinstance(config, dict) else None
     if not isinstance(entries, list):
         raise WindowError("the core's config has no model_registry")
-    return [e for e in entries if isinstance(e, dict)]
+    return list(entries)
 
 
-def known(registry: list[Json]) -> set[str]:
-    """The model ids the core has a window for."""
+def known(registry: list[Any]) -> set[str]:
+    """The model ids the core has a window for. An entry that is not
+    an object, or whose window is not a plain positive count (`true`
+    is not a one-token window), is no window at all."""
     out = set()
     for entry in registry:
+        if not isinstance(entry, dict):
+            continue
         window = entry.get("context_window")
-        if isinstance(entry.get("id"), str) and isinstance(window, int) and window > 0:
+        if isinstance(entry.get("id"), str) and isinstance(window, int) \
+                and not isinstance(window, bool) and window > 0:
             out.add(entry["id"].strip())
     return out
 
@@ -95,13 +102,14 @@ def window_of(listing: Any, model: str) -> int | None:
     return None
 
 
-def merged(registry: list[Json], windows: dict[str, int], provider: str = "local-openai") -> list[Json]:
+def merged(registry: list[Any], windows: dict[str, int], provider: str = "local-openai") -> list[Any]:
     """REGISTRY with each of WINDOWS set: an entry for the model is updated
-    in place (every other field kept), a new one appended. Nothing dropped."""
-    out = [dict(e) for e in registry]
+    in place (every other field kept), a new one appended. Nothing dropped,
+    not even an entry that is not an object."""
+    out = [dict(e) if isinstance(e, dict) else e for e in registry]
     for model, window in windows.items():
         for entry in out:
-            if isinstance(entry.get("id"), str) and entry["id"].strip() == model:
+            if isinstance(entry, dict) and isinstance(entry.get("id"), str) and entry["id"].strip() == model:
                 entry["context_window"] = window
                 break
         else:
