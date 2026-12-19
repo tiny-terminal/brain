@@ -100,6 +100,18 @@ class CaptionTest(unittest.TestCase):
         self.assertEqual([c["text"] for c in chunks], ["this man needs", "billions"])
         self.assertLessEqual(chunks[0]["end"], chunks[1]["start"])
 
+    def test_a_caption_never_runs_past_the_next_one_or_cuts_its_longest_word(self):
+        # Four quick words: the first caption's least time on screen ran
+        # past the second caption's start, so both were up at once.
+        words = [{"text": t, "start": s, "end": e} for t, s, e in
+                 (("a", 0.0, 0.05), ("b", 0.05, 0.1), ("c", 0.1, 0.15), ("d", 0.16, 0.2))]
+        chunks = filmcut.caption_chunks(words)
+        self.assertLessEqual(chunks[0]["end"], chunks[1]["start"])
+        # A long first word with a short one after it: the caption came
+        # down while the long word was still being spoken.
+        words = [{"text": "long", "start": 0.0, "end": 1.5}, {"text": "b", "start": 0.1, "end": 0.2}]
+        self.assertEqual(filmcut.caption_chunks(words)[0]["end"], 1.5)
+
     def test_a_long_pause_starts_a_new_caption(self):
         words = [{"text": "one", "start": 0.0, "end": 0.3}, {"text": "two", "start": 3.0, "end": 3.3}]
         self.assertEqual(len(filmcut.caption_chunks(words)), 2)

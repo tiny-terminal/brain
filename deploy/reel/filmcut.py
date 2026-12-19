@@ -180,11 +180,15 @@ def caption_chunks(words: list[dict[str, Any]]) -> list[dict[str, Any]]:
             groups.append([word])
     out = []
     for n, group in enumerate(groups):
-        start, end = group[0]["start"], group[-1]["end"]
+        # The group is on screen until its last word ends -- the longest
+        # word in it, not the last one spoken -- at least a beat, and
+        # never past the next group's start, beat or not.
+        start = group[0]["start"]
+        end = max(max(w["end"] for w in group), start + 0.2)
         if n + 1 < len(groups):
             end = min(end, groups[n + 1][0]["start"])
         out.append({"text": " ".join(w["text"] for w in group), "start": round(start, 3),
-                    "end": round(max(end, start + 0.2), 3)})
+                    "end": round(end, 3)})
     return out
 
 
