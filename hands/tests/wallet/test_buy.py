@@ -19,7 +19,7 @@ from typing import Any, Callable
 
 from wallet.support import DAY, HOUR, OWN, STRANGER, T0, TINY, USDC_MAINNET, VENDOR, Failure, Scratch, balances
 from teeny_hands import hand  # noqa: E402 - after support puts hands/lib on the path
-from teeny_hands.wallet import buy, caps, pay, reads, store  # noqa: E402
+from teeny_hands.wallet import buy, caps, jupiter, pay, reads, store  # noqa: E402
 
 WALLET = Path(__file__).resolve().parents[2] / "wallet"
 REPO = Path(__file__).resolve().parents[3]
@@ -268,6 +268,23 @@ class BuyTest(Scratch):
     def test_devnet_is_refused(self):
         self.configure(WALLET_CLUSTER="devnet")
         self.refused("cluster")
+
+    def test_a_quote_url_is_read_by_its_host_not_its_spelling(self):
+        # The local spelling as userinfo is not local: its host is the
+        # part after the @, and the API key would go there in plain http.
+        for url in ("http://127.0.0.1:80@elsewhere.example/swap/v1/quote",
+                    "https://user:pass@api.jup.ag/swap/v1/quote",
+                    "https://@api.jup.ag/swap/v1/quote",
+                    "https://api.jup.ag/swap/v1/quote?amount=1",
+                    "https://api.jup.ag/swap/v1/quote#amount",
+                    "http://elsewhere.example/swap/v1/quote"):
+            self.configure(JUPITER_QUOTE_URL=url)
+            with self.subTest(url=url), self.assertRaises(hand.HandError):
+                jupiter.quote_url()
+        self.configure(JUPITER_QUOTE_URL=self.jupiter.url)
+        self.assertEqual(jupiter.quote_url(), self.jupiter.url)
+        self.configure(JUPITER_QUOTE_URL="https://api.jup.ag/swap/v1/quote")
+        self.assertEqual(jupiter.quote_url(), "https://api.jup.ag/swap/v1/quote")
 
     def test_settings_over_their_ceilings_or_missing_are_refused(self):
         for key, value in (

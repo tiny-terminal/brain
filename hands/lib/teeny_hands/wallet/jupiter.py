@@ -27,11 +27,28 @@ from .. import hand
 
 QUOTE_URL = "https://api.jup.ag/swap/v1/quote"
 TIMEOUT_SECONDS = 20.0
+_LOCAL = ("127.0.0.1", "localhost", "::1")
 
 
 def quote_url() -> str:
-    url = hand.setting("JUPITER_QUOTE_URL") or QUOTE_URL
-    if not (url.startswith("https://") or url.startswith("http://127.0.0.1:")):
+    url = (hand.setting("JUPITER_QUOTE_URL") or QUOTE_URL).strip()
+    try:
+        parts = urllib.parse.urlsplit(url)
+        _ = parts.port
+    except ValueError:
+        raise hand.HandError("JUPITER_QUOTE_URL must be an https URL") from None
+    host = (parts.hostname or "").lower()
+    is_local_http = parts.scheme == "http" and host in _LOCAL
+    # Parsed, not prefix-matched: "http://127.0.0.1:80@elsewhere/" starts
+    # with the local spelling but its host is elsewhere, and the key
+    # would go there in plain http. Credentials, a query or a fragment
+    # are refused too: the quote's own query is glued on after the URL,
+    # so one already there would swallow or fight it.
+    if (not host or (parts.scheme != "https" and not is_local_http)
+            or parts.username is not None or parts.password is not None
+            or parts.query or parts.fragment
+            or "?" in url or "#" in url
+            or any(ord(c) <= 0x20 or ord(c) == 0x7F for c in url)):
         raise hand.HandError("JUPITER_QUOTE_URL must be an https URL")
     return url
 
