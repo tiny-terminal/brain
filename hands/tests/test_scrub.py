@@ -31,6 +31,17 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_guatemalan_dpi_is_taken_out(self):
+        self.assertEqual(scrub('id 1234 56789 0114 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 9876 54321 2201 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 1234567890114 ok'), 'id 1234567890114 ok')
+        self.assertEqual(scrub('id 1234-56789-0114 ok'), 'id 1234-56789-0114 ok')
+        self.assertEqual(scrub('id 123 56789 0114 ok'), 'id 123 56789 0114 ok')
+        self.assertEqual(scrub('id 1234 5678 0114 ok'), 'id 1234 5678 0114 ok')
+        self.assertEqual(scrub('id 1234 56789 0014 ok'), 'id 1234 56789 0014 ok')
+        self.assertEqual(scrub('id 1234 56789 2314 ok'), 'id 1234 56789 2314 ok')
+        self.assertEqual(scrub('id 1234 56789 01145 ok'), 'id 1234 56789 01145 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
