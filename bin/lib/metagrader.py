@@ -91,6 +91,21 @@ MAX_MESSAGE_BYTES = 60_000
 INCUMBENT = "judge.md"
 SELECTED = Path("metagrader") / "selected.json"
 
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A selected record naming `promoted` twice (false, then true) would put a program in charge of judging that was never promoted."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 #: What makes one output clearly ahead of another, per surface: the winner's
 #: engagement is at least `gap` more, and at least `ratio` times (loser + 1).
 MARGINS = {
@@ -494,9 +509,9 @@ def selected(evals_dir: Path) -> dict | None:
     if not path.is_file():
         return None
     try:
-        record = json.loads(path.read_text(encoding="utf-8"))
+        record = _loads(path.read_text(encoding="utf-8"))
         prog = program(record.get("program"))
-    except (json.JSONDecodeError, MetagraderError, AttributeError) as exc:
+    except (ValueError, MetagraderError, AttributeError) as exc:
         raise evals.EvalError(f"{path}: {exc}") from None
     return prog if record.get("promoted") is True else None
 

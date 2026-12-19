@@ -500,6 +500,16 @@ class EvalJudge(Scratch):
             evals.judge(self.evals, REPO / "brain", self.base, self.cand, self.out, self.ask)
         self.assertEqual(self.called(), ["judge", "judge"])
 
+    def test_a_selected_record_that_names_promoted_twice_is_an_error_not_a_promotion(self):
+        # A plain json load keeps the last duplicate: a record naming
+        # promoted twice (false, then true) put a program in charge of
+        # judging that was never promoted.
+        (self.evals / "metagrader").mkdir(exist_ok=True)
+        (self.evals / "metagrader" / "selected.json").write_text(
+            '{"program": ' + json.dumps(GOOD) + ', "promoted": false, "promoted": true}')
+        with self.assertRaises(evals.EvalError):
+            metagrader.selected(self.evals)
+
     def test_a_broken_selected_file_is_an_error_not_a_silent_fallback(self):
         (self.evals / "metagrader").mkdir(exist_ok=True)
         (self.evals / "metagrader" / "selected.json").write_text('{"program": {"name": ""}, "promoted": true}')
