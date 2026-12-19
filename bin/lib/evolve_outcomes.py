@@ -175,7 +175,9 @@ def _jobs(tree: Path) -> dict[str, str]:
         try:
             with open(tree / rel, "rb") as fh:
                 jobs = tomllib.load(fh).get("jobs") or {}
-        except (OSError, tomllib.TOMLDecodeError):
+        except (OSError, ValueError):  # TOMLDecodeError and a bad encoding are both ValueErrors
+            continue
+        if not isinstance(jobs, Mapping):
             continue
         for name, job in jobs.items():
             if isinstance(job, Mapping):
