@@ -41,6 +41,8 @@ class FakeSurplus:
         self.usage = {}
         self.downloads = []
         self._polls = {}
+        self.cancel_errors = {}
+        self.cancel_answers = {}
 
     def call(self, method, path, body=None, timeout=60.0, headers=None):
         self.calls.append((method, path, body))
@@ -63,6 +65,9 @@ class FakeSurplus:
             return {"id": job, "status": "queued", "estimated_cost_usdc": str(self.quotes.get(model, 63000))}
         if path.startswith("/v1/video/generations/") and method == "GET":
             job = path.rsplit("/", 1)[1]
+            raw = getattr(self, "poll_answers", {}).get(job)
+            if raw is not None:
+                return raw.pop(0) if len(raw) > 1 else raw[0]
             status = self._polls[job].pop(0) if len(self._polls[job]) > 1 else self._polls[job][0]
             out = {"id": job, "status": status}
             if status == "succeeded":
@@ -72,7 +77,10 @@ class FakeSurplus:
                 out["error"] = {"type": "provider_unavailable", "retryable": True}
             return out
         if method == "DELETE":
-            return {}
+            job = path.rsplit("/", 1)[1]
+            if job in self.cancel_errors:
+                raise self.cancel_errors[job]
+            return self.cancel_answers.get(job, {})
         raise AssertionError(f"unexpected call {method} {path}")
 
     def download(self, url, limit, timeout=120.0):
@@ -491,6 +499,186 @@ class MediaTest(unittest.TestCase):
         videos = assets.listing("video", 5)["assets"]
         self.assertEqual(videos[0]["status"], "failed")
         self.assertEqual(videos[0]["cost_usd"], 0)
+
+    def test_a_poll_answer_in_another_shape_is_no_artifact_not_a_crash(self):
+        # The first model's job succeeds naming its artifact in a shape
+        # it was not asked for (`results` an object, not the list of
+        # objects): that is no artifact from that model, so the next
+        # model makes the clip, instead of a raw KeyError out of
+        # generate_video leaving the run stopped mid-clip with its row
+        # still pending.
+        self.api.poll_answers = {"job-longcat-distilled-image-to-video": [
+            {"id": "job-longcat-distilled-image-to-video", "status": "succeeded",
+             "results": {"url": "https://api.surplusintelligence.ai/v1/media/artifacts/x/0"},
+             "usage": {"buyer_cost_usdc": "72000"}}]}
+        out = self.video()
+        self.assertEqual(out["asset"]["model"], "pixverse-c1-image-to-video")
+        self.assertEqual(self.api.models("/v1/video/generations"),
+                         ["longcat-distilled-image-to-video", "pixverse-c1-image-to-video"])
+        # The first job succeeded and was billed 0.072 even though its
+        # artifact was unusable: the clip's row carries both jobs' bills.
+        self.assertEqual(out["asset"]["cost_usd"], 0.144)
+        self.assertFalse(out["asset"]["cost_estimated"])
+        # Every other unwritten shape reads the same way: no artifact.
+        for bad in ({"results": "x"}, {"results": 5}, {"results": ["x"]}, {"results": [5]},
+                    {"results": []}, {"results": [{"url": 5}]}, {"results": [{"url": ""}]}, {}, [], "x", None):
+            self.assertEqual(assets._artifact_of(bad), "", bad)
+        self.assertEqual(assets._artifact_of({"results": [{"url": "https://example.invalid/clip.mp4"}]}),
+                         "https://example.invalid/clip.mp4")
+
+    def test_every_job_succeeding_without_an_artifact_records_what_it_cost(self):
+        # Both jobs succeed naming artifacts in shapes carrying none: the
+        # clip fails, and the failed row keeps both bills, so the spend
+        # counts toward the daily budget instead of finishing at zero.
+        malformed = lambda job: [{"id": job, "status": "succeeded",
+                                  "results": {"url": "https://api.surplusintelligence.ai/v1/media/artifacts/x/0"},
+                                  "usage": {"buyer_cost_usdc": "72000"}}]
+        self.api.poll_answers = {f"job-{model}": malformed(f"job-{model}")
+                                 for model in assets.VIDEO_MODELS.split(",")}
+        with self.assertRaises(hand.HandError):
+            self.video()
+        row = assets.listing("video", 5)["assets"][0]
+        self.assertEqual(row["status"], "failed")
+        self.assertEqual(row["cost_usd"], round(72000 * len(assets.VIDEO_MODELS.split(",")) / 1e6, 6))
+
+    def test_a_billed_attempt_stops_the_next_clip_attempt_at_the_budget(self):
+        # The first job succeeds without an artifact and bills 0.072; with
+        # the still's 0.016 the day is at 0.088, and another attempt's
+        # 0.20 allowance no longer fits a 0.25 day, so no second job is
+        # submitted and the failed row keeps the first bill.
+        self.env(MEDIA_MAX_USD_PER_DAY="0.25")
+        self.api.poll_answers = {"job-longcat-distilled-image-to-video": [
+            {"id": "job-longcat-distilled-image-to-video", "status": "succeeded",
+             "results": {"url": "https://api.surplusintelligence.ai/v1/media/artifacts/x/0"},
+             "usage": {"buyer_cost_usdc": "72000"}}]}
+        with self.assertRaises(hand.HandError):
+            self.video()
+        self.assertEqual(self.api.models("/v1/video/generations"), ["longcat-distilled-image-to-video"])
+        row = assets.listing("video", 5)["assets"][0]
+        self.assertEqual((row["status"], row["cost_usd"]), ("failed", 0.072))
+
+    def test_a_failed_job_naming_no_error_object_falls_to_the_next_model(self):
+        # A failed job whose error is a string, not the object it was
+        # asked for, is unknown and retryable: the next model is tried,
+        # instead of a raw AttributeError out of generate_video.
+        self.api.poll_answers = {"job-longcat-distilled-image-to-video": [
+            {"id": "job-longcat-distilled-image-to-video", "status": "failed", "error": "boom"}]}
+        out = self.video()
+        self.assertEqual(out["asset"]["model"], "pixverse-c1-image-to-video")
+
+    def test_a_poll_answer_that_is_no_object_is_asked_again(self):
+        # A poll answer that is no object names no status: the job is
+        # asked again, and its success lands on the same model.
+        self.api.poll_answers = {"job-longcat-distilled-image-to-video": [
+            [], {"id": "job-longcat-distilled-image-to-video", "status": "succeeded",
+                 "results": [{"url": "https://api.surplusintelligence.ai/v1/media/artifacts/x/0"}],
+                 "usage": {"buyer_cost_usdc": "72000"}}]}
+        out = self.video()
+        self.assertEqual(out["asset"]["model"], "longcat-distilled-image-to-video")
+
+    def test_three_poll_answers_naming_no_status_cancel_the_job_and_move_on(self):
+        # Poll answers that keep naming no status are a broken answer,
+        # not a slow job: after three in a row the job is cancelled and
+        # the next model makes the clip, instead of the wait (and the
+        # media lock) running to its deadline.
+        self.api.poll_answers = {"job-longcat-distilled-image-to-video": [
+            [], "x", {"id": "job-longcat-distilled-image-to-video"}]}
+        self.api.cancel_answers = {"job-longcat-distilled-image-to-video": {"status": "canceled"}}
+        out = self.video()
+        self.assertEqual(out["asset"]["model"], "pixverse-c1-image-to-video")
+        self.assertIn(("DELETE", "/v1/video/generations/job-longcat-distilled-image-to-video", None), self.api.calls)
+        # The cancel was confirmed, so the stopped job's quote is given
+        # back: the clip carries the second job's bill alone.
+        self.assertEqual((out["asset"]["cost_usd"], out["asset"]["cost_estimated"]), (0.072, False))
+
+    def test_a_status_less_cancel_answer_keeps_the_attempts_quote_counted(self):
+        # The same three status-less polls, but the DELETE answers
+        # naming no status (the fake's {}): cancellation is
+        # best-effort, so that proves no stop, and the first job's
+        # $0.063 quote stays counted beside the second job's bill.
+        self.api.poll_answers = {"job-longcat-distilled-image-to-video": [
+            [], "x", {"id": "job-longcat-distilled-image-to-video"}]}
+        out = self.video()
+        self.assertEqual(out["asset"]["model"], "pixverse-c1-image-to-video")
+        self.assertEqual((out["asset"]["cost_usd"], out["asset"]["cost_estimated"]), (0.135, True))
+
+
+    def test_a_clip_attempt_is_checked_against_what_the_still_already_spent(self):
+        # A $0.20 day and a $0.20 per-job allowance pass the caps before
+        # the still is bought; the still then spends $0.016 of the day,
+        # so no clip attempt's allowance fits what is left, even though
+        # nothing has been billed by a clip job yet.
+        self.env(MEDIA_MAX_USD_PER_DAY="0.20")
+        with self.assertRaises(hand.HandError):
+            self.video()
+        self.assertEqual(self.api.models("/v1/video/generations"), [])
+        row = assets.listing("video", 5)["assets"][0]
+        self.assertEqual((row["status"], row["cost_usd"]), ("failed", 0))
+
+    def test_a_zero_billed_attempt_leaves_the_fallback_when_the_allowance_fits(self):
+        # The first job succeeds billed at $0 naming no artifact: the
+        # budget is re-read before the second submission, and with the
+        # still's $0.016 counted a $0.22 day still fits the allowance.
+        self.env(MEDIA_MAX_USD_PER_DAY="0.22")
+        self.api.poll_answers = {"job-longcat-distilled-image-to-video": [
+            {"id": "job-longcat-distilled-image-to-video", "status": "succeeded",
+             "results": {"url": "https://api.surplusintelligence.ai/v1/media/artifacts/x/0"},
+             "usage": {"buyer_cost_usdc": "0"}}]}
+        out = self.video()
+        self.assertEqual(out["asset"]["model"], "pixverse-c1-image-to-video")
+        self.assertEqual(out["asset"]["cost_usd"], 0.072)
+
+    def test_an_unconfirmed_cancel_keeps_the_attempts_quote_counted(self):
+        # Three status-less polls cancel the first job, but the DELETE
+        # fails: the job may still finish and bill, so its $0.063 quote
+        # stays on the row (estimated) beside the second job's bill,
+        # instead of being written away before the fallback.
+        self.api.poll_answers = {"job-longcat-distilled-image-to-video": [
+            [], "x", {"id": "job-longcat-distilled-image-to-video"}]}
+        self.api.cancel_errors = {"job-longcat-distilled-image-to-video":
+                                  SurplusError("Surplus answered 503: no healthy sellers", 503)}
+        out = self.video()
+        self.assertEqual(out["asset"]["model"], "pixverse-c1-image-to-video")
+        self.assertEqual((out["asset"]["cost_usd"], out["asset"]["cost_estimated"]), (0.135, True))
+
+    def test_await_reports_whether_its_cancel_was_confirmed(self):
+        # At the deadline and after status-less polls alike, _await
+        # says whether the DELETE confirmed the stop: a failed DELETE,
+        # or one answered with the job still running, confirms nothing.
+        class Refused:
+            def call(self, method, path, body=None, timeout=60.0, headers=None):
+                if method == "DELETE":
+                    raise SurplusError("Surplus answered 503: no healthy sellers", 503)
+                return {"id": "job-x", "status": "running"}
+
+        class StillRunning:
+            def call(self, method, path, body=None, timeout=60.0, headers=None):
+                if method == "DELETE":
+                    return {"id": "job-x", "status": "running"}
+                return []
+
+        class StatusLess:
+            def call(self, method, path, body=None, timeout=60.0, headers=None):
+                if method == "DELETE":
+                    return {}
+                return []
+
+        class Terminal:
+            def call(self, method, path, body=None, timeout=60.0, headers=None):
+                if method == "DELETE":
+                    return {"id": "job-x", "status": "canceled"}
+                return []
+
+        expired = assets._await(Refused(), "job-x", 0, lambda _: None)
+        self.assertEqual((expired["status"], expired["cancel_confirmed"]), ("expired", False))
+        malformed = assets._await(StillRunning(), "job-x", 60, lambda _: None)
+        self.assertEqual((malformed["status"], malformed["cancel_confirmed"]), ("failed", False))
+        # A status-less answer confirms nothing; only a named
+        # terminal status releases the quote.
+        status_less = assets._await(StatusLess(), "job-x", 60, lambda _: None)
+        self.assertEqual((status_less["status"], status_less["cancel_confirmed"]), ("failed", False))
+        terminal = assets._await(Terminal(), "job-x", 60, lambda _: None)
+        self.assertEqual((terminal["status"], terminal["cancel_confirmed"]), ("failed", True))
 
 
 if __name__ == "__main__":

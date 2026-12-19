@@ -616,6 +616,21 @@ def _data_uri(path: Path) -> str:
     return f"data:{mime};base64," + base64.b64encode(data).decode()
 
 
+def _artifact_of(answer: Any) -> str:
+    """The artifact a finished job's answer names, or "" when it names
+    none in the shape it was asked for: `results` a list whose first
+    entry is an object naming its url as text. An answer in any other
+    shape (an object, a string or a number where the list belongs, an
+    entry that is no object, or a url named as no text) is no artifact,
+    never a crash out of the clip: the next model is tried, as for an
+    answer with no artifact. A shot's landing reads its answer the
+    same way (shots.land)."""
+    results = answer.get("results") if isinstance(answer, dict) else None
+    item = results[0] if isinstance(results, list) and results else None
+    url = item.get("url") if isinstance(item, dict) else None
+    return url if isinstance(url, str) else ""
+
+
 def generate_video(body: Any, api: Surplus | None = None, sleep=time.sleep) -> Json:
     """A still from `image_prompt` (else `prompt`), then animated as `prompt`
     describes. Waits for the job (MEDIA_VIDEO_WAIT_SECONDS, 900)."""
@@ -640,7 +655,21 @@ def generate_video(body: Any, api: Surplus | None = None, sleep=time.sleep) -> J
             video_id = _insert(conn, "video", prompt, still["id"])
             frame = _data_uri(hand.root() / still["path"])
             tried: list[str] = []
+            # What succeeded attempts were billed, kept on the row while the
+            # next model is tried: a job that succeeded but named no usable
+            # artifact was still paid for, and no later attempt or failure
+            # finish may write that spend away.
+            billed = 0
+            billed_estimated = False
+            budget = _usd("MEDIA_MAX_USD_PER_DAY", "1.00")
             for model in _models("MEDIA_VIDEO_MODELS", VIDEO_MODELS):
+                # The day's budget is re-read before every submission, a
+                # zero-billed attempt included: the still already spent
+                # part of the day, and a job billed at $0 leaves that
+                # spend standing against the next attempt's allowance.
+                if _spent_today(conn) + per_job > budget:
+                    tried.append(f"{model}: today's media budget no longer fits another clip attempt")
+                    break
                 try:
                     job = api.call(
                         "POST",
@@ -653,69 +682,133 @@ def generate_video(body: Any, api: Surplus | None = None, sleep=time.sleep) -> J
                     tried.append(f"{model}: {exc}")
                     if exc.status in FALLBACK_STATUSES or exc.status is None:
                         continue
-                    _finish(conn, video_id, status="failed", model=model, error=str(exc))
+                    _finish(conn, video_id, status="failed", model=model, cost_micro=billed,
+                            estimated=1 if billed_estimated else 0, error=str(exc))
                     raise hand.HandError(f"video generation failed: {exc}") from None
                 job_id = str(job.get("id") or "")
                 estimate = int(job.get("estimated_cost_usdc") or 0)
                 if estimate > per_job:
-                    try:
-                        api.call("DELETE", f"/v1/video/generations/{job_id}", timeout=30)
-                    except SurplusError:
-                        pass
+                    if not _cancel(api, job_id):
+                        # The over-cap job may still run and bill: its
+                        # quote stays on the row against today's budget.
+                        billed += estimate
+                        billed_estimated = True
+                        with hand.transaction(conn):
+                            conn.execute("UPDATE media_assets SET cost_micro = ? WHERE id = ?", (billed, video_id))
                     tried.append(f"{model}: quoted ${estimate / 1e6:.3f}, over the ${per_job / 1e6:.2f} cap")
                     continue
                 with hand.transaction(conn):
                     conn.execute(
                         "UPDATE media_assets SET model = ?, job_id = ?, cost_micro = ? WHERE id = ?",
-                        (model, job_id, estimate, video_id),
+                        (model, job_id, billed + estimate, video_id),
                     )
                 result = _await(api, job_id, wait, sleep)
                 if result.get("status") != "succeeded":
-                    error = result.get("error") or {}
+                    error = result.get("error") if isinstance(result.get("error"), dict) else {}
                     tried.append(f"{model}: {result.get('status')} ({error.get('type', 'unknown')})")
+                    if not result.get("cancel_confirmed", True):
+                        # The cancel was not confirmed: the job may still
+                        # finish and bill, so its quote stays counted
+                        # against today's budget instead of being
+                        # written away. A confirmed stop costs nothing
+                        # itself; what earlier succeeded attempts were
+                        # billed stays either way.
+                        billed += estimate
+                        billed_estimated = True
+                        tried.append(f"{model}: cancel unconfirmed, its ${estimate / 1e6:.3f} quote is kept")
                     with hand.transaction(conn):
-                        conn.execute("UPDATE media_assets SET cost_micro = 0 WHERE id = ?", (video_id,))
+                        conn.execute("UPDATE media_assets SET cost_micro = ? WHERE id = ?", (billed, video_id))
                     if error.get("retryable", error.get("type") != "invalid_request"):
                         continue
                     break
-                url = ((result.get("results") or [{}])[0]).get("url")
+                usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+                try:
+                    charge = int(usage.get("buyer_cost_usdc"))
+                    charge_estimated = False
+                except (TypeError, ValueError):
+                    charge, charge_estimated = estimate, True
+                url = _artifact_of(result)
                 if not url:
                     tried.append(f"{model}: no artifact")
+                    billed += charge
+                    billed_estimated = billed_estimated or charge_estimated
+                    with hand.transaction(conn):
+                        conn.execute("UPDATE media_assets SET cost_micro = ? WHERE id = ?", (billed, video_id))
                     continue
-                data = api.download(url, VIDEO_MAX_BYTES)
+                try:
+                    data = api.download(url, VIDEO_MAX_BYTES)
+                except SurplusError as exc:
+                    tried.append(f"{model}: {exc}")
+                    billed += charge
+                    billed_estimated = billed_estimated or charge_estimated
+                    with hand.transaction(conn):
+                        conn.execute("UPDATE media_assets SET cost_micro = ? WHERE id = ?", (billed, video_id))
+                    continue
                 if _extension(data) != "mp4":
                     tried.append(f"{model}: the artifact is not an mp4")
+                    billed += charge
+                    billed_estimated = billed_estimated or charge_estimated
+                    with hand.transaction(conn):
+                        conn.execute("UPDATE media_assets SET cost_micro = ? WHERE id = ?", (billed, video_id))
                     continue
                 path = _media_dir() / f"video-{video_id}.mp4"
                 path.write_bytes(data)
-                actual = (result.get("usage") or {}).get("buyer_cost_usdc")
                 _finish(
                     conn,
                     video_id,
                     status="done",
                     path=str(path.relative_to(hand.root())),
-                    cost_micro=int(actual) if actual is not None else estimate,
-                    estimated=0 if actual is not None else 1,
+                    cost_micro=billed + charge,
+                    estimated=1 if (billed_estimated or charge_estimated) else 0,
                 )
                 return {"asset": _public(conn.execute("SELECT * FROM media_assets WHERE id = ?", (video_id,)).fetchone()), "still": still}
-            _finish(conn, video_id, status="failed", cost_micro=0, error="; ".join(tried)[:1000] or "no video model configured")
+            _finish(conn, video_id, status="failed", cost_micro=billed,
+                    estimated=1 if billed_estimated else 0,
+                    error="; ".join(tried)[:1000] or "no video model configured")
             raise hand.HandError("no video model could take it: " + ("; ".join(tried)[:500] or "none configured"))
         finally:
             conn.close()
 
 
+def _cancel(api: Surplus, job_id: str) -> bool:
+    """Ask Surplus to stop a job: True only when the answer names a
+    terminal status. Cancellation is best-effort, so a DELETE that
+    fails, answers naming a job still live (or already succeeded, so
+    billed), or answers naming no status at all confirms nothing:
+    the job may yet bill, and its quote must stay counted. A stop
+    confirmed without a named status keeps its quote until the day
+    rolls over, which over-counts the budget but cannot exceed it."""
+    try:
+        answer = api.call("DELETE", f"/v1/video/generations/{job_id}", timeout=30)
+    except SurplusError:
+        return False
+    word = answer.get("status") if isinstance(answer, dict) else None
+    return isinstance(word, str) and word in ("canceled", "cancelled", "failed", "expired")
+
+
 def _await(api: Surplus, job_id: str, wait: int, sleep) -> Json:
     deadline = time.monotonic() + wait
+    malformed = 0
     while True:
         status = api.call("GET", f"/v1/video/generations/{job_id}", timeout=30)
-        if status.get("status") in ("succeeded", "failed", "canceled", "expired"):
+        # An answer that is no object names no status: the job is not
+        # done, so it is asked again. Three in a row naming no status at
+        # all is a broken answer, not a slow job: the job is cancelled
+        # and the next model tried, instead of holding the media lock
+        # (and every other media command behind it) until the wait ends.
+        word = status.get("status") if isinstance(status, dict) else None
+        if word in ("succeeded", "failed", "canceled", "expired"):
             return status
+        if isinstance(word, str) and word:
+            malformed = 0
+        else:
+            malformed += 1
+            if malformed >= 3:
+                return {"status": "failed", "error": {"type": "malformed_poll", "retryable": True},
+                        "cancel_confirmed": _cancel(api, job_id)}
         if time.monotonic() >= deadline:
-            try:
-                api.call("DELETE", f"/v1/video/generations/{job_id}", timeout=30)
-            except SurplusError:
-                pass
-            return {"status": "expired", "error": {"type": "expired", "retryable": True}}
+            return {"status": "expired", "error": {"type": "expired", "retryable": True},
+                    "cancel_confirmed": _cancel(api, job_id)}
         sleep(POLL_SECONDS)
 
 

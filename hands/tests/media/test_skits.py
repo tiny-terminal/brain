@@ -82,7 +82,8 @@ class FakeSurplus:
             status = polls.pop(0) if len(polls) > 1 else polls[0]
             out = {"id": job, "status": status}
             if status == "succeeded":
-                out["results"] = [{"url": f"https://api.surplusintelligence.ai/v1/media/artifacts/{job}/0"}]
+                named = getattr(self, "results", None)
+                out["results"] = named if named is not None else [{"url": f"https://api.surplusintelligence.ai/v1/media/artifacts/{job}/0"}]
                 seen = self._asked_done[job] = self._asked_done.get(job, 0) + 1
                 late = model in self.late_usage and seen == 1
                 if model not in self.no_usage and not late:
@@ -412,6 +413,20 @@ class SkitTest(unittest.TestCase):
         self.assertIn("not done after 60 s", str(caught.exception))
         self.assertEqual(len(self.api.deleted()), 2)
         self.assertTrue(all(s["status"] == "failed" and s["cost_micro"] == 0 for s in self.rows("shot")))
+
+    def test_a_skit_whose_shots_name_no_artifact_reports_the_billed_spend(self):
+        # Every job succeeds naming its artifact in a shape carrying
+        # none: the shots are billed and kept unknown on the ledger, the
+        # skit fails, and the failure's spent_usd reports those bills,
+        # not only shots that landed a file.
+        self.api.results = {"url": "https://api.surplusintelligence.ai/v1/media/artifacts/x/0"}
+        with self.assertRaises(hand.HandError) as caught:
+            self.skit()
+        unknown = [s for s in self.rows("shot") if s["status"] == "unknown"]
+        self.assertTrue(unknown)
+        billed = sum(s["cost_micro"] for s in self.rows("shot") if s["status"] in ("done", "unknown"))
+        self.assertGreater(billed, 0)
+        self.assertEqual(caught.exception.detail["spent_usd"], round(billed / 1e6, 4))
 
     def test_a_cut_that_fails_keeps_what_the_shots_cost(self):
         self.reel.fail = "ffmpeg could not cut it"

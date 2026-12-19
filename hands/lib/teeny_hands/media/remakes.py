@@ -618,14 +618,20 @@ def shaped(data: bytes, aspect: str) -> bool:
 
 def _picture(api: Surplus, answer: Any) -> tuple[bytes | None, str | None, str | None]:
     """(data, extension, None) for a PNG or JPEG keyframe (a WebP is
-    converted to PNG), else (None, None, why)."""
-    item = ((answer.get("data") or [{}])[0] or {}) if isinstance(answer, dict) and isinstance(
-        answer.get("data"), list) else {}
+    converted to PNG), else (None, None, why). An answer carrying no
+    picture in the shape it was asked for (`data` a list whose first
+    entry names its picture as base64 text or a url's text) is no
+    image in the answer, booked as bought with the next model asked,
+    never a crash out of the keys."""
+    entries = answer.get("data") if isinstance(answer, dict) else None
+    item = entries[0] if isinstance(entries, list) and entries else None
+    named = item.get("b64_json") if isinstance(item, dict) else None
+    url = item.get("url") if isinstance(item, dict) else None
     try:
-        if item.get("b64_json"):
-            data = base64.b64decode(item["b64_json"], validate=True)
-        elif item.get("url"):
-            data = api.download(item["url"], assets.IMAGE_MAX_BYTES)
+        if isinstance(named, str) and named:
+            data = base64.b64decode(named, validate=True)
+        elif isinstance(url, str) and url:
+            data = api.download(url, assets.IMAGE_MAX_BYTES)
         else:
             return None, None, "no image in the answer"
     except (binascii.Error, ValueError):
@@ -854,8 +860,15 @@ def generate_keys(body: Any, api: Surplus | None = None, reel: Any = None, clock
         row = conn.execute("SELECT * FROM media_assets WHERE id = ?", (remake_id,)).fetchone()
         _set_detail(conn, remake_id, {**_detail(row), "stage": "keys", "keys": keys})
         reserved = conn.execute("SELECT cost_micro FROM media_assets WHERE id = ?", (take_row,)).fetchone()["cost_micro"]
+        # cost_usd is what the usable keys cost; booked_usd is everything
+        # the keying booked on the ledger, attempts that answered no
+        # usable picture included, so the spend reconciles with the
+        # reservation the take still holds. Key rows only: a shot a
+        # render begun the moment the keys landed has already finished
+        # is render spend, and _spent_on would report it here as keying.
         return {"remake_id": remake_id, "keys": keys, "reserve_usd": round(reserved / 1e6, 6),
-                "cost_usd": round(sum(r["cost"] for r in results) / 1e6, 6)}
+                "cost_usd": round(sum(r["cost"] for r in results) / 1e6, 6),
+                "booked_usd": round(_key_costs(conn, remake_id) / 1e6, 6)}
     except BaseException:
         try:
             _release(conn, remake_id, "stopped")
