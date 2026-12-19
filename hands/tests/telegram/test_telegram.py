@@ -88,6 +88,22 @@ class TelegramTest(unittest.TestCase):
         self.assertTrue(got["payload"]["owner"])
         self.assertIn("@steve in a DM:\nhey teeny, how was today?", got["text"])
 
+    def test_a_true_where_an_id_belongs_is_no_message(self):
+        # A bool is an int in Python, so a true chat, message or update
+        # id used to read as id 1: the message was filed under chat 1
+        # and the cursor moved past an update that never named itself.
+        # My sender and date reads already refuse a bool; the ids do too.
+        self.updates(msg(True, 77, 10, "hi bot", sender_id=77))
+        self.assertEqual(inbox.ingest()["cursor"], 0)
+        self.updates(msg(2, True, 10, "hey", sender_id=OWNER, username="steve"),
+                     msg(3, OWNER, True, "hey", sender_id=OWNER, username="steve"))
+        got = inbox.ingest()
+        self.assertEqual(self.pending(), {})
+        self.assertEqual(got["cursor"], 4)
+        self.updates(msg(4, OWNER, 10, "hey teeny", sender_id=OWNER, username="steve"))
+        inbox.ingest()
+        self.assertIn("telegram:dm:42:10", self.pending())
+
     def test_a_strangers_dm_is_skipped_unless_dms_are_open(self):
         self.updates(msg(1, 77, 10, "hi bot", sender_id=77))
         inbox.ingest()

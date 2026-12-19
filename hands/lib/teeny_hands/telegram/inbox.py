@@ -88,7 +88,7 @@ def _screen(text: str, context: Mapping[str, Any]) -> Any:
 
 def _me(bot: client.Bot) -> Mapping[str, Any]:
     me = bot.call("getMe")
-    if not isinstance(me, Mapping) or not isinstance(me.get("id"), int):
+    if not isinstance(me, Mapping) or not isinstance(me.get("id"), int) or isinstance(me.get("id"), bool):
         raise hand.HandError("Telegram's getMe answered something unreadable")
     return me
 
@@ -134,7 +134,7 @@ def ingest(limit: int = 100, bot: client.Bot | None = None) -> Mapping[str, Any]
         newest = offset
         for update in updates:
             uid = update.get("update_id") if isinstance(update, Mapping) else None
-            if isinstance(uid, int):
+            if isinstance(uid, int) and not isinstance(uid, bool):
                 newest = max(newest, uid + 1)
             message = update.get("message") if isinstance(update, Mapping) else None
             if not isinstance(message, Mapping) or not isinstance(message.get("chat"), Mapping):
@@ -150,7 +150,8 @@ def ingest(limit: int = 100, bot: client.Bot | None = None) -> Mapping[str, Any]
             date = message.get("date")
             date = date if isinstance(date, int) and not isinstance(date, bool) else None
             chat_id, mid = chat.get("id"), message.get("message_id")
-            if not isinstance(chat_id, int) or not isinstance(mid, int):
+            if (not isinstance(chat_id, int) or isinstance(chat_id, bool)
+                    or not isinstance(mid, int) or isinstance(mid, bool)):
                 continue
             key = f"{chat_id}:{mid}"
             if conn.execute("SELECT 1 FROM telegram_messages WHERE id = ?", (key,)).fetchone():
