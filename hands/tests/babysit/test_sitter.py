@@ -1730,6 +1730,17 @@ class AfterReportTest(SitterScratch):
                              {"filename": "bin/gone.sh", "status": "removed"}])
         self.assertEqual(out, ["python3 bin/lib/playbook.py brain 'a;id;' >/dev/null", "bash -n 'bin/x y.sh'"])
 
+    def test_checks_cover_a_top_level_hand_module_and_a_shell_script_under_a_package(self):
+        def file(path):
+            return {"filename": path, "status": "modified"}
+        out = sitter.checks([file("hands/lib/teeny_hands/stimuli.py"),
+                             file("hands/lib/teeny_hands/rest.py"),
+                             file("hands/lib/teeny_hands/moltbook/run.sh"),
+                             file("hands/lib/teeny_hands/moltbook/data.json")])
+        self.assertEqual(out, ["python3 -m unittest discover -s hands/tests -t hands/tests -p test_stimuli.py",
+                               "python3 -m unittest discover -s hands/tests -t hands/tests -p test_rest.py",
+                               "bash -n hands/lib/teeny_hands/moltbook/run.sh"])
+
     def test_the_brief_names_the_repos_own_fast_checks_for_what_it_touches(self):
         # #588: pushed red after a merge of main; a playbook's ninth [[inputs]] broke MAX_INPUTS.
         def file(path):

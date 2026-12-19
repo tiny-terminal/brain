@@ -453,8 +453,14 @@ def checks(files: Iterable[Json]) -> list[str]:
             out.append("python3 -m unittest discover -s hands/tests -t hands/tests -p test_prompts.py")
         elif path in ("brain/cron.toml", "evals/cron.pinned.toml"):
             out.append("bin/seed-cron --check")
-        elif parts[:3] == ["hands", "lib", "teeny_hands"] and len(parts) > 4:
+        elif parts[:3] == ["hands", "lib", "teeny_hands"] and len(parts) > 4 and path.endswith(".py"):
             out.append(f"python3 -m unittest discover -s {q('hands/tests/' + parts[3])} -t hands/tests")
+        elif parts[:3] == ["hands", "lib", "teeny_hands"] and len(parts) == 4 and path.endswith(".py"):
+            # A module at the top of the package (stimuli.py, rest.py) has
+            # its tests beside the packages', as test_<module>.py; without
+            # this it got no check at all, and a shell script under a
+            # package got that package's Python tests instead of bash -n.
+            out.append(f"python3 -m unittest discover -s hands/tests -t hands/tests -p {q('test_' + parts[3][:-3] + '.py')}")
         elif parts[0] == "bin" and len(parts) == 2 and "." not in parts[1] or path.endswith(".sh"):
             out.append(f"bash -n {q(path)}")
     return list(dict.fromkeys(out))[:12]
