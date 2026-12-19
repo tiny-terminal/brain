@@ -56,12 +56,25 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
+def _no_repeats(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """One JSON object, refusing a key named twice: `json.loads` silently
+    keeps the last value, so an answer naming `ok` twice would read as
+    whichever the service wrote last."""
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"a key is named twice: {key}")
+        out[key] = value
+    return out
+
+
 def _parse(body: bytes) -> Any:
     try:
-        return json.loads(body)
+        return json.loads(body, object_pairs_hook=_no_repeats)
     except (ValueError, UnicodeDecodeError, RecursionError):
         # A body nested too deeply is unreadable, not a traceback: the
-        # callers turn a None into a RestError either way.
+        # callers turn a None into a RestError either way. A body naming
+        # a key twice is unreadable the same way.
         return None
 
 
