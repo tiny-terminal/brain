@@ -568,11 +568,28 @@ def make_copy(root: Path, head: str | None, scratch: Path) -> Path:
     if head:
         archive = _git_bytes(root, "archive", head)
         copy.mkdir(parents=True)
+
+        def _extract(member: tarfile.TarInfo, path: str) -> tarfile.TarInfo | None:
+            # A link pointing out of the tree is refused by rule 2, and it
+            # must never be materialised in the copy the checkers read:
+            # the data filter raises on one instead, which would crash
+            # the gate before it can print the refusal. Drop the link;
+            # the refusal is already recorded from the diff.
+            if member.issym() or member.islnk():
+                base = os.path.dirname(member.name) if member.issym() else ""
+                target = os.path.normpath(os.path.join(base, member.linkname))
+                if os.path.isabs(member.linkname) or target == ".." \
+                        or target.startswith("../"):
+                    return None
+            return tarfile.data_filter(member, path)
+
         with tarfile.open(fileobj=BytesIO(archive)) as tf:
             try:
-                tf.extractall(copy, filter="data")
+                tf.extractall(copy, filter=_extract)
             except TypeError:  # Python < 3.11.4 has no filter=; the archive is our own repo's
                 tf.extractall(copy)
+            except tarfile.TarError as exc:
+                raise GateError(f"cannot extract the candidate tree: {exc}") from None
     else:
         shutil.copytree(root, copy, ignore=shutil.ignore_patterns(".git"), symlinks=True)
     for dirpath, _dirnames, _filenames in os.walk(copy):

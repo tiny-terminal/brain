@@ -531,6 +531,11 @@ commit
 refuses "a symlink in the diff is refused" escape
 
 branch
+ln -s /etc/passwd "$fx/brain/playbooks/x.md"
+commit
+refuses "a symlink pointing out of the tree is refused, not a crash" escape
+
+branch
 mkdir -p "$fx/spine"
 g mv brain/playbooks/morning.md spine/morning.md
 commit
