@@ -395,6 +395,15 @@ class NearDuplicateTest(Scratch):
         again = self.propose()
         self.assertFalse(again["novel"])
 
+    def test_a_torn_bar_at_or_below_zero_is_no_ratio_not_a_crash(self):
+        def goal(at_least):
+            return {"check_kind": "stats_delta",
+                    "params": {"source": "x", "metric": "followers", "at_least": at_least}}
+        self.assertTrue(rank.same_check(goal(0), goal(0)))
+        self.assertFalse(rank.same_check(goal(0), goal(10)))
+        self.assertFalse(rank.same_check(goal(-5), goal(5)))
+        self.assertFalse(rank.same_check(goal("10"), goal(10)))
+
     def test_words_and_jaccard(self):
         self.assertEqual(rank.words("Gain the followers on X"), frozenset({"follower", "x"}))
         self.assertAlmostEqual(rank.jaccard({"a", "b"}, {"b", "c"}), 1 / 3)

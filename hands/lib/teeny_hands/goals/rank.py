@@ -91,7 +91,21 @@ def same_check(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
     key = checks.KINDS[a["check_kind"]].threshold
     if key is None:
         return True
-    x, y = float(a["params"][key]), float(b["params"][key])
+    x, y = a["params"].get(key), b["params"].get(key)
+    if (isinstance(x, bool) or isinstance(y, bool)
+            or not isinstance(x, (int, float)) or not isinstance(y, (int, float))):
+        return False
+    try:
+        x, y = float(x), float(y)
+    except OverflowError:
+        return False
+    if x != x or y != y or x in (float("inf"), float("-inf")) or y in (float("inf"), float("-inf")):
+        return False
+    # A torn ledger bar at or below zero has no ratio to the other bar:
+    # dividing by it crashed the duplicate check, and a negative ratio
+    # read every pair as about the same bar.
+    if x <= 0 or y <= 0:
+        return x == y
     return max(x, y) / min(x, y) <= DUPLICATE_THRESHOLD_RATIO
 
 
