@@ -117,6 +117,12 @@ def parse_patterns(text: str) -> list[str]:
     for line in text.splitlines():
         line = line.strip()
         if line and not line.startswith("#"):
+            if not normalise(line):
+                # "/", "." and friends name only the root: they match no
+                # repository path, so a list holding one is a list with a
+                # hole in it. Fail closed, as an empty list does, rather
+                # than count it as a pattern and wave paths through.
+                raise FrozenError(f"the frozen list names only the root: {line!r}")
             out.append(line)
     return out
 

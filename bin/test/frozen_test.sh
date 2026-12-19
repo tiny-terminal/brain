@@ -259,6 +259,13 @@ code=0
 run "$nolist" HEAD || code=$?
 check "a base with no frozen list is an error, not a pass" test "$code" = 2
 
+for root_only in / . ./; do
+  printf '%s\n' "$root_only" >"$scratch/root-list"
+  code=0
+  "$checker" --list "$scratch/root-list" --files evals/judge.md >"$scratch/out" 2>"$scratch/err" || code=$?
+  check "a frozen list naming only the root ($root_only) is an error, not a pass" test "$code" = 2
+done
+
 code=0
 "$checker" >"$scratch/out" 2>"$scratch/err" || code=$?
 check "no arguments is a usage error" test "$code" = 2
