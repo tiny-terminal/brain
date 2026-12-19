@@ -267,6 +267,11 @@ def load(brain: Path, name: str, hands_dir: Path | None = None) -> dict:
         input_name = entry.get("name", f"input-{i}")
         if not isinstance(input_name, str) or not NAME.fullmatch(input_name):
             raise PlaybookError(f"{where}: name must be lowercase letters, digits and dashes")
+        if any(entry["name"] == input_name for entry in parsed):
+            # bin/act gathers the inputs into one object keyed by name, so
+            # a second input of the same name would silently replace the
+            # first in the draft (and in its required check).
+            raise PlaybookError(f"{where}: name {input_name!r} is already an earlier input's")
         parsed.append(
             {
                 "name": input_name,
