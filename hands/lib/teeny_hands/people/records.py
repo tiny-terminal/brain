@@ -311,7 +311,10 @@ def promise(body: Any) -> Json:
 def close(body: Any, status: str) -> Json:
     """{id, note?}: a promise kept or dropped; its follow-up is cleared if it
     is still waiting."""
-    if not isinstance(body, Mapping) or isinstance(body.get("id"), bool) or not isinstance(body.get("id"), int):
+    # An id past what sqlite can bind is no promise id at all: refuse it
+    # here, not as an OverflowError out of the lookup below.
+    if (not isinstance(body, Mapping) or isinstance(body.get("id"), bool)
+            or not isinstance(body.get("id"), int) or not -(2**63) <= body["id"] <= 2**63 - 1):
         raise hand.HandError("needs {id}")
     note = body.get("note") if isinstance(body.get("note"), str) else None
     conn = db()

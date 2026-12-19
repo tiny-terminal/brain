@@ -125,6 +125,13 @@ class PromiseTest(Scratch):
         with self.assertRaises(hand.Refused):
             records.close({"id": made["promise"]}, "dropped")
 
+    def test_closing_a_promise_id_sqlite_cannot_hold_is_refused_not_a_crash(self):
+        # An id past sqlite's integer range used to reach the lookup and
+        # raise OverflowError; it is no promise of mine, refused by name.
+        for bad in (2**63, -(2**63) - 1):
+            with self.assertRaises(hand.HandError):
+                records.close({"id": bad}, "kept")
+
     def test_no_promise_to_someone_who_never_wrote(self):
         with self.assertRaises(hand.Refused) as refused:
             records.promise({"surface": "x", "who": "stranger", "what": "follow you", "due_in_hours": 2})
