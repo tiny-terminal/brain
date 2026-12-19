@@ -28,6 +28,23 @@ from .. import hand
 from . import checks, rank
 
 Json = dict[str, Any]
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A goal whose check parameters name a threshold twice would be judged solved or failed on its last value, and evidence naming a field twice would say how on its last word."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
 DAY = 86400.0
 STATUSES = ("open", "solved", "failed")
 CHANNELS = ("x", "moltbook", "github", "wallet", "web", "mail", "telegram")
@@ -85,11 +102,11 @@ def db() -> sqlite3.Connection:
 
 def _goal(row: sqlite3.Row) -> Json:
     out = {k: row[k] for k in row.keys() if row[k] is not None}
-    out["params"] = json.loads(out.pop("check_params"))
+    out["params"] = _loads(out.pop("check_params"))
     out["first"] = bool(row["first"])
     out["novel"] = bool(row["novel"])
     if "evidence" in out:
-        out["evidence"] = json.loads(out["evidence"])
+        out["evidence"] = _loads(out["evidence"])
     return out
 
 
