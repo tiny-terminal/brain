@@ -659,6 +659,16 @@ hand_bom
 commit
 refuses "a new hand whose shebang is behind a BOM is refused" checks
 
+# osh ends in "sh" but osh is the Oil shell (Oils), which shellcheck
+# cannot read (SC1071): the direct spelling must pass like
+# #!/usr/bin/env osh does, even with a line shellcheck would refuse
+# in a shell script.
+branch
+mkdir -p "$fx/brain/narrative"
+printf '#!/usr/bin/osh\nprint($HOME)\n' >"$fx/brain/narrative/tool"
+commit
+passes "a osh script is not shellchecked as sh"
+
 branch
 cat >"$fx/brain/playbooks/ghost.md" <<'EOF'
 +++
