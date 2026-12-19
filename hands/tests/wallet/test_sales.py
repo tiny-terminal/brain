@@ -181,6 +181,17 @@ class SalesTest(Scratch):
         self.assertEqual(no.exception.detail["rule"], "refund")
         self.assertEqual(len(self.executes()), 1)
 
+    def test_a_refund_ref_in_another_scripts_digits_is_no_refund(self):
+        # \d and int() both read Arabic-Indic digits, so this ref named
+        # payment 1 under a second spelling, past pay's duplicate check
+        # on the exact ref string.
+        self.due()
+        with self.assertRaises(hand.Refused) as no:
+            pay.pay({"to": STRANGER, "amount_usdc": "5", "purpose": "refund", "ref": "request-payment:١"})
+        self.assertEqual(no.exception.detail["rule"], "refund")
+        self.assertEqual(self.moved(), [])
+        self.assertEqual(self.rows()[0]["status"], "refund_due")
+
     def test_over_the_caps_a_refund_waits_for_a_person(self):
         # Over the wallet's per-payment cap (50): refused, nothing moved, still due.
         self.due(60_000_000)

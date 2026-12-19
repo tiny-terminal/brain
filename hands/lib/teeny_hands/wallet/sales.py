@@ -200,7 +200,7 @@ def refundable(conn, ref: str, to: str, asset: str, raw: int) -> Json:
     USDC, within the frozen refund limits. Each refused with its rule."""
     if not hand.flag("REQUEST_REFUNDS", False):
         raise hand.Refused("refunds are off: REQUEST_REFUNDS=1 in secrets/teeny.env", rule="off")
-    found = re.fullmatch(r"request-payment:(\d{1,12})", ref)
+    found = re.fullmatch(r"request-payment:([0-9]{1,12})", ref)
     try:
         row = conn.execute("SELECT * FROM request_payments WHERE id = ?", (int(found.group(1)),)).fetchone() if found else None
     except sqlite3.OperationalError:  # no request_payments yet: nothing is due
