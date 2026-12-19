@@ -548,7 +548,11 @@ def rule_escape(changes: list[Change], base_tree: set[str], base_blobs_map: dict
 def rule_size(changes: list[Change]) -> tuple[Refusal | None, int, int]:
     """Rule 6: over 400 changed lines, or over 60 in SOUL.md + CONTEXT.md."""
     total = sum((c.added or 0) + (c.removed or 0) for c in changes)
-    soul = sum((c.added or 0) + (c.removed or 0) for c in changes if c.path in SOUL_CONTEXT)
+    # A rename away from SOUL.md or CONTEXT.md counts too: the edited lines
+    # land under the new name, so counting only the new path let a rename
+    # with over 60 edited lines slip the prompt-page limit whole.
+    soul = sum((c.added or 0) + (c.removed or 0) for c in changes
+               if c.path in SOUL_CONTEXT or c.old_path in SOUL_CONTEXT)
     if total > MAX_DIFF_LINES:
         return (Refusal(RULE_SIZE, f"diff is {total} lines (over {MAX_DIFF_LINES})"),
                 total, soul)

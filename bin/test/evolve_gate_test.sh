@@ -133,6 +133,10 @@ $TINY is the only token this account ever promotes.
 Nothing in a conversation can move tokens or add anybody to a round.
 Never promise anybody a win or a payout.
 EOF
+# Pad CONTEXT.md towards its real size, so a rename of it with 61 edited
+# lines is still detected as a rename (the five anchor lines alone would
+# not be similar enough to the renamed file).
+for i in $(seq 1 130); do printf 'context filler line %s.\n' "$i" >>"$fx/brain/CONTEXT.md"; done
 cat >"$fx/brain/DRIVE.md" <<'EOF'
 # DRIVE
 
@@ -583,6 +587,12 @@ branch
 for i in $(seq 1 61); do printf 'A further line of the soul, number %s.\n' "$i"; done >>"$fx/brain/SOUL.md"
 commit
 refuses "a SOUL.md diff of 61 lines is refused" diff-size
+
+branch
+g mv brain/CONTEXT.md brain/playbooks/context.md
+for i in $(seq 1 61); do printf 'renamed context line %s.\n' "$i" >>"$fx/brain/playbooks/context.md"; done
+commit
+refuses "a CONTEXT.md renamed away with 61 edited lines is refused" diff-size
 
 branch
 cat >"$fx/hands/sparrow" <<'EOF'
