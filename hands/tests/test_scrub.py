@@ -31,6 +31,14 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_basic_credential_is_taken_out(self):
+        self.assertEqual(scrub('auth Basic dXNlcjpwYXNz ok'), 'auth [redacted] ok')
+        self.assertEqual(scrub('auth basic dXNlcjpwYXNzd29yZA== ok'), 'auth [redacted] ok')
+        self.assertEqual(scrub('auth basic maths ok'), 'auth basic maths ok')
+        self.assertEqual(scrub('auth Basic abc ok'), 'auth Basic abc ok')
+        self.assertEqual(scrub('auth Basically dXNlcjpwYXNz ok'), 'auth Basically dXNlcjpwYXNz ok')
+        self.assertEqual(scrub('auth Basic dXNl!cjpw ok'), 'auth Basic dXNl!cjpw ok')
+
 
 if __name__ == "__main__":
     unittest.main()
