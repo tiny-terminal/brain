@@ -36,7 +36,9 @@ AUDIENCE = "slop-points-web"
 COOKIE = "__Host-slop_points"
 DEFAULT_WAIT = 2.0
 MAX_WAIT = 30.0
-_ASSERTION = re.compile(r"^slop_assert_v1_[A-Za-z0-9_-]{40,128}$")
+# `\Z`, not `$`: `$` also matches before a trailing newline, so an assertion
+# ending in one would pass as usable and be sent on to the join as-is.
+_ASSERTION = re.compile(r"^slop_assert_v1_[A-Za-z0-9_-]{40,128}\Z")
 _LOCAL = ("127.0.0.1", "localhost", "::1")
 
 #: How the poll waits (a seam for the tests that count the waits).

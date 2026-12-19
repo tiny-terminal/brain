@@ -83,6 +83,12 @@ class SignInTest(Scratch):
         self.assertIn("expired", self.failed())
         self.assertEqual(self.slop.requests("POST", "/api/v1/points/join"), [])
 
+    def test_an_assertion_ending_in_a_newline_is_no_usable_assertion(self):
+        self.signin()
+        self.idp.route("POST", "/v1/oauth/poll", {"status": "complete", "assertion": ASSERTION + "\n"})
+        self.assertIn("no usable assertion", self.failed())
+        self.assertEqual(self.slop.requests("POST", "/api/v1/points/join"), [])
+
     def test_join_refusals_are_errors(self):
         self.signin()
         self.slop.route("POST", "/api/v1/points/join", {"error": "identity_expired"}, status=401)
