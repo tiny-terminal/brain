@@ -466,6 +466,32 @@ class ChartTest(unittest.TestCase):
         }
         self.assertEqual(rows, {render.HEIGHT // 2})
 
+    def test_i_keep_the_lowest_candle_inside_my_plot_margins(self) -> None:
+        import struct
+        import zlib
+
+        path = render.path_for("tiny", 7)
+        render.render([(int(T0 * 1000), 2.0, 2.0, 1.0, 2.0)], path)
+        raw = path.read_bytes()
+        idat = b""
+        offset = 8
+        while offset < len(raw):
+            length = struct.unpack(">I", raw[offset : offset + 4])[0]
+            kind = raw[offset + 4 : offset + 8]
+            if kind == b"IDAT":
+                idat += raw[offset + 8 : offset + 8 + length]
+            offset += 12 + length
+        pixels = zlib.decompress(idat)
+        stride = 1 + render.WIDTH * 3
+        up = bytes(render.UP)
+        rows = {
+            y
+            for y in range(render.HEIGHT)
+            if up in pixels[y * stride + 1 : (y + 1) * stride]
+        }
+        self.assertEqual(min(rows), render.MARGIN_T)
+        self.assertEqual(max(rows), render.HEIGHT - render.MARGIN_B - 1)
+
 
 if __name__ == "__main__":
     unittest.main()
