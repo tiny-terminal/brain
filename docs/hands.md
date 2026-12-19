@@ -4326,7 +4326,7 @@ truncated answer (the server closes before its declared
 `Content-Length`, leaving bytes outstanding after the bounded read) is
 refused the same way, as is an answer that is not a list, an empty list,
 or a row that is not a five-tuple of numbers with a positive timestamp
-and non-negative prices in a sane OHLC range. Every refusal raises
+and positive prices in a sane OHLC range. Every refusal raises
 `HandError` and stores nothing: the previously stored window is kept,
 never replaced by a bad answer.
 

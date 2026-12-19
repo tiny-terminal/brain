@@ -93,7 +93,7 @@ def fetch(coin: str, days: int) -> dict[str, Any]:
 
     Returns `{"coin", "days", "candles"}`. A bad answer (over a megabyte, truncated,
     not a list, an empty list, or a row that is not a five-tuple of
-    numbers, has a non-positive timestamp, or has a negative price)
+    numbers, has a non-positive timestamp, or has a non-positive price)
     raises HandError and stores nothing.
     """
     coin, days = _validate_coin_days(coin, days)
@@ -151,8 +151,8 @@ def fetch(coin: str, days: int) -> dict[str, Any]:
             raise hand.HandError("chart: non-positive candle timestamp from the endpoint")
         if ts_int > _MAX_SQLITE_INT:
             raise hand.HandError("chart: candle timestamp too large to store from the endpoint")
-        if min(open_, high, low, close) < 0:
-            raise hand.HandError("chart: negative candle price from the endpoint")
+        if min(open_, high, low, close) <= 0:
+            raise hand.HandError("chart: non-positive candle price from the endpoint")
         if not (low <= high and low <= min(open_, close) <= max(open_, close) <= high):
             raise hand.HandError("chart: bad OHLC range from the endpoint")
         if ts_int in seen_ts:

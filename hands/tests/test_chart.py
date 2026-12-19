@@ -179,6 +179,21 @@ class ChartTest(unittest.TestCase):
             candles.fetch("tiny", 7)
         self.assertEqual(len(candles.rows("tiny", 7)), 8)
 
+    def test_a_zero_price_is_an_error_and_keeps_the_stored_window(self) -> None:
+        # A traded price is never zero either: render refuses a zero first
+        # open (its percent change would be a lie), so storing a window
+        # that carries one replaces a good window with one `read` can
+        # never draw or quote. A zero anywhere in the row is the same bad
+        # answer a negative price is.
+        candles.fetch("tiny", 7)
+        self.assertEqual(len(candles.rows("tiny", 7)), 8)
+        for row in ([int(T0 * 1000), 0.0, 1.0, 0.0, 1.0],
+                    [int(T0 * 1000), 1.0, 1.2, 0.0, 1.1]):
+            self.fake.rows = [row]
+            with self.assertRaises(hand.HandError):
+                candles.fetch("tiny", 7)
+            self.assertEqual(len(candles.rows("tiny", 7)), 8)
+
     def test_a_timestamp_too_large_to_store_is_an_error_and_keeps_the_stored_window(self) -> None:
         candles.fetch("tiny", 7)
         self.assertEqual(len(candles.rows("tiny", 7)), 8)
