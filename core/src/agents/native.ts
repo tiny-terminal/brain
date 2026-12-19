@@ -42,6 +42,9 @@ export function loadNativeDefs(brainDir: string, root: string): NativeLoad {
     try {
       if (!wantsNative(readFileSync(join(dir, file), "utf8"))) continue;
       const book = loadPlaybook(brainDir, name, { handsDir: join(root, "hands"), repoRoot: root });
+      // The lenient read above only says where to look: a `run = "native"`
+      // line inside a description string is words, not the playbook's run.
+      if (book.run !== "native") continue;
       const spec = nativeSpec(book);
       out.defs.push({
         id: spec.agent,
