@@ -113,6 +113,9 @@ export async function loadMind(): Promise<MindFeed> {
     check: (body) =>
       isRecord(body) &&
       isTimestamp(body.generatedAt) &&
+      // A feed generated after now carries turns the bot has not had
+      // yet, however consistent its own dates are with each other.
+      Date.parse(body.generatedAt as string) <= Date.now() &&
       Array.isArray(body.reflections) &&
       body.reflections.every(isValidReflection) &&
       // One reflection per id, and none dated after the feed that
@@ -133,4 +136,5 @@ export async function loadMind(): Promise<MindFeed> {
   }
   return { ...feed, source: 'live' }
 }
+
 

@@ -159,6 +159,28 @@ describe("malformed upstream API payloads and blank env fallback", () => {
       expect(feed.source).toBe("unavailable")
     }
   })
+  it("loadMind treats a feed generated in the future as unavailable", async () => {
+    process.env.MIND_API_URL = "https://bot.example"
+    const status = { mode: "langgraph", dryRun: false, model: "m", queue: { pending: 0, done: 0, failed: 0 } }
+    // Internally consistent, but both dates are still to come: the
+    // reflection is a turn the bot has not had yet.
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      generatedAt: "2999-01-01T00:00:00Z",
+      status,
+      reflections: [{
+        id: "r1", at: "2998-12-31T00:00:00Z", trigger: "mention", incoming: "hi",
+        tone: "neutral", recalled: [], tools: [], thinking: "t", said: "s",
+        declined: [], outcome: "posted",
+      }],
+    })))
+    expect((await loadMind()).source).toBe("unavailable")
+
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      generatedAt: "2026-12-09T00:00:00Z", status, reflections: [],
+    })))
+    expect((await loadMind()).source).toBe("live")
+  })
+
   it("loadLedger treats malformed ledger entries as unavailable, loadTotals does not need them", async () => {
     process.env.MIND_API_URL = "https://bot.example"
 
@@ -317,4 +339,5 @@ describe("malformed upstream API payloads and blank env fallback", () => {
     expect(compactTokens(1_200_000_000)).toBe("1.20B")
   })
 })
+
 
