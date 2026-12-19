@@ -74,6 +74,7 @@ import sys
 import tomllib
 import unicodedata
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -138,6 +139,20 @@ PLAYBOOK_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 
 class PolicyError(Exception):
     pass
+
+
+def _tz(value: object, where: str) -> str:
+    """A time zone name the core can schedule in. Anything else -- a number
+    from the TOML, a name no zone answers to, one padded with spaces -- is
+    refused here, where every other schedule rule is, instead of being
+    seeded for the core to refuse (or read as some other zone) at boot."""
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise PolicyError(f"{where}: tz must be a time zone name, got {value!r}")
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise PolicyError(f"{where}: tz {value!r} is not a time zone name") from None
+    return value
 
 
 def _number(text: str) -> int:
@@ -425,7 +440,7 @@ def _jobs(path: Path, default_tz: str, pinned: bool, brain: Path | None = None, 
     unknown = set(doc) - {"tz", "jobs"}
     if unknown:
         raise PolicyError(f"{path}: unknown top-level keys: {', '.join(sorted(unknown))}")
-    tz = doc.get("tz") or default_tz
+    tz = _tz(doc["tz"], str(path)) if doc.get("tz") not in (None, "") else default_tz
     out = []
     for name, job in sorted((doc.get("jobs") or {}).items()):
         where = f"{path}: jobs.{name}"
@@ -481,7 +496,7 @@ def _jobs(path: Path, default_tz: str, pinned: bool, brain: Path | None = None, 
             "name": f"teeny.{name}",
             "kind": "shell" if command is not None else "agent",
             "expr": expr,
-            "tz": job.get("tz") or tz,
+            "tz": _tz(job["tz"], where) if job.get("tz") not in (None, "") else tz,
             "command": command,
             "agent": agent,
             "prompt": prompt,
@@ -494,7 +509,7 @@ def _jobs(path: Path, default_tz: str, pinned: bool, brain: Path | None = None, 
 
 
 def load(cron_toml: Path, pinned_toml: Path | None, default_tz: str = "", strict: bool = False) -> list[dict]:
-    default_tz = default_tz or "UTC"
+    default_tz = _tz(default_tz or "UTC", "default tz")
     jobs = _jobs(cron_toml, default_tz, pinned=False, strict=strict)
     pinned = (_jobs(pinned_toml, default_tz, pinned=True, brain=cron_toml.parent, strict=strict)
               if pinned_toml and pinned_toml.is_file() else [])
