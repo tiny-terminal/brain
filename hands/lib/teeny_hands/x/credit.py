@@ -67,6 +67,31 @@ def _next_at(row: Any, now: float) -> float:
     return row["until"] if row["until"] > now else max(now, row["probe_until"])
 
 
+def pause_state() -> dict[str, Any] | None:
+    """The current pause row, read only, for the health watcher.
+
+    Unlike `paused`, this also returns a row whose wait has ended: the
+    watcher needs to see the probe lease and the whole episode. No schema is
+    created here and no row is changed. A missing table is the same as no
+    pause; a missing or locked database is allowed to raise so the watcher
+    does not mistake a broken read for recovery.
+    """
+    path = (hand.state_dir() / "hands.db").resolve()
+    conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=0)
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute(
+            "SELECT since, strikes, until, probe, probe_until FROM x_credit_pause WHERE id = 1"
+        ).fetchone()
+        return dict(row) if row is not None else None
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            return None
+        raise
+    finally:
+        conn.close()
+
+
 def paused() -> float | None:
     """When the hand next tries X, while it is refusing calls; None when a
     call may go (there is no pause, or its wait is over and the next call

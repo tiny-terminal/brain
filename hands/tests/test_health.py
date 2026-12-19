@@ -291,6 +291,175 @@ class HealthTest(unittest.TestCase):
         (self.root / "state" / "health.json").write_text("{not json")
         self.assertEqual(health.check()["failures"], 0)
 
+    # --- X's credit pause ---------------------------------------------------------------
+
+    def credit_pause(self, *, since=T0, strikes=1, until=None, probe=None, probe_until=0):
+        from teeny_hands.x import credit
+
+        conn = credit.open_db(credit.SCHEMA)
+        conn.execute("DELETE FROM x_credit_pause")
+        if since is not None:
+            conn.execute("INSERT INTO x_credit_pause (since, strikes, until, probe, probe_until) VALUES (?, ?, ?, ?, ?)",
+                         (since, strikes, T0 + 4 * 3600 if until is None else until, probe, probe_until))
+        conn.commit()
+        conn.close()
+
+    def test_no_x_credit_pause_row_is_inactive_and_quiet(self):
+        out = health.check()
+        self.assertEqual((out["kind"], out["active"], out["action"], out["x_credit_alarm"]),
+                         ("x-credit-pause", False, "none", None))
+        self.assertEqual((out["episode_started"], out["hours"], out["strikes"]), (None, 0.0, 0))
+        self.assertEqual(self.inbox(), [])
+        self.assertEqual(self.gh.seen, [])
+
+    def test_eight_active_runs_raise_exactly_one_x_credit_alarm(self):
+        self.credit_pause(since=T0 - 3600)
+        outs = []
+        for n in range(8):
+            self.at(n * QUARTER)
+            outs.append(health.check())
+        # Eight observations at 0, 15, ... 105 minutes span 1h45. The
+        # following run is the first at or beyond the two-hour threshold.
+        self.assertEqual([out["action"] for out in outs], ["none"] * 8)
+        self.at(8 * QUARTER)
+        outs.append(health.check())
+        self.assertEqual([out["action"] for out in outs], ["none"] * 8 + ["raise"])
+        self.assertEqual([out["x_credit_alarm"] for out in outs], [None] * 8 + ["raised"])
+        self.assertEqual(len(self.inbox()), 1)
+        self.assertEqual(len(self.gh.requests("POST", ISSUES)), 1)
+        issue = self.gh.requests("POST", ISSUES)[0].json()
+        self.assertEqual(issue["title"], "X credit pause: posting blocked since 2026-11-11 11:00 UTC")
+        for text in ("since: 2026-11-11 11:00 UTC", "strikes: 1", "until: 2026-11-11 16:00 UTC",
+                     "hours blocked: 3.00", "A person needs to top up the X API credit; Teeny cannot."):
+            self.assertIn(text, issue["body"])
+        self.assertNotIn("$", issue["body"])
+        self.assertEqual(self.state()["x_credit_alarm"]["episode_started"], T0)
+        self.at(9 * QUARTER)
+        out = health.check()
+        self.assertEqual((out["action"], out["x_credit_alarm"]), ("keep", "open"))
+        self.assertEqual(len(self.inbox()), 1)
+        self.assertEqual(len(self.gh.requests("POST", ISSUES)), 1)
+
+    def test_two_strikes_raise_on_the_first_active_run(self):
+        self.credit_pause(strikes=2)
+        out = health.check()
+        self.assertEqual((out["action"], out["x_credit_alarm"], out["strikes"]), ("raise", "raised", 2))
+        self.assertEqual(out["episode_started"], T0)
+        self.assertEqual(len(self.inbox()), 1)
+
+    def test_a_probe_lease_counts_as_active(self):
+        self.credit_pause(until=T0 - 1, probe="probe-token", probe_until=T0 + 120)
+        self.assertTrue(health.check()["active"])
+
+    def test_two_inactive_runs_clear_once_and_close_the_issue(self):
+        self.credit_pause(strikes=2)
+        self.assertEqual(health.check()["action"], "raise")
+        self.credit_pause(since=None)
+        self.at(QUARTER)
+        self.assertEqual((health.check()["action"], health.load()["x_credit_alarm"] is not None), ("keep", True))
+        self.at(2 * QUARTER)
+        out = health.check()
+        self.assertEqual((out["action"], out["x_credit_alarm"]), ("clear", "cleared"))
+        self.assertIsNone(self.state()["x_credit_alarm"])
+        self.assertEqual(len(self.gh.requests("PATCH", f"{ISSUES}/41")), 1)
+        comment = self.gh.requests("POST", f"{ISSUES}/41/comments")[0].json()["body"]
+        self.assertIn("hours blocked", comment)
+        self.at(3 * QUARTER)
+        self.assertEqual(health.check()["action"], "none")
+        self.assertEqual(len(self.gh.requests("PATCH", f"{ISSUES}/41")), 1)
+        self.assertEqual([s["kind"] for s in self.inbox()], ["alarm", "recovered"])
+
+    def test_an_inactive_blip_does_not_clear_or_start_a_new_episode(self):
+        self.credit_pause(strikes=2)
+        health.check()
+        started = self.state()["x_credit_alarm"]["episode_started"]
+        self.credit_pause(since=None)
+        self.at(QUARTER)
+        self.assertEqual(health.check()["action"], "keep")
+        self.credit_pause(strikes=1)
+        self.at(2 * QUARTER)
+        out = health.check()
+        self.assertEqual((out["action"], out["episode_started"]), ("keep", started))
+        self.assertEqual(self.state()["x_credit_alarm"]["inactive_runs"], 0)
+        self.assertEqual(len(self.gh.requests("POST", ISSUES)), 1)
+        self.assertEqual(len(self.inbox()), 1)
+
+    def test_a_credit_store_read_error_is_unknown_and_preserves_the_episode(self):
+        self.credit_pause(strikes=2)
+        health.check()
+        before = self.state()["x_credit_alarm"]
+        from teeny_hands.x import credit
+        with mock.patch.object(credit, "pause_state", side_effect=sqlite3.OperationalError("database is locked")):
+            self.at(QUARTER)
+            out = health.check()
+        self.assertEqual((out["action"], out["x_credit_alarm"]), ("unknown", None))
+        self.assertIn("locked", out["x_credit_error"])
+        self.assertEqual(self.state()["x_credit_alarm"], before)
+        self.assertEqual(len(self.inbox()), 1)
+        self.assertEqual(self.gh.requests("PATCH", f"{ISSUES}/41"), [])
+
+    def test_a_failed_issue_open_is_retried_without_another_alarm(self):
+        self.gh.route("POST", ISSUES, {"message": "Server Error"}, status=500)
+        self.credit_pause(strikes=2)
+        first = health.check()
+        self.assertEqual((first["action"], first["x_credit_issue"]), ("raise", None))
+        self.assertTrue(self.state()["x_credit_alarm"]["alarm_pending"])
+        self.assertIn("500", first["x_credit_issue_error"])
+        self.gh.routes.pop(0)
+        self.at(QUARTER)
+        second = health.check()
+        self.assertEqual((second["action"], second["x_credit_issue"]), ("keep", 41))
+        self.assertFalse(self.state()["x_credit_alarm"]["alarm_pending"])
+        self.assertEqual(len(self.inbox()), 1)
+        self.assertEqual(len(self.gh.requests("POST", ISSUES)), 2)
+
+    def test_an_inactive_blip_does_not_stop_a_pending_issue_open(self):
+        self.gh.route("POST", ISSUES, {"message": "Server Error"}, status=500)
+        self.credit_pause(strikes=2)
+        health.check()
+        self.gh.routes.pop(0)
+        self.credit_pause(since=None)
+        self.at(QUARTER)
+        self.assertEqual(health.check()["action"], "keep")
+        self.credit_pause(strikes=2)
+        self.at(2 * QUARTER)
+        out = health.check()
+        self.assertEqual((out["action"], out["x_credit_issue"]), ("keep", 41))
+        self.assertEqual(len(self.inbox()), 1)
+        self.assertEqual(len(self.gh.requests("POST", ISSUES)), 2)
+
+    def test_a_failed_issue_close_is_retried_without_another_recovery(self):
+        self.credit_pause(strikes=2)
+        health.check()
+        self.credit_pause(since=None)
+        self.at(QUARTER)
+        health.check()
+        self.gh.route("PATCH", f"{ISSUES}/41", {"message": "Server Error"}, status=500)
+        self.at(2 * QUARTER)
+        out = health.check()
+        self.assertEqual((out["action"], out["clear_pending"]), ("keep", True))
+        self.gh.routes.pop(0)
+        self.at(3 * QUARTER)
+        out = health.check()
+        self.assertEqual((out["action"], out["x_credit_alarm"]), ("clear", "cleared"))
+        self.assertEqual(len(self.gh.requests("PATCH", f"{ISSUES}/41")), 2)
+        self.assertEqual([s["kind"] for s in self.inbox()].count("recovered"), 1)
+
+    def test_dry_run_raises_and_clears_state_without_github(self):
+        self.configure(DRY_RUN="1")
+        self.credit_pause(strikes=2)
+        out = health.check()
+        self.assertEqual((out["action"], out["x_credit_alarm"]), ("raise", "raised"))
+        self.assertTrue(out["x_credit_issue_dry_run"])
+        self.assertEqual(self.gh.seen, [])
+        self.credit_pause(since=None)
+        self.at(QUARTER)
+        health.check()
+        self.at(2 * QUARTER)
+        self.assertEqual(health.check()["action"], "clear")
+        self.assertIsNone(self.state()["x_credit_alarm"])
+        self.assertEqual(self.gh.seen, [])
+
     # --- what else is failing ------------------------------------------------------------
 
     def test_the_alarm_counts_judge_holds_and_failed_cron_runs_of_the_last_hour(self):

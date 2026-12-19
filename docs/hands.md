@@ -155,6 +155,33 @@ agent, automated) and names the operator, `X_OPERATOR_HANDLE` in
 days is a `warn`, never a failure. The label itself is not in anything the
 API returns, so the check says to confirm it in X's settings.
 
+### The credit-pause health alarm
+
+`credit.pause_state()` is a read-only view of the `x_credit_pause` row. It
+returns `since`, `strikes`, `until`, `probe`, and `probe_until`, or `None`
+when the row is absent. It never calls X, creates the store, or changes a
+pause. A missing database or a locked store raises instead of pretending
+that the pause has ended.
+
+The pinned `bin/health` run reads that row every 15 minutes. A row is active
+when its `until` or probe lease is still in the future. The first active
+observation starts one health episode; an episode lasting at least two
+hours, or a row with at least two strikes, raises one `health · alarm`
+stimulus and one issue titled `X credit pause: posting blocked since <UTC
+time>`. The issue records the row's `since`, `strikes`, and `until`, the
+hours blocked, and says that a person needs to top up the X API credit. It
+contains no amounts or account details. The watcher does not probe X or
+try to pay.
+
+A continuing active episode keeps the same alarm and never opens a second
+issue. If GitHub could not open the issue, the next active run retries it
+without sending another alarm. Two consecutive inactive observations end
+the episode: the issue is closed with the hours blocked and recovery is
+announced once. One inactive observation followed by an active one is the
+same episode. A failed close is retried without repeating recovery; a
+store-read error is `unknown`, leaves the episode unchanged, and neither
+raises nor clears it. DRY_RUN moves the same state without a real issue.
+
 ### twitr.sh
 
 [twitr.sh](https://twitr.sh) is a pay-per-call X API with no keys: every call

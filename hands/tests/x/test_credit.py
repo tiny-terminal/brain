@@ -46,6 +46,31 @@ class CreditTest(Scratch):
             self.call()
         return caught.exception
 
+    def test_pause_state_reads_every_field_without_writing_or_calling_x(self):
+        self.refused()
+        before = row()
+        expected = {key: before[key] for key in ("since", "strikes", "until", "probe", "probe_until")}
+        calls = len(self.x.requests())
+        self.assertEqual(credit.pause_state(), expected)
+        self.assertEqual(set(credit.pause_state()), {"since", "strikes", "until", "probe", "probe_until"})
+        self.assertEqual(row(), before)
+        self.assertEqual(len(self.x.requests()), calls)
+
+    def test_pause_state_does_not_create_the_store(self):
+        self.assertFalse((self.root / "state" / "hands.db").exists())
+        with self.assertRaises(credit.sqlite3.OperationalError):
+            credit.pause_state()
+        self.assertFalse((self.root / "state" / "hands.db").exists())
+        self.assertEqual(self.x.requests(), [])
+
+    def test_pause_state_reports_a_missing_table_and_a_locked_store(self):
+        credit.open_db("CREATE TABLE unrelated (id INTEGER)").close()
+        self.assertIsNone(credit.pause_state())
+        self.refused()
+        with mock.patch.object(credit.sqlite3, "connect", side_effect=credit.sqlite3.OperationalError("database is locked")):
+            with self.assertRaisesRegex(credit.sqlite3.OperationalError, "locked"):
+                credit.pause_state()
+
     def test_one_402_pauses_for_a_quarter_hour_and_says_when_it_tries_again(self):
         why = self.refused()
         self.assertEqual(why.detail, {"rule": "x_paused", "status": 402, "wait_seconds": 900.0,
