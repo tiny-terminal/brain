@@ -16,10 +16,16 @@ export function erc20TransferData(to: string, amount: bigint): `0x${string}` {
   return encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [getAddress(to), amount] });
 }
 
-const hexToBig = (value: unknown): bigint => (typeof value === "string" ? BigInt(value) : 0n);
+/** A node quantity as written: `0x` and hex digits, nothing else. BigInt() alone reads a bare "100" as decimal, "" as 0 and "-10" as a negative balance, and throws a bare SyntaxError on "1e3". */
+export function hexQuantity(value: unknown): bigint {
+  if (typeof value !== "string" || !/^0x[0-9a-fA-F]+$/.test(value)) throw new Error("the node sent a quantity that is not 0x hex");
+  return BigInt(value);
+}
+
+const hexToBig = (value: unknown): bigint => (value === undefined ? 0n : hexQuantity(value));
 
 export async function ethBalance(rpc: EvmRpc, address: string): Promise<bigint> {
-  return hexToBig(await rpc.call<string>("eth_getBalance", [address, "latest"]));
+  return hexQuantity(await rpc.call<string>("eth_getBalance", [address, "latest"]));
 }
 
 export interface EvmTx {
@@ -39,12 +45,14 @@ export async function signEvmTransaction(rpc: EvmRpc, privateKey: `0x${string}`,
     rpc.call<string>("eth_maxPriorityFeePerGas", []).catch(() => "0x59682f00"),
   ]);
   const base = hexToBig(block.baseFeePerGas);
-  const tip = hexToBig(tipHex);
-  const gas = (hexToBig(gasHex) * 12n) / 10n;
+  const tip = hexQuantity(tipHex);
+  const gas = (hexQuantity(gasHex) * 12n) / 10n;
+  const nonce = hexQuantity(nonceHex);
+  if (nonce > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("the node sent a nonce too large to sign exactly");
   return account.signTransaction({
     type: "eip1559",
     chainId,
-    nonce: Number(hexToBig(nonceHex)),
+    nonce: Number(nonce),
     to: getAddress(tx.to),
     value: tx.value,
     data: tx.data as `0x${string}`,
@@ -69,7 +77,7 @@ export async function sendRaw(rpc: EvmRpc, raw: string): Promise<string> {
 
 export async function erc20Balance(rpc: EvmRpc, token: string, owner: string): Promise<bigint> {
   const data = encodeFunctionData({ abi: ERC20, functionName: "balanceOf", args: [getAddress(owner)] });
-  return hexToBig(await rpc.call<string>("eth_call", [{ to: token, data }, "latest"]));
+  return hexQuantity(await rpc.call<string>("eth_call", [{ to: token, data }, "latest"]));
 }
 
 export type TxState = "confirmed" | "failed" | "pending";
