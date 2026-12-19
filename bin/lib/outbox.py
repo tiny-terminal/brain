@@ -39,9 +39,12 @@ OUTBOX = ("home", "notes", "outbox")
 #: How long a note may wait for an answer before the wake digest names it.
 UNANSWERED_AFTER_SECS = 2 * 86400
 #: An id as an operator writes it.
-ID = re.compile(r"out-([1-9][0-9]{0,8})")
+ID = re.compile(r"out-([1-9][0-9]{0,8})(?![0-9A-Za-z_-])")
 #: The line in an operator note that answers outbox notes: `re: out-3, out-7`.
-RE_LINE = re.compile(r"^[ \t]*re:[ \t]*(out-[0-9]+(?:[ \t,]+out-[0-9]+)*)", re.I | re.M)
+#: An id ends at a boundary: `out-3abc` and `out-3-4` name no note here, so
+#: they must not answer out-3 by their first token.
+RE_LINE = re.compile(
+    r"^[ \t]*re:[ \t]*(out-[0-9]+[0-9A-Za-z_-]*(?:[ \t,]+out-[0-9]+[0-9A-Za-z_-]*)*)", re.I | re.M)
 
 
 def ledger_path() -> Path:

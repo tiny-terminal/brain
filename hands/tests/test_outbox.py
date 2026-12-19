@@ -78,6 +78,14 @@ class Outbox(unittest.TestCase):
         self.assertEqual(outbox.answered_ids("Re: OUT-4 thanks\nsee re: out-5 later\n  re: out-6"), ["out-4", "out-6"])
         self.assertEqual(outbox.answered_ids("nothing here"), [])
 
+    def test_an_id_with_a_suffix_answers_no_note(self):
+        # out-3abc / out-3-4 are not out-3: reading their first token would
+        # mark a note answered by a line that never named it.
+        self.assertEqual(outbox.answered_ids("re: out-3abc"), [])
+        self.assertEqual(outbox.answered_ids("re: out-3-4"), [])
+        self.assertEqual(outbox.answered_ids("re: out-3, out-4x, out-5"), ["out-3", "out-5"])
+        self.assertEqual(outbox.answered_ids("re: out-3 thanks"), ["out-3"])
+
     def test_only_notes_two_days_old_and_still_there_are_unanswered(self):
         self.write("young.md", T0 - DAY)
         old = self.write("old.md", T0 - 3 * DAY)
