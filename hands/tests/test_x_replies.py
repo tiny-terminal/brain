@@ -687,6 +687,20 @@ class ReplyRules(Scratch):
         hand._ENV_CACHE = None
         self.assertEqual(x_replies.waiting(limit=5), [])
         self.assertTrue(self.marks[-1][2].startswith("cold-account: 3 replies"), self.marks[-1])
+            def test_a_superscript_digit_in_a_setting_falls_back_to_the_default(self):
+                        # "²".isdigit() is True but int() refuses it, so a setting written
+                        # with a superscript digit crashed waiting() with a ValueError
+                        # instead of falling back to the default (1 reply a day here).
+                        self.mention(101, "@tinyterminal_ @someone big if true", who="ghost", conv="100", in_reply_to="99")
+                        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text(
+                                        "MIND=1\nX_REPLY_THEIR_THREAD_PER_AUTHOR_DAY=\u00b2\n"
+                                        "X_REPLY_COLD_AFTER=\u00b2\nX_REPLY_COLD_DAYS=\u00b2\n")
+                        hand._ENV_CACHE = None
+                        self.assertEqual(x_replies._int_setting(x_replies.THEIR_THREAD_PER_AUTHOR_DAY), 1)
+                        self.assertEqual(x_replies._int_setting(x_replies.COLD_AFTER), 2)
+                        self.assertEqual(x_replies._int_setting(x_replies.COLD_DAYS), 14)
+                        self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["101"])
+                        self.assertEqual(self.marks, [])
 
     def test_a_skipped_mention_never_reaches_a_turn_and_the_run_records_why(self):
         self.cold()
