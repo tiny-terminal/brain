@@ -30,6 +30,24 @@ from ..wallet import solana
 
 RPC_SETTING = "GIVEAWAY_RPC_URL"
 FINALIZED = {"commitment": "finalized"}
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. An RPC answer naming `result` or `blockhash` twice would seed the draw from its last value, and one naming `error` twice could hide the error behind a result."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 #: Roughly how long a slot takes, for the first guess of where to look.
 SLOT_SECONDS = 0.4
 #: How far getBlocks is asked to look in one call.
@@ -66,7 +84,9 @@ def _http(method: str, params: list[Any]) -> Any:
     request = urllib.request.Request(url, data=body, headers={"content-type": "application/json"}, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=solana.TIMEOUT_SECONDS) as response:
-            payload = json.loads(response.read() or b"{}")
+            payload = _loads(response.read() or b"{}")
+    except _DuplicateKey:
+        raise hand.HandError(f"{method}: the giveaway RPC sent something unreadable") from None
     except urllib.error.HTTPError as exc:
         raise hand.HandError(f"{method}: the giveaway RPC answered HTTP {exc.code}") from None
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
