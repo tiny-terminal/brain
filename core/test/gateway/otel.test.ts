@@ -17,6 +17,12 @@ describe("the OTLP endpoint the Gateway may send spans to", () => {
     "http://langfuse-web:3000",
     "http://pk:sk@otel-collector:4318", // credentials in the config file
     "http://otel-collector:4318/?key=abc",
+    // An empty query or fragment parses as no search and no hash; left in, it is still in the base URL the
+    // exporter appends its path to, so that path lands in the query or fragment instead.
+    "http://otel-collector:4318/?",
+    "http://otel-collector:4318/#",
+    "http://otel-collector:4318?",
+    "https://otel.example.com/#",
     "ftp://otel-collector",
     "not a url",
   ])("refuses %s", (url) => expect(safeOtelEndpoint(url)).toBe(false));

@@ -36,6 +36,10 @@ export function safeOtelEndpoint(url: string): boolean {
     return false;
   }
   if (parsed.username || parsed.password || parsed.search || parsed.hash) return false;
+  // An empty query or fragment ("...:4318/?", "...:4318/#") reads back as no search and no hash, so the check
+  // above lets it through and the raw string, "?" and all, becomes the exporter's base URL: a path appended
+  // after it lands in the query or the fragment, not the path, and the spans go nowhere the collector reads.
+  if (url.includes("?") || url.includes("#")) return false;
   const host = parsed.hostname.toLowerCase();
   if (!host) return false;
   if (parsed.protocol === "https:") return true;
