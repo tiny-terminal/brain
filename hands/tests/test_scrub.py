@@ -31,6 +31,23 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_quebec_health_card_number_is_taken_out(self):
+        self.assertEqual(scrub('id TREJ 1234 5678 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id ABCD 9876 5432 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id trej 1234 5678 ok'), 'id trej 1234 5678 ok')
+        self.assertEqual(scrub('id TRE 1234 5678 ok'), 'id TRE 1234 5678 ok')
+        self.assertEqual(scrub('id TREJJ 1234 5678 ok'), 'id TREJJ 1234 5678 ok')
+        self.assertEqual(scrub('id TREJ 123 5678 ok'), 'id TREJ 123 5678 ok')
+        self.assertEqual(scrub('id TREJ 12345 5678 ok'), 'id TREJ 12345 5678 ok')
+        self.assertEqual(scrub('id TREJ 1234 567 ok'), 'id TREJ 1234 567 ok')
+        self.assertEqual(scrub('id TREJ 1234 56789 ok'), 'id TREJ 1234 56789 ok')
+        self.assertEqual(scrub('id TREJ12345678 ok'), 'id TREJ12345678 ok')
+        self.assertEqual(scrub('id TREJ-1234-5678 ok'), 'id TREJ-1234-5678 ok')
+        self.assertEqual(scrub('id 1TREJ 1234 5678 ok'), 'id 1TREJ 1234 5678 ok')
+        self.assertEqual(scrub('id TREJ 1234 5678A ok'), 'id TREJ 1234 5678A ok')
+        self.assertEqual(scrub('id TREJ 1234 5678 9012 ok'), 'id TREJ 1234 5678 9012 ok')
+        self.assertEqual(scrub('id TREJ/1234/5678 ok'), 'id TREJ/1234/5678 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
