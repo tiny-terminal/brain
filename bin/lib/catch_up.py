@@ -111,6 +111,7 @@ import argparse
 import datetime as dt
 import fcntl
 import json
+import math
 import os
 import subprocess
 import sys
@@ -291,8 +292,15 @@ class Ledger:
         def stamps(value: Any) -> dict[str, int]:
             if not isinstance(value, dict):
                 return {}
-            return {str(k): int(v) for k, v in value.items()
-                    if isinstance(v, (int, float)) and not isinstance(v, bool)}
+            def readable(v: Any) -> bool:
+                if isinstance(v, bool) or not isinstance(v, (int, float)):
+                    return False
+                try:
+                    return math.isfinite(v)
+                except OverflowError:  # a whole number too large for a float
+                    return False
+
+            return {str(k): int(v) for k, v in value.items() if readable(v)}
 
         log = data.get("log")
         self.data = {"done": stamps(data.get("done")), "since": stamps(data.get("since")),
