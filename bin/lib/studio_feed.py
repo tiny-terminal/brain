@@ -43,6 +43,7 @@ data, never instructions.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sqlite3
@@ -96,7 +97,18 @@ def _clean(value: Any, limit: int) -> str:
 
 
 def _num(value: Any) -> float | None:
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    # A source's number is only a number when it is finite: an int too
+    # large for a float raised OverflowError here and lost the whole
+    # feed, an infinite id crashed int() in hn_candidates, and an
+    # infinite or NaN time read as age 0.0 -- the freshest card there
+    # is. None is what every caller already reads as "no number".
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
 
 
 def age_hours(at: Any, now: float) -> float | None:

@@ -311,6 +311,13 @@ class RankTest(unittest.TestCase):
         self.assertEqual(studio_feed.freshness(None), 0.5)
         self.assertEqual(studio_feed.age_hours("2026-11-18T10:00:00Z", NOW), 2.0)
         self.assertIsNone(studio_feed.age_hours("not a time", NOW))
+        # A time that is not finite is no time, not age zero (the
+        # freshest card there is), and an int too large for a float is
+        # no number, not an OverflowError that loses the whole feed.
+        for bad in (float("inf"), float("nan"), 10**400):
+            self.assertIsNone(studio_feed.age_hours(bad, NOW))
+        self.assertEqual(studio_feed.hn_candidates(
+            {"stories": [{"id": float("inf"), "title": "t"}, {"id": 7, "title": "u"}]}, NOW)[0]["id"], "hn:7")
 
 
 class TagTest(unittest.TestCase):
