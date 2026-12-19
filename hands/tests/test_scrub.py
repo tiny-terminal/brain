@@ -31,6 +31,18 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_indonesian_npwp_is_taken_out(self):
+        self.assertEqual(scrub('id 12.345.678.9-012.345 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 98.765.432.1-098.765 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 1.345.678.9-012.345 ok'), 'id [host]-012.345 ok')
+        self.assertEqual(scrub('id 123456789012345 ok'), 'id 123456789012345 ok')
+        self.assertEqual(scrub('id 12.345.678-012.345 ok'), 'id 12.345.678-012.345 ok')
+        self.assertEqual(scrub('id 12.345.678.9-01.345 ok'), 'id [host]-01.345 ok')
+        self.assertEqual(scrub('id 12.345.678.9-012.34 ok'), 'id [host]-012.34 ok')
+        self.assertEqual(scrub('id 12.345.678.9-012.3456 ok'), 'id [host]-012.3456 ok')
+        self.assertEqual(scrub('id 112.345.678.9-012.345 ok'), 'id [host]-012.345 ok')
+        self.assertEqual(scrub('id 12.345.678.9-012.345-1 ok'), 'id [host]-012.345-1 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
