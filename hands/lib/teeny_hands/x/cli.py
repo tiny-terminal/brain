@@ -67,6 +67,40 @@ from .client import MAX_USER_IDS, number_setting
 from .model import SearchOptions
 
 
+def _plain_int(value: str, low: int, high: int, message: str) -> int:
+    # Plain ASCII digits only: int() also reads "1_0", "+5", " 5" and
+    # other scripts' digits, and past Python's digit limit it raises a
+    # ValueError argparse echoes whole. A value wider than `high` is
+    # out of range without ever being converted.
+    if not value.isascii() or not value.isdigit():
+        raise argparse.ArgumentTypeError(message)
+    stripped = value.lstrip("0") or "0"
+    if len(stripped) > len(str(high)):
+        raise argparse.ArgumentTypeError(message)
+    number = int(stripped)
+    if not low <= number <= high:
+        raise argparse.ArgumentTypeError(message)
+    return number
+
+
+def _plain_float(value: str, low: float, high: float, message: str) -> float:
+    # A plain decimal only: float() also reads "1_0", "+5", " 5",
+    # "1e2", "nan", "inf" and other scripts' digits.
+    whole, dot, frac = value.partition(".")
+    if (not value.isascii() or value.count(".") > 1
+            or not (whole.isdigit() or not whole)
+            or not (frac.isdigit() or not frac)
+            or not (whole or frac)):
+        raise argparse.ArgumentTypeError(message)
+    stripped = whole.lstrip("0") or "0"
+    if len(stripped) > len(str(int(high))):
+        raise argparse.ArgumentTypeError(message)
+    number = float(value)
+    if not low <= number <= high:
+        raise argparse.ArgumentTypeError(message)
+    return number
+
+
 def _get(args: argparse.Namespace, _: Any) -> Mapping[str, Any]:
     return {"post": cache.reads().get_post(args.id)}
 
@@ -96,7 +130,7 @@ def _ids(value: str) -> list[str]:
         raise argparse.ArgumentTypeError("--ids needs at least one id")
     if len(ids) > MAX_USER_IDS:
         raise argparse.ArgumentTypeError(f"--ids takes at most {MAX_USER_IDS} ids")
-    if not all(i.isdigit() for i in ids):
+    if not all(i.isascii() and i.isdigit() for i in ids):
         raise argparse.ArgumentTypeError("--ids are X user ids (digits), comma-separated")
     return ids
 
@@ -207,38 +241,23 @@ def _peers_trending(args: argparse.Namespace, _: Any) -> Mapping[str, Any]:
 
 
 def _stories(value: str) -> int:
-    number = int(value)
-    if not 1 <= number <= 10:
-        raise argparse.ArgumentTypeError("--stories is 1..10")
-    return number
+    return _plain_int(value, 1, 10, "--stories is 1..10")
 
 
 def _hours(value: str) -> float:
-    number = float(value)
-    if not 1 <= number <= 168:
-        raise argparse.ArgumentTypeError("--max-age-hours is 1..168 (X searches the last 7 days)")
-    return number
+    return _plain_float(value, 1, 168, "--max-age-hours is 1..168 (X searches the last 7 days)")
 
 
 def _reuse(value: str) -> float:
-    number = float(value)
-    if not 0 <= number <= 24:
-        raise argparse.ArgumentTypeError("--reuse-hours is 0..24")
-    return number
+    return _plain_float(value, 0, 24, "--reuse-hours is 0..24")
 
 
 def _per_peer(value: str) -> int:
-    number = int(value)
-    if not 1 <= number <= 5:
-        raise argparse.ArgumentTypeError("--per-peer is 1..5")
-    return number
+    return _plain_int(value, 1, 5, "--per-peer is 1..5")
 
 
 def _days(value: str) -> int:
-    number = int(value)
-    if not 1 <= number <= 30:
-        raise argparse.ArgumentTypeError("--days is 1..30")
-    return number
+    return _plain_int(value, 1, 30, "--days is 1..30")
 
 
 def _twitr_connect(args: argparse.Namespace, _: Any) -> Mapping[str, Any]:
@@ -274,17 +293,15 @@ def _dm_callback(args: argparse.Namespace, _: Any) -> Mapping[str, Any]:
 
 
 def _max(value: str) -> int:
-    number = int(value)
-    if not 1 <= number <= 100:
-        raise argparse.ArgumentTypeError("--max is 1..100")
-    return number
+    return _plain_int(value, 1, 100, "--max is 1..100")
 
 
 def _bounded_scan(value: str) -> int:
-    number = int(value)
-    if not 1 <= number <= 1000:
-        raise argparse.ArgumentTypeError("--max is 1..1000")
-    return number
+    return _plain_int(value, 1, 1000, "--max is 1..1000")
+
+
+def _checkpoint(value: str) -> int:
+    return _plain_int(value, 1, 72, "--checkpoint is 1, 24 or 72")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -365,7 +382,7 @@ def parser() -> argparse.ArgumentParser:
     measuring.add_argument("--format", default=None, help="list only own posts made in this format")
     measuring.add_argument("--kind", default=None, choices=("post", "quote", "reply", "thread"),
                          help="list only rows of this kind (post, quote, reply, thread)")
-    measuring.add_argument("--checkpoint", type=int, default=None, choices=(1, 24, 72),
+    measuring.add_argument("--checkpoint", type=_checkpoint, default=None, choices=(1, 24, 72),
                          help="list only the row at this checkpoint (1, 24 or 72 hours after the post went out), "
                               "one row per post at the same age, instead of each post's latest row")
     verb("twitr-connect", _twitr_connect, "start linking an X account to the wallet on twitr.sh").add_argument("handle")
