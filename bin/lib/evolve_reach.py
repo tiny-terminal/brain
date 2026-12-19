@@ -592,6 +592,8 @@ def recurs(entry: Mapping[str, Any], item: Any) -> bool:
     is how many posts it rests on, which is no measure of how bad it is."""
     then = (entry.get("learning") or {}).get("miss")
     now = getattr(item, "miss", None)
-    if not isinstance(then, (int, float)) or not isinstance(now, (int, float)):
+    if isinstance(then, bool) or isinstance(now, bool) \
+            or not isinstance(then, (int, float)) or not isinstance(now, (int, float)) \
+            or not math.isfinite(then) or not math.isfinite(now):
         return False
     return now > then
