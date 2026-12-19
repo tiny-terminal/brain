@@ -244,7 +244,9 @@ def _judged(raw: str, key: str) -> Any:
         return None
     try:
         value, _ = json.JSONDecoder().raw_decode(text[start:])
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
+        # A verdict nested too deeply to read is no verdict, like one
+        # that is not JSON at all.
         return None
     return value.get(key) if isinstance(value, dict) else None
 
@@ -256,9 +258,17 @@ def judge_same(ask: Ask | None, question: str, a: str, b: str, model: str | None
         same = _judged(ask("judge", judge_persona_message(question, a, b), model), "same")
     except ProbeError:
         return None
-    if isinstance(same, bool) or not isinstance(same, (int, float)) or not math.isfinite(same):
+    if isinstance(same, bool) or not isinstance(same, (int, float)):
         return None
-    return min(1.0, max(0.0, float(same)))
+    if isinstance(same, int):
+        # Clamp before any float conversion: a judge answering with a
+        # huge JSON integer (10**309) is a score past the top of the
+        # scale, the way 1e308 already clamps to 1, not an OverflowError
+        # out of math.isfinite.
+        return float(min(1, max(0, same)))
+    if not math.isfinite(same):
+        return None
+    return min(1.0, max(0.0, same))
 
 
 def persona_drift(baseline: Mapping[str, list[str]], now: Mapping[str, list[str]], questions: Iterable[Mapping[str, Any]],
