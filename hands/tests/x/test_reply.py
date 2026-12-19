@@ -118,6 +118,14 @@ class ReplyTest(Replying):
             with self.assertRaises(hand.HandError, msg=bad):
                 publish.reply(bad, {"text": "hi"})
 
+    def test_an_x_id_ending_in_a_newline_is_no_x_id(self):
+        # $ matches before a trailing newline, so "5\n" passed is_x_id and
+        # went on to X as written, past the one-reply ledger keyed on "5".
+        self.assertFalse(posting_rules.is_x_id("5\n"))
+        with self.assertRaises(hand.HandError):
+            publish.reply("5\n", {"text": "hi"})
+        self.assertEqual(self.posted(), [])
+
     def test_an_id_longer_than_any_x_id_is_refused_before_x(self):
         # 2026-11-26 11:42: two ids run together or with a piece repeated
         # reached X, which answered each with a bare 400 "Invalid Request".

@@ -186,8 +186,10 @@ CREATE TABLE IF NOT EXISTS x_media (
 #: An X post (or user) id: a 64-bit snowflake, so at most 19 digits and
 #: never past 2**63 - 1. A longer run of digits is two ids run together or
 #: one with a piece repeated (2026-11-26: "2125916408408169083238"), which X
-#: answers with a bare 400.
-_X_ID = re.compile(r"^[0-9]{1,19}$")
+#: answers with a bare 400. \Z, not $: $ also matches before a trailing
+#: newline, so "5\n" read as an id and went on to X as written (and past
+#: the one-reply ledger, which is keyed on the plain "5").
+_X_ID = re.compile(r"^[0-9]{1,19}\Z")
 _X_ID_MAX = 2**63 - 1
 _GIF_ID = re.compile(r"^[A-Za-z0-9]{1,64}$")
 _MEDIA_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
