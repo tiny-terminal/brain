@@ -1397,6 +1397,15 @@ class MemorySnapshotsTest(ReceiptsCase):
         self.assertIn("for more", text)
         self.assertIn("[redacted]", text)
 
+    def test_a_screening_line_that_names_a_piece_twice_is_no_line(self):
+        # A plain json load keeps the last duplicate: a line naming a
+        # piece twice placed it by its last place, ahead of the queue.
+        import diary_self
+        path = diary_self._line_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"self/notes/a.md": 9, "self/notes/a.md": 0}', encoding="utf-8")
+        self.assertEqual(diary_self._line(), {})
+
     def test_a_snapshot_the_guard_holds_is_withheld_and_never_retried(self):
         bare = self.remote()
         self.snap("20260914T083000Z", "midday", "# MEMORY.md\n\n- [m1] what a retard.\n")

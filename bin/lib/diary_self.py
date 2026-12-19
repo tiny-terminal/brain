@@ -211,6 +211,20 @@ def parts(rel: str, text: str) -> list[tuple[str, str]]:
     return [(f"{stem}.part-{i:03d}.{suffix}", piece) for i, piece in enumerate(pieces, 1)]
 
 
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A line naming a piece twice would place it by its last place, ahead of pieces waiting longer."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 def _family(source_rel: str, published: set[str]) -> set[str]:
     """What SOURCE_REL is published as among PUBLISHED: itself whole, or its parts."""
     stem, dot, suffix = source_rel.rpartition(".")
@@ -230,7 +244,7 @@ def _line() -> dict[str, int]:
     """Each piece still waiting, and its place in line: a new piece joins at
     the back, and a piece handed to the guard goes to the back again."""
     try:
-        found = json.loads(_line_path().read_text(encoding="utf-8"))
+        found = _loads(_line_path().read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         # A line file nested too deeply raises RecursionError, not
         # ValueError: it is no line, not a traceback out of the run.
