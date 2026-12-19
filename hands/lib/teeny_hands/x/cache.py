@@ -38,6 +38,24 @@ MINUTE = 60.0
 HOUR = 3600.0
 DAY = 86400.0
 
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A cached answer naming a key twice would be served on its last value instead of asking X again."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 #: How long a caller waits for another's flight before asking X itself.
 FLIGHT_WAIT_SECONDS = 45.0
 
@@ -155,7 +173,7 @@ class CachedReads:
         if row is None:
             return _MISS
         try:
-            return json.loads(row[0])
+            return _loads(row[0])
         except ValueError:
             return _MISS
 
