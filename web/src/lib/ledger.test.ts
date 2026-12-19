@@ -302,6 +302,43 @@ describe("malformed upstream API payloads and blank env fallback", () => {
     expect(ok.reflections).toEqual([goodReflection])
   })
 
+  it("loadLedger refuses a feed listing more calls in a lane than its totals count", async () => {
+    process.env.MIND_API_URL = "https://bot.example"
+    const entry = (id: string) => ({
+      id,
+      at: "2026-12-09T00:00:00Z",
+      lane: "mascot",
+      source: "reply",
+      model: "m",
+      tokens: { input: 1, output: 1, reasoning: 0, cached: 0, total: 2 },
+    })
+    const totals = {
+      lanes: {
+        mascot: { calls: 1, tokens: { input: 1, output: 1, reasoning: 0, cached: 0, total: 2 } },
+        brain: { calls: 0, tokens: { input: 0, output: 0, reasoning: 0, cached: 0, total: 0 } },
+      },
+      sources: {},
+    }
+    // Two mascot rows over a mascot total of one call: the rows and the
+    // counter disagree, so the feed is unavailable, not live.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({ generatedAt: "2026-12-09T00:00:00Z", totals, entries: [entry("r1"), entry("r2")] }),
+      ),
+    )
+    const ledger = await loadLedger()
+    expect(ledger.source).toBe("unavailable")
+    expect(ledger.entries).toEqual([])
+
+    // The one listed call the total does count is still a live feed.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ generatedAt: "2026-12-09T00:00:00Z", totals, entries: [entry("r1")] })),
+    )
+    expect((await loadLedger()).source).toBe("live")
+  })
+
   it("compactTokens promotes a count that would round to a thousand of its unit", () => {
     expect(compactTokens(9_999)).toBe("9,999")
     expect(compactTokens(412_000)).toBe("412k")

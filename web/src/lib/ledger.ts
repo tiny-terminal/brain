@@ -202,12 +202,28 @@ export function isValidTotals(value: unknown, generatedAt?: string): value is To
   return LANES.every((lane) => Object.hasOwn(value.lanes as Record<string, unknown>, lane) && isValidLaneTotals((value.lanes as Record<string, unknown>)[lane], generatedAt))
 }
 
+/**
+ * The listed entries are calls the totals already count, so a lane cannot
+ * list more of them than its own call count: two mascot rows over a mascot
+ * total of one call is a feed whose rows and counter disagree, not a
+ * figure to show beside them.
+ */
+function entriesWithinTotals(entries: Inference[], totals: Totals): boolean {
+  return LANES.every((lane) => entries.filter((entry) => entry.lane === lane).length <= totals.lanes[lane].calls)
+}
+
 /** The live ledger is GET /ledger on the bot. Unreachable, it is empty and says so. */
 export async function loadLedger(options: { limit?: number; lane?: Lane } = {}): Promise<LedgerFeed> {
   const query = new URLSearchParams({ limit: String(options.limit ?? 60) })
   if (options.lane) query.set('lane', options.lane)
   const feed = await readApi<LedgerFeed>(`/ledger?${query}`, {
-    check: (body) => isRecord(body) && isTimestamp(body.generatedAt) && Array.isArray(body.entries) && body.entries.every(isValidInference) && isValidTotals(body.totals, body.generatedAt as string),
+    check: (body) =>
+      isRecord(body) &&
+      isTimestamp(body.generatedAt) &&
+      Array.isArray(body.entries) &&
+      body.entries.every(isValidInference) &&
+      isValidTotals(body.totals, body.generatedAt as string) &&
+      entriesWithinTotals(body.entries as Inference[], body.totals as Totals),
   })
   if (!feed) return { source: 'unavailable', generatedAt: new Date().toISOString(), entries: [] }
   return { ...feed, source: 'live' }
