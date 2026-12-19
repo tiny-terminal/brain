@@ -252,8 +252,14 @@ def _latest(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     ).fetchall()
 
 
-def _value(value: float) -> int | float:
-    return int(value) if float(value).is_integer() else value
+def _value(value: float) -> int | float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(number):
+        return None
+    return int(number) if number.is_integer() else number
 
 
 def report(days: int) -> Json:
