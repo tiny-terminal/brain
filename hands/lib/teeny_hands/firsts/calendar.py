@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import re
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
@@ -141,8 +142,22 @@ def _stat_rows(conn: sqlite3.Connection) -> dict[str, list[tuple[str, float]]]:
     wanted = {f"{s}.{m}" for s, m in ROUND_METRICS}
     for r in rows:
         name = f"{r['source']}.{r['metric']}"
-        if name in wanted:
-            out.setdefault(name, []).append((r["date"], float(r["value"])))
+        if name not in wanted:
+            continue
+        # A torn row is no reading: a value that is not a finite number
+        # (text in the REAL column, or infinity, which crosses every
+        # round number at once) or a date that is no day must not crash
+        # `due` or invent a crossing the ledger never held. The good
+        # rows around it still read.
+        value = r["value"]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            continue
+        try:
+            day = date.fromisoformat(r["date"]) if isinstance(r["date"], str) else None
+        except ValueError:
+            continue
+        if day is not None:
+            out.setdefault(name, []).append((day.isoformat(), float(value)))
     return out
 
 

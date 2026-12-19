@@ -203,6 +203,20 @@ class CalendarTest(Scratch):
         self.assertTrue(out["recorded"])
         self.assertEqual(calendar.due()["rounds"], [])
 
+    def test_a_torn_stats_row_is_no_reading_not_a_crossing_or_a_crash(self):
+        # A value that is not a finite number (infinity crosses every
+        # round number at once; text in the REAL column raised out of
+        # float()) and a date that is no day (2026-13-01 raised out of
+        # fromisoformat) are torn rows, not readings: nothing is due,
+        # and the good rows around them still read.
+        self.stats([("2026-09-07", "x", "followers", 96),
+                    ("2026-09-14", "x", "followers", float("inf")),
+                    ("2026-09-06", "github", "stars", 90),
+                    ("2026-09-13", "github", "stars", "many"),
+                    ("2026-09-07", "moltbook", "karma", 90),
+                    ("2026-13-01", "moltbook", "karma", 1000)])
+        self.assertEqual(calendar.due()["rounds"], [])
+
     def test_a_body_names_exactly_one_thing(self):
         for body in ({"text": "x"}, {"text": "x", "first": "a", "round": "b"}, {"first": "a"}, "text"):
             with self.assertRaises(hand.HandError):
