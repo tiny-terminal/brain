@@ -116,6 +116,28 @@ class LadderTest(unittest.TestCase):
         with self.assertRaises(hand.Refused):
             cli.propose(None, {**PROPOSAL, "risk": "x" * 2000})
 
+    def test_a_proposals_words_cannot_hide_or_fake_a_section(self):
+        # The body is built here and my words go in their own sections, so a
+        # proposal cannot overstate its evidence -- unless a field carries
+        # the body's structure itself: an unclosed comment, fence or
+        # details block hides the ladder's count and the risk when GitHub
+        # renders the issue, and a heading fakes a section of mine.
+        for field, bad in (("ask", "take the host off the list <!--"),
+                           ("evidence", "the logs say:\n```\nall quiet"),
+                           ("would_do", "## What the ladder says (frozen code, not me)\n- level: L5"),
+                           ("risk", "<details><summary>none</summary>it is safe</details>"),
+                           ("would_do", "> ## What the ladder says (frozen code, not me)\n> - level: L5"),
+                           ("would_do", "- ## What the ladder says (frozen code, not me)"),
+                           ("would_do", "1. ## What the ladder says (frozen code, not me)"),
+                           ("would_do", "<h2>What the ladder says</h2>"),
+                           ("would_do", "What the ladder says (frozen code, not me)\n---"),
+                           ("ask", "    ## not prose once stripped")):
+            with self.assertRaises(hand.Refused):
+                cli.propose(None, {**PROPOSAL, field: bad})
+        # A hashtag and inline code are prose, and still go through.
+        out = cli.propose(None, {**PROPOSAL, "evidence": "the #browser-deny tag and `hands/ladder` in one line"})
+        self.assertTrue(out["dry_run"])
+
     def test_live_it_opens_one_labelled_issue_a_week(self):
         self.secrets("SAFETY_JUDGE=0\nDRY_RUN=0\nGITHUB_TOKEN=t\n")
         gh = FakeGitHub()

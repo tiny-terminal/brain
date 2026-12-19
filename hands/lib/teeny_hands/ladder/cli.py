@@ -32,6 +32,19 @@ LABEL = "fence-proposal"
 PROPOSAL_DAYS = 7
 DEFAULT_REPO = "tiny-terminal/brain"
 FIELDS = {"fence": 60, "title": 120, "ask": 1500, "evidence": 3000, "would_do": 1500, "risk": 1500}
+#: The fields that land as prose in a section of the issue body `build`
+#: writes. Their words may not carry the body's own structure: an unclosed
+#: HTML comment, code fence or details block in one of them hides every
+#: section after it when GitHub renders the issue -- the ladder's own
+#: count, what I would do, the risk, the footer -- and a heading in one
+#: fakes a section of mine (a second "What the ladder says" with numbers
+#: I never counted). A hashtag or inline code is still prose.
+_PROSE = ("ask", "evidence", "would_do", "risk")
+_STRUCTURE = re.compile(
+    r"<!--|<details\b|<h[1-6]\b"
+    r"|^\s{0,3}(?:(?:>\s?|[-*+]\s+|\d{1,9}[.)]\s+)\s{0,3})*(?:#{1,6}(?:\s|$)|```|~~~)"
+    r"|^[^\n]+\n[ \t]{0,3}(?:=+|-+)[ \t]*$",
+    re.IGNORECASE | re.MULTILINE)
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS fence_proposals (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -101,6 +114,9 @@ def _clean(body: Any) -> dict[str, str]:
             raise hand.Refused(f"a proposal needs {name}", rule="shape")
         if len(value) > limit:
             raise hand.Refused(f"{name} is over {limit} characters", rule="shape")
+        if name in _PROSE and _STRUCTURE.search(value.strip()):
+            raise hand.Refused(f"{name} is prose in its own section: no heading, code fence, HTML comment or "
+                               "details block, which could hide or fake the sections after it", rule="shape")
         out[name] = value.strip()
     return out
 
