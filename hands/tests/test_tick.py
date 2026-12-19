@@ -583,6 +583,16 @@ class TickTest(unittest.TestCase):
         self.assertNotIn("description =", got)
         self.assertIn("{{events}}", got)
         self.assertIn("CORE-PATH-MARKER", inbound_config.tables(brain))
+        # A config saved with a UTF-8 BOM still reads: the BOM is not part
+        # of its first table, my tables replace theirs, and none is left.
+        config = self.root / "config.toml"
+        config.write_text("\ufeff[agent]\nx = 1\n\n[dashboard.event_stream]\nenabled = false\n",
+                          encoding="utf-8")
+        inbound_config.write(config, brain)
+        written = config.read_text(encoding="utf-8")
+        self.assertTrue(written.startswith("[agent]\nx = 1\n"), written[:80])
+        self.assertIn("[dashboard.event_stream]\nenabled = true\n", written)
+        self.assertNotIn("enabled = false", written)
 
     def test_a_beat_with_no_comment_under_an_own_x_post_has_no_own_thread_block(self):
         self.x_ledgers().close()

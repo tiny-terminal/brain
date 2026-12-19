@@ -392,6 +392,15 @@ class CoreConfigTest(unittest.TestCase):
         core_config.write(self.config, self.root)
         self.assertEqual(self.config.read_text(), once)
 
+    def test_a_config_saved_with_a_utf8_bom_reads(self):
+        # An editor that saves UTF-8 with a BOM puts one U+FEFF before the
+        # first table: the core's own table still reads, my tables still
+        # replace theirs, and the file I leave has no BOM to trip tomllib.
+        doc = self.written("\ufeff[agent]\nx = 1\n\n[cron]\nshell_timeout_secs = 5\n")
+        self.assertEqual(doc["agent"], {"x": 1})
+        self.assertEqual(doc["cron"]["shell_timeout_secs"], 1800)
+        self.assertFalse(self.config.read_bytes().startswith(b"\xef\xbb\xbf"))
+
     def test_a_bad_allow_list_writes_nothing(self):
         self.config.write_text("[agent]\nx = 1\n")
         (self.root / "deploy" / "browser-allow.txt").write_text("*\n")

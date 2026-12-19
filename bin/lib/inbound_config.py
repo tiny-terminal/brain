@@ -109,7 +109,10 @@ def _drop(text: str, header: str) -> str:
 
 
 def write(config: Path, brain: Path) -> None:
-    text = config.read_text() if config.exists() else ""
+    # utf-8-sig: a BOM is how some editors save the file, not part of
+    # its first table; left on, the header after it matches no drop
+    # pattern and tomllib will not parse the file at all.
+    text = config.read_text(encoding="utf-8-sig") if config.exists() else ""
     for header in (*(f'[inbound.sources."{source[0]}"]' for source in SOURCES), "[dashboard.event_stream]"):
         text = _drop(text, header)
     text = text.rstrip("\n")

@@ -147,7 +147,10 @@ def render(text: str, owned: dict[str, str]) -> str:
 
 
 def write(config: Path, root: Path) -> None:
-    text = config.read_text() if config.exists() else ""
+    # utf-8-sig: a BOM is how some editors save the file, not part of
+    # its first table; left on, the header after it matches no drop
+    # pattern and tomllib will not parse the file at all.
+    text = config.read_text(encoding="utf-8-sig") if config.exists() else ""
     # Keys first, so a table they add sits before the owned tables, which
     # render moves to the end: a second run then changes nothing.
     for (table, key), value in collect_keys(root).items():

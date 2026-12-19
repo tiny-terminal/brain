@@ -138,7 +138,10 @@ def _drop(text: str, header: str) -> str:
 
 
 def write(config: Path, loaded: caps.Caps | None, giveaway: dict | None = None) -> None:
-    text = config.read_text() if config.exists() else ""
+    # utf-8-sig: a BOM is how some editors save the file, not part of
+    # its first table; left on, the header after it matches no drop
+    # pattern and tomllib will not parse the file at all.
+    text = config.read_text(encoding="utf-8-sig") if config.exists() else ""
     text = _ACCOUNT_TABLES.sub("", text)
     for header in ("[[wallet_policy.assets]]", "[wallet_policy]"):
         text = _drop(text, header)

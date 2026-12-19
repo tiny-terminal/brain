@@ -92,13 +92,16 @@ class WalletConfigTest(ConfigCase):
             self.assertIs(doc["wallet_policy"]["automation_enabled"], False)
 
     def test_replaces_its_tables_and_keeps_the_rest(self):
+        # Saved with a UTF-8 BOM, as some editors save it: the BOM is not
+        # part of the first key, and the file left behind carries none.
         self.config.write_text(
-            'api_url = "x"\n\n[wallet_policy]\nautomation_enabled = true\napply_to_interactive = false\n\n'
+            '\ufeffapi_url = "x"\n\n[wallet_policy]\nautomation_enabled = true\napply_to_interactive = false\n\n'
             '[[wallet_policy.assets]]\nchain = "solana"\nsymbol = "BONK"\nper_tx_max_raw = 1\n\n'
             '[[wallet_policy.assets]]\nchain = "evm"\nsymbol = "ETH"\n\n[inbound.sources."x:mentions"]\nagent_id = "teeny-mentions"\n'
         )
         _, _, _, doc = self.run_it(CAPS)
         self.assertEqual(doc["api_url"], "x")
+        self.assertFalse(self.config.read_bytes().startswith(b"\xef\xbb\xbf"))
         self.assertEqual(doc["inbound"]["sources"]["x:mentions"]["agent_id"], "teeny-mentions")
         self.assertEqual([a["symbol"] for a in doc["wallet_policy"]["assets"]], ["SOL", "USDC"])
         self.assertIs(doc["wallet_policy"]["apply_to_interactive"], True)
