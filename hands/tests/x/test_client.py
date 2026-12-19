@@ -11,6 +11,7 @@ from .support import SECRETS, Scratch, me
 from teeny_hands import hand
 from teeny_hands.x import model
 from teeny_hands.x.client import XApi, XError
+from teeny_hands.x.oauth import OAuth1
 
 POST_FIELDS = "created_at,conversation_id,text,attachments,public_metrics,in_reply_to_user_id,referenced_tweets"
 EXPANSIONS = "author_id,attachments.media_keys"
@@ -192,6 +193,33 @@ class ErrorsTest(Scratch):
         self.configure(X_API_SECRET=None)
         with self.assertRaisesRegex(hand.HandError, "X_API_SECRET"):
             XApi.from_settings()
+
+    def test_a_base_that_would_carry_the_keys_wrong_is_refused(self):
+        # Every call carries the bearer or an OAuth signature and glues
+        # its path onto the base: plain http would send the keys in the
+        # clear, and after a query or a fragment every path would land
+        # in the wrong place.
+        oauth = OAuth1("ck", "cs", "at", "ats")
+        for base in ("http://api.x.com",
+                     "https://api.x.com?x=1",
+                     "https://api.x.com#top",
+                     "https://api.x.com?",
+                     "https://api.x.com#",
+                     "https://user:secret@api.x.com",
+                     "https://@api.x.com",
+                     "https://api.x.com:99999",
+                     "https:///2",
+                     "ftp://127.0.0.1",
+                     "file://localhost",
+                     "https://[bad]",
+                     "https://api.x.com\t/2",
+                     "https://api.x.com ",
+                     "https://user:s@api.x.com\uff0fevil:443"):
+            with self.subTest(base=base):
+                with self.assertRaises(hand.HandError):
+                    XApi(base, oauth, None, "tinyterminal_")
+        self.assertIsNotNone(XApi("https://api.x.com", oauth, None, "tinyterminal_"))
+        self.assertIsNotNone(XApi(self.x.base, oauth, None, "tinyterminal_"))
 
     def test_the_client_never_prints_its_secrets(self):
         printed = repr(XApi.from_settings())

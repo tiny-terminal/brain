@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any, Mapping, Sequence
 
@@ -30,6 +31,36 @@ from .oauth import OAuth1, percent_encode
 #: Where X lives. `X_API_BASE` in secrets/teeny.env moves it (the tests'
 #: fake X).
 X_API_BASE = "https://api.x.com"
+_LOCAL = ("127.0.0.1", "localhost", "::1")
+
+
+def _base(value: str | None) -> str:
+    base = (value or X_API_BASE).rstrip("/")
+    # urlsplit strips tabs/newlines before parsing but the raw string is
+    # what paths are glued onto and Request re-parses, so whitespace or
+    # control characters would validate as one host and call another.
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in base):
+        raise hand.HandError("X_API_BASE must be an https base with no query, fragment or credentials")
+    try:
+        parts = urllib.parse.urlsplit(base)
+    except ValueError:
+        raise hand.HandError("X_API_BASE must be an https base with no query, fragment or credentials") from None
+    if parts.scheme != "https" and not (parts.scheme == "http" and (parts.hostname or "").lower() in _LOCAL):
+        raise hand.HandError("X_API_BASE must be https")
+    # Every call carries the bearer or an OAuth signature in its header
+    # and glues its path onto the base, so a query, a fragment or
+    # credentials in it would put every path after them (or send the
+    # credentials along with the keys): a base is a scheme, a host and
+    # a path, only. urlsplit reports an empty query/fragment/userinfo
+    # as "", so the raw delimiters are refused too.
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    if not parts.hostname or "@" in parts.netloc or "?" in base or "#" in base \
+            or port is not None and not 1 <= port <= 65535:
+        raise hand.HandError("X_API_BASE must be an https base with no query, fragment or credentials")
+    return base
 
 #: The post fields every read asks for. The counters ride along on the same
 #: request: a field, not a post, so nothing extra is billed.
@@ -147,7 +178,7 @@ class XApi:
     """A client for the slice of X v2 Teeny uses, acting as the account."""
 
     def __init__(self, base: str, oauth: OAuth1, bearer: str | None, username: str) -> None:
-        self._base = base.rstrip("/")
+        self._base = _base(base)
         self._oauth = oauth
         self._bearer = bearer or None
         self.username = username.lstrip("@")

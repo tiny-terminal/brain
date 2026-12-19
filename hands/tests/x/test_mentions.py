@@ -723,6 +723,17 @@ class PollIntervalTest(IngestBase):
         self.at(T0 + 300)
         self.assertEqual(mentions.ingest()["read"], 1)
 
+    def test_a_refused_base_still_offers_what_the_webhook_queued(self):
+        # A poll is due and X_API_BASE is refused at construction: that is
+        # a failed read, not a reason to leave queued mentions unoffered.
+        self.queue_from_webhook("12", "gm teeny")
+        self.configure(X_API_BASE="http://api.x.com:1", TEENY_INBOX=self.INBOX)
+        with self.assertRaisesRegex(hand.HandError, "X_API_BASE must be https"):
+            mentions.ingest()
+        self.assertEqual(self.statuses(), {"12": "offered"})
+        self.assertEqual([c["params"]["event_id"] for c in self.core.calls], ["12"])
+        self.assertEqual(self.x.requests("GET", MENTIONS), [])
+
     def test_a_forced_poll_reads_x_inside_the_hour(self):
         self.x.route("GET", MENTIONS, page(("11", "8", "wen moon")))
         mentions.ingest()

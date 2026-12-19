@@ -76,6 +76,12 @@ run with `DRY_RUN=1` forced, fixed flags and `--` before any value:
 
 ## `x`: the only holder of the X keys
 
+Every call carries the bearer or an OAuth signature, so an `X_API_BASE`
+override must name a host over https (a local fake excepted) with a
+possible port and nothing else: no credentials (not even an empty
+userinfo), and no query or fragment, not even an empty `?` or `#`,
+because each path is glued onto the base.
+
 | Verb | | Does |
 |---|---|---|
 | `ingest [--max N] [--no-offer] [--poll]` | J | X's webhook queues each mention as it is written, so most runs make no X call: the mentions timeline is read once an hour as the backstop for a delivery the webhook lost (`X_MENTIONS_POLL_HOURS`, 1; 0 reads it every run; `--poll` reads it now; the output's `poll.next_at` says when it next is, and a read X did not answer is tried again on the next run). A read takes the timeline since the `x_cursor` cursor into `x_mentions`, unique on post id. The account's own posts and posts already answered are `skipped`; `guard inbound` screens the rest, and a hold is `held`. Then it screens every `unscreened` row the webhook queued the same way (`pending` or `held`; `screened` in its output). A `pending` row in the thread of an open Tiny Drop (`giveaway_rounds`) is an entry, marked `skipped` with the note `drop entry` and never offered, since hands/giveaway reads it from the row. Every other `pending` row (the webhook's included) is offered to the mind's inbox (`stimuli`), or with `TEENY_INBOX=core` to the core's inbound queue (`openhuman.inbound_offer`, source `x:mentions`), and marked `offered`. A failed offer stays `pending` for the next run. The cursor moves once every page the read brought back is stored. When a page is still unread — the read paused, or the page cap was hit — the cursor stays where it was and the read's place is kept (`x_cursor`, `mentions_page`), so the next poll resumes past the pages already stored instead of re-reading them. A poll that resumes such a read asks for the newest page above the window first, so a mention the webhook dropped after the window started is offered this poll. A read with no cursor yet reads one page only, so a first run does not flood the inbox with weeks-old mentions. A read X refused keeps the pages it already brought back and the token — unless X refused the token itself (a 400), in which case the token goes and the next poll starts from the cursor again; the failure is still loud. |

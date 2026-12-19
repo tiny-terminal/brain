@@ -346,11 +346,14 @@ def ingest(max_results: int | None = None, offer: bool = True, x: XApi | None = 
         row = conn.execute("SELECT since_id FROM x_cursor WHERE name = 'mentions'").fetchone()
         since_id = row["since_id"] if row else None
         if next_poll is None:
-            x = x or XApi.from_settings()
             wanted = max_results if max_results is not None else int(number_setting("X_MENTIONS_MAX_RESULTS", 20, 5, 100))
             token, window_newest = _page_state(conn)
             me: Mapping[str, Any] = {}
             try:
+                # Construction is inside the guard too: a refused base (or
+                # a missing key) is a failed read, raised only after what
+                # the webhook queued is screened and offered below.
+                x = x or XApi.from_settings()
                 me = cache.reads(x).identity()
                 if since_id is None:
                     # No cursor yet (a fresh hands.db, or the row is lost):
