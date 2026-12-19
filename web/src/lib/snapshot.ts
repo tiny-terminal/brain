@@ -9,7 +9,7 @@
  */
 
 import type { Receipts } from './receipts'
-import { realDate, STAT_METRICS, type StatSource, type Stats } from './stats'
+import { isStatValue, realDate, STAT_METRICS, type StatSource, type Stats } from './stats'
 
 export type HomeSnapshot = {
   generatedAt: string
@@ -103,9 +103,7 @@ function isStatEntry(value: unknown): boolean {
   return (
     typeof value.metric === 'string' &&
     allowedMetrics.includes(value.metric) &&
-    typeof value.value === 'number' &&
-    Number.isSafeInteger(value.value) &&
-    value.value >= 0
+    isStatValue(value.source, value.metric, value.value)
   )
 }
 

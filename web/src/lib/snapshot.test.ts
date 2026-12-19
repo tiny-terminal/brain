@@ -27,6 +27,21 @@ describe("checkSnapshot", () => {
     expect(checkSnapshot(HOME)).toEqual(HOME)
   })
 
+  it("takes a negative Moltbook karma, the one signed stat, and no other negative", () => {
+    expect(
+      checkSnapshot({
+        ...HOME,
+        stats: { ...HOME.stats, stats: [{ source: "moltbook", metric: "karma", value: -3 }] },
+      }),
+    ).toBeTruthy()
+    expect(
+      checkSnapshot({
+        ...HOME,
+        stats: { ...HOME.stats, stats: [{ source: "moltbook", metric: "followers", value: -3 }] },
+      }),
+    ).toBeUndefined()
+  })
+
   it("refuses one with a section missing, the wrong type, or no valid time", () => {
     const noStats = Object.fromEntries(Object.entries(HOME).filter(([key]) => key !== "stats"))
     expect(checkSnapshot(noStats)).toBeUndefined()

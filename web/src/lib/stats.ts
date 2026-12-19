@@ -7,7 +7,8 @@
  *    "moltbook": {"karma": 77}, "x": {"followers": 120, "posts": 301}}
  *
  * The repository is public input, so the file is checked again here: only
- * the sources and metrics below, only whole non-negative numbers, only with a
+ * the sources and metrics below, only whole numbers (non-negative, but for Moltbook karma, which the
+ * collector stores signed), only with a
  * real date. A metric the snapshot did not carry is not shown, never zero.
  */
 
@@ -24,6 +25,14 @@ export const STAT_METRICS = {
 } as const
 
 export type StatSource = keyof typeof STAT_METRICS
+
+export function isStatValue(source: string, metric: string, value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    (value >= 0 || (source === 'moltbook' && metric === 'karma'))
+  )
+}
 
 export interface Stat {
   source: StatSource
@@ -98,7 +107,7 @@ export function parseStats(text: string): Snapshot | undefined {
     if (!metrics || typeof metrics !== 'object' || Array.isArray(metrics)) continue
     for (const metric of STAT_METRICS[source]) {
       const value = (metrics as Record<string, unknown>)[metric]
-      if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) stats.push({ source, metric, value })
+      if (isStatValue(source, metric, value)) stats.push({ source, metric, value })
     }
   }
   return stats.length ? { date: file.date, stats } : undefined

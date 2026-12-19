@@ -38,6 +38,16 @@ describe("parseStats", () => {
     expect(parsed?.stats).toEqual([{ source: "x", metric: "followers", value: 120 }])
   })
 
+  it("keeps a negative Moltbook karma: the collector stores karma signed, unlike every count", () => {
+    const parsed = parseStats(
+      JSON.stringify({ date: "2026-11-12", moltbook: { karma: -3, followers: -1 }, x: { followers: 120 } }),
+    )
+    expect(parsed?.stats).toEqual([
+      { source: "x", metric: "followers", value: 120 },
+      { source: "moltbook", metric: "karma", value: -3 },
+    ])
+  })
+
   it("is nothing at all without a valid date, or with no allowed metric", () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date("2026-11-12T12:00:00.000Z"))
