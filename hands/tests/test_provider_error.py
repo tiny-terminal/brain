@@ -33,6 +33,8 @@ class ProviderErrorTest(unittest.TestCase):
             "local-openai API key not set": "auth",
             "local-openai returned HTTP 429: rate limit reached": "rate_limit",
             "local-openai returned HTTP 502 Bad Gateway": "server",
+            "local-openai returned HTTP/1.1 503": "server",
+            "provider error code: 429": "rate_limit",
             LIVE_CUT: "server",
             LIVE_BARE: "server",
             LIVE_BARE + "\n": "server",
@@ -45,6 +47,11 @@ class ProviderErrorTest(unittest.TestCase):
 
     def test_a_failure_that_is_not_the_providers_has_no_class(self):
         for text in ("invalid params: message too long", "nothing to ask", "",
+                     # a bare number is a count, not a status: 402 characters
+                     # is a guard refusal, and 500 tokens is not a 5xx
+                     "guard refused: the text is 402 characters, over the limit",
+                     "draft stopped after 500 tokens",
+                     "the playbook named 401 posts and 429 replies",
                      # an agent failure that names its reason is not the bare line
                      "agent turn failed (error): error in the playbook's own tool call",
                      "agent turn failed (guardrails_not_loaded): teeny-guardrails is not loaded"):

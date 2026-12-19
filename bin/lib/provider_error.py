@@ -34,14 +34,20 @@ import sys
 
 #: (class, pattern), first match wins. Read against the core's error text,
 #: e.g. "model error: local-openai returned HTTP 402 (insufficient_allowance)".
+#: A bare number is not a status: "402 characters" is a guard refusal and
+#: "500 tokens" a count, and reading either as a provider failure would
+#: suppress cron's retry (402, lasting) or raise a false alarm (5xx). The
+#: number counts only where a status is named; the words beside a real
+#: status ("payment required", "unauthorized", ...) still match alone.
+_STATUS = r"(?:http(?:/\d(?:\.\d)?)?|status(?:\s+code)?|error(?:\s+code)?)\s*[:=]?\s*"
 CLASSES = (
-    ("payment", r"\b402\b|insufficient[_ ](?:allowance|credits?|balance|funds|quota)|payment required"),
-    ("auth", r"\b40[13]\b|invalid[_ ]api[_ ]key|api key not set|unauthori[sz]ed|forbidden|authentication failed"),
-    ("rate_limit", r"\b429\b|rate[_ -]?limit|too many requests"),
+    ("payment", _STATUS + r"402\b|insufficient[_ ](?:allowance|credits?|balance|funds|quota)|payment required"),
+    ("auth", _STATUS + r"40[13]\b|invalid[_ ]api[_ ]key|api key not set|unauthori[sz]ed|forbidden|authentication failed"),
+    ("rate_limit", _STATUS + r"429\b|rate[_ -]?limit|too many requests"),
     ("timeout", r"timed out|timeout|deadline exceeded"),
     ("connection", r"connection (?:refused|reset|closed)|could not connect|failed to connect|unreachable"
                    r"|no route to host|name resolution|dns error"),
-    ("server", r"\b5\d\d\b|bad gateway|service unavailable|internal server error|overloaded"
+    ("server", _STATUS + r"5\d\d\b|bad gateway|service unavailable|internal server error|overloaded"
                r"|stream ended|completion signal"
                # openclaw said status "error" and gave no reason (2026-12-02).
                r"|agent turn failed \(error\): error\s*$"),
