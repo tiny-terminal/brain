@@ -154,6 +154,18 @@ class TopTest(Scratch):
         self.assertEqual([p["text"] for p in got["stories"][0]["posts"]], ["a fine post"])
         self.assertEqual(got["dropped_by_screen"], 2)
 
+    def test_a_story_whose_short_id_is_not_a_plain_slug_is_left_out(self):
+        # The short id is the name a story is quoted by, and the last
+        # segment of its link. One that is only spaces cleaned to an empty
+        # id, and one with a space or a newline was offered under that
+        # spaced name, raw in the link; neither names a story.
+        self.board("ai", row(1, "ai", 500, clusterUrlId="  "), row(2, "ai", 90, clusterUrlId="two words"),
+                   row(5, "ai", 200, clusterUrlId="s5\nforged"), row(3, "ai", 300))
+        self.board("tech", row(4, "tech", 400))
+        got = top.top("k", 10, 0, 1)
+        self.assertEqual([s["id"] for s in got["stories"]], ["s4", "s3"])
+        self.assertEqual(got["dropped_by_screen"], 0)
+
     def test_a_profane_violent_or_sexual_story_now_reaches_the_studio(self):
         # 2026-11-22: the whole lexicon used to screen the news, and the
         # studio's material came through thin. Only a slur drops a story now.

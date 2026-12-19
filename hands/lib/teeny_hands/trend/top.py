@@ -28,6 +28,11 @@ Json = dict[str, Any]
 #: Cache files kept; the oldest go first.
 KEEP = 48
 _KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:_.-]{0,63}$")
+#: A story's short id (clusterUrlId), the name a story is quoted by and the
+#: last segment of its link: a plain slug, never words. Cleaning one that is
+#: not ("  ", "two words") used to offer a story under an empty or spaced
+#: id, with the raw short id still riding in its link.
+_SHORT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
 _SPACE = re.compile(r"\s+")
 #: How long a post's text may be, in characters.
 POST_CHARS = 400
@@ -51,9 +56,10 @@ def _screened(*texts: str) -> bool:
 def story_row(row: Json) -> Json | None:
     """One leaderboard row as a story, or None when it has no id or title."""
     cluster, short, title = row.get("clusterId"), row.get("clusterUrlId"), _clean(row.get("title"), 300)
-    if not (isinstance(cluster, str) and digg.CLUSTER.match(cluster) and isinstance(short, str) and short and title):
+    if not (isinstance(cluster, str) and digg.CLUSTER.match(cluster) and isinstance(short, str)
+            and _SHORT.fullmatch(short) and title):
         return None
-    out: Json = {"id": _clean(short, 40), "cluster": cluster, "topic": _clean(row.get("topic"), 40), "title": title}
+    out: Json = {"id": short, "cluster": cluster, "topic": _clean(row.get("topic"), 40), "title": title}
     summary = _clean(row.get("description"), 600)
     if summary:
         out["summary"] = summary
