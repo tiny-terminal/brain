@@ -856,6 +856,22 @@ def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
                      if f"hands/{name}" not in base_tree
                      and (copy / "hands" / name).is_file()
                      and not (copy / "hands" / name).is_symlink()]
+    # A changed library module must at least parse. A new file under an
+    # existing hand's package is neither a new hand nor a tested one, so
+    # without this a module that does not parse passed every rule: no
+    # probe imports it, and no test run is triggered by it.
+    for change in changes:
+        if change.status == "D" or not change.path.endswith(".py") \
+                or not change.path.startswith("hands/lib/teeny_hands/"):
+            continue
+        module = copy / change.path
+        if not module.is_file() or module.is_symlink():
+            continue
+        try:
+            py_compile.compile(str(module), doraise=True)
+        except py_compile.PyCompileError as exc:
+            refused.append(Refusal(RULE_CHECKS,
+                                   f"changed library module {change.path} does not parse: {exc}"))
     if not new and not tested and not new_launchers:
         return refused, skipped
 

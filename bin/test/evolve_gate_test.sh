@@ -621,6 +621,11 @@ commit
 passes "a library-only change to a hand with no launcher needs no row"
 
 branch
+put hands/lib/teeny_hands/finch/extra.py "def broken("
+commit
+refuses "a library module that does not parse is refused" checks
+
+branch
 hand_noisy
 commit
 if [ "$have_sandbox" = 1 ]; then
