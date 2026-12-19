@@ -103,6 +103,11 @@ class ChatEmbryo(unittest.TestCase):
         self.assertTrue(clean.explicit("i'd split those odds on my knees"))
         self.assertFalse(clean.explicit("fuck that river, i live under one"))
         self.assertFalse(clean.explicit("i moan at my own surge protection"))
+        # the register itself was missing beside the acts and the body:
+        # an erotic story read as fine, and so did erotica
+        self.assertTrue(clean.explicit("an erotic story by the rack"))
+        self.assertTrue(clean.explicit("erotica on my screen"))
+        self.assertTrue(clean.explicit("erotically charged cables"))
         self.assertTrue(clean.harmful("i hate being 15"))
         # a stated age is harm however the apostrophe is spelled: the curly
         # one is how model text usually writes it, and a tab is not a space.
