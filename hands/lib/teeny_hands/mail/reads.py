@@ -93,7 +93,12 @@ def thread(thread_id: str, api: RestApi | None = None) -> Json:
 def recent_codes(since_minutes: int, from_domain: str | None, api: RestApi | None = None) -> Json:
     """Codes and allowlisted verification links from mail received in the
     last `since_minutes`, newest first."""
-    domain = from_domain.strip().lower().lstrip("@") if from_domain else None
+    domain = from_domain.strip().lower().lstrip("@") if from_domain is not None else None
+    if domain is not None and (not domain or domain.startswith(".") or domain.endswith(".")
+                               or ".." in domain or any(c.isspace() or c == "@" for c in domain)):
+        # A filter that reads as nothing must not quietly become no filter:
+        # these are verification codes, and every sender is not the answer.
+        raise hand.Refused("the domain to read codes from is a plain domain, like moltbook.com", rule="domain")
     since = iso(hand.now() - timedelta(minutes=since_minutes).total_seconds())
     api = _api(api)
     found: list[Json] = []
