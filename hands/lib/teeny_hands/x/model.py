@@ -36,7 +36,9 @@ def _put(target: Json, key: str, value: Any) -> None:
 
 
 def _int(value: Any) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
+    # A count is non-negative and within a sane bound: a negative one read
+    # as below every floor, and a huge one cannot be held downstream.
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 10**12 else None
 
 
 def _metrics(post_id: str, raw: Mapping[str, Any]) -> Json:
