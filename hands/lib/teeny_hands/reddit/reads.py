@@ -100,12 +100,17 @@ def stats() -> Json:
                       done_when, checks=lambda conn: rules.check_browse_gap(conn, "stats", "stats"))
 
 
-def _seen_rows(conn: sqlite3.Connection, sub: str | None, limit: int) -> list[Json]:
+def _seen_rows(conn: sqlite3.Connection, sub: str | None, limit: int, threads: bool = False) -> list[Json]:
     query = "SELECT target, permalink, subreddit, title, author, task_id, seen_at FROM reddit_seen"
+    where: list[str] = []
     params: tuple[Any, ...] = ()
     if sub:
-        query += " WHERE subreddit = ?"
+        where.append("subreddit = ?")
         params = (sub,)
+    if threads:
+        where.append("substr(target, 1, 3) = 't3_'")
+    if where:
+        query += " WHERE " + " AND ".join(where)
     rows = conn.execute(query + " ORDER BY seen_at DESC, rowid DESC LIMIT ?", (*params, limit)).fetchall()
     return [{k: r[k] for k in r.keys() if r[k] is not None} for r in rows]
 
@@ -115,7 +120,7 @@ def feed(sub: str | None = None, limit: int = 25) -> Json:
     name = rules.subreddit(sub) if sub else None
     conn = rules.db()
     try:
-        items = [r for r in _seen_rows(conn, name, limit * 4) if r["target"].startswith("t3_")][:limit]
+        items = _seen_rows(conn, name, limit, threads=True)
     finally:
         conn.close()
     return {"subreddit": name, "items": items}
