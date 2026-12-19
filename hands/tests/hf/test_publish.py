@@ -151,6 +151,22 @@ class RefusedTest(Scratch):
             fh.write(b"import os; os.system('x')")
         self.refused("weights")
 
+    def test_a_safetensors_header_with_boolean_shape_or_offsets_is_refused(self):
+        # JSON true/false is not a dimension or an offset: shape
+        # [true, 16] read as [1, 16] and offsets [false, 64] as
+        # [0, 64] would let a header no safetensors writer wrote pass
+        # the weights check on a bool's int value.
+        self.bundle(shapes={"wte": [True, 16], "lm_head": [16, 64]})
+        self.refused("weights")
+
+    def test_a_safetensors_header_with_boolean_offsets_is_refused(self):
+        folder = self.bundle()
+        header = json.dumps({"wte": {"dtype": "F32", "shape": [16],
+                                     "data_offsets": [False, 64]}}).encode()
+        (folder / "model.safetensors").write_bytes(
+            len(header).to_bytes(8, "little") + header + b"\0" * 64)
+        self.refused("weights")
+
     def test_remote_code_in_the_config(self):
         self.bundle(config={"model_type": "gpt2", "auto_map": {"AutoModel": "x.Model"}})
         self.refused("config")

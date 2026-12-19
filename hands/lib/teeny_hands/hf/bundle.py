@@ -291,9 +291,14 @@ def safetensors_params(path: Path) -> tuple[int, dict[str, str]]:
         if not isinstance(info, dict) or info.get("dtype") not in DTYPES:
             raise hand.Refused(f"{path.name}: tensor {str(name)[:60]!r} has no allowed dtype", rule="weights")
         shape, offsets = info.get("shape"), info.get("data_offsets")
-        if (not isinstance(shape, list) or not all(isinstance(d, int) and d >= 0 for d in shape)
+        # A bool is an int in Python, and JSON true/false in a header is
+        # not a dimension or an offset: shape [true, 16] must not read
+        # as [1, 16], nor offsets [false, 64] as [0, 64]. The config and
+        # manifest readers in this file already refuse bools this way.
+        if (not isinstance(shape, list)
+                or not all(isinstance(d, int) and not isinstance(d, bool) and d >= 0 for d in shape)
                 or not isinstance(offsets, list) or len(offsets) != 2
-                or not all(isinstance(o, int) and o >= 0 for o in offsets)):
+                or not all(isinstance(o, int) and not isinstance(o, bool) and o >= 0 for o in offsets)):
             raise hand.Refused(f"{path.name}: tensor {str(name)[:60]!r} is malformed", rule="weights")
         count = 1
         for d in shape:
