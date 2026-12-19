@@ -51,6 +51,19 @@ def _int(value: Any) -> int:
         return 0
 
 
+def _extra(raw: Any) -> dict[str, Any]:
+    """A row's `extra` column as the fields it kept, {} when it is torn: not
+    JSON, JSON that is not an object (`[]`, `"x"`, `123`), nested too deeply
+    to read, or not text at all. One torn row keeps its title and score in
+    the digest and takes a fresh scan's fields; it never loses the digest
+    or the scan around it."""
+    try:
+        kept = json.loads(raw or "{}")
+    except (ValueError, TypeError, RecursionError):
+        return {}
+    return kept if isinstance(kept, dict) else {}
+
+
 def record(items: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], float]:
     """Keeps each item (its score and comments as of now) and answers when
     each was first heard, by (source, ref)."""
@@ -68,12 +81,8 @@ def record(items: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], float]:
                     # A sparser rescan (a topic query, no about-me hit) must
                     # not erase what an earlier scan heard, as score's MAX
                     # already keeps the loudest reading.
-                    try:
-                        kept = json.loads(row["extra"] or "{}")
-                    except ValueError:
-                        kept = {}
-                    if isinstance(kept, dict):
-                        extra = {**{k: v for k, v in kept.items() if k in _EXTRA}, **extra}
+                    kept = _extra(row["extra"])
+                    extra = {**{k: v for k, v in kept.items() if k in _EXTRA}, **extra}
                 extra = json.dumps(extra, ensure_ascii=False)
                 conn.execute(
                     "INSERT INTO listen_heard (source, ref, title, url, link, score, comments, extra, first_seen, last_seen)"
@@ -97,11 +106,7 @@ def _item(row: Mapping[str, Any]) -> Json:
         if row[key]:
             out[key] = row[key]
     out["score"], out["comments"] = row["score"], row["comments"]
-    try:
-        extra = json.loads(row["extra"] or "{}")
-    except ValueError:
-        extra = {}
-    out.update({k: v for k, v in extra.items() if k in _EXTRA})
+    out.update({k: v for k, v in _extra(row["extra"]).items() if k in _EXTRA})
     out["heard"] = row["first_seen"]
     return out
 

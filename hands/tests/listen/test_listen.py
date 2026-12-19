@@ -221,6 +221,28 @@ class DigestTest(Scratch):
         self.assertEqual(got["about_me"][0]["summary"], "openhuman is neat")
         self.assertEqual(got["about_me"][0]["topic"], "AI agents")
 
+    def test_a_torn_extra_column_keeps_its_row_in_the_digest(self):
+        # `extra` is JSON this hand wrote, but a torn row (not an object,
+        # nested too deeply, not text) must read as no extra fields, not
+        # crash the digest every loop reads or the next scan over it.
+        torn = ["[]", '"x"', "123", "true", '{"by": ' + "[" * 5000 + "]" * 5000 + "}", 7]
+        conn = ledger.db()
+        self.addCleanup(conn.close)
+        for n, extra in enumerate(torn):
+            conn.execute(
+                "INSERT INTO listen_heard (source, ref, title, score, extra, first_seen, last_seen)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                ("hn", str(n), f"torn {n}", 10 + n, extra, hand.now(), hand.now()))
+        conn.commit()
+        got = ledger.digest(1, 10)
+        self.assertEqual([i["title"] for i in got["heard"]["hn"]],
+                         [f"torn {n}" for n in reversed(range(len(torn)))])
+        self.assertEqual(got["about_me"], [])
+        ledger.record([{"source": "hn", "ref": "0", "title": "torn 0", "score": 99, "by": "ana"}])
+        got = ledger.digest(1, 10)
+        self.assertEqual(got["heard"]["hn"][0]["by"], "ana")
+        self.assertEqual(got["heard"]["hn"][0]["score"], 99)
+
 
 class CliTest(Scratch):
     def run_hand(self, *argv):
