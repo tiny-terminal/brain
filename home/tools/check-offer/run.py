@@ -36,6 +36,147 @@ _LIST_MARKER = re.compile(r"([-+*]|[0-9]{1,9}[.)])([ \t]+|$)")
 _THEMATIC_BREAK = re.compile(r"^(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$")
 _SETEXT_UNDERLINE = re.compile(r"^(?:=+|-+)[ \t]*$")
 _ATX_HEADING = re.compile(r"^#{1,6}(?:[ \t]|$)")
+# A link reference definition ("[order]: /order", destination or title
+# optionally on the next line) renders nothing, so it is not visible text:
+# alone it is neither the [order] prefix nor a link to the offer page.
+_LINK_REF_TITLE = r"""(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\))"""
+_LINK_REF_DEST = r"""(?:<[^<>\n]*>|\S+)"""
+_LINK_REF_DEF = re.compile(
+    rf"^[ \t]{{0,3}}\[([^\]\n]+)\]:[ \t]*({_LINK_REF_DEST})"
+    rf"(?:[ \t]+({_LINK_REF_TITLE}))?[ \t]*$")
+_LINK_REF_DEF_OPEN = re.compile(r"^[ \t]{0,3}\[([^\]\n]+)\]:[ \t]*$")
+# A destination or title continued on the next line may be indented past
+# three columns: it continues the definition's paragraph, so it is not an
+# indented code block (CommonMark 0.31.2 section 4.7).
+_LINK_REF_NEXT_DEST = re.compile(
+    rf"^[ \t]*({_LINK_REF_DEST})(?:[ \t]+({_LINK_REF_TITLE}))?[ \t]*$")
+_LINK_REF_NEXT_TITLE = re.compile(rf"^[ \t]*{_LINK_REF_TITLE}[ \t]*$")
+
+
+def _normalize_label(label):
+    return " ".join(label.split()).casefold()
+
+
+def _split_link_reference_definitions(lines):
+    """(visible text, [(label, destination)]) with definitions removed."""
+    kept, definitions, seen = [], [], set()
+    in_paragraph = False
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        # A definition cannot interrupt a paragraph (section 4.7): after
+        # paragraph text it is visible text and defines nothing.
+        match = None if in_paragraph else _LINK_REF_DEF.match(line)
+        opened = None if in_paragraph else _LINK_REF_DEF_OPEN.match(line)
+        nxt = (_LINK_REF_NEXT_DEST.match(lines[i + 1])
+               if opened and i + 1 < len(lines) else None)
+        if match or nxt:
+            label, dest, title = ((match.group(1), match.group(2), match.group(3))
+                                  if match else
+                                  (opened.group(1), nxt.group(1), nxt.group(2)))
+            # The first definition of a label wins (section 4.7); later
+            # ones still render nothing, so they are still removed.
+            if _normalize_label(label) not in seen:
+                seen.add(_normalize_label(label))
+                definitions.append((label, dest.strip("<>")))
+            i += 1 if match else 2
+            # A title may continue on the line after the destination,
+            # unless the definition already has one: then a quoted next
+            # line is visible text, not a second title.
+            if not title and i < len(lines) and _LINK_REF_NEXT_TITLE.match(lines[i]):
+                i += 1
+            in_paragraph = False
+            continue
+        kept.append(line)
+        stripped = line.strip()
+        in_paragraph = bool(stripped) and not (
+            _ATX_HEADING.match(stripped)
+            or _THEMATIC_BREAK.match(stripped)
+            or _SETEXT_UNDERLINE.match(stripped))
+        i += 1
+    return "\n".join(kept), definitions
+
+
+def _without_code_spans(text):
+    """Text with code spans blanked: a reference inside one is no link."""
+    out, i = [], 0
+    while i < len(text):
+        if text[i] != "`" or (i and text[i - 1] == "\\"):
+            out.append(text[i])
+            i += 1
+            continue
+        run = len(text[i:]) - len(text[i:].lstrip("`"))
+        closing = re.search(r"(?<!`)" + "`" * run + r"(?!`)", text[i + run:])
+        if closing is None:
+            out.append(text[i:i + run])
+            i += run
+            continue
+        end = i + run + closing.end()
+        out.append("".join("\n" if ch == "\n" else " " for ch in text[i:end]))
+        i = end
+    return "".join(out)
+
+
+def _bracket_end(text, start):
+    """Index just past the ']' balancing text[start] == '[', or None."""
+    depth, i = 0, start
+    while i < len(text):
+        if text[i] == "\\":
+            i += 2
+            continue
+        if text[i] == "[":
+            depth += 1
+        elif text[i] == "]":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return None
+
+
+def _reference_link_labels(text):
+    """Labels reference links use; images and code spans use none."""
+    text = _without_code_spans(text)
+    labels, i = set(), 0
+    while i < len(text):
+        image = text[i] == "!" and text[i + 1:i + 2] == "["
+        if not image and not (text[i] == "[" and not (i and text[i - 1] == "\\")):
+            i += 1
+            continue
+        end = _bracket_end(text, i + 1 if image else i)
+        if end is None:
+            break
+        label = text[(i + 2 if image else i + 1):end - 1]
+        second_end = _bracket_end(text, end) if text[end:end + 1] == "[" else None
+        if second_end is not None:
+            if not image:
+                labels.add(_normalize_label(text[end + 1:second_end - 1] or label))
+            i = second_end
+        elif text[end:end + 1] in ("(", ":"):
+            i = end  # inline link, or a definition: not a reference use
+        else:
+            if not image:
+                labels.add(_normalize_label(label))
+            i = end
+    return labels
+
+
+def _visible_text(lines):
+    """The visible lines joined, minus link reference definitions."""
+    return _split_link_reference_definitions(lines)[0]
+
+
+def _readme_links_offer(readme):
+    text, definitions = _split_link_reference_definitions(_visible_lines(readme))
+    if "docs/offer.md" in text:
+        return True
+    # A definition a reference link actually uses is a real link; one
+    # nothing uses renders nothing and links nowhere. "./docs/offer.md"
+    # and "docs/offer.md#how-to-order" link to the same page.
+    used = _reference_link_labels(text)
+    return any(dest.split("#", 1)[0].removeprefix("./") == "docs/offer.md"
+               and _normalize_label(label) in used
+               for label, dest in definitions)
 
 
 def _indent(line):
@@ -230,7 +371,7 @@ def check_offer(page_path, readme_path):
         for line in lines
         if _indent(line)[0] <= 3
     }
-    text = "\n".join(lines)
+    text = _visible_text(lines)
     for section in REQUIRED_SECTIONS:
         # A required heading must be a heading: as a substring, "## Price"
         # also matches "### Price" and "## Prices and fees". A heading (or
@@ -242,7 +383,7 @@ def check_offer(page_path, readme_path):
         readme = Path(readme_path).read_text(encoding="utf-8")
     except (OSError, ValueError) as e:
         return False, missing + [f"cannot read README {readme_path}: {e}"]
-    if "docs/offer.md" not in "\n".join(_visible_lines(readme)):
+    if not _readme_links_offer(readme):
         missing.append("README does not link to docs/offer.md")
     return not missing, missing
 

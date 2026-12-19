@@ -99,6 +99,88 @@ class CheckOfferTest(unittest.TestCase):
             self.assertFalse(ok)
             self.assertTrue(any("[order]" in m for m in missing), missing)
 
+    def test_a_link_reference_definition_is_not_visible_text(self):
+        # A link reference definition renders nothing: "[order]: /order"
+        # alone is not the [order] title prefix on the page, and
+        # "[offer]: docs/offer.md" alone is not a README link to the page.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "[order]")
+            page.write_text(page.read_text(encoding="utf-8") + "\n[order]: /order\n",
+                            encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok, missing)
+            self.assertTrue(any("[order]" in m for m in missing), missing)
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / "offer.md"
+            shutil.copy(REPO / "docs" / "offer.md", page)
+            readme = Path(tmp) / "README.md"
+            text = (REPO / "README.md").read_text(encoding="utf-8")
+            readme.write_text(text.replace("docs/offer.md", "docs/nope.md")
+                              + "\n[offer]: docs/offer.md\n", encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok, missing)
+            self.assertTrue(any("README" in m for m in missing), missing)
+            # The same definition, used by a reference link, is a real link.
+            readme.write_text(readme.read_text(encoding="utf-8")
+                              + "\nSee [the offer][offer].\n", encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertTrue(ok, missing)
+
+    def _readme_offer_ok(self, tmp, readme_text):
+        page = Path(tmp) / "offer.md"
+        shutil.copy(REPO / "docs" / "offer.md", page)
+        readme = Path(tmp) / "README.md"
+        readme.write_text(readme_text, encoding="utf-8")
+        return check_offer.check_offer(page, readme)[0]
+
+    def test_link_reference_definition_review_cases(self):
+        # CommonMark 0.31.2 section 4.7: a definition's destination or
+        # title may continue on the next line at any indentation, a title
+        # may follow a destination that continued, but a definition that
+        # already has a title does not swallow the next quoted line, a
+        # definition cannot interrupt a paragraph, and the first of two
+        # definitions with one label wins.
+        page_cases = (
+            # (appended snippet, page still passes without a real [order])
+            ("\n[order]:\n      /order\n", False),
+            ("\nFoo\n[order]: /order\n", True),
+            ('\n[x]: /x "t"\n"Taking requests, not payment"\n', True),
+        )
+        for snippet, passes in page_cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                remove = ("Taking requests, not payment"
+                          if "Taking requests" in snippet else "[order]")
+                page, readme = self._copy_page(tmp, remove)
+                page.write_text(page.read_text(encoding="utf-8") + snippet,
+                                encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertEqual(ok, passes, (snippet, missing))
+        readme_cases = (
+            # Indented title / title after a continued destination is
+            # part of the definition, not a visible link.
+            ('[offer]: /x\n           "docs/offer.md"\n', False),
+            ('[offer]:\n  /x\n  "docs/offer.md"\n', False),
+            # Punctuation after a full reference link is just punctuation.
+            ("[offer]: docs/offer.md\n\nSee [the offer][offer]: details\n", True),
+            ("[offer]: docs/offer.md\n\nSee [the offer][offer](note)\n", True),
+            # A use inside a code span, or an image reference, is no link.
+            ("[offer]: docs/offer.md\n\n`[the offer][offer]`\n", False),
+            ("[offer]: docs/offer.md\n\n![the offer][offer]\n", False),
+            # A definition after a heading starts a new block, so it
+            # defines its label (one interrupting a paragraph is the
+            # visible-text page case above).
+            ("# README\n[offer]: docs/offer.md\n\n[the offer][offer]\n", True),
+            # Equivalent destinations still link to the offer page.
+            ("[offer]: ./docs/offer.md\n\n[the offer][offer]\n", True),
+            ("[offer]: docs/offer.md#how-to-order\n\n[the offer][offer]\n", True),
+            # The first definition of a label wins.
+            ("[offer]: docs/nope.md\n[offer]: docs/offer.md\n\n[the offer][offer]\n", False),
+            ("[offer]: docs/offer.md\n[offer]: docs/nope.md\n\n[the offer][offer]\n", True),
+        )
+        for text, passes in readme_cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                self.assertEqual(self._readme_offer_ok(tmp, text), passes, text)
+
     def test_fails_when_the_requests_only_line_is_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             page, readme = self._copy_page(tmp, "Taking requests, not payment")
