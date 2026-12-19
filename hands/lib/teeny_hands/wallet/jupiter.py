@@ -29,6 +29,19 @@ QUOTE_URL = "https://api.jup.ag/swap/v1/quote"
 TIMEOUT_SECONDS = 20.0
 
 
+def _no_repeats(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """A JSON object that names a key twice has no one meaning: keeping the
+    last would silently drop the first value with no sign it was there. A
+    quote naming `outAmount` twice would be read on its last amount, and one
+    naming `error` twice could end in null and hide the refusal."""
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate key {key!r}")
+        out[key] = value
+    return out
+
+
 def quote_url() -> str:
     url = hand.setting("JUPITER_QUOTE_URL") or QUOTE_URL
     if not (url.startswith("https://") or url.startswith("http://127.0.0.1:")):
@@ -58,7 +71,7 @@ def quote(input_mint: str, output_mint: str, amount_raw: int, slippage_bps: int)
     payload: Any = None
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-            payload = json.loads(response.read() or b"{}")
+            payload = json.loads(response.read() or b"{}", object_pairs_hook=_no_repeats)
     except urllib.error.HTTPError as exc:
         failure = f"Jupiter's quote answered HTTP {exc.code}"
     except (urllib.error.URLError, OSError, ValueError) as exc:

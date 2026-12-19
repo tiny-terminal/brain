@@ -3110,7 +3110,10 @@ over its ceiling is refused (`caps`), never obeyed:
 
 **The quote.** Jupiter's public quote API (`GET /swap/v1/quote`, ExactIn,
 `restrictIntermediateTokens=true`; `teeny_hands/wallet/jupiter.py`). A
-quote moves nothing. It is refused unless:
+quote moves nothing. A quote that names a key twice is unreadable, never
+read on its last value: the answer is parsed refusing a repeated key, so
+an ambiguous `outAmount` or a hidden `error` refuses the quote instead of
+being settled by whichever value came last. It is refused unless:
 
 - `direction`: its input mint is the cluster's pinned USDC, its output mint
   is $TINY, and `inAmount` is exactly the amount computed;
