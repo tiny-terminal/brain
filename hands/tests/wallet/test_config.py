@@ -107,6 +107,94 @@ class WalletConfigTest(ConfigCase):
         self.run_it(CAPS)
         self.assertEqual(self.config.read_text(), first)
 
+    def test_a_wallet_policy_spelled_another_way_is_still_replaced_whole(self):
+        # A commented or quoted header, and a stale giveaway account under
+        # one, used to survive the rewrite: the duplicate [wallet_policy]
+        # then failed the boot, or the old account kept its signing rights
+        # after giveaways were turned off.
+        self.config.write_text(
+            'api_url = "x"\n\n[ wallet_policy ] # caps from before\n'
+            'automation_enabled = true\napply_to_interactive = false\n\n'
+            '[[ "wallet_policy" . assets ]]\nchain = "solana"\nsymbol = "BONK"\n\n'
+            "[wallet_policy.accounts.solana_1] # the giveaway wallet\n"
+            'allowed_programs = ["stale"]\n\n'
+            '[inbound]\nagent_id = "teeny"\n'
+        )
+        code, _, _, doc = self.run_it({"DRY_RUN": "1"})
+        self.assertEqual(code, 0)
+        self.assertEqual(doc["api_url"], "x")
+        self.assertEqual(doc["inbound"]["agent_id"], "teeny")
+        self.assertEqual(doc["wallet_policy"], {"automation_enabled": False, "apply_to_interactive": True, "assets": []})
+
+    def test_a_table_after_the_policy_is_kept_however_its_header_is_spelled(self):
+        # TOML decodes a quoted segment's \\U escape and lets a quoted
+        # segment hold a `]`: neither header is part of the policy above it,
+        # so neither table may be dropped with it. The account table spells
+        # wallet_policy with that same escape and must still go.
+        self.config.write_text(
+            '[wallet_policy]\nautomation_enabled = true\n\n'
+            '["wallet\\U0000005fpolicy".accounts.solana_1]\nallowed_programs = ["stale"]\n\n'
+            '[inbound.sources."\\U00000078:mentions"]\nagent_id = "teeny-mentions"\n\n'
+            '[notes."a]b"]\ntext = "kept"\n'
+        )
+        code, _, _, doc = self.run_it({"DRY_RUN": "1"})
+        self.assertEqual(code, 0)
+        self.assertEqual(doc["wallet_policy"], {"automation_enabled": False, "apply_to_interactive": True, "assets": []})
+        self.assertEqual(doc["inbound"]["sources"]["x:mentions"]["agent_id"], "teeny-mentions")
+        self.assertEqual(doc["notes"]["a]b"]["text"], "kept")
+
+    def test_a_header_inside_a_multiline_string_is_text_not_a_table(self):
+        # A notes string quoting a policy header (and another table) is
+        # text: dropping from it would silently shorten the string, and
+        # a table spelled inside the policy's own string must not end
+        # the drop early and leave the rest of the policy behind.
+        self.config.write_text(
+            "[notes]\ntext = '''\nkeep\n [ wallet_policy ]\ndeleted\n"
+            " [notes2]\nend\n'''\n\n"
+            '[wallet_policy]\nnote = """\n[notes3]\nstill policy\n"""\n'
+            "automation_enabled = true\n"
+        )
+        code, _, _, doc = self.run_it({"DRY_RUN": "1"})
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            doc["notes"]["text"],
+            "keep\n [ wallet_policy ]\ndeleted\n [notes2]\nend\n",
+        )
+        self.assertNotIn("notes2", doc)
+        self.assertNotIn("notes3", doc)
+        self.assertEqual(doc["wallet_policy"], {"automation_enabled": False, "apply_to_interactive": True, "assets": []})
+
+    def test_a_header_spelled_inside_a_value_is_text_not_a_table(self):
+        # Three spellings of the same trap: a multiline string closing
+        # with a quote of its own inside the delimiter, an array element
+        # that spells the policy header, and a U+0085 inside a single-line
+        # string (TOML lets it sit there; it is no line ending). None may
+        # start or end the drop, and the table after each is kept.
+        cases = [
+            (
+                '[wallet_policy]\nnote = ["""a"""", """\nb\n"""]\n'
+                '[inbound]\nagent_id = "keep"\n',
+                lambda doc: self.assertEqual(doc["inbound"]["agent_id"], "keep"),
+            ),
+            (
+                '[notes]\nitems = [\n["wallet_policy"]\n]\n'
+                '[wallet_policy]\nautomation_enabled = true\n',
+                lambda doc: self.assertEqual(doc["notes"]["items"], [["wallet_policy"]]),
+            ),
+            (
+                '[wallet_policy]\nnote = "a\u0085\'\'\'"\n'
+                '[inbound]\nagent_id = "keep"\n',
+                lambda doc: self.assertEqual(doc["inbound"]["agent_id"], "keep"),
+            ),
+        ]
+        for text, kept in cases:
+            with self.subTest(text=text):
+                self.config.write_text(text)
+                code, _, _, doc = self.run_it({"DRY_RUN": "1"})
+                self.assertEqual(code, 0)
+                kept(doc)
+                self.assertEqual(doc["wallet_policy"], {"automation_enabled": False, "apply_to_interactive": True, "assets": []})
+
     def test_check(self):
         self.env.write_text("WALLET_CLUSTER=devnet\n")
         err = io.StringIO()

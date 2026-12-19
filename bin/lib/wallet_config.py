@@ -127,21 +127,138 @@ def account_tables(section: dict | None) -> str:
     return out
 
 
-#: Every per-account table, whatever the account: the writer owns them all.
-_ACCOUNT_TABLES = re.compile(r"^\[\[?wallet_policy\.accounts\.[^\]\n]*\]\]?[ \t]*\n(?:(?!\[).*\n?)*", re.MULTILINE)
+#: A table header however it is spelled: `[ wallet_policy ] # caps`,
+#: `["wallet_policy".accounts.'solana_1']`, `[[wallet_policy.assets]]`.
+_SEGMENT = re.compile(r'"(?:[^"\\]|\\.)*"|\'[^\']*\'|[A-Za-z0-9_-]+')
 
 
-def _drop(text: str, header: str) -> str:
-    """Removes every table with this header: the header line up to the next."""
-    pattern = re.compile(r"^" + re.escape(header) + r"[ \t]*\n(?:(?!\[).*\n?)*", re.MULTILINE)
-    return pattern.sub("", text)
+def _segments(header: str) -> tuple[str, ...] | None:
+    """The dotted name a header spells, unquoted, or None if it is no header.
+
+    Parsed segment by segment, not by one regex over the line, so a quoted
+    segment may itself hold a `]` (`[notes."a]b"]`), and a quoted segment is
+    decoded as TOML, not JSON: TOML's `\\U00000078` escape is valid in a
+    header the core reads, and reading it as no header at all would leave
+    the table after a dropped policy looking like part of that policy.
+    """
+    line = header.strip()
+    if not line.startswith("["):
+        return None
+    array = line.startswith("[[")
+    pos = 2 if array else 1
+    segments: list[str] = []
+    while True:
+        while pos < len(line) and line[pos] in " \t":
+            pos += 1
+        segment = _SEGMENT.match(line, pos)
+        if not segment:
+            return None
+        word = segment.group(0)
+        if word[0] == '"':
+            try:
+                word = tomllib.loads(f"key = {word}")["key"]
+            except tomllib.TOMLDecodeError:
+                return None
+        elif word[0] == "'":
+            word = word[1:-1]
+        segments.append(word)
+        pos = segment.end()
+        while pos < len(line) and line[pos] in " \t":
+            pos += 1
+        if pos < len(line) and line[pos] == ".":
+            pos += 1
+            continue
+        break
+    closing = "]]" if array else "]"
+    if not line.startswith(closing, pos):
+        return None
+    rest = line[pos + len(closing):].strip()
+    if rest and not rest.startswith("#"):
+        return None
+    return tuple(segments)
+
+
+def _context_after(line: str, multiline: str | None, depth: int) -> tuple[str | None, int]:
+    """The multiline delimiter and array depth still open at end of `line`.
+
+    A header spelled inside a multiline string or an array value is text,
+    not a table, so `_drop` must know either is open before it reads a
+    line as a header. Single-line strings and comments are stepped over,
+    so a delimiter or bracket quoted or commented on one line opens
+    nothing. A multiline string may close with one or two quotes of its
+    own just inside the delimiter, so the whole closing run of four or
+    five quotes is consumed, not only the delimiter's three.
+    """
+    pos = 0
+    while pos < len(line):
+        if multiline is not None:
+            if multiline == '"""' and line[pos] == "\\":
+                pos += 2  # an escaped quote cannot close a basic string
+                continue
+            if line.startswith(multiline, pos):
+                # At most the two quotes TOML lets sit inside the closing
+                # delimiter; a sixth quote starts something else.
+                pos += 3
+                extra = 0
+                while extra < 2 and pos < len(line) and line[pos] == multiline[0]:
+                    pos += 1
+                    extra += 1
+                multiline = None
+                continue
+            pos += 1
+            continue
+        if line.startswith(('"""', "'''"), pos):
+            multiline = line[pos:pos + 3]
+            pos += 3
+            continue
+        char = line[pos]
+        if char == "#":
+            break
+        if char in "\"'":
+            pos += 1
+            while pos < len(line) and line[pos] != char:
+                pos += 2 if char == '"' and line[pos] == "\\" else 1
+            pos += 1
+            continue
+        if char == "[":
+            depth += 1
+        elif char == "]":
+            depth = max(0, depth - 1)
+        pos += 1
+    return multiline, depth
+
+
+def _drop(text: str) -> str:
+    """Removes `[wallet_policy]` and every table under it, however spelled:
+    the writer owns them all, so a stale account or asset table left behind
+    by a commented or quoted header must not survive into the new policy.
+    A header spelled inside a multiline string or an array is that
+    value's text, so it neither starts nor ends the policy being dropped."""
+    out: list[str] = []
+    skipping = False
+    multiline: str | None = None
+    depth = 0
+    # TOML lines end at LF (or CRLF) only: str.splitlines also splits at
+    # U+0085/U+2028, which TOML lets sit inside a single-line string, and
+    # the tail of such a string must not be scanned as its own line.
+    parts = text.split("\n")
+    lines = [part + "\n" for part in parts[:-1]]
+    if parts[-1]:
+        lines.append(parts[-1])
+    for line in lines:
+        if multiline is None and depth == 0:
+            segments = _segments(line)
+            if segments is not None:
+                skipping = segments[:1] == ("wallet_policy",)
+        multiline, depth = _context_after(line, multiline, depth)
+        if not skipping:
+            out.append(line)
+    return "".join(out)
 
 
 def write(config: Path, loaded: caps.Caps | None, giveaway: dict | None = None) -> None:
     text = config.read_text() if config.exists() else ""
-    text = _ACCOUNT_TABLES.sub("", text)
-    for header in ("[[wallet_policy.assets]]", "[wallet_policy]"):
-        text = _drop(text, header)
+    text = _drop(text)
     text = text.rstrip("\n")
     text = (text + "\n\n" if text else "") + tables(loaded) + account_tables(giveaway)
     tomllib.loads(text)  # never leave the core a file it cannot read
