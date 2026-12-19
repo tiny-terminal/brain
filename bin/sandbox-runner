@@ -30,11 +30,34 @@ def setting(name: str, default: str | None = None) -> int:
     if value is None or not value.isdecimal():
         sys.exit(f"sandbox-runner: {name} must be a uid or gid")
     try:
-        return int(value)
+        parsed = int(value)
     except ValueError:
         # int() also refuses over-long digit strings (Python's 4300-digit
         # limit), so treat those as a refusal too, not a crash.
         sys.exit(f"sandbox-runner: {name} must be a uid or gid")
+    if parsed >= 2**32 - 1:
+        # 2**32 - 1 is (uid_t)-1, which setresuid/setresgid read as "leave
+        # this id unchanged", so it would silently defeat the drop and stay
+        # root; ids past the range crash with an OverflowError. Treat both
+        # as a refusal, not a crash or a silent no-op.
+        sys.exit(f"sandbox-runner: {name} must be a uid or gid")
+    return parsed
+
+
+def check_drop(drop: "sandbox.Drop") -> None:
+    """The runner refuses to start with a root id in any of the four
+    settings, or with the same uid for its own touches and the tests'.
+
+    The old check only looked at the two uids: a root gid slipped through,
+    so the runner (as root) touched JOBS_DIR and ran the tests' child with
+    the root group still in place — the same hole health() closes on its
+    side. The uid pair still has to differ, so the tests can reach neither
+    JOBS_DIR nor this process.
+    """
+    if 0 in (drop.uid, drop.gid, drop.test_uid, drop.test_gid):
+        sys.exit("sandbox-runner: SANDBOX_UID, SANDBOX_GID, SANDBOX_TEST_UID and SANDBOX_TEST_GID must not be root")
+    if drop.uid == drop.test_uid:
+        sys.exit("sandbox-runner: SANDBOX_UID and SANDBOX_TEST_UID must be two different uids, neither root")
 
 
 if len(sys.argv) != 3:
@@ -44,6 +67,5 @@ if os.geteuid() != 0:
              "another uid; refusing to run them as its own")
 drop = sandbox.Drop(setting("SANDBOX_UID"), setting("SANDBOX_GID"), setting("SANDBOX_TEST_UID", "65534"),
                     setting("SANDBOX_TEST_GID", "65534"))
-if 0 in (drop.uid, drop.test_uid) or drop.uid == drop.test_uid:
-    sys.exit("sandbox-runner: SANDBOX_UID and SANDBOX_TEST_UID must be two different uids, neither root")
+check_drop(drop)
 sandbox.serve(Path(sys.argv[1]), Path(sys.argv[2]), drop=drop)
