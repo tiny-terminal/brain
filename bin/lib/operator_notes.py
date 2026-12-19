@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import stat
@@ -73,18 +74,36 @@ def _records() -> dict[str, tuple[str, float]]:
     """ref -> (sha256, when), the newest line for each ref."""
     found: dict[str, tuple[str, float]] = {}
     try:
-        lines = record_path().read_text(encoding="utf-8").splitlines()
+        # Torn bytes lose only their own line: decoding strictly would
+        # lose every record, and with it every real note, on each wake.
+        lines = record_path().read_bytes().decode("utf-8", "replace").splitlines()
     except OSError:
         return found
     for line in lines:
         try:
             row = json.loads(line)
-            ref, sha, at = row["ref"], row["sha256"], float(row["at"])
+            ref, sha = row["ref"], row["sha256"]
         except (ValueError, KeyError, TypeError, RecursionError):
             continue
         if isinstance(ref, str) and REF.fullmatch(ref) and isinstance(sha, str):
-            found[ref] = (sha, at)
+            found[ref] = (sha, _stamp(row.get("at")))
     return found
+
+
+def _stamp(value: object) -> float:
+    """A record's stamp as epoch seconds, or 0 when it holds no usable
+    one. The sha is what proves a note is my operator's; the stamp only
+    orders notes and dates one whose text carries no `at:` line, so a
+    torn stamp (a whole number too large for a float, NaN, infinity, a
+    bool) must neither crash the wake nor demote a real note to a stray."""
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        at = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    # Past the last date a datetime can name, _when could not render it.
+    return at if math.isfinite(at) and 0 <= at <= 253402300799 else 0.0
 
 
 def _inbox_fd() -> int | None:
