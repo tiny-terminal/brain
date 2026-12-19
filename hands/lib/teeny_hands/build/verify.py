@@ -193,7 +193,19 @@ def confine(reads: Any, writes: Any, abi: int) -> None:
 
 # --- the run ----------------------------------------------------------------------------------
 
-_SUMMARY = re.compile(r"^Ran (\d+) tests? in", re.MULTILINE)
+_SUMMARY = re.compile(r"^Ran ([0-9]+) tests? in", re.MULTILINE)
+
+
+def _ran(text: str) -> int:
+    """How many tests the summary says ran, read plainly: ASCII digits, by
+    significant digits, and a count too wide to be a test run reads as none
+    — the output is the job's own words, and int() on a 5,000-digit count
+    raises instead of answering. The last summary is the run's own."""
+    found = _SUMMARY.findall(text)
+    if not found:
+        return 0
+    stripped = found[-1].lstrip("0") or "0"
+    return int(stripped) if len(stripped) <= 9 else 0
 
 
 def _tail(text: str) -> str:
@@ -240,8 +252,7 @@ def run(workdir: Path, timeout: float = TIMEOUT_SECS, *, start: str | None = Non
     text = (proc.stdout or "") + (proc.stderr or "")
     if proc.returncode == 97:
         return {**out, "output": "the jail could not be set up; nothing ran"}
-    found = _SUMMARY.findall(text)
-    ran = int(found[-1]) if found else 0
+    ran = _ran(text)
     ok = proc.returncode == 0 and ran > 0
     output = _tail(text) if ran else "no tests were found to run"
     return {**out, "ok": ok, "jailed": True, "ran": ran, "exit": proc.returncode, "abi": abi, "output": output}
