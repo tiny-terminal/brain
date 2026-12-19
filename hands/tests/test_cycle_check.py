@@ -399,6 +399,21 @@ class Heartbeats(CheckCase):
         (cycle_beat.cycles_dir() / "STOP").touch()
         self.assertEqual(cycle_beat.alarm(T0 + 27 * HOUR)[0], "warn")
 
+    def test_a_heartbeat_that_names_no_timezone_is_no_heartbeat(self):
+        # My own heartbeats end in Z. One without a zone is not mine to
+        # read as UTC: that invents the hour it claims, so the doctor
+        # could call a stopped job fresh (or a running one future/stale).
+        for daily in (True, False):
+            path = cycle_beat.path(daily)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"at": evolve.iso(T0).removesuffix("Z"), "ok": True}))
+        self.assertEqual(cycle_beat.alarm(T0 + HOUR)[0], "warn")  # no heartbeat, not "ok"
+        # The same instant naming its zone still reads as the heartbeat it is.
+        for daily in (True, False):
+            cycle_beat.path(daily).write_text(
+                json.dumps({"at": evolve.iso(T0).removesuffix("Z") + "+00:00", "ok": True}))
+        self.assertEqual(cycle_beat.alarm(T0 + HOUR)[0], "ok")
+
     def test_a_heartbeat_from_the_future_is_not_fresh(self):
         cycle_beat.write(True, {"ok": True})
         cycle_beat.write(False, {"ok": True})

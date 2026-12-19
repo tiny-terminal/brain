@@ -49,7 +49,11 @@ def _epoch(value: Any) -> float | None:
         when = dt.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except ValueError:
         return None
-    return (when if when.tzinfo else when.replace(tzinfo=dt.timezone.utc)).timestamp()
+    # A heartbeat this code wrote names its zone (iso() ends in Z). One that
+    # names none is torn or foreign: reading it as UTC invents a zone, and
+    # the doctor then calls a job fresh, stale or from the future by hours
+    # it never said. No zone, no heartbeat.
+    return when.timestamp() if when.tzinfo else None
 
 
 def write(daily: bool, record: Mapping[str, Any]) -> None:
