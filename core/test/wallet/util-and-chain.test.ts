@@ -8,6 +8,7 @@ import { signAndBroadcast } from "../../src/wallet/evm-chain.js";
 import { SpendLedger } from "../../src/wallet/ledger.js";
 import type { EvmRpc } from "../../src/wallet/rpc.js";
 import { readJsonFile, withFileLock, writeFileAtomic } from "../../src/wallet/util.js";
+import { btcApiUrl } from "../../src/wallet/endpoints.js";
 
 const tmp = (): string => mkdtempSync(join(tmpdir(), "wallet-util-"));
 
@@ -127,5 +128,15 @@ describe("EVM sends from one account", () => {
     await Promise.all([1n, 2n, 3n].map((value) => signAndBroadcast(rpc, key, 8453, { to, value, data: "0x" })));
     expect(sender).toBeTruthy();
     expect(used).toEqual([0, 1, 2]);
+  });
+});
+
+describe("btcApiUrl", () => {
+  it("falls back to the default when the override is blank or slashes alone, and strips trailing slashes otherwise", () => {
+    expect(btcApiUrl({})).toBe("https://blockstream.info/api");
+    expect(btcApiUrl({ OPENHUMAN_WALLET_RPC_BTC: "  " })).toBe("https://blockstream.info/api");
+    expect(btcApiUrl({ OPENHUMAN_WALLET_RPC_BTC: "/" })).toBe("https://blockstream.info/api");
+    expect(btcApiUrl({ OPENHUMAN_WALLET_RPC_BTC: "///" })).toBe("https://blockstream.info/api");
+    expect(btcApiUrl({ OPENHUMAN_WALLET_RPC_BTC: " https://example.test/api/// " })).toBe("https://example.test/api");
   });
 });

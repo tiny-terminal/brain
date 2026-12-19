@@ -95,7 +95,9 @@ export function solanaRpcUrl(env: Env): string {
 }
 
 export function btcApiUrl(env: Env): string {
-  return (env.OPENHUMAN_WALLET_RPC_BTC?.trim() || "https://blockstream.info/api").replace(/\/+$/, "");
+  // A value of slashes alone strips to nothing: that is no endpoint, so it
+  // falls back like a blank one instead of handing callers an empty base.
+  return (env.OPENHUMAN_WALLET_RPC_BTC?.trim() || "").replace(/\/+$/, "") || "https://blockstream.info/api";
 }
 
 export function solanaExplorerTx(sig: string, cluster: SolanaCluster): string {
