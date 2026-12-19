@@ -36,6 +36,23 @@ from . import jobs
 
 Json = dict[str, Any]
 
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A saved fever page naming a heading twice would hand back its last line as the one I wrote, and yesterday's page naming its heading twice would feed its last line into today's ask."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 #: TINKER_FEVER when secrets/teeny.env does not set it: no page unless I am told to write one.
 DEFAULT_ON = False
 
@@ -147,7 +164,7 @@ def _last_obsession() -> str | None:
     if not days:
         return None
     try:
-        was = json.loads(days[-1].read_text(encoding="utf-8")).get(OBSESSION)
+        was = _loads(days[-1].read_text(encoding="utf-8")).get(OBSESSION)
     except (OSError, ValueError, AttributeError):
         return None
     return _fed(was) if isinstance(was, str) else None
@@ -187,7 +204,7 @@ def _saved(done: Path) -> dict[str, str]:
     """Today's saved answers that still fit the page: the ones whose heading is
     one I ask and whose line passes `fit` again (the file is only on disk)."""
     try:
-        said = json.loads(done.read_text(encoding="utf-8"))
+        said = _loads(done.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     known = {h for h, _ in (*QUESTIONS, POSTED)}
