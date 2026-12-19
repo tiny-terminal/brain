@@ -526,6 +526,23 @@ class ThreadWalkFlagsTest(unittest.TestCase):
         self.assertEqual(proc.stdout.count(f"== {thread}"), 1, proc.stdout)
         self.assertEqual(proc.stdout.count("MISSING one"), 1, proc.stdout)
 
+    def test_a_find_named_label_first_is_still_searched(self):
+        thread = "aaaaaaaa-1111-2222-3333-444444444444"
+        answer = ('{"status": "ok", "result": {"json": {"comments": '
+                  '[{"id": "bbbbbbbb-1111-2222-3333-444444444444"}], '
+                  '"has_more": false, "count": 1}}}')
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = self.fake_cli(tmp, answer)
+            proc = self.run_tool(
+                thread,
+                "find=box-label,bbbbbbbb-1111-2222-3333-444444444444",
+                "--find", "flag-label,cccccccc-1111-2222-3333-444444444444",
+                TEENY_CLI=cli)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertNotIn("SHORT-ID", proc.stdout)
+        self.assertIn("FOUND box-label", proc.stdout)
+        self.assertIn("MISSING flag-label", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

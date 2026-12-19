@@ -54,6 +54,22 @@ def _loads(text):
     return json.loads(text, object_pairs_hook=_unique_object)
 
 
+def _find_target(value):
+    """A find target as (label, prefix), whichever way round it was named.
+
+    My README writes find=<label>,<uuid>; the flag form has always been
+    --find <id-prefix>,<label>. A full uuid on either side says which side
+    is the id, so both spellings search the same target. With no full uuid
+    the flag order stands, and the short id is reported SHORT-ID as before.
+    """
+    if "," not in value:
+        return None
+    first, second = value.split(",", 1)
+    if UUID_RE.match(first) or not UUID_RE.match(second):
+        return second, first
+    return first, second
+
+
 def config_path():
     # Boxed: TEENY_CLI is <state/home>/bin/teeny, so work/ sits beside bin/.
     # Standalone: relative to where you run it.
@@ -312,8 +328,8 @@ def main():
             value = need_value(a)
             if "," not in value:
                 sys.exit("--find takes <id-prefix>,<label>")
-            prefix, label = value.split(",", 1)
-            targets.append((label, prefix)); i += 2
+            target = _find_target(value)
+            targets.append(target); i += 2
         elif a == "--json":
             once(a)
             out = need_value(a)
@@ -336,8 +352,8 @@ def main():
             if key == "find":
                 if "," not in val:
                     sys.exit("find= takes <id-prefix>,<label>")
-                prefix, label = val.split(",", 1)
-                targets.append((label, prefix))
+                target = _find_target(val)
+                targets.append(target)
             elif key == "sort":
                 once("sort=", "--sort")
                 if not val:
