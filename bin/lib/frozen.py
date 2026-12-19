@@ -189,9 +189,15 @@ def violations(changes: Iterable[tuple[str, str]], patterns: list[str]) -> list[
 
 
 def _git(root: str | Path, *args: str) -> str:
-    proc = subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, text=True
-    )
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(root), *args], capture_output=True, text=True
+        )
+    except (OSError, UnicodeDecodeError) as err:
+        # No git to run, or an answer that is not UTF-8 (a frozen list
+        # saved in another encoding, read at BASE): the check could not
+        # run, so it fails closed instead of crashing on the decode.
+        raise FrozenError(f"git {' '.join(args)}: {err}") from None
     if proc.returncode != 0:
         raise FrozenError(f"git {' '.join(args)}: {proc.stderr.strip()}")
     return proc.stdout
@@ -243,7 +249,7 @@ def check(
 def _read_list(path: str) -> list[str]:
     try:
         patterns = parse_patterns(Path(path).read_text())
-    except OSError as err:
+    except (OSError, UnicodeDecodeError) as err:
         raise FrozenError(f"cannot read the frozen list: {err}") from None
     if not patterns:
         raise FrozenError(f"the frozen list {path} is empty")

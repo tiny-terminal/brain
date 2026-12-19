@@ -259,6 +259,11 @@ code=0
 run "$nolist" HEAD || code=$?
 check "a base with no frozen list is an error, not a pass" test "$code" = 2
 
+printf 'bin/**\n\377\376\n' >"$scratch/bad-list"
+code=0
+"$checker" --list "$scratch/bad-list" --files brain/SOUL.md >"$scratch/out" 2>"$scratch/err" || code=$?
+check "a frozen list that is not UTF-8 is an error, not a crash" test "$code" = 2
+
 code=0
 "$checker" >"$scratch/out" 2>"$scratch/err" || code=$?
 check "no arguments is a usage error" test "$code" = 2
