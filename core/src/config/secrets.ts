@@ -20,7 +20,10 @@ export class Sealer {
 
   constructor(masterKey: string) {
     const trimmed = masterKey.trim();
-    if (!trimmed) throw new Error("the master key is empty");
+    // bin/spine mints 64 hex characters. Anything else is a torn or wrong
+    // file, and sealing under it would leave every secret readable to
+    // whoever guesses the short string it holds.
+    if (!/^[0-9a-fA-F]{64}$/.test(trimmed)) throw new Error("the master key is not the 64 hex characters bin/spine mints");
     this.key = createHash("sha256").update("teeny-core/secret/v1\0").update(trimmed).digest();
   }
 
