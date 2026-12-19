@@ -39,11 +39,13 @@ Never its input or its output.
 from __future__ import annotations
 
 import ctypes
+import errno
 import json
 import os
 import platform
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -152,14 +154,38 @@ def script_path(brain: Path, name: str) -> Path:
     return brain / FOLDER / f"{name}.py"
 
 
+def _read_script(brain: Path, name: str) -> bytes | Json:
+    """The script's bytes, or the error to answer with. The copy into the
+    scratch folder is the one file the jail lets a job read back, so a
+    script that is a link -- or sits in a linked folder -- would carry
+    whatever it points at in with it: `datajobs/x.py` linked to
+    secrets/teeny.env would hand the job my keys to print, Landlock or
+    not. I open the file itself without following a link, and copy the
+    bytes I checked, so the file I measured is the file that runs."""
+    script = script_path(brain, name)
+    if script.parent.resolve() != brain.resolve() / FOLDER:
+        return {"ok": False, "error": f"no data job {FOLDER}/{name}.py: {FOLDER} is a link, not my folder"}
+    try:
+        fd = os.open(script, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except FileNotFoundError:
+        return {"ok": False, "error": f"no data job {FOLDER}/{name}.py"}
+    except OSError as exc:
+        why = "it is a link, not a script" if exc.errno == errno.ELOOP else "it cannot be read"
+        return {"ok": False, "error": f"no data job {FOLDER}/{name}.py: {why}"}
+    with os.fdopen(fd, "rb") as fh:
+        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+            return {"ok": False, "error": f"no data job {FOLDER}/{name}.py"}
+        return fh.read(MAX_SCRIPT + 1)
+
+
 def run(brain: Path, name: str, stdin: str, timeout: float = MAX_SECS) -> Json:
     """`{ok, output?, error?, killed?, exit?}`. `output` is the script's JSON."""
     if not NAME.fullmatch(name):
         return {"ok": False, "error": f"bad data job name {name!r}"}
-    script = script_path(brain, name)
-    if not script.is_file():
-        return {"ok": False, "error": f"no data job {FOLDER}/{name}.py"}
-    if script.stat().st_size > MAX_SCRIPT:
+    code = _read_script(brain, name)
+    if isinstance(code, dict):
+        return code
+    if len(code) > MAX_SCRIPT:
         return {"ok": False, "error": f"{FOLDER}/{name}.py is over {MAX_SCRIPT // 1024} KB"}
     if len(stdin.encode("utf-8")) > MAX_STDIN:
         return {"ok": False, "error": f"its input is over {MAX_STDIN // 1024} KB"}
@@ -170,7 +196,7 @@ def run(brain: Path, name: str, stdin: str, timeout: float = MAX_SECS) -> Json:
     scratch = Path(tempfile.mkdtemp(prefix=f"datajob-{name}-", dir=_state()))
     out: Json = {"ok": False}
     try:
-        shutil.copyfile(script, scratch / "job.py")
+        (scratch / "job.py").write_bytes(code)
         env = {"PATH": "/usr/bin:/bin", "HOME": str(scratch), "TMPDIR": str(scratch), "LANG": "C.UTF-8"}
         try:
             proc = subprocess.run([sys.executable, "-I", "-B", "job.py"], cwd=scratch, env=env, input=stdin,

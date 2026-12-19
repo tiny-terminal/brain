@@ -125,6 +125,24 @@ class RunTest(DataJobCase):
         self.assertIn("input is over", datajob.run(self.brain, "ok", "x" * (datajob.MAX_STDIN + 1))["error"])
         self.assertEqual(self.runs(), [])
 
+    def test_a_linked_script_or_folder_is_no_data_job(self):
+        # The copy into the scratch folder is the one file a job may read
+        # back, so a script linked to secrets/teeny.env would carry the
+        # keys into the jail to print. A link is refused before anything
+        # runs, whether the script or its folder is the link.
+        (self.brain / "datajobs" / "linked.py").symlink_to(self.root / "secrets" / "teeny.env")
+        got = datajob.run(self.brain, "linked", "{}")
+        self.assertIn("link", got["error"])
+        self.assertNotIn("sentinel", json.dumps(got))
+        other = self.root / "brain2"
+        other.mkdir()
+        (self.root / "secrets" / "evil.py").write_text("print('sentinel-secret-value-123')\n")
+        (other / "datajobs").symlink_to(self.root / "secrets", target_is_directory=True)
+        got = datajob.run(other, "evil", "{}")
+        self.assertIn("link", got["error"])
+        self.assertNotIn("sentinel", json.dumps(got))
+        self.assertEqual(self.runs(), [])
+
     def test_without_the_jail_nothing_runs(self):
         self.job("ok", "print(1)\n")
         real = verify.landlock_abi
