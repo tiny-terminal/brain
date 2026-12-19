@@ -68,8 +68,9 @@ MAX_TXS = 200
 MAX_PAGES = 10
 PAGE = 100
 FIRST_WINDOW_DAYS = 30
-#: A transaction the RPC answers with an error for is passed over (the scan
-#: goes on, and its cursor past it), kept in `wallet_unreadable`, and read
+#: A transaction that cannot be read — the RPC answers with an error for
+#: it, or its balances do not read whole — is passed over (the scan goes
+#: on, and its cursor past it), kept in `wallet_unreadable`, and read
 #: again on the next scans, this many reads in all: enough for a node's
 #: passing refusal, not forever for one it will never return.
 UNREADABLE_TRIES = 3
@@ -241,6 +242,7 @@ def _keys(tx: Mapping[str, Any]) -> list[Mapping[str, Any]]:
 
 def _token_deltas(tx: Mapping[str, Any], mint: str) -> dict[str, int]:
     meta = tx.get("meta") or {}
+    _check_token_balances(tx, mint)
     out: dict[str, int] = {}
     for sign, key in ((-1, "preTokenBalances"), (1, "postTokenBalances")):
         for row in meta.get(key) or []:
@@ -255,18 +257,105 @@ def _token_deltas(tx: Mapping[str, Any], mint: str) -> dict[str, int]:
     return out
 
 
+def _balance_keys(tx: Mapping[str, Any]) -> list[Any]:
+    """Every account the lamport balances are indexed by, in order: the
+    message's account keys, then the addresses a version-0 transaction
+    loaded from lookup tables, writable first, then readonly. A
+    jsonParsed answer already carries the loaded addresses among its
+    account keys (marked `source: lookupTable`) and sends no
+    `loadedAddresses`; an answer carrying both is read by its keys
+    alone, so no loaded address is ever counted twice."""
+    keys = _keys(tx)
+    pubkeys = [key.get("pubkey") for key in keys]
+    meta = tx.get("meta")
+    loaded = meta.get("loadedAddresses") if isinstance(meta, Mapping) else None
+    if loaded is None or any(key.get("source") == "lookupTable" for key in keys):
+        return pubkeys
+    if not isinstance(loaded, Mapping):
+        raise hand.HandError("Solana RPC sent a balance it could not read")
+    rows: list[Any] = []
+    for side in ("writable", "readonly"):
+        side_rows = loaded.get(side)
+        if not isinstance(side_rows, list):
+            raise hand.HandError("Solana RPC sent a balance it could not read")
+        rows.extend(side_rows)
+    if rows and pubkeys[-len(rows):] == rows:
+        return pubkeys
+    return pubkeys + rows
+
+
 def _lamport_deltas(tx: Mapping[str, Any]) -> dict[str, int]:
     meta = tx.get("meta") or {}
+    _check_lamport_balances(tx)
     pre, post = meta.get("preBalances") or [], meta.get("postBalances") or []
     out: dict[str, int] = {}
-    for index, key in enumerate(_keys(tx)):
-        if index < len(pre) and index < len(post):
-            try:
-                out[str(key.get("pubkey"))] = int(post[index]) - int(pre[index])
-            except (TypeError, ValueError):
-                raise hand.HandError("Solana RPC sent a balance it could not read") from None
+    for index, pubkey in enumerate(_balance_keys(tx)):
+        try:
+            delta = int(post[index]) - int(pre[index])
+        except (TypeError, ValueError):
+            raise hand.HandError("Solana RPC sent a balance it could not read") from None
+        out[pubkey] = out.get(pubkey, 0) + delta
     return out
 
+
+def _check_token_balances(tx: Mapping[str, Any], mint: str) -> None:
+    """One transaction's token balances, read only as Solana sends them:
+    a meta object holding pre and post balance lists, each row an object
+    naming its mint as a Solana address, and each row of `mint` naming
+    its owner as one. Solana sends both lists (empty when no token
+    account moved) for every transaction with token balances recorded,
+    as every transaction this scan can reach is; a list missing or null
+    is that recording absent, not a reading of no tokens, so it is
+    unreadable here rather than read as empty. Anything else is
+    unreadable too, in the same channel as a token amount that cannot
+    be read, and the scan keeps the transaction for a later read.
+    Read loosely, an owner coerced with str() bucketed a balance under
+    a spelling no check matches: a team sender respelled with spaces
+    sent USDC the ledger filed as a tip, and Teeny's own post balance
+    under a respelled or missing owner counted as nothing, so the
+    deposit dropped and the scan's cursor walked past it for good. A
+    meta that is not an object crashed outside this channel, or read
+    as no balances at all."""
+    meta = tx.get("meta")
+    if not isinstance(meta, Mapping):
+        raise hand.HandError("Solana RPC sent a token balance it could not read")
+    for key in ("preTokenBalances", "postTokenBalances"):
+        rows = meta.get(key)
+        if not isinstance(rows, list):
+            raise hand.HandError("Solana RPC sent a token balance it could not read")
+        for row in rows:
+            if not isinstance(row, Mapping) or not solana.is_address(row.get("mint")):
+                raise hand.HandError("Solana RPC sent a token balance it could not read")
+            if row["mint"] == mint and not solana.is_address(row.get("owner")):
+                raise hand.HandError("Solana RPC sent a token balance it could not read")
+
+
+def _check_lamport_balances(tx: Mapping[str, Any]) -> None:
+    """One transaction's lamport balances, read only as Solana sends
+    them: a meta object holding pre and post balance lists with one
+    balance per account the balances are indexed by — the message's
+    account keys and the addresses a version-0 transaction loaded
+    from lookup tables (`_balance_keys`) — each naming a Solana
+    address. Anything else is unreadable, in the same channel as a
+    balance that cannot be read, and the scan keeps the transaction
+    for a later read. Read loosely, a balance list shorter than the
+    keys silently truncated the pairing, so a SOL deposit whose
+    account fell past the shorter list counted as nothing and the
+    cursor walked past it for good; a pubkey coerced with str()
+    bucketed Teeny's own delta under "None" or a respelling; a
+    balance list that is not a list crashed outside this channel.
+    Read against the message keys alone, every lookup-table
+    transaction's balances ran past them and read as truncated."""
+    meta = tx.get("meta")
+    if not isinstance(meta, Mapping):
+        raise hand.HandError("Solana RPC sent a balance it could not read")
+    keys = _balance_keys(tx)
+    for key in keys:
+        if not solana.is_address(key):
+            raise hand.HandError("Solana RPC sent a balance it could not read")
+    pre, post = meta.get("preBalances"), meta.get("postBalances")
+    if not isinstance(pre, list) or not isinstance(post, list) or len(pre) != len(keys) or len(post) != len(keys):
+        raise hand.HandError("Solana RPC sent a balance it could not read")
 
 def _memo(tx: Mapping[str, Any]) -> str | None:
     for ins in (((tx.get("transaction") or {}).get("message") or {}).get("instructions")) or []:
@@ -298,7 +387,12 @@ def _screen(memo: str | None, signature: str) -> tuple[str | None, int]:
 def read_deposit(tx: Mapping[str, Any], own: str, usdc_mint: str) -> list[Json]:
     """The deposits to `own` in one transaction: USDC and SOL legs, each with
     its sender. None when Teeny signed it (its own payment, swap or buy)."""
-    if not isinstance(tx, Mapping) or (tx.get("meta") or {}).get("err") is not None:
+    if not isinstance(tx, Mapping):
+        return []
+    meta = tx.get("meta")
+    if not isinstance(meta, Mapping):
+        raise hand.HandError("Solana RPC sent a balance it could not read")
+    if meta.get("err") is not None:
         return []
     keys = _keys(tx)
     signers = [str(k.get("pubkey")) for k in keys if k.get("signer")]
@@ -359,9 +453,13 @@ def scan() -> Json:
     RATE_TRIES calls) or the budget ends keeps what it read, moves the cursor
     past it, and answers how many are `left` for the next scan
     (`rate_limited` when it was the RPC); only one that could read nothing
-    at all fails, and leaves the scan's record untouched. Any other failure
-    moves the cursor past what was read, then is raised. A transaction read
-    that was no deposit is kept in `wallet_scanned` until the cursor passes
+    at all fails, and leaves the scan's record untouched. A transaction
+    that cannot be read — the RPC answers with an error for it, or its
+    balances do not read whole — is kept in `wallet_unreadable`, counted,
+    and read again on the next scans; it never ends this one. Any other
+    failure moves the cursor past what was read, then is raised. A
+    transaction read that was no deposit is kept in `wallet_scanned`
+    until the cursor passes
     it, so a scan cut short inside one block second never reads it again."""
     cluster = reads._cluster()
     team = team_addresses()
@@ -388,8 +486,14 @@ def scan() -> Json:
             done = calls = read = 0
             limited: solana.RateLimited | None = None
             for sig, at in everything:
-                if conn.execute("SELECT 1 FROM wallet_inflows WHERE signature = ? UNION ALL"
-                                " SELECT 1 FROM wallet_scanned WHERE signature = ?", (sig, sig)).fetchone():
+                # Only the scanner's own completion marker skips a
+                # signature. An inflow row alone is not proof the whole
+                # transaction was read: the x402 paywall writes its USDC
+                # sale leg directly, and the scanner still owes the
+                # transaction a read for any other leg (and owes a queued
+                # signature its cleanup). The (signature, asset) unique
+                # key keeps the paywall's leg, sale category and all.
+                if conn.execute("SELECT 1 FROM wallet_scanned WHERE signature = ?", (sig,)).fetchone():
                     through = max(through, at)
                     done += 1
                     continue
@@ -416,7 +520,30 @@ def scan() -> Json:
                     if read:
                         _save_cursor(conn, _cursor(since, through, everything[done:]))
                     raise
-                legs = read_deposit(tx, own, mint) if isinstance(tx, Mapping) else []
+                if not isinstance(tx, Mapping):
+                    # getTransaction answers null for a transaction it
+                    # cannot find yet. That is not a readable
+                    # non-deposit: keep the signature queued, like one
+                    # the RPC would not return, until it can be read.
+                    _unreadable(conn, sig, at, "transaction not found")
+                    unreadable += 1
+                    through = max(through, at)
+                    done += 1
+                    read += 1
+                    continue
+                try:
+                    legs = read_deposit(tx, own, mint)
+                except hand.HandError as exc:
+                    # Its balances do not read whole: this one transaction
+                    # is unreadable, never the scan. Kept and retried like
+                    # one the RPC would not return, so the deposits after
+                    # it are still read and filed.
+                    _unreadable(conn, sig, at, str(exc))
+                    unreadable += 1
+                    through = max(through, at)
+                    done += 1
+                    read += 1
+                    continue
                 memo, held = _screen(_memo(tx), sig) if legs else (None, 0)
                 rows = [{"signature": sig, "cluster": cluster, "asset": leg["asset"], "amount_raw": leg["amount_raw"],
                          "usd_micro": leg["usd_micro"], "sender": leg["sender"], "at": at, "seen_at": hand.now(),
@@ -456,7 +583,8 @@ def scan() -> Json:
 
 
 def _unreadable(conn, signature: str, at: float, error: str) -> None:
-    """One transaction the RPC would not return: kept, counted and logged,
+    """One transaction that could not be read — the RPC would not return
+    it, or its balances do not read whole: kept, counted and logged,
     never the end of the scan."""
     with hand.transaction(conn):
         conn.execute("INSERT INTO wallet_unreadable (signature, at, tries, error, seen_at) VALUES (?, ?, 1, ?, ?)"
@@ -517,6 +645,23 @@ def tag(signature: str, category: str, note: str | None, ref: str | None = None)
     return {"tagged": signature, "category": category, "legs": gone}
 
 
+def requeue(signature: str) -> Json:
+    """The operator gives an unreadable transaction its reads back: its
+    try count starts over, so the next scans read it again. The queue is
+    selected by signature, not by the cursor, so one the cursor has
+    passed is read too. For a deposit whose retries ran out before the
+    RPC recovered; without it, the week it sits in could never close."""
+    conn = db()
+    try:
+        with hand.transaction(conn):
+            gone = conn.execute("UPDATE wallet_unreadable SET tries = 0 WHERE signature = ?", (signature,)).rowcount
+    finally:
+        conn.close()
+    if not gone:
+        raise hand.Refused("no unreadable transaction with that signature is queued", rule="unknown")
+    return {"requeued": signature, "reads": UNREADABLE_TRIES}
+
+
 # --- the page -----------------------------------------------------------------------------------
 
 
@@ -564,9 +709,22 @@ def page(days: int = 7) -> Json:
 
     conn = db()
     try:
-        rows = [dict(r) for r in conn.execute("SELECT * FROM wallet_inflows WHERE at > ? AND at <= ? ORDER BY at, id", (since, until))]
-        cursor = conn.execute("SELECT through, updated_at FROM wallet_scan WHERE name = 'inflows'").fetchone()
-        bought = store.bought_since(conn, since) - store.bought_since(conn, until)
+        # One read snapshot for every ledger read below. The connection is
+        # autocommit, so separate reads could straddle a retry committing
+        # between them: the inflow rows read before it landed, the
+        # unreadable count after its row was deleted, and the page would
+        # call itself complete over a deposit it never listed, which
+        # close() would then freeze. A deferred BEGIN pins the snapshot
+        # at the first read, so the deposit is either listed or still
+        # counted unreadable; writers are not blocked (WAL).
+        conn.execute("BEGIN")
+        try:
+            rows = [dict(r) for r in conn.execute("SELECT * FROM wallet_inflows WHERE at > ? AND at <= ? ORDER BY at, id", (since, until))]
+            unreadable = conn.execute("SELECT COUNT(*) AS n FROM wallet_unreadable WHERE at > ? AND at <= ?", (since, until)).fetchone()["n"]
+            cursor = conn.execute("SELECT through, updated_at FROM wallet_scan WHERE name = 'inflows'").fetchone()
+            bought = store.bought_since(conn, since) - store.bought_since(conn, until)
+        finally:
+            conn.execute("ROLLBACK")
     finally:
         conn.close()
     scanned = float(cursor["through"]) if cursor else None
@@ -574,6 +732,13 @@ def page(days: int = 7) -> Json:
     # lags; what matters is that a scan ran within the hour before the page.
     if cursor is None or float(cursor["updated_at"]) < until - 3600:
         why.append("inflows")
+    if unreadable:
+        # A deposit the scan could not read is kept in wallet_unreadable
+        # and retried on later scans; until a retry records it, this
+        # window's income is understated, so the page is incomplete
+        # however fresh the scan is, and close() must not freeze it.
+        # Exhausted retries stay in the table and keep it incomplete.
+        why.append(f"inflows ({unreadable} unreadable)")
 
     income = {c: 0 for c in EARNED}
     apart = {"team": 0, "unclassified": 0}

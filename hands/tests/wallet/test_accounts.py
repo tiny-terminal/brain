@@ -410,16 +410,158 @@ class AccountsTest(Scratch):
             conn.close()
 
     def test_a_transaction_that_could_not_be_read_into_a_deposit_is_read_again(self):
-        # A token balance the RPC sent unreadable fails the scan; the next
-        # scan, given good data, must read it again and record the deposit.
+        # A token balance the RPC sent unreadable is kept unreadable,
+        # never the end of the scan; the next scan, given good data,
+        # must read it again and record the deposit.
         bad = usdc_tx(STRANGER, 1_000_000)
         bad["meta"]["postTokenBalances"][1]["uiTokenAmount"] = {"amount": "lots"}
         self.deposit(1, T0 - HOUR, bad)
-        with self.assertRaises(hand.HandError):
-            accounts.scan()
+        with self.assertLogs("teeny_hands.wallet.accounts", "WARNING"):
+            out = accounts.scan()
+        self.assertEqual((out["count"], out["unreadable"]), (0, 1))
+        self.assertEqual(self.rows(), [])
         self.ledger.txs[sig(1)] = usdc_tx(STRANGER, 1_000_000)
         self.assertEqual(accounts.scan()["count"], 1)
         self.assertEqual([r["signature"] for r in self.rows()], [sig(1)])
+
+    def test_a_deposit_whose_balances_do_not_pair_up_is_unreadable_not_dropped(self):
+        # The RPC sends one lamport balance per account key, token rows
+        # naming their mint and owner as addresses, and a meta object
+        # holding them. Read loosely, a postBalances list cut short
+        # truncated the pairing and Teeny's SOL counted as nothing, its
+        # own key respelled or missing bucketed the delta under a
+        # spelling no read matches, a team sender respelled filed its
+        # USDC as a tip, and a meta that is not an object crashed the
+        # read outside the unreadable channel. Each is unreadable here,
+        # read again on the next scan, never a deposit silently dropped
+        # as the cursor walks past it.
+        sol = sol_tx(STRANGER, 10**9)
+        sol["meta"]["postBalances"] = sol["meta"]["postBalances"][:1]
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(sol, OWN, USDC_MAINNET)
+        sol = sol_tx(STRANGER, 10**9)
+        sol["meta"]["preBalances"] = [*sol["meta"]["preBalances"], 777]
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(sol, OWN, USDC_MAINNET)
+        sol = sol_tx(STRANGER, 10**9)
+        sol["meta"]["postBalances"] = {"0": 5, "1": 6}
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(sol, OWN, USDC_MAINNET)
+        sol = sol_tx(STRANGER, 10**9)
+        sol["transaction"]["message"]["accountKeys"][1]["pubkey"] = f" {OWN} "
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(sol, OWN, USDC_MAINNET)
+        sol = sol_tx(STRANGER, 10**9)
+        del sol["transaction"]["message"]["accountKeys"][1]["pubkey"]
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(sol, OWN, USDC_MAINNET)
+        team = usdc_tx(TEAM, 30_000_000)
+        team["meta"]["preTokenBalances"][0]["owner"] = f" {TEAM} "
+        team["meta"]["postTokenBalances"][0]["owner"] = f" {TEAM} "
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(team, OWN, USDC_MAINNET)
+        usdc = usdc_tx(STRANGER, 1_000_000)
+        del usdc["meta"]["postTokenBalances"][1]["owner"]
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(usdc, OWN, USDC_MAINNET)
+        usdc = usdc_tx(STRANGER, 1_000_000)
+        usdc["meta"]["postTokenBalances"] = {"0": usdc["meta"]["postTokenBalances"][0]}
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(usdc, OWN, USDC_MAINNET)
+        usdc = usdc_tx(STRANGER, 1_000_000)
+        usdc["meta"] = "x"
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(usdc, OWN, USDC_MAINNET)
+        # Token lists missing or null are that recording absent, not a
+        # reading of no tokens: unreadable, never read as empty.
+        usdc = usdc_tx(STRANGER, 1_000_000)
+        usdc["meta"]["postTokenBalances"] = None
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(usdc, OWN, USDC_MAINNET)
+        usdc = usdc_tx(STRANGER, 1_000_000)
+        del usdc["meta"]["preTokenBalances"]
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(usdc, OWN, USDC_MAINNET)
+        # And the scan records nothing from the truncated SOL, keeps it
+        # unreadable for a later read, and still records the deposit
+        # after it: one unreadable transaction never stops the scan.
+        sol = sol_tx(STRANGER, 10**9)
+        sol["meta"]["postBalances"] = sol["meta"]["postBalances"][:1]
+        bad = self.deposit(1, T0 - 2 * HOUR, sol, to=OWN)
+        good = self.deposit(2, T0 - HOUR, usdc_tx(STRANGER, 1_000_000))
+        with self.assertLogs("teeny_hands.wallet.accounts", "WARNING"):
+            out = accounts.scan()
+        self.assertEqual((out["count"], out["unreadable"]), (1, 1))
+        self.assertEqual([r["signature"] for r in self.rows()], [good])
+        # Read whole on the next scan, the kept transaction is recorded.
+        self.ledger.txs[bad] = sol_tx(STRANGER, 10**9)
+        out = accounts.scan()
+        self.assertEqual((out["count"], out["unreadable"]), (1, 0))
+        self.assertEqual([r["signature"] for r in self.rows()], [good, bad])
+
+    def test_a_lookup_table_deposit_is_read_whole_not_truncated(self):
+        # A version-0 transaction's lamport balances are indexed by its
+        # account keys and then the addresses it loaded from lookup
+        # tables, writable first, then readonly. Read against the
+        # message keys alone, every such transaction read as truncated;
+        # paired over the full list, a SOL deposit to a loaded address
+        # is read, not dropped.
+        def alt_sol() -> dict[str, Any]:
+            return {
+                "meta": {"err": None,
+                         "preBalances": [10**10, 5_000_000, 10**9, 7],
+                         "postBalances": [10**10 - 10**9 - 5000, 5_000_000, 2 * 10**9, 7],
+                         "preTokenBalances": [], "postTokenBalances": [],
+                         "loadedAddresses": {"writable": [OWN], "readonly": [USDC_MAINNET]}},
+                "transaction": {"message": {
+                    "accountKeys": [{"pubkey": STRANGER, "signer": True},
+                                    {"pubkey": TEAM, "signer": False}],
+                    "instructions": []}},
+            }
+
+        legs = accounts.read_deposit(alt_sol(), OWN, USDC_MAINNET)
+        self.assertEqual([(leg["asset"], leg["amount_raw"], leg["sender"]) for leg in legs],
+                         [("SOL", 10**9, STRANGER)])
+        # Teeny's own key static, the loaded addresses after it: the
+        # balances past the message keys pair with the loaded writable
+        # and readonly addresses, and the static deposit still reads.
+        tx = alt_sol()
+        tx["transaction"]["message"]["accountKeys"][1] = {"pubkey": OWN, "signer": False}
+        tx["meta"]["loadedAddresses"] = {"writable": [TEAM], "readonly": [USDC_MAINNET]}
+        tx["meta"]["preBalances"] = [10**10, 10**9, 5_000_000, 7]
+        tx["meta"]["postBalances"] = [10**10 - 10**9 - 5000, 2 * 10**9, 5_000_000, 7]
+        legs = accounts.read_deposit(tx, OWN, USDC_MAINNET)
+        self.assertEqual([(leg["asset"], leg["amount_raw"]) for leg in legs], [("SOL", 10**9)])
+        # Balances cut short of the full list, a loaded address that is
+        # not one, and loaded addresses in no readable shape are
+        # unreadable, as a truncated pairing is.
+        tx = alt_sol()
+        tx["meta"]["postBalances"] = tx["meta"]["postBalances"][:3]
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(tx, OWN, USDC_MAINNET)
+        tx = alt_sol()
+        tx["meta"]["loadedAddresses"]["writable"] = [f" {OWN} "]
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(tx, OWN, USDC_MAINNET)
+        tx = alt_sol()
+        tx["meta"]["loadedAddresses"] = {"writable": OWN, "readonly": []}
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(tx, OWN, USDC_MAINNET)
+        # A jsonParsed answer carries the loaded addresses among its
+        # account keys instead, marked lookupTable, and sends no
+        # loadedAddresses: the same deposit reads the same.
+        tx = alt_sol()
+        del tx["meta"]["loadedAddresses"]
+        tx["transaction"]["message"]["accountKeys"] += [
+            {"pubkey": OWN, "signer": False, "source": "lookupTable"},
+            {"pubkey": USDC_MAINNET, "signer": False, "source": "lookupTable"}]
+        legs = accounts.read_deposit(tx, OWN, USDC_MAINNET)
+        self.assertEqual([(leg["asset"], leg["amount_raw"]) for leg in legs], [("SOL", 10**9)])
+        # An answer carrying both is read by its keys alone: the loaded
+        # addresses are never counted twice.
+        tx["meta"]["loadedAddresses"] = {"writable": [OWN], "readonly": [USDC_MAINNET]}
+        legs = accounts.read_deposit(tx, OWN, USDC_MAINNET)
+        self.assertEqual([(leg["asset"], leg["amount_raw"]) for leg in legs], [("SOL", 10**9)])
 
     def test_the_per_run_cap_never_skips_a_transaction_sharing_the_last_ones_second(self):
         # Three transactions in one block second, the cap at two: the cursor
@@ -489,6 +631,150 @@ class AccountsTest(Scratch):
         accounts.scan()
         self.at(T0 + 2 * HOUR)
         self.assertIn("inflows", accounts.page(7)["incomplete"])
+
+    def test_an_unreadable_deposit_in_the_window_makes_the_page_incomplete_and_unclosable(self):
+        # The scan keeps a deposit it cannot read in wallet_unreadable and
+        # walks on; the page must not call the week complete while that
+        # deposit is still unread, or close() would freeze a week missing
+        # it. A retry that reads it records the deposit and completes.
+        bad = usdc_tx(STRANGER, 1_000_000)
+        bad["meta"]["postTokenBalances"][1]["uiTokenAmount"] = {"amount": "lots"}
+        self.deposit(1, T0 - HOUR, bad)
+        with self.assertLogs("teeny_hands.wallet.accounts", "WARNING"):
+            accounts.scan()
+        got = accounts.page(7)
+        self.assertFalse(got["complete"])
+        self.assertEqual(got["incomplete"], ["inflows (1 unreadable)"])
+        with self.assertRaises(hand.Refused) as no:
+            accounts.close()
+        self.assertEqual(no.exception.detail["rule"], "incomplete")
+        self.assertEqual(accounts.closed_pages(), [])
+        self.ledger.txs[sig(1)] = usdc_tx(STRANGER, 1_000_000)
+        accounts.scan()
+        self.assertTrue(accounts.page(7)["complete"])
+
+    def test_a_retry_landing_mid_page_cannot_hide_the_deposit_from_both_reads(self):
+        # page() reads the inflow rows, then counts the unreadable ones.
+        # A retry committing between the two (the deposit recorded, its
+        # unreadable row deleted) must not leave the deposit in neither:
+        # the page reads one snapshot, so it stays incomplete, and the
+        # next page lists the deposit and completes.
+        bad = usdc_tx(STRANGER, 1_000_000)
+        bad["meta"]["postTokenBalances"][1]["uiTokenAmount"] = {"amount": "lots"}
+        self.deposit(1, T0 - HOUR, bad)
+        with self.assertLogs("teeny_hands.wallet.accounts", "WARNING"):
+            accounts.scan()
+        real_db = accounts.db
+        ledger = self.ledger
+        landed = []
+
+        class MidPageRetry:
+            # The page's connection, with the retry landing just before
+            # its unreadable count is read.
+            def __init__(self, conn):
+                self._conn = conn
+
+            def execute(self, sql, *args):
+                if not landed and "wallet_unreadable" in sql and "COUNT" in sql:
+                    landed.append(True)
+                    ledger.txs[sig(1)] = usdc_tx(STRANGER, 1_000_000)
+                    accounts.scan()
+                return self._conn.execute(sql, *args)
+
+            def close(self):
+                self._conn.close()
+
+        def db():
+            conn = real_db()
+            return conn if landed else MidPageRetry(conn)
+
+        with mock.patch.object(accounts, "db", db):
+            got = accounts.page(7)
+        self.assertEqual(landed, [True])
+        self.assertFalse(got["complete"])
+        self.assertEqual(got["incomplete"], ["inflows (1 unreadable)"])
+        self.assertEqual(got["inflows"], [])
+        after = accounts.page(7)
+        self.assertTrue(after["complete"])
+        self.assertEqual([row["signature"] for row in after["inflows"]], [sig(1)])
+
+    def test_an_exhausted_unreadable_deposit_waits_for_the_operator_to_requeue_it(self):
+        # Three unreadable reads spend the retry budget and the cursor
+        # moves past the deposit; a later scan no longer selects it, so
+        # even a recovered RPC cannot complete the week until the
+        # operator gives the signature its reads back.
+        bad = usdc_tx(STRANGER, 1_000_000)
+        bad["meta"]["postTokenBalances"][1]["uiTokenAmount"] = {"amount": "lots"}
+        self.deposit(1, T0 - HOUR, bad)
+        for _ in range(accounts.UNREADABLE_TRIES):
+            with self.assertLogs("teeny_hands.wallet.accounts", "WARNING"):
+                accounts.scan()
+        self.ledger.txs[sig(1)] = usdc_tx(STRANGER, 1_000_000)
+        accounts.scan()
+        got = accounts.page(7)
+        self.assertEqual(got["incomplete"], ["inflows (1 unreadable)"])
+        self.assertEqual(got["inflows"], [])
+        with self.assertRaises(hand.Refused) as no:
+            accounts.requeue(sig(9))
+        self.assertEqual(no.exception.detail["rule"], "unknown")
+        self.assertEqual(accounts.requeue(sig(1)), {"requeued": sig(1), "reads": accounts.UNREADABLE_TRIES})
+        accounts.scan()
+        self.assertTrue(accounts.page(7)["complete"])
+        self.assertTrue(accounts.close()["closed"])
+
+    def test_a_null_transaction_stays_unreadable_until_it_can_be_read(self):
+        # getTransaction answers null for a transaction it cannot find
+        # yet; that must not clear the queue as a readable non-deposit.
+        bad = usdc_tx(STRANGER, 1_000_000)
+        bad["meta"]["postTokenBalances"][1]["uiTokenAmount"] = {"amount": "lots"}
+        self.deposit(1, T0 - HOUR, bad)
+        with self.assertLogs("teeny_hands.wallet.accounts", "WARNING"):
+            accounts.scan()
+        self.ledger.txs[sig(1)] = None
+        with self.assertLogs("teeny_hands.wallet.accounts", "WARNING"):
+            accounts.scan()
+        got = accounts.page(7)
+        self.assertEqual(got["incomplete"], ["inflows (1 unreadable)"])
+        self.assertEqual(got["inflows"], [])
+        self.ledger.txs[sig(1)] = usdc_tx(STRANGER, 1_000_000)
+        accounts.scan()
+        self.assertTrue(accounts.page(7)["complete"])
+
+    def test_a_paywall_sale_does_not_complete_the_scanners_read(self):
+        # The x402 paywall writes its USDC sale leg straight into the
+        # ledger. That row is not the scanner having read the whole
+        # transaction: the scanner still reads it for the other legs,
+        # keeps the sale leg as written, and clears any queued row.
+        def mixed() -> dict[str, Any]:
+            tx = usdc_tx(STRANGER, 1_000_000)
+            tx["meta"]["postBalances"] = [5_000_000 - 2_005_000, 5_000_000 + 2_000_000]
+            return tx
+
+        def paywall_sale(n: int) -> None:
+            conn = accounts.db()
+            try:
+                with hand.transaction(conn):
+                    conn.execute("INSERT INTO wallet_inflows (signature, cluster, asset, amount_raw, usd_micro, sender, at, seen_at, category)"
+                                 " VALUES (?, 'mainnet', 'USDC', 1000000, 1000000, ?, ?, ?, 'sale')", (sig(n), STRANGER, T0 - HOUR, T0))
+            finally:
+                conn.close()
+
+        bad = mixed()
+        bad["meta"]["postTokenBalances"][1]["uiTokenAmount"] = {"amount": "lots"}
+        self.deposit(1, T0 - HOUR, bad)
+        self.deposit(2, T0 - HOUR, mixed())
+        paywall_sale(2)
+        with self.assertLogs("teeny_hands.wallet.accounts", "WARNING"):
+            accounts.scan()
+        paywall_sale(1)
+        self.ledger.txs[sig(1)] = mixed()
+        accounts.scan()
+        self.assertTrue(accounts.page(7)["complete"])
+        legs = {(row["signature"], row["asset"]): row["category"] for row in self.rows()}
+        self.assertEqual(legs, {(sig(1), "USDC"): "sale", (sig(1), "SOL"): "tip",
+                                (sig(2), "USDC"): "sale", (sig(2), "SOL"): "tip"})
+        accounts.scan()
+        self.assertEqual(len(self.rows()), 4)
 
     # --- closing the week ----------------------------------------------------------------------
 
