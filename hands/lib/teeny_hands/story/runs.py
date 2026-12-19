@@ -90,6 +90,15 @@ def record(body: Any) -> Json:
     at = body.get("at_unix")
     if not isinstance(at, (int, float)) or isinstance(at, bool):
         raise hand.HandError("at_unix is a number (unix seconds)")
+    try:
+        stamp = float(at)
+        # A time `runs` cannot write back is no time: an infinite at_unix
+        # (1e999 on the wire) stored whole sorts first in every listing and
+        # crashes iso() there, a NaN binds as NULL against the NOT NULL
+        # column, and a count past float range never converts at all.
+        store.iso(stamp)
+    except (OverflowError, OSError, ValueError):
+        raise hand.HandError("at_unix is a number (unix seconds)") from None
     outcome = body.get("outcome")
     if outcome not in OUTCOMES:
         raise hand.HandError(f"outcome is one of {', '.join(OUTCOMES)}")
@@ -102,7 +111,7 @@ def record(body: Any) -> Json:
     kind = body.get("kind") if body.get("kind") in ("run", "veto") else "run"
     published = body.get("published") if isinstance(body.get("published"), dict) else {}
     post_id = published.get("post_id") if isinstance(published.get("post_id"), str) else None
-    row = (run_id, float(at), body.get("slot") if isinstance(body.get("slot"), str) else None,
+    row = (run_id, stamp, body.get("slot") if isinstance(body.get("slot"), str) else None,
            0 if body.get("dry") is False else 1,
            body.get("seed") if isinstance(body.get("seed"), int) else None,
            1 if body.get("explore") else 0, outcome,

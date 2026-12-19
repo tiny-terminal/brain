@@ -70,6 +70,19 @@ class RunsTest(unittest.TestCase):
             self.assertEqual(code, 1, body)
             self.assertFalse(got["ok"])
 
+    def test_a_run_time_that_is_not_a_time_is_an_error_not_a_poison_row(self):
+        # An infinite at_unix (1e999 on the wire) used to be stored whole:
+        # it sorts first in every runs listing and crashes iso() there, so
+        # no run could be read back. A NaN bound as NULL against the NOT
+        # NULL column, and a count past float range never converted.
+        for at in (float("inf"), float("-inf"), float("nan"), 10**400, 1e15):
+            code, got = self.hand("record-run", body=record("bad", at))
+            self.assertEqual(code, 1, at)
+            self.assertFalse(got["ok"])
+        self.assertEqual(self.hand("runs")[1]["runs"], [])
+        self.assertTrue(self.hand("record-run", body=record("good", 100.0))[1]["recorded"])
+        self.assertEqual([r["id"] for r in self.hand("runs")[1]["runs"]], ["good"])
+
 
 if __name__ == "__main__":
     unittest.main()
