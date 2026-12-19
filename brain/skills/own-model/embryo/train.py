@@ -51,7 +51,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from clean import CHAT_PROMPTS, SYSTEM, explicit, harmful, keep, lr_at, with_system  # noqa: E402
+from clean import CHAT_PROMPTS, SYSTEM, batches_fit, explicit, harmful, keep, lr_at, with_system  # noqa: E402
 
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
@@ -64,6 +64,10 @@ THREADS = int(os.environ.get("THREADS", "16"))
 UNFROZEN = int(os.environ.get("UNFROZEN", "12"))
 SEQ, BS = int(os.environ.get("SEQ", "512")), int(os.environ.get("BS", "8"))
 CHAT_BS = int(os.environ.get("CHAT_BS", str(2 * BS)))  # pairs are short (<= 384 tokens), so twice the book batch
+if not batches_fit(BS, CHAT_BS):
+    sys.exit(f"BS={BS} and CHAT_BS={CHAT_BS}: a batch holds at least one row, so both "
+             "must be 1 or more — an empty book batch crashes stage 1, and an empty "
+             "chat batch only crashes stage 2, after stage 1 has trained and saved")
 LR1, LR2 = float(os.environ.get("LR1", "5e-5")), float(os.environ.get("LR2", "5e-5"))
 STEPS1, STEPS2 = int(os.environ.get("STEPS1", "300")), int(os.environ.get("STEPS2", "900"))
 MAX_MINUTES = float(os.environ.get("MAX_MINUTES", "18"))

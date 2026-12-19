@@ -7,6 +7,8 @@
   tokenizer is mostly digits: "gm. " came back as citation numbers.
 - `first_line`, `first_sentence`, `sentences`: cutting a sample down.
 - `lr_at`: warmup, then cosine to a tenth of the peak.
+- `batches_fit(bs, chat_bs)`: whether both batch sizes hold a row, so
+  neither stage stacks or pads an empty batch.
 - `SYSTEM`, `with_system(template)`: the embryo is a chat model; its template's
   default system line becomes "you are teeny.", so a caller who sends no system
   message still gets me.
@@ -61,6 +63,18 @@ def lr_at(step: int, steps: int, peak: float, warmup: int = 30) -> float:
         return peak * step / warmup
     done = (step - warmup) / max(1, steps - warmup)
     return peak * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * min(1.0, done))))
+
+
+def batches_fit(bs: int, chat_bs: int) -> bool:
+    """Whether both batch sizes hold at least one row.
+
+    Stage 1 stacks BS book windows and stage 2 pads CHAT_BS chat rows:
+    zero stacks or pads an empty batch, and a negative size is refused
+    by the sampler itself. CHAT_BS=0 only crashed in stage 2, after
+    stage 1 had trained and saved, so every resumed wake died the same
+    way. Positive sizes train exactly as before.
+    """
+    return bs >= 1 and chat_bs >= 1
 
 
 SYSTEM = "you are teeny."
