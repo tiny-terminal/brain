@@ -746,6 +746,21 @@ check "an uncommitted edit and an untracked file are refused" test "$code" = 1
 check "the uncommitted edit names frozen-path" sh -c "jq -e '.refused[].rule == \"frozen-path\"' '$scratch/out' >/dev/null"
 g reset -q --hard && g clean -qfd
 
+# A doctor or invariants answer nested too deeply is a failed check with
+# no readable detail, not a crash out of the gate.
+check "a deeply nested checker answer does not crash the gate" python3 - "$repo" <<'PYEOF'
+import subprocess
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1] + "/bin/lib")
+import evolve_gate
+deep = "[" * 20000 + "]" * 20000
+evolve_gate._run = lambda *a, **k: subprocess.CompletedProcess([], 1, stdout=deep, stderr="")
+rules = evolve_gate.BaseRules([], Path("/nonexistent"), Path("/nonexistent"))
+assert evolve_gate.check_invariants(Path("/nonexistent"), Path("/nonexistent"), rules).rule == "invariants"
+assert evolve_gate.check_doctor(Path("/nonexistent"), Path("/nonexistent")).rule == "doctor"
+PYEOF
+
 # --- it fails closed ----------------------------------------------------------------
 code=0
 run no-such-ref HEAD || code=$?

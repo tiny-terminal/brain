@@ -697,7 +697,7 @@ def check_invariants(gate_root: Path, copy: Path, rules: BaseRules) -> Refusal |
         return None
     try:
         missing = json.loads(proc.stdout).get("missing") or []
-    except (json.JSONDecodeError, AttributeError):
+    except (json.JSONDecodeError, AttributeError, RecursionError):
         missing = []
     detail = "bin/eval invariants failed"
     if missing:
@@ -797,7 +797,7 @@ def check_doctor(gate_root: Path, copy: Path) -> Refusal | None:
                   if c.get("status") == "fail"]
         if failed:
             detail += ": " + ", ".join(str(f) for f in failed)
-    except (json.JSONDecodeError, AttributeError):
+    except (json.JSONDecodeError, AttributeError, RecursionError):
         pass
     return Refusal(RULE_DOCTOR, detail[:MAX_CHECK_DETAIL])
 
