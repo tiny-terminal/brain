@@ -227,6 +227,34 @@ check "an unknown proof id is refused with exit 2" test "$code" = 2
 TEENY_ROOT="$root" "$repo/bin/proofs" --text >"$scratch/out.txt"
 check "--text prints a table" grep -q '^met .*L2.x_replies' "$scratch/out.txt"
 
+# A torn (non-UTF-8) diary chain or page is a refusal, not a crash: add()
+# catches Refused so the receipts still go out while the days wait.
+check "a torn diary chain or page is refused, not a crash" python3 - "$repo" "$scratch" <<'EOF'
+import sys
+from pathlib import Path
+repo, scratch = Path(sys.argv[1]), Path(sys.argv[2])
+sys.path[:0] = [str(repo / "bin" / "lib"), str(repo / "hands" / "lib")]
+import diary_days
+from teeny_hands import hand
+root = scratch / "diary-torn"
+(root / "days").mkdir(parents=True)
+(root / "days" / "chain.jsonl").write_bytes(b"\xff\n")
+try:
+    diary_days.verify(root)
+    raise AssertionError("torn chain verified")
+except hand.Refused:
+    pass
+line = diary_days.canonical({"seq": 1, "date": "2026-01-01", "sha256": "0" * 64,
+                             "prev": diary_days.GENESIS})
+(root / "days" / "chain.jsonl").write_text(line + "\n", encoding="ascii")
+(root / "days" / "2026-01-01.md").write_bytes(b"\xff")
+try:
+    diary_days.verify(root)
+    raise AssertionError("torn page verified")
+except hand.Refused:
+    pass
+EOF
+
 if [ "$failures" -gt 0 ]; then
   printf '%d failure(s)\n' "$failures" >&2
   exit 1
