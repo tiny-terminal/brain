@@ -118,12 +118,22 @@ export class MemoryTools {
     const found: { id: string; text: string }[] = [];
     let cursor: string | undefined;
     let scanned = 0;
+    let stalled = false;
+    const seen = new Set<string>();
     do {
       const page = await client.listLearnings({ limit: 200, ...(cursor ? { cursor } : {}) });
       for (const item of page.items) if (matches(query, item.text)) found.push({ id: item.id, text: item.text });
       scanned += page.items.length;
       cursor = page.next_cursor ?? undefined;
-    } while (cursor && scanned < FORGET_SCAN);
+      // A page that goes nowhere (empty, or a cursor already followed) would
+      // be read forever, or read again and count a match twice: the scan is
+      // incomplete, and an incomplete scan deletes nothing.
+      if (cursor && (page.items.length === 0 || seen.has(cursor))) stalled = true;
+      if (cursor) seen.add(cursor);
+    } while (cursor && !stalled && scanned < FORGET_SCAN);
+    if (stalled) {
+      return refuse(`the memories could not be listed whole (a page went nowhere), so I cannot tell how many match: nothing was deleted. Make the query more specific.`);
+    }
     if (cursor && found.length > 0) {
       return refuse(`more than ${FORGET_SCAN} memories are stored and I could not look through all of them, so I cannot tell how many match: nothing was deleted. Make the query more specific.`);
     }
