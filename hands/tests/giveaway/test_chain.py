@@ -30,6 +30,7 @@ from teeny_hands.wallet import solana
 VECTORS = json.loads((Path(__file__).parent / "fixtures" / "rewards_tx.json").read_text())
 SIG = "5" + "K" * 87
 CLOSE_SIG = "4" + "Q" * 87
+CLAIM_CLOSE_SIG = "6" + "M" * 87
 REPO = Path(__file__).resolve().parents[3]
 
 
@@ -105,6 +106,11 @@ class FakeCore:
         raise AssertionError(f"unexpected core call {method}")
 
 
+def parsed_tx(data: str, program: str = VECTORS["program_id"]) -> dict:    
+    """A getTransaction answer (jsonParsed) whose one instruction carries `data` (base58)."""
+    return {"transaction": {"message": {"instructions": [{"programId": program, "accounts": [], "data": data}]}}}
+
+
 def distribution_bytes(plan: dict, seed: str, closed: bool = False) -> bytes:
     if closed:
         return bytes([onchain.ACCOUNT_DISTRIBUTION_CLOSED, 1, 255])
@@ -125,6 +131,7 @@ class FakeRpc:
         self.height = 100
         self.status: dict | None = {"err": None, "confirmationStatus": "confirmed"}
         self.signatures: list[dict] = []
+        self.transactions: dict[str, dict] = {}
         self.calls: list[str] = []
 
     def __call__(self, method: str, params: list) -> Any:
@@ -142,6 +149,8 @@ class FakeRpc:
             return self.height
         if method == "getSignaturesForAddress":
             return self.signatures
+        if method == "getTransaction":
+            return self.transactions.get(params[0])
         raise AssertionError(f"unexpected RPC {method}")
 
 
@@ -393,8 +402,36 @@ class CloseTest(ChainCase):
         self.doubted(self.impl.close_distribution, self.close_plan())
         self.rpc.accounts[VECTORS["distribution"]] = distribution_bytes(self.plan(), VECTORS["seed_pubkey"], closed=True)
         self.rpc.signatures = [{"signature": CLOSE_SIG, "err": None}, {"signature": SIG, "err": None}]
+        self.rpc.transactions = {CLOSE_SIG: parsed_tx("9")}
         self.assertEqual(self.impl.close_distribution(self.close_plan()), {"tx": CLOSE_SIG})
-
+        
+    def test_a_close_in_doubt_ignores_a_newer_claim_close_signature(self):
+        # The close landed but execute never returned its signature; then a
+        # claimant closed their claim account to get its rent back. That
+        # transaction touches the distributor too, and it is newer than the
+        # close, so the newest signature is not the clawback's: the settle
+        # reads each candidate back until one carries the close instruction.
+        self.fake_core.execute_error = "timed out"
+        self.doubted(self.impl.close_distribution, self.close_plan())
+        self.fake_core.execute_error = None
+        self.rpc.accounts[VECTORS["distribution"]] = distribution_bytes(self.plan(), VECTORS["seed_pubkey"], closed=True)
+        self.rpc.signatures = [{"signature": CLAIM_CLOSE_SIG, "err": None}, {"signature": CLOSE_SIG, "err": None},
+                               {"signature": SIG, "err": None}]
+        self.rpc.transactions = {CLAIM_CLOSE_SIG: parsed_tx("8"), CLOSE_SIG: parsed_tx("9")}
+        self.assertEqual(self.impl.close_distribution(self.close_plan()), {"tx": CLOSE_SIG})
+        
+    def test_a_close_in_doubt_with_no_close_signature_stays_in_doubt(self):
+        # Only a claim-close touches the distributor since: nothing verifies
+        # as the close, so the round stays in_doubt instead of recording a
+        # signature that is not the clawback's.
+        self.fake_core.execute_error = "timed out"
+        self.doubted(self.impl.close_distribution, self.close_plan())
+        self.fake_core.execute_error = None
+        self.rpc.accounts[VECTORS["distribution"]] = distribution_bytes(self.plan(), VECTORS["seed_pubkey"], closed=True)
+        self.rpc.signatures = [{"signature": CLAIM_CLOSE_SIG, "err": None}]
+        self.rpc.transactions = {CLAIM_CLOSE_SIG: parsed_tx("8")}
+        self.doubted(self.impl.close_distribution, self.close_plan())
+        
 
 class VectorTest(unittest.TestCase):
     """The program's bytes, read the way distributor.ts reads them."""

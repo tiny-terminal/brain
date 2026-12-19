@@ -461,6 +461,49 @@ class CoreChain:
             return None
         return ok[0] if newest else ok[-1]
 
+       def _is_close(self, signature: str, program_id: str) -> bool:
+        """Whether `signature` is a CloseMerkleDistribution: one instruction
+        to the Rewards program carrying the single byte 8. A claimant closing
+        their claim account after the close touches the distributor too, so
+        the newest signature there is not always the close (docs/drops-schema.md,
+        "CloseMerkleClaim"). An unreadable answer is not a close: the caller
+        keeps looking, and when nothing verifies it stays in_doubt."""
+        try:
+            got = self.rpc("getTransaction", [signature, {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 0}])
+        except hand.HandError:
+            return False
+        tx = got.get("transaction") if isinstance(got, Mapping) else None
+        message = tx.get("message") if isinstance(tx, Mapping) else None
+        instructions = message.get("instructions") if isinstance(message, Mapping) else None
+        if not isinstance(instructions, list):
+            return False
+        for ix in instructions:
+            if not isinstance(ix, Mapping):
+                continue
+            if ix.get("programId") != program_id:
+                continue
+            data = ix.get("data")
+            if isinstance(data, str) and solana.b58decode(data) == bytes([IX_CLOSE]):
+                return True
+        return False
+
+    def _close_signature(self, plan: Mapping[str, Any]) -> str | None:
+        """The close's own signature among the distributor's, newest first.
+        The newest signature is not the close once a claimant has closed
+        their claim account after it, so each candidate is read back until
+        one carries the close instruction; none does, None."""
+        try:
+            rows = self.rpc("getSignaturesForAddress", [plan["distributor"], {"limit": SIGNATURE_PAGE, **FINALIZED}]) or []
+        except hand.HandError:
+            return None
+        for row in rows:
+            if not isinstance(row, Mapping) or row.get("err") is not None:
+                continue
+            signature = row.get("signature")
+            if signature and self._is_close(signature, plan["program_id"]):
+                return signature
+        return None
+
     def _in_doubt(self, conn: Any, attempt: Mapping[str, Any], what: str) -> None:
         _update(conn, attempt["id"], state="in_doubt")
         raise hand.HandError(f"{what} is in_doubt: attempt {attempt['id']} was sent and the chain does not show it yet,"
@@ -487,7 +530,7 @@ class CoreChain:
         what = f"round {plan['round_id']}'s clawback"
         state = self._distribution(attempt["distributor"])
         if state is None or state.get("closed"):
-            tx = attempt["tx"] or self._first_signature(attempt["distributor"], newest=True)
+            tx = attempt["tx"] or self._close_signature(plan)
             if not tx:
                 self._in_doubt(conn, attempt, what)
             _update(conn, attempt["id"], state="done", tx=tx)
