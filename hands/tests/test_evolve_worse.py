@@ -1394,5 +1394,18 @@ class HandOver(RoutedCase):
         self.assertEqual(len(wants.read_filed()), 1)
 
 
+class SurfaceThatIsNotAName(unittest.TestCase):
+    """A check whose surface is not a name (a torn record's list or
+    object) has no ledger of sends: share and kind_shares answer None,
+    as they do for a surface they do not know, instead of crashing on
+    the unhashable membership test."""
+
+    def test_a_surface_that_is_not_a_name_has_no_sends(self):
+        for surface in (["x"], {"name": "x"}):
+            self.assertIsNone(evolve_worse.sends(None, surface, 0.0, 1.0))
+            check = {"kind": "guard_holds", "surface": surface, "category": "link"}
+            self.assertIsNone(evolve_worse.kind_shares(check, None, 0.0, 1.0))
+
+
 if __name__ == "__main__":
     unittest.main()

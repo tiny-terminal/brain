@@ -201,7 +201,7 @@ def kind_shares(check: Mapping[str, Any], src: eo.Sources, since: float,
     when the surface has none or a ledger cannot be read."""
     surface = check.get("surface")
     if check.get("kind") != "guard_holds" or check.get("hold_direction", "outbound") != "outbound" \
-            or surface not in KINDS:
+            or not isinstance(surface, str) or surface not in KINDS:
         return None
     db = eo._Db(src.hands_db)
     try:
@@ -227,6 +227,8 @@ def sends(db: eo._Db, surface: str | None, since: float, until: float) -> int | 
     [SINCE, UNTIL); None for a surface with no ledger of its sends, and None
     when any read fails: the table list, a table's columns or its count. A
     table that does not exist yet (a hand that never sent) is zero."""
+    if surface is not None and not isinstance(surface, str):
+        return None  # a surface that is not a name has no ledger of sends
     surfaces = [surface] if surface else list(SENDS)
     if any(s not in SENDS for s in surfaces):
         return None
