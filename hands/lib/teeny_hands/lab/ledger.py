@@ -102,6 +102,8 @@ def _whole(value: Any, name: str, low: int, high: int) -> int:
 
 
 def _deadline(body: Mapping[str, Any], now: float) -> float:
+    if body.get("deadline_days") is not None and body.get("deadline") is not None:
+        raise hand.HandError('give only one of "deadline_days" and "deadline", not both')
     if body.get("deadline_days") is not None:
         return now + _whole(body["deadline_days"], "deadline_days", 1, MAX_DAYS) * DAY
     raw = body.get("deadline")

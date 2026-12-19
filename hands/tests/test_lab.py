@@ -63,7 +63,7 @@ class LabTest(unittest.TestCase):
     def test_propose_checks_its_fields(self):
         for bad in (body(surface="tiktok"), body(format="Not A Tag"), body(posts=0), body(posts=21),
                     body(deadline_days=31), body(deadline_days="²"), body(posts="²"), body(metric="views", surface="moltbook"), body(hypothesis=""),
-                    body(extra=1), {k: v for k, v in body().items() if k != "deadline_days"}):
+                    body(extra=1), body(deadline="2026-09-20"), {k: v for k, v in body().items() if k != "deadline_days"}):
             with self.assertRaises(hand.HandError, msg=bad):
                 ledger.propose(bad)
         out = ledger.propose(body(deadline_days=None, deadline="2026-09-20"), source="dream")
