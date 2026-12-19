@@ -68,7 +68,10 @@ export class SettingsStore {
   }
 
   get snapshot(): Readonly<StoredSettings> {
-    return this.data;
+    // A copy, not the live record: Readonly is compile-time only, and a
+    // caller mutating the returned models/registry/credentials would
+    // change the stored settings without a save (or a configChanged).
+    return structuredClone(this.data);
   }
 
   get agentTimeoutSecs(): number {
