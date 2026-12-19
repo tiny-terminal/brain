@@ -66,9 +66,22 @@ def _first_path(where: object) -> str:
     ([m67] ...)` or `./MEMORY.md,` as readily as the bare path."""
     words = str(where or "").split()
     path = words[0].strip("`'\"()[]<>") if words else ""
-    while path.startswith("./"):
-        path = path[2:]
     path = path.rstrip(".,;:!?`'\"()[]<>").lower()
+    # The same file under a doubled slash or a dot segment
+    # (`brain//MEMORY.md`, `brain/./MEMORY.md`,
+    # `brain/playbooks/../MEMORY.md`) is still the memory page:
+    # collapse empty and dot segments, and let a `..` cancel the
+    # segment before it, before comparing. A leading `..` climbs
+    # out of the repository and names no file here, so it is kept.
+    parts: list[str] = []
+    for part in path.split("/"):
+        if part in ("", "."):
+            continue
+        if part == ".." and parts and parts[-1] != "..":
+            parts.pop()
+        else:
+            parts.append(part)
+    path = "/".join(parts)
     # A citation of a line in the file (`brain/MEMORY.md:42`, `#L42`) names
     # the same file; the line is not part of the path.
     path = path.split("#", 1)[0]

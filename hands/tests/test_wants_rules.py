@@ -99,6 +99,18 @@ class SkipsThatLeanOnTheMemoryPage(unittest.TestCase):
             with self.subTest(where=where):
                 self.assertIsNotNone(wr.memory_skip_reason("already", where, "it is written down"))
 
+    def test_the_memory_file_under_a_doubled_slash_or_dot_segment_is_refused(self):
+        for where in ("brain//MEMORY.md", "brain/./MEMORY.md", "./brain//MEMORY.md",
+                      "brain/playbooks/../MEMORY.md", "brain//MEMORY.seed.md",
+                      "brain/./MEMORY.md:42"):
+            with self.subTest(where=where):
+                self.assertIsNotNone(wr.memory_skip_reason("already", where, "it is written down"))
+        # A path that climbs out, or lands elsewhere, still stands.
+        for where in ("../brain/MEMORY.md", "brain/playbooks/../SOUL.md",
+                      "brain//playbooks/morning.md"):
+            with self.subTest(where=where):
+                self.assertIsNone(wr.memory_skip_reason("already", where, "a file carries it"))
+
     def test_an_already_naming_no_file_is_refused(self):
         for where in ("", "   "):
             with self.subTest(where=repr(where)):
