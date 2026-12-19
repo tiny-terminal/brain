@@ -224,6 +224,12 @@ class SimilarityTest(Cli):
         self.assertEqual(repeats.similarity("new build https://a.example/1", "new build https://a.example/2"), 1.0)
         self.assertLess(repeats.similarity("the crab tracker found a hermit crab", "the crab tracker shipped today"),
                         repeats.NEAR_DUPLICATE)
+        # Words are not only a-z: an accented or non-Latin word is a word,
+        # so punctuation aside these say the same thing, and an accent is
+        # part of the word it sits on.
+        self.assertEqual(repeats.similarity("café au lait, again", "café au lait again!"), 1.0)
+        self.assertEqual(repeats.similarity("こんにちは、世界", "こんにちは 世界"), 1.0)
+        self.assertLess(repeats.similarity("résumé review", "resume review"), repeats.NEAR_DUPLICATE)
 
 
 class ExpireTest(Cli):

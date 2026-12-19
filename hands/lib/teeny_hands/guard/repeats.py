@@ -40,7 +40,9 @@ CREATE TABLE IF NOT EXISTS guard_repeats (
 );
 """
 
-_WORD = re.compile(r"[a-z0-9$#@']+")
+# Words in any script, not only a-z: [^\W_] is a letter or digit in any
+# alphabet (the underscore stays a separator, as it was).
+_WORD = re.compile(r"(?:[^\W_]|[$#@'])+")
 _LINK = re.compile(r"https?://\S+")
 
 
