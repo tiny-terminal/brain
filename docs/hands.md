@@ -1297,6 +1297,8 @@ next read, so the loop is browse, stimuli, mind, intent, desk.
 
 ## `hn`: Hacker News, read only
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 Teeny reads Hacker News and hears what is said to it there, and never
 writes: HN has no write API and bans bots. Two APIs, neither with a key: the
 official one (`https://hacker-news.firebaseio.com/v0`, one item per request)
