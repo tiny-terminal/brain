@@ -57,6 +57,23 @@ class RestTest(unittest.TestCase):
             self.api.call("GET", "/deep", auth=False)
         self.assertIn("sent something unreadable", str(caught.exception))
 
+    def test_a_429_wait_that_is_not_finite_is_no_wait_not_an_endless_one(self):
+        # Retry-After: inf (or 1e999) and a body wait that overflows to
+        # infinity used to come back as retry_after=inf, a wait no hand
+        # can honour. A finite body wait still counts under a bad header.
+        for path, headers, body, want in (
+            ("/inf-header", {"Retry-After": "inf"}, b'{"error": "slow down"}', None),
+            ("/huge-header", {"Retry-After": "1e999"}, b'{"error": "slow down"}', None),
+            ("/overflow-body", {}, b'{"error": "slow down", "retry_after_minutes": 1e308}', None),
+            ("/huge-int-body", {}, b'{"error": "slow down", "retry_after_seconds": 1' + b"0" * 400 + b"}", None),
+            ("/bad-header-good-body", {"Retry-After": "inf"},
+             b'{"error": "slow down", "retry_after_seconds": 5}', 5.0),
+        ):
+            _Handler.routes = {path: (429, headers, body)}
+            with self.assertRaises(RestError) as caught:
+                self.api.call("GET", path, auth=False)
+            self.assertEqual(caught.exception.retry_after, want, path)
+
     def test_an_error_answer_nested_too_deeply_is_a_plain_rest_error(self):
         _Handler.routes = {"/deep": (429, {"Content-Type": "application/json"},
                                      b'{"error": "slow down", "deep": ' + NESTED + b"}")}

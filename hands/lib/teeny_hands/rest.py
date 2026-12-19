@@ -21,6 +21,7 @@ What it promises, as hands/gh's client does:
 from __future__ import annotations
 
 import json
+import math
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -84,14 +85,24 @@ def _retry_after(headers: Any, parsed: Any) -> float | None:
     raw = headers.get("Retry-After") if headers is not None else None
     if raw:
         try:
-            return max(0.0, float(raw))
+            wait = float(raw)
         except ValueError:
             pass
+        else:
+            # "inf" / "1e999" parse as a wait that never ends; that is no
+            # wait the hand can honour, so fall through to the body.
+            if math.isfinite(wait):
+                return max(0.0, wait)
     if isinstance(parsed, Mapping):
         for key, scale in (("retry_after_seconds", 1.0), ("retry_after_minutes", 60.0)):
             value = parsed.get(key)
             if isinstance(value, (int, float)) and not isinstance(value, bool):
-                return max(0.0, float(value) * scale)
+                try:
+                    wait = float(value) * scale
+                except OverflowError:  # an integer too large to be a wait
+                    continue
+                if math.isfinite(wait):
+                    return max(0.0, wait)
     return None
 
 
