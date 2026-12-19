@@ -252,6 +252,37 @@ describe("loadReceipts", () => {
     expect(result.tally).toEqual([])
   })
 
+  it("reads the day files when the head is still zero or missing, instead of calling the chain empty", async () => {
+    // assemble never reports fewer receipts than the newest one it read
+    // (a head cached older than the files); a head at zero, or no
+    // head.json yet, is that same lag at its limit, not proof that the
+    // day files beside it hold nothing.
+    for (const head of [Response.json({ seq: 0 }), new Response(null, { status: 404 })]) {
+      vi.stubGlobal("fetch", async (url: string) => {
+        if (url.includes("head.json")) return head.clone()
+        if (url.includes("/git/trees/")) {
+          return Response.json({
+            tree: [
+              { path: "2026/11/2026-11-12.jsonl", type: "blob", mode: "100644" },
+              { path: "2026/11/2026-11-11.jsonl", type: "blob", mode: "100644" },
+            ],
+            truncated: false,
+          })
+        }
+        if (url.endsWith("/receipts/2026/11/2026-11-12.jsonl")) return new Response(DAY_TWO, { status: 200 })
+        if (url.endsWith("/receipts/2026/11/2026-11-11.jsonl")) return new Response(DAY_ONE, { status: 200 })
+        return new Response(null, { status: 404 })
+      })
+      const result = await loadReceipts()
+      expect(result.source).toBe("live")
+      if (result.source === "live") {
+        expect(result.head).toBe(5)
+        expect(result.latest.map((r) => r.seq)).toEqual([5, 4, 3, 2, 1])
+        expect(result.window?.complete).toBe(true)
+      }
+    }
+  })
+
   it("says unavailable when the receipts directory is missing but the head says receipts exist", async () => {
     vi.stubGlobal(
       "fetch",

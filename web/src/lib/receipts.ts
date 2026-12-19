@@ -206,8 +206,10 @@ export type Receipts =
 /**
  * The receipts as published: head.json for the count, the receipts/ listing
  * for the day files, and the newest `days` of those files for the latest few
- * and the tally. No head.json yet is a chain of zero; a head that cannot be
- * read is unavailable, never zero.
+ * and the tally. No head.json yet, or a head still at zero, is not by
+ * itself a chain of zero: the day files are read either way, and
+ * `assemble` raises the count to the newest receipt among them. A head
+ * that cannot be read is unavailable, never zero.
  */
 export async function loadReceipts(options: { latest?: number; days?: number } = {}): Promise<Receipts> {
   const url = `${DIARY_REPO_URL}/tree/main/receipts`
@@ -224,13 +226,13 @@ export async function loadReceipts(options: { latest?: number; days?: number } =
       return unavailable
     }
   }
-  if (!head) return { source: 'live', url, head, latest: [], latestX: [], tally: [] }
   const listing = await listTree(DIARY_REPO, 'receipts', REVALIDATE)
   // A listing that cannot be read is unavailable, never an empty live chain:
-  // the head above already says receipts exist, so showing zero of them as
-  // live would present a chain I could not read as one I did. A missing
-  // listing is the same contradiction: a 404 on the directory is not an
-  // empty chain either.
+  // showing zero receipts as live would present a chain I could not read
+  // as one I did. A missing listing is the same contradiction once the
+  // head says receipts exist; with no head and no directory there is no
+  // chain yet, and that zero is real.
+  if (listing.status === 'missing' && !head) return { source: 'live', url, head, latest: [], latestX: [], tally: [] }
   if (listing.status !== 'ok') return unavailable
   const paths = receiptFiles(listing.paths).slice(0, options.days ?? 14)
   const texts = await Promise.all(paths.map(async (path) => {
@@ -241,7 +243,12 @@ export async function loadReceipts(options: { latest?: number; days?: number } =
   // its window, so the tally stops at the first gap.
   const gap = texts.indexOf(null)
   const read = (gap === -1 ? texts : texts.slice(0, gap)).filter((text): text is string => text !== null)
-  return { source: 'live', url, ...assemble(head, read, options.latest ?? 5) }
+  const assembled = assemble(head, read, options.latest ?? 5)
+  // Day files exist but the ones that could not be read are the only
+  // place receipts could be, and the head does not name any either:
+  // that is an unread chain, not an empty one.
+  if (!assembled.head && gap !== -1) return unavailable
+  return { source: 'live', url, ...assembled }
 }
 
 /** How each kind reads: what Teeny did, and how a count of them reads. */
