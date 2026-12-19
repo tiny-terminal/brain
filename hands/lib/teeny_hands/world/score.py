@@ -137,7 +137,17 @@ def credit(series: Iterable[tuple], component: Component) -> dict[str, Any]:
     zero, and `rebased` says how many there were; `delta_log` then runs from
     the first row of the newest version.
     """
-    rows = sorted((r[0], float(r[1]), int(r[2]) if len(r) > 2 else 1) for r in series)
+    rows = []
+    for r in series:
+        try:
+            value = float(r[1])
+        except (TypeError, ValueError, OverflowError):
+            continue
+        version = r[2] if len(r) > 2 else 1
+        if not math.isfinite(value) or not isinstance(version, int) or isinstance(version, bool):
+            continue
+        rows.append((r[0], value, version))
+    rows.sort()
     if len(rows) < 2:
         return {"delta_log": 0.0, "credit": 0.0, "capped_days": 0, "steps": 0, "rebased": 0}
     total = 0.0
