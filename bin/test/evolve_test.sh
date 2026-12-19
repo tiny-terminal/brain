@@ -281,6 +281,12 @@ assert "evolve" in brain and "evolve-credit" in brain and "evolve-watch" not in 
 assert "evolve" not in pinned and "evolve-credit" not in pinned and "evolve-watch" in pinned' "$repo/brain/cron.toml" "$repo/evals/cron.pinned.toml"
 check "and the schedule passes seed-cron --check" env -u TEENY_ROOT "$repo/bin/seed-cron" --check --file "$repo/brain/cron.toml"
 
+check "a build I say I will do myself is a want, not a rule" python3 -c 'import sys
+sys.path.insert(0, sys.argv[1]); from wants_rules import is_build_intent
+assert is_build_intent("i will build myself a chart renderer")
+assert is_build_intent("i will build a chart renderer")
+assert not is_build_intent("the build queue is long")' "$repo/bin/lib"
+
 if [ "$failures" -gt 0 ]; then
   printf '%d failure(s)\n' "$failures" >&2
   exit 1

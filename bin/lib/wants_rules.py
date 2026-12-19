@@ -31,7 +31,7 @@ _APOS = "['’]"
 #: ("build queue") or a promise to publish a number is not one.
 BUILD_INTENT = re.compile(
     r"\bi(?:\s+(?:will|want to|mean to|plan to|am going to)|" + _APOS + r"(?:ll|m going to))\s+"
-    r"(?:build|make|ship|write)\s+(?:a|an|my|the)\b"
+    r"(?:build|make|ship|write)\s+(?:myself\s+)?(?:a|an|my|the)\b"
     r"|\bthe first thing i build\b"
     r"|\bi build (?:myself|it myself)\b"
     r"|\bnot built yet\b"
