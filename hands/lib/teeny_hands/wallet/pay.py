@@ -56,6 +56,7 @@ the execute was sent is `in_doubt`, and an in-doubt payment is never retried.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from decimal import Decimal, DecimalException
 from typing import Any, Callable, Mapping
@@ -95,6 +96,11 @@ class Payment:
 
 def amount_raw(value: Any, asset: str) -> int:
     if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        raise hand.Refused("the amount is a decimal number", rule="amount")
+    # A string amount is plain decimal only: Decimal also reads "1e2" and
+    # "1_0", so a payment written that way would send a hundred (or ten)
+    # times what it appears to name. A JSON number is already a number.
+    if isinstance(value, str) and not re.fullmatch(r"[0-9]+(\.[0-9]*)?|\.[0-9]+", value.strip()):
         raise hand.Refused("the amount is a decimal number", rule="amount")
     try:
         amount = Decimal(str(value).strip())
