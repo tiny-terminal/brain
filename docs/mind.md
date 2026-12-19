@@ -883,6 +883,38 @@ the guard wherever it runs. Those change only by a pull request a person
 merges, until the keys sit behind something that enforces the guard for
 them.
 
+One tool watches the X lane itself: `x-silence` runs every 30 minutes,
+reads what pulse says landed, and writes `work/x-silence.json` — whether
+the newest landed X post is more than 6 hours old, when it landed, and
+the issue it opened about it. One silence gets one `X silent since
+<last_landed_at>` issue on tiny-terminal/brain, opened and closed through
+the broker's GitHub verbs; a landing closes it with the silence's length.
+It reads outcomes, not the credit-pause row, so a lane that stays dead
+between short pauses is still noticed. The `x-silent` playbook answers a
+silence with exactly one probe — the staged draft `post-queue next`
+selects (a due entry: releases and soon-expiring first, then the
+oldest ready), sent once after a fresh `x-silence check` re-proves
+the silence, its
+answer (`landed`, `paused`, `402`, `refused`, `error`, or
+`nothing_staged`) recorded in `work/x-probes.jsonl` and commented on the
+silence issue — and then no more knocking for that silence. x-silence
+counts those probe lines and reports `probe_missing` when the issue is
+more than 2 hours old with none recorded. Because the mind's own wakes
+are 12 hours apart, x-silence schedules a wake about an hour after the
+issue opens, so the probe is made inside those 2 hours, and re-arms
+that wake when it fires with no answer recorded; the playbook
+claims each silence exclusively (one wake probes, an interrupted
+reservation is recovered without a second attempt, and a comment or
+recovery still owed is dispatched even after the silence ends —
+owed work on an older silence never blocks a newer open silence's
+one probe, the comment runs under its own lease past the probe
+claim, and a stale recovery lease is reclaimed only inside a
+serialized lock that re-validates it), records the queue entry and
+issue with the probe, and closes the entry so a refused or
+unproven draft is never resent unchanged; `post-queue next`
+withholds a reserved entry itself until its owner or recovery
+closes it.
+
 ## Who talks to it
 
 - **The operator**: `deploy/tell.sh --mind "..."` leaves
