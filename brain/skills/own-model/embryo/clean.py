@@ -22,7 +22,12 @@ from __future__ import annotations
 import math
 import re
 
-ADDRESS = re.compile(r"\b[1-9A-HJ-NP-Za-km-z]{32,44}\b|0x[0-9a-fA-F]{40}")
+# No upper bound and no word boundaries: a longer base58 token is a WIF
+# private key (51-52 characters) or a Solana secret or signature (87-88),
+# and a cap, or a \b anchor a glued neighbour (sig_..., ..._v2, a trailing
+# digit) removes, let those escape whole instead of matching. Only the
+# run's own alphabet decides; no English word runs 32 base58 characters.
+ADDRESS = re.compile(r"[1-9A-HJ-NP-Za-km-z]{32,}|0x[0-9a-fA-F]{40}")
 HANDLE = re.compile(r"@\w{2,}")
 PRICE = re.compile(r"\$0[.,]\d|\$\d+\.\d+\b|\$\d{1,3}(?:,\d{3})+\.\d+\b|\$\d[\d,.]*\s?[kmb]\b|market ?cap|mcap|\bfdv\b|\b\d[\d,.]*\s?(k|m|b)?\s?mc\b|supply",
                    re.IGNORECASE)
