@@ -66,6 +66,16 @@ def _num(value: float) -> int | float:
     return int(value) if value.is_integer() else value
 
 
+def _count(value: Any) -> int:
+    """An engagement count from a metrics row: the whole number it holds,
+    or 0 when the row is torn (an infinity, a NaN, or text where a count
+    belongs) -- one torn count must not lose the whole board."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def audience(conn: sqlite3.Connection) -> list[Json]:
     """Each AUDIENCE metric's latest value and its change over 1 and 7 days
     (absent when no snapshot is that old)."""
@@ -192,11 +202,14 @@ def x_writes(conn: sqlite3.Connection, since: float, until: float | None = None)
     ).fetchall()
     out = []
     for r in rows:
-        result = sum(int(r[k] or 0) for k in ("likes", "replies", "reposts", "quotes"))
+        result = sum(_count(r[k]) for k in ("likes", "replies", "reposts", "quotes"))
         item: Json = {"id": r["id"], "kind": r["kind"], "format": r["format"], "experiment": r["experiment"],
                       "text": _cut(r["text"]), "result": result, "checkpoint": r["checkpoint"], "at": r["created_at"]}
         if r["impressions"] is not None:
-            item["views"] = int(r["impressions"])
+            try:
+                item["views"] = int(r["impressions"])
+            except (TypeError, ValueError, OverflowError):
+                pass  # a torn impressions count is no views, not a lost board
         out.append(item)
     return out
 
@@ -236,7 +249,7 @@ def moltbook_writes(conn: sqlite3.Connection, since: float, until: float | None 
     ).fetchall()
     return [
         {"id": r["id"], "kind": r["kind"], "format": r["format"], "experiment": r["experiment"], "text": _cut(r["text"]),
-         "result": int(r["score"] or 0) + int(r["comment_count"] or 0), "checkpoint": r["checkpoint"], "at": r["at"]}
+         "result": _count(r["score"]) + _count(r["comment_count"]), "checkpoint": r["checkpoint"], "at": r["at"]}
         for r in rows
     ]
 

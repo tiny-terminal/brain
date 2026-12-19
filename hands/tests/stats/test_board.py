@@ -160,6 +160,22 @@ class BoardTest(unittest.TestCase):
         self.assertEqual([(w["id"], w["kind"], w["result"]) for w in out["best"]], [("p1", "post", 42), ("c1", "comment", 1)])
         self.assertEqual([g["format"] for g in out["formats"]], ["confession", "(comment)"])
 
+    def test_a_torn_engagement_count_is_none_not_a_lost_board(self):
+        # A metrics row torn to an infinity or to text (a count past float
+        # range on the wire, a hand-edited ledger) used to raise out of
+        # int() and lose the whole board; the genuine rows beside it
+        # still count, and the torn count reads as none.
+        self.x_post("1", 4, impressions=100)
+        self.x_post("2", float("inf"), impressions=float("inf"))
+        self.x_post("3", "torn", impressions="many", at=T0 - 2 * DAY)
+        out = board.board()["x"]
+        self.assertEqual(out["measured"], 3)
+        self.assertEqual([(w["id"], w["result"]) for w in out["best"]],
+                         [("1", 5), ("2", 1), ("3", 1)])
+        self.assertNotIn("views", out["best"][1])
+        self.assertNotIn("views", out["best"][2])
+        self.assertEqual(out["formats"], [{"format": "(post)", "n": 3, "avg": 2.3, "avg_views": 100}])
+
     def test_an_old_ledger_without_tag_columns_still_reads(self):
         conn = hand.db()
         conn.executescript(
