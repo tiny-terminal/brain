@@ -56,9 +56,27 @@ class FitOneTest(unittest.TestCase):
         value, _ = fit_one("é" * 20_000, 10_000)
         self.assertLessEqual(size(value), 10_000)
 
+    def test_a_mapping_with_many_entries_loses_its_last_entries(self):
+        value, cut = fit_one({f"k{i}": i for i in range(5000)}, 1_000)
+        self.assertTrue(cut)
+        self.assertLessEqual(size(value), 1_000)
+        self.assertEqual(list(value), [f"k{i}" for i in range(len(value))])
+
+    def test_a_nested_mapping_is_cut_not_dropped_whole(self):
+        value, cut = fit_one({"ok": True, "m": {f"k{i}": i for i in range(5000)}}, 1_000)
+        self.assertTrue(cut)
+        self.assertLessEqual(size(value), 1_000)
+        self.assertTrue(value["ok"])
+        self.assertEqual(list(value["m"]), [f"k{i}" for i in range(len(value["m"]))])
+
+    def test_an_entry_whose_key_alone_is_over_the_limit_goes(self):
+        value, cut = fit_one({"x" * 50_000: 1}, 1_000)
+        self.assertTrue(cut)
+        self.assertLessEqual(size(value), 1_000)
+
     def test_a_limit_nothing_can_meet_stops(self):
-        value, _ = fit_one({"ok": True, "n": 12345}, 2)
-        self.assertEqual(value, {"ok": True, "n": 12345})
+        value, _ = fit_one(12345, 2)
+        self.assertEqual(value, 12345)
 
 
 class FitTest(unittest.TestCase):
@@ -87,7 +105,7 @@ class FitTest(unittest.TestCase):
 
     def test_a_total_nothing_can_meet_stops(self):
         fitted, _ = fit({"a": {"n": 1}, "b": [1]}, 20_000, 1)
-        self.assertEqual(fitted, {"a": {"n": 1}, "b": []})
+        self.assertEqual(fitted, {"a": {}, "b": []})
 
 
 class CliTest(unittest.TestCase):

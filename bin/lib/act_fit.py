@@ -20,8 +20,10 @@ applied to each, fits TOTAL. One under the level is left whole and one over
 it is cut to it, so a small input is never cut while a big one could be,
 and no big one is cut more than another. Within an input, the longest list loses its last item
 (hands answer newest first, and `--limit`/`--max` keep the front too), so
-what the model reads is still JSON, in whole items. Only when no list is left
-to shorten is the longest string cut, with "..." on the end. Before, bin/act
+what the model reads is still JSON, in whole items. A mapping with many
+entries is a list by another name and loses its last entries the same way;
+only when neither is left to shorten is the longest string cut, with "..."
+on the end, and a small record's fields go only when nothing else can. Before, bin/act
 cut each input's text at 20,000 chars, which left the JSON broken and sent it
 to the model as one escaped string. Python 3.11 standard library only.
 """
@@ -65,6 +67,34 @@ def _strings(value: Any, path: tuple = ()):
             yield from _strings(item, path + (key,))
 
 
+def _dicts(value: Any, path: tuple = ()):
+    """(path, dict) for every non-empty dict in `value`, at any depth."""
+    if isinstance(value, dict):
+        if value:
+            yield path, value
+        for key, item in value.items():
+            yield from _dicts(item, path + (key,))
+    elif isinstance(value, list):
+        for i, item in enumerate(value):
+            yield from _dicts(item, path + (i,))
+
+
+def _drop_entries(value: Any, excess: int, many: bool) -> Any | None:
+    """`value` with the last entries of its widest mapping dropped, about
+    `excess` bytes of them, or None when no mapping may lose entries: with
+    `many`, only a mapping of over 32 entries (a list by another name, not
+    a record whose fields are its meaning) counts."""
+    dicts = [found for found in _dicts(value) if not many or len(found[1]) > 32]
+    if not dicts:
+        return None
+    _, widest = max(dicts, key=lambda found: (len(found[1]), size(found[1])))
+    freed = 0
+    while widest and freed < excess:
+        key = next(reversed(widest))
+        freed += size(key) + size(widest.pop(key)) + 2  # the colon and a comma
+    return value
+
+
 def _set(value: Any, path: tuple, new: Any) -> Any:
     if not path:
         return new
@@ -83,14 +113,19 @@ def shrink(value: Any, excess: int) -> Any | None:
         path, longest = max(lists, key=lambda found: size(found[1]))
         longest.pop()
         return value
+    smaller = _drop_entries(value, excess, many=True)
+    if smaller is not None:
+        return smaller
     strings = list(_strings(value))
-    if not strings:
-        return None
-    path, longest = max(strings, key=lambda found: len(found[1].encode()))
-    # Cut by characters; JSON escapes make a char at least a byte.
-    keep = max(0, len(longest) - len(ELLIPSIS) - max(excess, 1))
-    keep = min(keep, len(longest) - len(ELLIPSIS) - 1)
-    return _set(value, path, longest[:keep] + ELLIPSIS)
+    if strings:
+        path, longest = max(strings, key=lambda found: len(found[1].encode()))
+        # Cut by characters; JSON escapes make a char at least a byte.
+        keep = max(0, len(longest) - len(ELLIPSIS) - max(excess, 1))
+        keep = min(keep, len(longest) - len(ELLIPSIS) - 1)
+        return _set(value, path, longest[:keep] + ELLIPSIS)
+    # Nothing else can go: a record's last fields, or one entry whose key
+    # alone is longer than the limit (keys are not strings `_strings` sees).
+    return _drop_entries(value, excess, many=False)
 
 
 def fit_one(value: Any, limit: int) -> tuple[Any, bool]:
