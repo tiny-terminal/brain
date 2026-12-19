@@ -94,6 +94,107 @@ class Lab:
         return {"OPENHUMAN_CORE_URL": self.url, "OPENHUMAN_CORE_TOKEN": self.token}
 
 
+def _expansion_end(text: str, i: int) -> int | None:
+    """The index just past the expansion starting at I -- a command,
+    parameter or arithmetic expansion ($( ... ), ${ ... }, $(( ... )))
+    or a backquoted command -- or None when it never closes, as the
+    shell would refuse the line. Whitespace inside one is its own, so
+    SPINE_MODEL=$(printf m) is one word, not a torn expression and a
+    stray m); quotes and nested expansions inside are tracked so a
+    closer they quote does not end it early."""
+    stack: list[tuple[str, str]] = []  # (closer, quote to resume)
+    quote = ""
+    j = i
+    while j < len(text):
+        ch = text[j]
+        if quote:
+            if ch == quote:
+                quote = ""
+            elif ch == "\\" and quote == '"':
+                j += 1
+            elif quote == '"' and (text.startswith("$(", j) or text.startswith("${", j) or ch == "`"):
+                stack.append((")" if text.startswith("$(", j) else "}" if text.startswith("${", j) else "`", quote))
+                quote = ""
+                j += 1 if ch == "`" else 2
+                continue
+        elif text.startswith("$(", j) or text.startswith("${", j):
+            stack.append((")" if text[j + 1] == "(" else "}", ""))
+            j += 2
+            continue
+        elif ch == "`":
+            if stack and stack[-1][0] == "`":
+                _, quote = stack.pop()
+                if not stack:
+                    return j + 1
+            else:
+                stack.append(("`", ""))
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "\\":
+            j += 1
+        elif ch in "({":
+            stack.append((")" if ch == "(" else "}", ""))
+        elif ch in ")}":
+            if stack and stack[-1][0] == ch:
+                _, quote = stack.pop()
+                if not stack:
+                    return j + 1
+        j += 1
+    return None
+
+
+def _shell_words(text: str) -> list[str] | None:
+    """TEXT split the shell's way, each word kept in its own spelling:
+    quotes and expansions survive for the lab's spine.env to be sourced
+    as the live one was, a # starts a comment only where a word could
+    start (SPINE_MODEL=m#1 keeps its #), and an unterminated quote or
+    expansion is no words at all, as the shell would refuse the line."""
+    words: list[str] = []
+    word = ""
+    quote = ""
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote != "'" and (text.startswith("$(", i) or text.startswith("${", i) or ch == "`"):
+            # Before the quote branch: an expansion inside double quotes
+            # may quote again ("$(printf "m")"), and that inner quote
+            # must not close the outer one mid-word.
+            end = _expansion_end(text, i)
+            if end is None:
+                return None
+            word += text[i:end]
+            i = end - 1
+        elif quote:
+            word += ch
+            if ch == quote:
+                quote = ""
+            elif ch == "\\" and quote == '"' and i + 1 < len(text):
+                i += 1
+                word += text[i]
+        elif ch in "'\"":
+            quote = ch
+            word += ch
+        elif ch == "\\":
+            if i + 1 >= len(text):
+                return None
+            word += ch + text[i + 1]
+            i += 1
+        elif ch.isspace():
+            if word:
+                words.append(word)
+                word = ""
+        elif ch == "#" and not word:
+            break
+        else:
+            word += ch
+        i += 1
+    if quote:
+        return None
+    if word:
+        words.append(word)
+    return words
+
+
 def _read_env(path: Path) -> list[tuple[str, str]]:
     out = []
     try:
@@ -105,7 +206,35 @@ def _read_env(path: Path) -> list[tuple[str, str]]:
         if not text or text.startswith("#") or "=" not in text:
             continue
         key, _, value = text.partition("=")
-        out.append((key.strip().removeprefix("export ").strip(), value.strip()))
+        key = key.strip()
+        # spine.env is sourced by the shell (bin/spine), where a tab after
+        # export is the same export; only stripping "export " dropped a
+        # tab-exported model line from the lab while the live core read it.
+        # An export line may also carry several assignments
+        # (export SPINE_MODEL=m CORTEX_API_KEY=...): split it the shell's
+        # way and keep each assignment apart, so prepare's SPINE_KEYS
+        # filter sees every key and a CORTEX_* one cannot ride into the
+        # lab inside the model line's value.
+        if key.startswith("export") and key[6:7].isspace():
+            words = _shell_words(text)
+            if words is None:
+                continue
+            for word in words[1:]:
+                name, sep, val = word.partition("=")
+                if sep and name:
+                    out.append((name, val))
+            continue
+        # The plain spelling carries several assignments the same way
+        # (SPINE_MODEL=m CORTEX_API_KEY=<redacted> sets both when sourced), so
+        # split it too when every word is an assignment; a value with
+        # spaces that is not assignments keeps its old whole-line read.
+        words = _shell_words(text)
+        if words is not None and len(words) > 1:
+            pairs = [word.partition("=") for word in words]
+            if all(sep and name.isidentifier() for name, sep, _ in pairs):
+                out.extend((name, val) for name, _, val in pairs)
+                continue
+        out.append((key, value.strip()))
     return out
 
 

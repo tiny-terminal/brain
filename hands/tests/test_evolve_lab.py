@@ -265,6 +265,84 @@ class LabSpine(LabCase):
         self.assertEqual((folder / "secrets" / "openhuman.key").read_text(), key)
         self.assertEqual(first.token, second.token)
 
+    def test_a_tab_after_export_still_gives_the_lab_its_model(self):
+        # bin/spine sources spine.env, so export<TAB>SPINE_MODEL=... sets
+        # the live model; prepare must copy that line, not drop it for
+        # want of a space after export.
+        (self.root / "secrets" / "spine.env").write_text(
+            "export\tSPINE_MODEL=m-1\nexport\tLADDER_URL=http://ladder.invalid/v1\n"
+            "CORTEX_URL=http://127.0.0.1:3141\n")
+        folder = self.root / "lab"
+        lab.prepare(folder, self.root / "secrets")
+        model = (folder / "secrets" / "spine.env").read_text()
+        self.assertIn("SPINE_MODEL=m-1", model)
+        self.assertIn("LADDER_URL=http://ladder.invalid/v1", model)
+        self.assertNotIn("CORTEX", model)
+
+    def test_a_second_assignment_on_an_export_line_does_not_ride_into_the_lab(self):
+        # export SPINE_MODEL=m CORTEX_API_KEY=... is one shell line with
+        # two assignments; copying it whole would hand the lab the live
+        # memory store the SPINE_KEYS filter exists to keep out, in both
+        # the space and the tab spelling.
+        for sep in (" ", "\t"):
+            (self.root / "secrets" / "spine.env").write_text(
+                f"export{sep}SPINE_MODEL=m-1 CORTEX_API_KEY=live-key LADDER_URL=http://ladder.invalid/v1\n")
+            folder = self.root / ("lab-space" if sep == " " else "lab-tab")
+            lab.prepare(folder, self.root / "secrets")
+            model = (folder / "secrets" / "spine.env").read_text()
+            self.assertIn("SPINE_MODEL=m-1", model)
+            self.assertIn("LADDER_URL=http://ladder.invalid/v1", model)
+            self.assertNotIn("CORTEX", model)
+            self.assertNotIn("live-key", model)
+
+    def test_a_second_assignment_on_a_plain_line_does_not_ride_into_the_lab(self):
+        # The plain spelling sets both variables when bin/spine sources
+        # spine.env, so it must reach the SPINE_KEYS filter apart too.
+        (self.root / "secrets" / "spine.env").write_text(
+            "SPINE_MODEL=m-1 CORTEX_API_KEY=<redacted> LADDER_URL=http://ladder.invalid/v1\n")
+        folder = self.root / "lab-plain"
+        lab.prepare(folder, self.root / "secrets")
+        model = (folder / "secrets" / "spine.env").read_text()
+        self.assertIn("SPINE_MODEL=m-1", model)
+        self.assertIn("LADDER_URL=http://ladder.invalid/v1", model)
+        self.assertNotIn("CORTEX", model)
+        self.assertNotIn("live-key", model)
+
+    def test_an_export_line_keeps_its_hash_and_its_expansion(self):
+        # A # inside a value is part of the value, not a comment, and a
+        # quoted "$HOST" must reach the lab still expandable, not frozen
+        # as the literal characters; only the # after whitespace starts
+        # the comment, and what it hides stays out.
+        (self.root / "secrets" / "spine.env").write_text(
+            'export SPINE_MODEL=m#1 LADDER_URL="http://$HOST/v1" # CORTEX_API_KEY=live-key\n')
+        folder = self.root / "lab"
+        lab.prepare(folder, self.root / "secrets")
+        model = (folder / "secrets" / "spine.env").read_text()
+        self.assertIn("SPINE_MODEL=m#1", model)
+        self.assertIn('LADDER_URL="http://$HOST/v1"', model)
+        self.assertNotIn("CORTEX", model)
+        self.assertNotIn("live-key", model)
+
+    def test_an_export_line_keeps_a_command_substitution_whole(self):
+        # Whitespace inside $( ... ) is the substitution's own: splitting
+        # there wrote SPINE_MODEL=$(printf into the lab, which bash
+        # refuses, so the lab could not boot on a model line the live
+        # core reads fine. The same holds for ${ ... } defaults and
+        # arithmetic, and the assignment after one still reaches the
+        # SPINE_KEYS filter apart.
+        (self.root / "secrets" / "spine.env").write_text(
+            "export SPINE_MODEL=$(printf m-1) CORTEX_API_KEY=<redacted> "
+            "LADDER_URL=${LADDER_URL:-http://ladder.invalid/v1} "
+            "SPINE_CONTEXT_WINDOW=$((64 * 1024))\n")
+        folder = self.root / "lab-subst"
+        lab.prepare(folder, self.root / "secrets")
+        model = (folder / "secrets" / "spine.env").read_text()
+        self.assertIn("SPINE_MODEL=$(printf m-1)", model)
+        self.assertIn("LADDER_URL=${LADDER_URL:-http://ladder.invalid/v1}", model)
+        self.assertIn("SPINE_CONTEXT_WINDOW=$((64 * 1024))", model)
+        self.assertNotIn("CORTEX", model)
+        self.assertNotIn("live-key", model)
+
     def test_a_spine_that_exits_is_a_lab_error(self):
         os.environ["FAKE_SPINE_FAIL"] = "1"
         with self.assertRaises(lab.LabError) as caught:
