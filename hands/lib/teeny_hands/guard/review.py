@@ -104,12 +104,13 @@ def config(root: Path | None = None) -> dict[str, Any]:
     path = (root or hand.root()) / "evals" / "guard-review.toml"
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
+        releasable = tuple(c for c in raw.get("releasable", []) if isinstance(c, str) and c not in NEVER_RELEASE)
+        sample = float(raw.get("sample", 0.1))
+        max_age_hours = float(raw.get("max_age_hours", 6))
+    except (OSError, tomllib.TOMLDecodeError, TypeError, ValueError):
         return {"releasable": (), "sample": 1.0, "max_age_hours": 6.0}
-    releasable = tuple(c for c in raw.get("releasable", []) if isinstance(c, str) and c not in NEVER_RELEASE)
-    sample = float(raw.get("sample", 0.1))
     return {"releasable": releasable, "sample": min(1.0, max(0.0, sample)),
-            "max_age_hours": float(raw.get("max_age_hours", 6))}
+            "max_age_hours": max_age_hours}
 
 
 def _spine_model() -> str | None:
