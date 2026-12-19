@@ -110,6 +110,22 @@ class VultrTest(Scratch):
         self.assertIn("Insufficient", out["error"])
         self.assertEqual([r["status"] for r in self.orders()], ["failed"])
 
+    def test_an_order_whose_server_id_is_a_path_is_in_doubt_and_stores_nothing(self):
+        # The id in a provider's answer is the provider's text, and it
+        # names the file its one-time password is stored in: an id with
+        # slashes in it must not write that file outside secrets/vps/.
+        # The order may still have bought a server, so it is in_doubt
+        # and holds its slot, like an answer I cannot read.
+        self.configure(**OPEN)
+        self.vultr.route("POST", "/instances",
+                         {"instance": instance(id="/../../../escape", default_password=PASSWORD)})
+        code, out = self.cli("order", "--provider", "vultr", "--plan", "vc2-2c-4gb", "--reason", "first")
+        self.assertEqual(code, 1)
+        self.assertIn("in_doubt", out["error"])
+        self.assertEqual([r["status"] for r in self.orders()], ["in_doubt"])
+        self.assertFalse((self.root / "escape.json").exists())
+        self.assertFalse((self.root / "secrets" / "vps").exists())
+
     # --- the operator -----------------------------------------------------------------------
 
     def test_destroy_stops_only_a_server_this_hand_holds_and_drops_its_bill(self):

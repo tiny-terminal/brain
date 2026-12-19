@@ -92,7 +92,7 @@ def _region(name: str, value: str | None) -> str:
 
 
 def _server_id(value: str) -> str:
-    if not _SERVER.match(value or ""):
+    if not _SERVER.fullmatch(value or ""):
         raise hand.HandError("a server id is letters, digits, - and _")
     return value
 
@@ -143,6 +143,9 @@ def servers() -> Json:
 def _store_secrets(provider: str, server_id: str, taken: Mapping[str, str]) -> str:
     """What a provider showed once (a root password), kept for the operator
     in secrets/vps/<provider>-<server>.json, mode 600."""
+    # The id names the file: one a provider made up (with a slash or
+    # dots in it) must never choose a path outside secrets/vps/.
+    server_id = _server_id(server_id)
     folder = hand.secrets_dir() / "vps"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = folder / f"{provider}-{server_id}.json"
@@ -286,7 +289,7 @@ def order(provider: str | None, plan_id: str, reason: str, region: str | None = 
                 if status == "in_doubt":
                     raise hand.HandError(f"{exc}; order {row} is in_doubt: a person checks {name} before anything else") from None
                 raise
-            if "id" in made:
+            if "id" in made and _SERVER.fullmatch(made["id"]):
                 conn.execute("UPDATE vps_orders SET status = 'ordered', server_id = ?, updated_at = ? WHERE id = ?", (made["id"], hand.now(), row))
             elif "invoice" in made:
                 conn.execute("UPDATE vps_orders SET status = 'unfunded', invoice_id = ?, updated_at = ? WHERE id = ?", (made["invoice"], hand.now(), row))
