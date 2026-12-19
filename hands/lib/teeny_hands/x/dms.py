@@ -214,7 +214,7 @@ def _participant(conversation_id: str, me: str) -> str | None:
     """The other person in a one-to-one conversation (`<a>-<b>`); None for a
     group (`g…`) or anything else."""
     parts = conversation_id.split("-")
-    if len(parts) != 2 or not all(p.isdigit() for p in parts):
+    if len(parts) != 2 or not all(p.isascii() and p.isdigit() and len(p) <= 19 for p in parts):
         return None
     others = [p for p in parts if p != me]
     return others[0] if len(others) == 1 else None
