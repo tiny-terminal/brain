@@ -19,6 +19,8 @@ None of these need torch, so they run in CI.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import importlib.util
 import json
 import py_compile
@@ -53,6 +55,14 @@ class Prompts(unittest.TestCase):
         sample = load("sample")
         self.assertEqual(sample.ask("rewrite", "the meeting moved. \n"), "rewrite this in your voice: the meeting moved.")
         self.assertEqual(sample.ask("doom", ""), "post something doomer")
+
+    def test_doom_takes_no_text_instead_of_dropping_it(self):
+        sample = load("sample")
+        sample.load = lambda: self.fail("the model loaded for a refused doom text")
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as refused:
+                sample.main(["doom", "the moon"])
+        self.assertEqual(refused.exception.code, 2)
 
     def test_sentences_are_cut_one_at_a_time(self):
         text = "two days ago, it died on its own. i just wanted to watch. then the funeral home came.\nmore"

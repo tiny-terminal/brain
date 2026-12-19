@@ -90,6 +90,10 @@ def main(argv: list[str]) -> int:
     ap.add_argument("text", nargs="*")
     ap.add_argument("-n", type=_bounded(1, 100, "-n"), default=8)
     args = ap.parse_args(argv)
+    if args.mode == "doom" and args.text:
+        # Doom takes no topic: a text named beside it would be dropped
+        # by its template, and plain doom sampled in its place.
+        ap.error("doom takes no text")
     model, tok = load()
     for text in args.text or [""]:
         user = ask(args.mode, text)
