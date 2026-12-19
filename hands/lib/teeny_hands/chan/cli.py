@@ -23,10 +23,13 @@ def _bounded(low: int, high: int, what: str):
     def parse(value: str) -> int:
         if not (value.isascii() and value.isdigit()):
             raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
-        try:
-            number = int(value)
-        except ValueError:
-            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}") from None
+        # By significant digits, not padding: a zero-padded ordinary value
+        # ("0" * 5000 + "5") is 5, and a value wider than `high` is out of
+        # range without ever being converted past int()'s digit limit.
+        stripped = value.lstrip("0") or "0"
+        if len(stripped) > len(str(high)):
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        number = int(stripped)
         if not low <= number <= high:
             raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
         return number
