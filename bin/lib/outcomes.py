@@ -33,7 +33,7 @@ def status(entry: Mapping[str, Any]) -> str:
     said = str(entry.get("status"))
     result = entry.get("result") if isinstance(entry.get("result"), Mapping) else {}
     if said == "done":
-        return "dry run, not sent" if result.get("dry_run") else "done"
+        return "dry run, not sent" if result.get("dry_run") is True else "done"
     if said in ("refused", "error"):
         reason = " ".join(str(result.get("refused") or result.get("error") or result.get("stderr") or "").split())
         said = said if entry.get("do") in INWARD else f"{said}, not sent"
