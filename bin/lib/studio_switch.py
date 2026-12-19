@@ -144,8 +144,11 @@ def doctor(environ: Mapping[str, str] | None = None) -> tuple[str, str]:
     if not value:
         return "ok", f"off ({where}): the legacy playbooks and the mind's post_x post"
     path = secrets_file(environ)
-    writer = (environ.get("STUDIO_WRITER_MODEL") or _filed(path, "STUDIO_WRITER_MODEL") or "").strip()
-    judge = (_filed(path, "SAFETY_JUDGE_MODEL") or "").strip()
+    try:
+        writer = (environ.get("STUDIO_WRITER_MODEL") or _filed(path, "STUDIO_WRITER_MODEL") or "").strip()
+        judge = (_filed(path, "SAFETY_JUDGE_MODEL") or "").strip()
+    except SwitchError as exc:
+        return "fail", str(exc)
     if judge == writer:
         return "warn", (f"on ({where}), but SAFETY_JUDGE_MODEL is the writer's model ({writer or 'both the core default'}):"
                         " every live slot stays empty until the judges run on another model")
@@ -178,7 +181,12 @@ def main(argv: list[str]) -> int:
         print(f"{level} {what}")
         return 0
     if argv == ["models"]:
-        for route, model in models():
+        try:
+            found = models()
+        except SwitchError as exc:
+            print(f"[studio_switch] {exc}", file=sys.stderr)
+            return ERROR
+        for route, model in found:
             print(f"{route} {model}")
         return 0
     try:

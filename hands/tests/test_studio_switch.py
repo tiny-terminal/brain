@@ -98,6 +98,23 @@ class SwitchTest(unittest.TestCase):
         self.assertEqual(studio_switch.doctor({"TEENY_SECRETS": str(self.dir)})[0], "ok")
         self.assertEqual(self.cli("doctor").stdout.split()[0], "ok")
 
+    def test_an_unreadable_file_fails_the_doctor_and_models_even_when_the_environment_sets_studio(self):
+        # STUDIO from the environment never reads the file, but the doctor's
+        # judge check and `models` do: a file that is not text is their
+        # SwitchError too, answered as fail / ERROR, never a crash.
+        self.write(b"STUDIO_WRITER_MODEL=\xff\n")
+        env = {"TEENY_SECRETS": str(self.dir), "STUDIO": "1"}
+        level, what = studio_switch.doctor(env)
+        self.assertEqual(level, "fail")
+        self.assertIn("not UTF-8", what)
+        got = self.cli("doctor", env={"STUDIO": "1"})
+        self.assertEqual(got.stdout.split()[0], "fail")
+        self.assertNotIn("Traceback", got.stderr)
+        got = self.cli("models")
+        self.assertEqual(got.returncode, studio_switch.ERROR)
+        self.assertIn("not UTF-8", got.stderr)
+        self.assertNotIn("Traceback", got.stderr)
+
     def test_models_are_what_the_studio_asks_each_on_its_route(self):
         env = {"TEENY_SECRETS": str(self.dir)}
         self.write(b"STUDIO=0\n")
