@@ -3791,6 +3791,8 @@ Tables: `bounties`, `bounty_entries`. The playbooks: `bounty-open`
 
 ## `rent`: people Teeny rents on RentAHuman.ai
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 A person on [RentAHuman.ai](https://rentahuman.ai) does a thing in the world
 Teeny cannot (an absurd stunt, filmed, for a post) for a fixed price. The
 hand speaks RentAHuman's MCP tools over plain JSON-RPC (`POST /api/mcp`,

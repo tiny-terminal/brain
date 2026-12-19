@@ -28,6 +28,24 @@ from . import actions, store
 CANCEL_REASONS = ("not_enough_applicants", "applicants_not_fit", "task_no_longer_needed",
                   "budget_timing_requirements_changed", "other")
 
+def _bounded(low: int, high: int, what: str):
+    def parse(value: str) -> int:
+        # Plain digits only: int() also reads "1_0", "+5", " 5" and other
+        # scripts' digits, and past Python's digit limit it raises a
+        # ValueError argparse echoes whole. A value wider than `high`
+        # is out of range without ever being converted.
+        if not value.isascii() or not value.isdigit():
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        stripped = value.lstrip("0") or "0"
+        if len(stripped) > len(str(high)):
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        number = int(stripped)
+        if not low <= number <= high:
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        return number
+
+    return parse
+
 
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="hands/rent", description="People Teeny rents on RentAHuman.ai.")
@@ -45,17 +63,17 @@ def parser() -> argparse.ArgumentParser:
     verb("poll", lambda a, _: actions.poll(), "follow every open job (the pinned job)")
     verb("status", lambda a, _: actions.status(), "caps, spend, open jobs, wallet")
     verb("list", lambda a, _: actions.listing(a.status), "the jobs").add_argument("--status", choices=store.STATUSES)
-    verb("get", lambda a, _: actions.get(a.id), "one job").add_argument("id", type=int, metavar="ID")
+    verb("get", lambda a, _: actions.get(a.id), "one job").add_argument("id", type=_bounded(1, 2**62, "ID"), metavar="ID")
     humans = verb("humans", lambda a, _: actions.humans(a.skill, a.city, a.country, a.limit), "who is on RentAHuman")
     humans.add_argument("--skill")
     humans.add_argument("--city")
     humans.add_argument("--country")
-    humans.add_argument("--limit", type=int, choices=range(1, 51), default=10, metavar="1..50")
+    humans.add_argument("--limit", type=_bounded(1, 50, "--limit"), default=10, metavar="1..50")
     resolve = verb("resolve", lambda a, _: actions.resolve(a.id, a.outcome), "settle a pay in doubt (operator)")
-    resolve.add_argument("id", type=int, metavar="ID")
+    resolve.add_argument("id", type=_bounded(1, 2**62, "ID"), metavar="ID")
     resolve.add_argument("--as", dest="outcome", choices=("paid", "submitted"), required=True)
     cancel = verb("cancel", lambda a, _: actions.cancel(a.id, a.reason), "end an unhired bounty (operator)")
-    cancel.add_argument("id", type=int, metavar="ID")
+    cancel.add_argument("id", type=_bounded(1, 2**62, "ID"), metavar="ID")
     cancel.add_argument("--reason", choices=CANCEL_REASONS, default="task_no_longer_needed")
     return root
 
