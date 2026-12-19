@@ -227,6 +227,32 @@ check "an unknown proof id is refused with exit 2" test "$code" = 2
 TEENY_ROOT="$root" "$repo/bin/proofs" --text >"$scratch/out.txt"
 check "--text prints a table" grep -q '^met .*L2.x_replies' "$scratch/out.txt"
 
+# A diary chain naming a day that does not exist (2026-02-30) does not
+# verify, however well hash-chained (bin/lib/diary_days.py).
+if python3 - "$repo" "$scratch" <<'DIARYPY'
+import sys
+from pathlib import Path
+repo, scratch = Path(sys.argv[1]), Path(sys.argv[2])
+sys.path.insert(0, str(repo / "bin" / "lib"))
+sys.path.insert(0, str(repo / "hands" / "lib"))
+import diary_days as dd
+from teeny_hands import hand
+root = scratch / "diary-chain"
+(root / "days").mkdir(parents=True)
+page = "a day that never was\n"
+(root / "days" / "2026-02-30.md").write_text(page)
+line = dd.canonical({"seq": 1, "date": "2026-02-30", "sha256": dd.page_hash(page), "prev": dd.GENESIS})
+(root / "days" / "chain.jsonl").write_text(line + "\n")
+(root / "days" / "head.json").write_text(dd.canonical({"seq": 1, "hash": dd.line_hash(line)}) + "\n")
+try:
+    dd.verify(root)
+except hand.Refused:
+    pass
+else:
+    raise AssertionError("a chain for 2026-02-30 verified")
+DIARYPY
+then pass "a diary chain for a day that does not exist is refused"; else fail "a diary chain for a day that does not exist is refused"; fi
+
 if [ "$failures" -gt 0 ]; then
   printf '%d failure(s)\n' "$failures" >&2
   exit 1

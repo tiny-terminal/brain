@@ -74,6 +74,19 @@ def page_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _real_date(value: object) -> bool:
+    """Whether VALUE is a YYYY-MM-DD date that exists: 2026-02-30 and
+    2026-13-01 match the shape but are no day bin/reflect finished, and
+    no page a chain may carry."""
+    if not isinstance(value, str) or not DATE.fullmatch(value):
+        return False
+    try:
+        dt.date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
 def _today() -> str:
     return dt.datetime.fromtimestamp(hand.now(), dt.timezone.utc).strftime("%Y-%m-%d")
 
@@ -84,7 +97,7 @@ def source_pages() -> list[tuple[str, Path]]:
     today = _today()
     found = []
     for path in sorted(folder.glob("*.md")) if folder.is_dir() else []:
-        if DATE.fullmatch(path.stem) and path.stem < today:
+        if _real_date(path.stem) and path.stem < today:
             found.append((path.stem, path))
     return found
 
@@ -102,7 +115,7 @@ def verify(root: Path) -> tuple[int, str, set[str]]:
         except ValueError:
             raise hand.Refused("the days chain does not verify", at=f"chain.jsonl:{number}") from None
         if (not isinstance(entry, dict) or canonical(entry) != line or entry.get("seq") != seq + 1
-                or entry.get("prev") != prev or not DATE.fullmatch(str(entry.get("date")))):
+                or entry.get("prev") != prev or not _real_date(entry.get("date"))):
             raise hand.Refused("the days chain does not verify", at=f"chain.jsonl:{number}")
         page = root / DAYS_DIR / f"{entry['date']}.md"
         if not page.is_file() or page_hash(page.read_text(encoding="utf-8")) != entry.get("sha256"):
