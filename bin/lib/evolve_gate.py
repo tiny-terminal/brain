@@ -188,6 +188,22 @@ def _git_bytes(root: str | Path, *args: str) -> bytes:
     return proc.stdout
 
 
+def resolve_root(root: Path) -> Path:
+    """ROOT as the checkout's top level, or an error. Every path the gate
+    compares (the base tree, the diff, the candidate copy) is named from
+    the top level, but git answers some of those questions relative to
+    the directory it is run in: `git -C brain ls-tree BASE` lists only
+    brain/'s files under brain-relative names, and a copy of brain/ alone
+    has no brain/cron.toml for the cron checker. A --root inside the
+    checkout therefore used to refuse even the clean base, for rules the
+    candidate never broke. Normalising to the top level checks the whole
+    checkout the caller named, wherever inside it they pointed."""
+    out = _git(root, "rev-parse", "--show-toplevel").strip()
+    if not out:
+        raise GateError(f"no checkout at {root}")
+    return Path(out).resolve()
+
+
 def resolve_base(root: Path, base: str) -> str:
     """BASE as a commit id, or an error."""
     _git(root, "rev-parse", "--git-dir")
@@ -966,6 +982,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
+        root = resolve_root(root)
         base = resolve_base(root, args.base)
         head = None
         if args.head:

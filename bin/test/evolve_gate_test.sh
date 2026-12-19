@@ -761,6 +761,12 @@ code=0
 "$checker" >"$scratch/out" 2>"$scratch/err" || code=$?
 check "no arguments is a usage error" test "$code" = 2
 
+# A --root inside the checkout names the same checkout: the gate checks
+# the whole tree from its top level, so the clean base passes there too
+# instead of refusing it for the cron file its brain/-only copy lacked.
+check "a --root below the checkout root still checks the whole checkout" \
+  sh -c "'$checker' --root '$fx/brain' '$base' '$base' >/dev/null"
+
 if [ "$failures" -gt 0 ]; then
   printf '%d failure(s)\n' "$failures" >&2
   exit 1
