@@ -58,6 +58,22 @@ from teeny_hands.wallet import caps as wallet_caps  # noqa: E402
 
 Json = dict[str, Any]
 DAY = 86400
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A fallback marker naming `to` twice would flag a boot as the fallback only its last value names."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 WEEK = re.compile(r"(\d{4})-W(\d{2})")
 GEN_ID = re.compile(r"gen-\d{1,6}")
 #: Every category a hold can carry: the lexicon's, the judge's (and its
@@ -122,7 +138,7 @@ def _jsonl(path: Path) -> list[Json]:
     out = []
     for line in lines:
         try:
-            row = json.loads(line)
+            row = _loads(line)
         except (ValueError, RecursionError):
             continue
         if isinstance(row, dict):
@@ -426,7 +442,7 @@ def record_boot(commit: str | None = None, at: float | None = None) -> Json:
         got = subprocess.run(["git", "-C", str(root()), "rev-parse", "HEAD"], capture_output=True, text=True)
         commit = got.stdout.strip() if got.returncode == 0 else "unknown"
     try:
-        marker = json.loads((state() / "spine-fallback.json").read_text(encoding="utf-8"))
+        marker = _loads((state() / "spine-fallback.json").read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         marker = None
     fell_back = isinstance(marker, dict) and bool(marker.get("to")) and commit.startswith(str(marker["to"])[:12])

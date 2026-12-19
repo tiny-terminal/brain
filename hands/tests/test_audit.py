@@ -305,6 +305,15 @@ class AuditTest(unittest.TestCase):
         rows = [json.loads(line) for line in (self.root / "state" / "boots.jsonl").read_text().splitlines()]
         self.assertEqual(len(rows), 1)
 
+    def test_a_fallback_marker_that_names_to_twice_is_no_marker(self):
+        # A plain json load keeps the last duplicate: a marker naming
+        # `to` twice flagged a boot as the fallback only its second
+        # value names.
+        (self.root / "state" / "spine-fallback.json").write_text(
+            '{"to": "' + "d" * 40 + '", "to": "' + "b" * 40 + '"}')
+        row = audit.record_boot("b" * 40, at=NOW)
+        self.assertFalse(row["fallback"])
+
     def test_a_ledger_that_is_not_a_database_is_a_clean_error_not_a_traceback(self):
         self.db.close()
         (self.root / "state" / "hands.db").write_bytes(b"not a database, just text padding padding")
