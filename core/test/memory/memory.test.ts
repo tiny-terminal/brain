@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { decodeEvent, digest, itemId, nanos } from "../../src/memory/cortex.js";
 import { memoryHttp } from "../../src/memory/index.js";
-import { engineFile } from "../../src/memory/engine.js";
+import { engineFile, loadEngine } from "../../src/memory/engine.js";
 import { FAKE_KEY, startTestCore, type TestCore } from "../helpers.js";
 
 interface Event {
@@ -405,5 +406,23 @@ describe("memory_forget with a reason (the plugin's tool)", () => {
     const c = await client.storeLearning({ text: "third", learningKind: "other", confidence: 0.8 });
     await client.forget([c.id]);
     expect(cortex.forgot.at(-1)?.body.audit_note).toBe("teeny: forget");
+  });
+});
+
+describe("loadEngine", () => {
+  it("reads a torn stored engine as no engine, not a client built from it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "engine-"));
+    const write = (v: unknown) => writeFileSync(engineFile(dir), JSON.stringify(v));
+    write({ engine: "cortexdb", endpoint: "https://cortex.test", scope: "teeny" });
+    expect(loadEngine(dir)?.endpoint).toBe("https://cortex.test");
+    for (const torn of [
+      { engine: "cortexdb", endpoint: "" },
+      { engine: "cortexdb", endpoint: "   " },
+      { engine: "cortexdb", endpoint: "https://cortex.test", apiKeySealed: 5 },
+      { engine: "cortexdb", endpoint: "https://cortex.test", scope: 5 },
+    ]) {
+      write(torn);
+      expect(loadEngine(dir)).toBeUndefined();
+    }
   });
 });

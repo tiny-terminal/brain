@@ -31,7 +31,19 @@ export function saveEngine(stateDir: string, engine: StoredEngine): void {
 export function loadEngine(stateDir: string): StoredEngine | undefined {
   try {
     const parsed = JSON.parse(readFileSync(engineFile(stateDir), "utf8")) as Partial<StoredEngine>;
-    if (parsed.engine !== "cortexdb" || typeof parsed.endpoint !== "string") return undefined;
+    // Every field the client is built from, in the shape saveEngine
+    // wrote it: an empty endpoint, or a sealed key or scope that is not
+    // a string, is a torn file read as no engine — not a client pointed
+    // nowhere, and not a crash unsealing a number.
+    if (
+      parsed.engine !== "cortexdb" ||
+      typeof parsed.endpoint !== "string" ||
+      parsed.endpoint.trim() === "" ||
+      (parsed.apiKeySealed !== undefined && typeof parsed.apiKeySealed !== "string") ||
+      (parsed.scope !== undefined && typeof parsed.scope !== "string")
+    ) {
+      return undefined;
+    }
     return parsed as StoredEngine;
   } catch {
     return undefined;
