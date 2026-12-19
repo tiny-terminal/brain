@@ -873,8 +873,11 @@ def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
             continue
         try:
             py_compile.compile(str(test), doraise=True)
-        except py_compile.PyCompileError as exc:
-            refused.append(Refusal(RULE_HAND, f"new hand {name}'s test does not parse: {exc}"))
+        except (py_compile.PyCompileError, OSError) as exc:
+            # OSError too: a regular file where the test package's
+            # __pycache__ belongs makes py_compile fail writing the .pyc,
+            # and that is a refusal, not a crash with no JSON answer.
+            refused.append(Refusal(RULE_HAND, f"new hand {name}'s test cannot be compiled: {exc}"))
         entry = copy / "hands" / name
         if entry.is_file() and not entry.is_symlink() and name not in base_hand_rows:
             refused.append(Refusal(RULE_HAND,

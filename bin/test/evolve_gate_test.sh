@@ -726,6 +726,19 @@ printf 'def broken(\n' >"$fx/hands/tests/test_sparrow.py"
 commit
 refuses "a new hand whose test does not parse is refused" hand-contract
 
+# A regular file where the test package's __pycache__ belongs: compiling
+# the package's __init__ fails writing the .pyc (OSError, not a parse
+# error), and the gate refuses instead of crashing with no JSON answer.
+branch
+hand_sparrow
+mkdir -p "$fx/hands/tests/sparrow"
+printf '' >"$fx/hands/tests/sparrow/__init__.py"
+sed 's/parents\[1\]/parents[2]/' "$fx/hands/tests/test_sparrow.py" >"$fx/hands/tests/sparrow/test_sparrow.py"
+rm "$fx/hands/tests/test_sparrow.py"
+printf 'not a directory\n' >"$fx/hands/tests/sparrow/__pycache__"
+commit
+refuses "a new hand whose test package holds a file where __pycache__ belongs is refused" hand-contract
+
 # --- the gate leaves the candidate byte-for-byte unchanged ------------------------
 branch
 put brain/playbooks/morning.md "a change"
