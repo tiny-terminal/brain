@@ -36,6 +36,7 @@ Frozen with bin/: a candidate cannot change how it is selected.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Iterable, Mapping
 
 import evolve_outcomes as eo
@@ -102,7 +103,12 @@ def off_surface(item: Any, skip: Iterable[str]) -> str | None:
     its id, subject, text or files (`f:act_failed:moltbook-general`, a
     learning that says "moltbook pacing", brain/playbooks/moltbook-daily.md)."""
     said = " ".join(_texts(item)).lower()
-    return next((s for s in skip if s and s in said), None)
+    # The surface as its own word, not a substring of another: skipping x
+    # must not skip every learning that says "fix" or "next", and skipping
+    # mail must not skip one about email. A hyphen, colon or slash beside
+    # it still counts (`moltbook-general`, `brain/playbooks/moltbook-daily.md`).
+    return next((s for s in skip if s and re.search(
+        rf"(?<![a-z0-9]){re.escape(s.lower())}(?![a-z0-9])", said)), None)
 
 
 def gating_tasks(tasks: Iterable[str], skip: Iterable[str]) -> list[str]:
