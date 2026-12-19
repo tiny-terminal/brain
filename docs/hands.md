@@ -1651,6 +1651,8 @@ Errors carry Telegram's description, never a URL.
 
 ## `stats`: real numbers only
 
+--days is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 A post may quote a number only if it came from a `stats` row. The hand holds
 no key: it reads each source through the hand that holds it.
 
