@@ -32,16 +32,23 @@ from __future__ import annotations
 import re
 import sys
 
+#: A status code counts only where the text names it as one ("HTTP 402",
+#: "status: 503", "error 429"). A bare number is as likely a length or a
+#: count in the playbook's own failure ("the text is 402 characters") --
+#: read as payment, that lasting class would skip cron's retry and raise
+#: the provider alarm for a draft the provider never saw.
+_STATUS = r"(?:http(?:/\d(?:\.\d)?)?|status(?: code)?|error(?: code)?|returned|response)[:\s=]*"
+
 #: (class, pattern), first match wins. Read against the core's error text,
 #: e.g. "model error: local-openai returned HTTP 402 (insufficient_allowance)".
 CLASSES = (
-    ("payment", r"\b402\b|insufficient[_ ](?:allowance|credits?|balance|funds|quota)|payment required"),
-    ("auth", r"\b40[13]\b|invalid[_ ]api[_ ]key|api key not set|unauthori[sz]ed|forbidden|authentication failed"),
-    ("rate_limit", r"\b429\b|rate[_ -]?limit|too many requests"),
+    ("payment", _STATUS + r"402\b|insufficient[_ ](?:allowance|credits?|balance|funds|quota)|payment required"),
+    ("auth", _STATUS + r"40[13]\b|invalid[_ ]api[_ ]key|api key not set|unauthori[sz]ed|forbidden|authentication failed"),
+    ("rate_limit", _STATUS + r"429\b|rate[_ -]?limit|too many requests"),
     ("timeout", r"timed out|timeout|deadline exceeded"),
     ("connection", r"connection (?:refused|reset|closed)|could not connect|failed to connect|unreachable"
                    r"|no route to host|name resolution|dns error"),
-    ("server", r"\b5\d\d\b|bad gateway|service unavailable|internal server error|overloaded"
+    ("server", _STATUS + r"5\d\d\b|bad gateway|service unavailable|internal server error|overloaded"
                r"|stream ended|completion signal"
                # openclaw said status "error" and gave no reason (2026-12-02).
                r"|agent turn failed \(error\): error\s*$"),

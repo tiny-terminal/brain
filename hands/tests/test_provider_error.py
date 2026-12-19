@@ -47,7 +47,13 @@ class ProviderErrorTest(unittest.TestCase):
         for text in ("invalid params: message too long", "nothing to ask", "",
                      # an agent failure that names its reason is not the bare line
                      "agent turn failed (error): error in the playbook's own tool call",
-                     "agent turn failed (guardrails_not_loaded): teeny-guardrails is not loaded"):
+                     "agent turn failed (guardrails_not_loaded): teeny-guardrails is not loaded",
+                     # a bare number is a length or a count, not a status:
+                     # 402 characters must not read as a lasting payment
+                     # failure, nor 512 as a passing server one
+                     "the text is 402 characters, over the 280 limit",
+                     "the draft is 512 characters", "401 words in the draft",
+                     "429 posts queued"):
             with self.subTest(text=text):
                 self.assertIsNone(provider_error.classify(text))
 
