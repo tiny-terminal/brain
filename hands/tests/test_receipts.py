@@ -1288,6 +1288,30 @@ class DiaryDaysTest(ReceiptsCase):
         self.assertIn("does not verify", out["days"]["refused"])
         self.assertGreater(out["issued"], 0)
 
+    def test_a_chain_that_publishes_one_day_twice_does_not_verify(self):
+        # add() appends each finished day once, so a chain naming one
+        # date on two lines (hashes and head all consistent) is not a
+        # chain it wrote: verify() used to accept it, counting seq 2
+        # over a single published day.
+        clone = self.scratch / "dup-days"
+        days = clone / "days"
+        days.mkdir(parents=True)
+        page = "# Monday 14 September 2026\n\nquiet day.\n"
+        (days / "2026-09-14.md").write_text(page)
+        diary_days = receipts.diary_days
+        prev, lines = diary_days.GENESIS, []
+        for seq in (1, 2):
+            line = diary_days.canonical(
+                {"seq": seq, "date": "2026-09-14",
+                 "sha256": diary_days.page_hash(page), "prev": prev})
+            lines.append(line)
+            prev = diary_days.line_hash(line)
+        (days / "chain.jsonl").write_text("\n".join(lines) + "\n")
+        (days / "head.json").write_text(
+            diary_days.canonical({"seq": 2, "hash": prev}))
+        with self.assertRaises(receipts.hand.Refused):
+            diary_days.verify(clone)
+
     def test_the_preview_writes_the_pages_unscreened_and_asks_no_guard(self):
         self.pages()
         self.secrets("DIARY_PUBLISH=1\n")

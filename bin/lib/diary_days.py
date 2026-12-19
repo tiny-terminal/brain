@@ -102,7 +102,11 @@ def verify(root: Path) -> tuple[int, str, set[str]]:
         except ValueError:
             raise hand.Refused("the days chain does not verify", at=f"chain.jsonl:{number}") from None
         if (not isinstance(entry, dict) or canonical(entry) != line or entry.get("seq") != seq + 1
-                or entry.get("prev") != prev or not DATE.fullmatch(str(entry.get("date")))):
+                or entry.get("prev") != prev or not DATE.fullmatch(str(entry.get("date")))
+                # One page per day: add() never appends a date already in
+                # the chain, so a second line for a day is a chain it
+                # never wrote, however well its hashes line up.
+                or entry["date"] in dates):
             raise hand.Refused("the days chain does not verify", at=f"chain.jsonl:{number}")
         page = root / DAYS_DIR / f"{entry['date']}.md"
         if not page.is_file() or page_hash(page.read_text(encoding="utf-8")) != entry.get("sha256"):
