@@ -51,6 +51,18 @@ class ProviderErrorTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(provider_error.classify(text))
 
+    def test_a_bare_number_in_a_failure_is_not_an_http_status(self):
+        # A count that happens to look like a status code is the playbook's
+        # own failure, not the provider's: reading "402 words" as payment
+        # would mark it lasting and stop cron's quick retries.
+        for text in ("the draft was 402 words, over the limit",
+                     "wrote 401 of 500 words", "429 tokens in the prompt",
+                     "503 items in the queue", "403 followers"):
+            with self.subTest(text=text):
+                self.assertIsNone(provider_error.classify(text))
+        self.assertEqual(provider_error.classify("status 503 from the provider"), "server")
+        self.assertEqual(provider_error.classify("returned HTTP402"), "payment")
+
     def test_only_no_money_and_a_refused_key_are_lasting(self):
         self.assertEqual(set(provider_error.LASTING), {"payment", "auth"})
 

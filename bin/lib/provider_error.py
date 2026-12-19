@@ -35,13 +35,13 @@ import sys
 #: (class, pattern), first match wins. Read against the core's error text,
 #: e.g. "model error: local-openai returned HTTP 402 (insufficient_allowance)".
 CLASSES = (
-    ("payment", r"\b402\b|insufficient[_ ](?:allowance|credits?|balance|funds|quota)|payment required"),
-    ("auth", r"\b40[13]\b|invalid[_ ]api[_ ]key|api key not set|unauthori[sz]ed|forbidden|authentication failed"),
-    ("rate_limit", r"\b429\b|rate[_ -]?limit|too many requests"),
+    ("payment", r"\bhttp\s*402\b|\bstatus(?:\s+code)?\s*[:=]?\s*402\b|insufficient[_ ](?:allowance|credits?|balance|funds|quota)|payment required"),
+    ("auth", r"\bhttp\s*40[13]\b|\bstatus(?:\s+code)?\s*[:=]?\s*40[13]\b|invalid[_ ]api[_ ]key|api key not set|unauthori[sz]ed|forbidden|authentication failed"),
+    ("rate_limit", r"\bhttp\s*429\b|\bstatus(?:\s+code)?\s*[:=]?\s*429\b|rate[_ -]?limit|too many requests"),
     ("timeout", r"timed out|timeout|deadline exceeded"),
     ("connection", r"connection (?:refused|reset|closed)|could not connect|failed to connect|unreachable"
                    r"|no route to host|name resolution|dns error"),
-    ("server", r"\b5\d\d\b|bad gateway|service unavailable|internal server error|overloaded"
+    ("server", r"\bhttp\s*5\d\d\b|\bstatus(?:\s+code)?\s*[:=]?\s*5\d\d\b|bad gateway|service unavailable|internal server error|overloaded"
                r"|stream ended|completion signal"
                # openclaw said status "error" and gave no reason (2026-12-02).
                r"|agent turn failed \(error\): error\s*$"),
