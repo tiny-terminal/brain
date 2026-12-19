@@ -122,6 +122,26 @@ class SeedTest(StoryScratch):
         self.assertEqual(conn.execute("SELECT state FROM storylines WHERE key = 'rent'").fetchone()[0], "paid the first bill")
         conn.close()
 
+    def test_a_seed_state_or_next_that_is_not_text_is_named_not_a_crash(self):
+        # `seeds` checked the required fields as text but passed `state`
+        # and `next` through unchecked, and `seed` strips both: a seed
+        # written `next = 3` crashed seeding with AttributeError instead
+        # of naming the field. A `storyline` that is not a list of tables
+        # crashed the same check with TypeError.
+        path = self.root / "STORYLINES.toml"
+        head = ('[[storyline]]\nkey = "rent"\ntitle = "rent"\n'
+                'premise = "a bill of my own"\n'
+                'open_question = "can I cover it?"\n')
+        for bad in ("state = 3\n", 'next = ["the bill"]\n', "next = true\n"):
+            path.write_text(head + bad)
+            with self.assertRaises(hand.HandError, msg=bad):
+                store.seeds(path)
+        path.write_text("storyline = 3\n")
+        with self.assertRaises(hand.HandError):
+            store.seeds(path)
+        path.write_text(head + 'state = "unpaid"\nnext = "the first bill"\n')
+        self.assertEqual([i["key"] for i in store.seeds(path)], ["rent"])
+
     def test_the_cli_seeds_and_reads_state(self):
         code, out = self.run_hand("seed")
         self.assertEqual(code, 0, out)

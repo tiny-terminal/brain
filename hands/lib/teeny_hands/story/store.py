@@ -117,8 +117,11 @@ def seeds(path: Path | None = None) -> list[Json]:
         raise hand.HandError(f"no seed file at {path}") from exc
     except tomllib.TOMLDecodeError as exc:
         raise hand.HandError(f"{path.name} is not TOML: {exc}") from exc
+    listed = data.get("storyline") or []
+    if not isinstance(listed, list):
+        raise hand.HandError(f"{path.name}: storyline is a list of tables")
     out = []
-    for item in data.get("storyline") or []:
+    for item in listed:
         if not isinstance(item, dict):
             raise hand.HandError(f"{path.name}: a storyline is a table")
         key = item.get("key")
@@ -127,6 +130,12 @@ def seeds(path: Path | None = None) -> list[Json]:
         for field in ("title", "premise", "open_question"):
             if not isinstance(item.get(field), str) or not item[field].strip():
                 raise hand.HandError(f"{path.name}: {key} needs a {field}")
+        # `state` and `next` are optional, but `seed` strips them as text:
+        # one written as a number, a list or a bool is named here, not a
+        # crash there after this check has passed it.
+        for field in ("state", "next"):
+            if field in item and not isinstance(item[field], str):
+                raise hand.HandError(f"{path.name}: {key}'s {field} is a string")
         out.append(item)
     if len({i["key"] for i in out}) != len(out):
         raise hand.HandError(f"{path.name}: a key is used twice")
