@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_duns_is_taken_out(self):
+        self.assertEqual(scrub('firm 12-345-6789 ok'), 'firm [redacted] ok')
+        self.assertEqual(scrub('firm 98-765-4321 ok'), 'firm [redacted] ok')
+        self.assertEqual(scrub('firm 1-234-5678 ok'), 'firm 1-234-5678 ok')
+        self.assertEqual(scrub('firm 123-45-6789 ok'), 'firm 123-45-6789 ok')
+        self.assertEqual(scrub('firm 12-34-56789 ok'), 'firm 12-34-56789 ok')
+        self.assertEqual(scrub('firm 12-3456-789 ok'), 'firm 12-3456-789 ok')
+        self.assertEqual(scrub('firm 12-345-678 ok'), 'firm 12-345-678 ok')
+        self.assertEqual(scrub('firm 12-345-67890 ok'), 'firm 12-345-67890 ok')
+        self.assertEqual(scrub('firm A12-345-6789 ok'), 'firm A12-345-6789 ok')
+        self.assertEqual(scrub('firm 12-345-6789A ok'), 'firm 12-345-6789A ok')
+        self.assertEqual(scrub('firm 12/345/6789 ok'), 'firm 12/345/6789 ok')
+        self.assertEqual(scrub('firm 123456789 ok'), 'firm 123456789 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
