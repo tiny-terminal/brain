@@ -231,6 +231,33 @@ class Outcomes(unittest.TestCase):
         self.assertNotIn("example.com", json.dumps(heard))
         self.assertNotIn("handle", json.dumps(heard))
 
+    def test_a_ledger_row_that_names_a_key_twice_is_read_by_neither_value(self):
+        # Last-wins parsing would group this hold under "moltbook", file
+        # this heard title as not about Teeny with topic "torn", and list
+        # the cached story under its second title; a row that names a key
+        # twice is unreadable, the same as a row that is not JSON.
+        conn = sqlite3.connect(self.db)
+        conn.execute("INSERT INTO guard_holds (at, direction, kind, context, category, reason, held_by, text, status) "
+                     "VALUES (?, 'outbound', 'draft', ?, 'spam', 'torn context', 'screen', 'MY TORN DRAFT', 'pending')",
+                     (iso(NOW - DAY), '{"surface": "x", "surface": "moltbook"}'))
+        conn.execute("INSERT INTO listen_heard (source, ref, title, score, comments, extra, first_seen, last_seen) "
+                     "VALUES ('hn', '99', 'Torn extra story', 999, 0, ?, ?, ?)",
+                     ('{"about_me": true, "about_me": false, "topic": "torn"}', NOW - HOUR, NOW - HOUR))
+        conn.execute("INSERT INTO hn_cache VALUES ('item:99', 'item', ?, ?)",
+                     ('{"id": 99, "title": "Torn cached story", "title": "Torn cached story again", "score": 999, '
+                      '"time": %r}' % (NOW - DAY,), NOW))
+        conn.commit()
+        conn.close()
+        out = self.outcomes()
+        torn = [g for g in out["held_drafts"]["groups"] if g["reason"] == "torn context"]
+        self.assertEqual([g["surface"] for g in torn], [None])
+        heard = out["outside"]["heard"]
+        self.assertNotIn("Torn extra story", [t["title"] for t in heard["about_you"]])
+        self.assertIn({"title": "Torn extra story"}, heard["by_source"]["hn"])
+        self.assertNotIn("torn", json.dumps(heard["by_source"]))
+        self.assertEqual([s["title"] for s in out["outside"]["hacker_news"]],
+                         ["Show HN: a kettle that tweets"])
+
     def test_what_the_ears_heard_is_a_few_per_source_the_loudest_first(self):
         conn = sqlite3.connect(self.db)
         for i in range(20):

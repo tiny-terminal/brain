@@ -118,6 +118,18 @@ def epoch(value: Any) -> float | None:
     return None
 
 
+def _no_repeats(pairs: list[tuple[str, Any]]) -> Json:
+    """One object, refusing a key named twice: json.loads would keep only
+    its last value, so a ledger row claiming two surfaces, two topics or
+    two titles would be read as whichever came last."""
+    out: Json = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"{key!r} named twice")
+        out[key] = value
+    return out
+
+
 def _day(at: float) -> str:
     return dt.datetime.fromtimestamp(at, dt.timezone.utc).strftime("%Y-%m-%d")
 
@@ -267,7 +279,7 @@ def held_drafts(db: Ledgers, since: float) -> Json | None:
             continue
         total += 1
         try:
-            surface = json.loads(r["context"] or "{}").get("surface")
+            surface = json.loads(r["context"] or "{}", object_pairs_hook=_no_repeats).get("surface")
         except (ValueError, AttributeError):
             surface = None
         key = (surface, r["category"], r["held_by"], short(r["reason"], 140))
@@ -359,7 +371,7 @@ def heard(db: Ledgers, now: float) -> Json | None:
     about: list[Json] = []
     for r in rows:
         try:
-            extra = json.loads(r["extra"] or "{}")
+            extra = json.loads(r["extra"] or "{}", object_pairs_hook=_no_repeats)
         except ValueError:
             extra = {}
         extra = extra if isinstance(extra, dict) else {}
@@ -393,7 +405,7 @@ def outside(db: Ledgers, since: float, now: float) -> Json | None:
     stories = []
     for r in db.rows("SELECT value FROM hn_cache WHERE kind = 'item'"):
         try:
-            item = json.loads(r["value"])
+            item = json.loads(r["value"], object_pairs_hook=_no_repeats)
         except ValueError:
             continue
         if isinstance(item, dict) and item.get("title") and (item.get("time") or 0) >= since \
