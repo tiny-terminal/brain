@@ -116,10 +116,13 @@ def _count(env: Mapping[str, str], key: str) -> int:
     # `\d` also matches Unicode digits, which int would then read.
     if not re.fullmatch(r"[0-9]+", raw):
         raise SettingsError(f"{key} is a whole number")
-    try:
-        value = int(raw)
-    except ValueError:
-        raise SettingsError(f"{key} is a whole number") from None
+    # By significant digits, not padding: a zero-padded ordinary count
+    # ("0" * 5000 + "3") is 3, and a count wider than its ceiling is above
+    # it without ever being converted past int()'s digit limit.
+    stripped = raw.lstrip("0") or "0"
+    if len(stripped) > len(str(ceiling)):
+        raise SettingsError(f"{key} is above its ceiling of {ceiling}")
+    value = int(stripped)
     if value < 0 or (value == 0 and not zero):
         raise SettingsError(f"{key} must be above zero" + (" (or 0, never)" if zero else ""))
     if value > ceiling:
