@@ -3908,6 +3908,8 @@ Table: `deliveries` (in `state/deliveries.db`, not `hands.db`).
 
 ## `giveaway`: Tiny Drops, public $TINY rounds paid by code
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 Rounds anyone can enter by replying to the round post, paid from the giveaway
 pool (Solana wallet index 1, `m/44'/501'/1'/0'`), never Teeny's own wallet
 (the `giveaway-pool` fence, docs/governance.md). A model only opens a round
