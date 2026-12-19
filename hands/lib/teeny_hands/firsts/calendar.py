@@ -156,7 +156,11 @@ def rounds_due(conn: sqlite3.Connection, announced: Mapping[str, Any]) -> list[J
         if not series:
             continue
         last_date, value = series[-1]
-        before_day = (date.fromisoformat(last_date) - timedelta(days=ROUND_WINDOW_DAYS)).isoformat()
+        # The window runs back from today, not from the last row: a metric
+        # whose stats stopped months ago crossed its round number then, not
+        # this week, so its latest value is also the value a week ago and
+        # nothing is due.
+        before_day = (date.fromisoformat(today) - timedelta(days=ROUND_WINDOW_DAYS)).isoformat()
         earlier = [v for d, v in series if d <= before_day]
         if not earlier:
             continue
