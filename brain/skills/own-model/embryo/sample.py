@@ -75,11 +75,25 @@ def unique(lines: list[str]) -> list[str]:
     return out
 
 
+def threads() -> int:
+    # Plain digits only, like -n: int() also reads "1_0", "+8" and " 8",
+    # and "0" or "-1" is no thread count for torch to set. Refuse a value
+    # that is not one by name, before torch is even imported.
+    raw = os.environ.get("THREADS", "16")
+    stripped = raw.lstrip("0") or "0"
+    # A value wider than 1024 is out of range without ever being converted,
+    # so a THREADS past Python's digit limit is refused, not a traceback.
+    if not raw.isascii() or not raw.isdigit() or len(stripped) > 4 or not 1 <= int(stripped) <= 1024:
+        raise SystemExit("THREADS is a thread count, 1..1024")
+    return int(stripped)
+
+
 def load():
+    count = threads()
     import torch  # noqa: PLC0415
     from transformers import AutoModelForCausalLM, AutoTokenizer  # noqa: PLC0415
 
-    torch.set_num_threads(int(os.environ.get("THREADS", "16")))
+    torch.set_num_threads(count)
     name = os.environ.get("MODEL", "teenydroid/embryo")
     return AutoModelForCausalLM.from_pretrained(name).eval(), AutoTokenizer.from_pretrained(name)
 
