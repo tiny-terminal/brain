@@ -221,6 +221,18 @@ class DigestTest(Scratch):
         self.assertEqual(got["about_me"][0]["summary"], "openhuman is neat")
         self.assertEqual(got["about_me"][0]["topic"], "AI agents")
 
+    def test_a_sparse_rescan_keeps_the_title_and_links_it_heard(self):
+        # The same protection the extra fields get: a rescan that brings no
+        # title, url or link must not blank the ones already in the ledger.
+        ledger.record([{"source": "hn", "ref": "71", "title": "a story", "score": 30,
+                        "url": "https://example.com/71", "link": "https://news.example/item?id=71"}])
+        ledger.record([{"source": "hn", "ref": "71", "score": 35}])
+        got = ledger.digest(1, 5)["heard"]["hn"][0]
+        self.assertEqual(got["title"], "a story")
+        self.assertEqual(got["url"], "https://example.com/71")
+        self.assertEqual(got["link"], "https://news.example/item?id=71")
+        self.assertEqual(got["score"], 35)
+
 
 class CliTest(Scratch):
     def run_hand(self, *argv):

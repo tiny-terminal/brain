@@ -75,11 +75,17 @@ def record(items: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], float]:
                     if isinstance(kept, dict):
                         extra = {**{k: v for k, v in kept.items() if k in _EXTRA}, **extra}
                 extra = json.dumps(extra, ensure_ascii=False)
+                # Title and links keep what was heard too: a rescan that
+                # brings none (a story whose url is gone, a sparse topic
+                # hit) must not blank the row the digest reads back.
                 conn.execute(
                     "INSERT INTO listen_heard (source, ref, title, url, link, score, comments, extra, first_seen, last_seen)"
                     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-                    " ON CONFLICT (source, ref) DO UPDATE SET title = excluded.title, url = excluded.url,"
-                    " link = excluded.link, score = MAX(score, excluded.score),"
+                    " ON CONFLICT (source, ref) DO UPDATE SET"
+                    " title = COALESCE(NULLIF(excluded.title, ''), title),"
+                    " url = COALESCE(NULLIF(excluded.url, ''), url),"
+                    " link = COALESCE(NULLIF(excluded.link, ''), link),"
+                    " score = MAX(score, excluded.score),"
                     " comments = MAX(comments, excluded.comments), extra = excluded.extra, last_seen = excluded.last_seen",
                     (key[0], key[1], str(item.get("title") or ""), item.get("url"), item.get("link"),
                      _int(item.get("score")), _int(item.get("comments")), extra, now, now),
