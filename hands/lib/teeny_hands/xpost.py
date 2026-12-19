@@ -38,4 +38,10 @@ def post(text: str, anchor: str) -> Json:
         raise hand.Refused(f"hands/x post refused it: {answer.get('refused')}", **detail)
     if done.returncode != 0:
         raise hand.HandError(f"hands/x post: {answer.get('error', 'failed')}")
+    if answer.get("ok", True) is not True or answer.get("error") or answer.get("refused"):
+        # Exit 0 is not the whole answer: one that says not ok, or carries an
+        # error/refusal, posted nothing, whatever id it also carries. The
+        # callers record an announcement or open a vote on an id, so handing
+        # this back as a post would record a post that never went out.
+        raise hand.HandError(f"hands/x post: {answer.get('error') or answer.get('refused') or 'not ok'}")
     return answer

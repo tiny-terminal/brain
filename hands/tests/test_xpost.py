@@ -1,7 +1,8 @@
 """teeny_hands.xpost: a post through hands/x, whose answer is one JSON
 object. An answer that is JSON but not an object (a list, a string, a
 number) is a HandError here, not an AttributeError in the caller, which
-reads `dry_run` and `id` off the answer."""
+reads `dry_run` and `id` off the answer. An exit-0 answer that says not
+ok is a HandError too, not a post the caller records on its id."""
 
 import os
 import subprocess
@@ -35,6 +36,19 @@ class XpostAnswer(unittest.TestCase):
 
     def test_an_object_answer_is_returned_as_it_is(self):
         self.assertEqual(self.post_answering('{"dry_run": true}\n'), {"dry_run": True})
+
+    def test_a_not_ok_answer_is_no_post_whatever_id_it_carries(self):
+        for stdout in ('{"ok": false, "id": "123"}\n',
+                       '{"ok": "false", "id": "123"}\n',
+                       '{"error": "x said no", "id": "123"}\n',
+                       '{"refused": "guard", "id": "123"}\n'):
+            with self.subTest(stdout=stdout):
+                with self.assertRaises(hand.HandError):
+                    self.post_answering(stdout)
+
+    def test_an_ok_answer_with_an_id_is_returned_as_it_is(self):
+        self.assertEqual(self.post_answering('{"ok": true, "id": "123"}\n'),
+                         {"ok": True, "id": "123"})
 
 
 if __name__ == "__main__":
