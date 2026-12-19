@@ -78,7 +78,9 @@ def _toml_str(value: str) -> str:
 def prompt(brain: Path, playbook: str = "mentions", answer: str = ANSWER) -> str:
     """The playbook's body (after its +++ front matter) and the answer shape."""
     text = (brain / "playbooks" / f"{playbook}.md").read_text()
-    parts = text.split("+++")
+    # Only the first two +++ delimit the front matter (as in playbook.load);
+    # a +++ in the body is the body's own and everything after it stays.
+    parts = text.split("+++", 2)
     body = parts[2] if len(parts) >= 3 and not parts[0].strip() else text
     return body.strip() + "\n" + answer
 

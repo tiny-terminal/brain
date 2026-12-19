@@ -24,6 +24,10 @@ spec.loader.exec_module(core_config)  # type: ignore[union-attr]
 
 from teeny_hands import websites  # noqa: E402
 
+spec = importlib.util.spec_from_file_location("inbound_config", REPO / "bin" / "lib" / "inbound_config.py")
+inbound_config = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(inbound_config)  # type: ignore[union-attr]
+
 
 def automation_module():
     path = REPO / "bin" / "lib" / "core_sections" / "automation.py"
@@ -398,6 +402,15 @@ class CoreConfigTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             core_config.write(self.config, self.root)
         self.assertEqual(self.config.read_text(), "[agent]\nx = 1\n")
+
+    def test_the_inbound_prompt_keeps_a_playbook_body_past_a_plus_line(self):
+        playbooks = self.root / "playbooks"
+        playbooks.mkdir()
+        (playbooks / "mentions.md").write_text(
+            "+++\ndescription = \"mentions\"\n+++\nAnswer kindly.\n+++\nAnd never form-letter.\n")
+        got = inbound_config.prompt(self.root)
+        self.assertTrue(got.startswith("Answer kindly.\n+++\nAnd never form-letter.\n"))
+        self.assertIn("## the mentions", got)
 
     def test_drop_takes_subtables_and_arrays_of_tables(self):
         text = "[a]\nx = 1\n[a.b]\ny = 2\n[[a.c]]\nz = 3\n[ab]\nw = 4\n"
