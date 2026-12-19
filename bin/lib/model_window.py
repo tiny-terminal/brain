@@ -140,6 +140,20 @@ def ensure(models: Iterable[str], call: Call, listing: Callable[[], Any]) -> Jso
 # --- the real core and endpoint -------------------------------------------------------
 
 
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A core answer naming a key twice would be trusted on its last value when the registry is read and written back, and an endpoint listing naming `context_length` twice would register only its last window for a model."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 def _env_file(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
     try:
@@ -173,7 +187,7 @@ def oh_call(environ: dict[str, str]) -> Call:
         if done.returncode != 0:
             raise WindowError(f"{method}: {done.stderr.strip()[-200:] or f'exit {done.returncode}'}")
         try:
-            return json.loads(done.stdout or "null")
+            return _loads(done.stdout or "null")
         except ValueError as exc:
             raise WindowError(f"{method}: not JSON") from exc
 
@@ -194,7 +208,7 @@ def endpoint_listing(environ: dict[str, str]) -> Callable[[], Any]:
                                          headers={"authorization": f"Bearer {key}"} if key else {})
         try:
             with urllib.request.urlopen(request, timeout=LISTING_TIMEOUT) as response:
-                return json.loads(response.read() or b"{}")
+                return _loads(response.read() or b"{}")
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
             raise WindowError(f"the endpoint's listing could not be read ({type(exc).__name__})") from exc
 
