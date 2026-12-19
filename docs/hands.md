@@ -1595,6 +1595,8 @@ verbs belong to the operator and never to an agent. Reads are cached in
 
 ## `mail`: the only holder of the AgentMail key
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 Teeny's inbox (`AGENTMAIL_INBOX`) is on AgentMail (`https://api.agentmail.to/v0`,
 free plan: 100 e-mails a day). Subjects and bodies go through `check_fields`
 (surface `mail`: subject 200, body 10000).
