@@ -105,7 +105,7 @@ def memory_plugin(doc: dict) -> list[str]:
         if not isinstance(entry, dict) or entry.get("enabled") is not True:
             wrong.append(f"plugins.entries.{MEMORY_PLUGIN}.enabled is not true, but it owns the memory slot")
         paths = _walk(doc, "plugins.load.paths")
-        if not isinstance(paths, list) or not any(isinstance(p, str) and p.rstrip("/").endswith("/" + MEMORY_PLUGIN) for p in paths):
+        if not isinstance(paths, list) or not any(isinstance(p, str) and (p.rstrip("/") == "core/plugins/" + MEMORY_PLUGIN or p.rstrip("/").endswith("/core/plugins/" + MEMORY_PLUGIN)) for p in paths):
             wrong.append(f"plugins.load.paths does not load core/plugins/{MEMORY_PLUGIN}")
         config = entry.get("config") if isinstance(entry, dict) else None
         if not isinstance(config, dict):

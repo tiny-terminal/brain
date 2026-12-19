@@ -761,6 +761,7 @@ for broken in \
   'del(.plugins.allow[] | select(. == "teeny-cortexdb"))@@plugins.allow does not name teeny-cortexdb' \
   '.plugins.entries["teeny-cortexdb"].enabled = false@@plugins.entries.teeny-cortexdb.enabled is not true' \
   'del(.plugins.load)@@plugins.load.paths does not load core/plugins/teeny-cortexdb' \
+  '.plugins.load.paths = ["/tmp/evil/teeny-cortexdb"]@@plugins.load.paths does not load core/plugins/teeny-cortexdb' \
   '.plugins.entries["teeny-cortexdb"].config.apiKey = "cortex-key-fake"@@config.apiKey holds a secret value' \
   '.plugins.entries["teeny-cortexdb"].config.auth.bearer = "abc"@@config.auth.bearer holds a secret value' \
   '.plugins.entries["teeny-cortexdb"].config.url = "http://cortex.example.com:3141"@@config.url is not https or loopback' \
