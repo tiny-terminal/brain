@@ -56,6 +56,15 @@ class EnsureTest(unittest.TestCase):
         self.assertEqual([(e["id"], e["provider"], e["context_window"]) for e in core.registry[1:]],
                          [("claude-fable-5.2", "local-openai", 1000000), ("claude-opus-5.5", "local-openai", 1000000)])
 
+    def test_an_entry_whose_window_is_true_is_given_a_real_one(self):
+        core = FakeCore([{"id": "claude-fable-5.2", "provider": "local-openai",
+                          "context_window": True, "vision": True}])
+        out = model_window.ensure(["claude-fable-5.2"], core, self.listing)
+        self.assertEqual(out, {"added": {"claude-fable-5.2": 1000000}, "unknown": []})
+        self.assertEqual(core.registry[0]["context_window"], 1000000)
+        self.assertEqual(core.registry[0]["vision"], True)
+        self.assertEqual(len(core.registry), 1)
+
     def test_a_model_the_core_knows_costs_one_read_and_no_listing(self):
         core = FakeCore([GLM])
         self.assertEqual(model_window.ensure(["glm-5.3-flash", "", "glm-5.3-flash"], core, self.listing),
