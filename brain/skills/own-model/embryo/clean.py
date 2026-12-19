@@ -7,6 +7,8 @@
   tokenizer is mostly digits: "gm. " came back as citation numbers.
 - `first_line`, `first_sentence`, `sentences`: cutting a sample down.
 - `lr_at`: warmup, then cosine to a tenth of the peak.
+- `books_fit(train, hold, seq)`: whether the books hold one SEQ window on
+  each side, so stage 1 can draw and evaluate them at all.
 - `SYSTEM`, `with_system(template)`: the embryo is a chat model; its template's
   default system line becomes "you are teeny.", so a caller who sends no system
   message still gets me.
@@ -61,6 +63,19 @@ def lr_at(step: int, steps: int, peak: float, warmup: int = 30) -> float:
         return peak * step / warmup
     done = (step - warmup) / max(1, steps - warmup)
     return peak * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * min(1.0, done))))
+
+
+def books_fit(train_tokens: int, hold_tokens: int, seq: int) -> bool:
+    """Whether the books hold a SEQ window on each side of the split.
+
+    Stage 1 draws starts from randint(0, train - SEQ - 1), which needs
+    train > SEQ + 1, and evaluates on starts up to hold - SEQ - 1,
+    which needs hold > SEQ. Below that (an empty BOOKS folder, or one
+    small book whose 5% holdout is under SEQ) the run crashed in
+    eval_books/book_batch after the model was built, and a resumed run
+    crashed the same way every wake.
+    """
+    return seq >= 1 and train_tokens > seq + 1 and hold_tokens > seq
 
 
 SYSTEM = "you are teeny."

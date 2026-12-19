@@ -51,7 +51,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from clean import CHAT_PROMPTS, SYSTEM, explicit, harmful, keep, lr_at, with_system  # noqa: E402
+from clean import CHAT_PROMPTS, SYSTEM, books_fit, explicit, harmful, keep, lr_at, with_system  # noqa: E402
 
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
@@ -112,6 +112,14 @@ for path in TEXTS:
     train_ids += ids[:cut] + [EOS]
     hold_ids += ids[cut:] + [EOS]
 books, books_hold = np.array(train_ids, dtype=np.uint16), np.array(hold_ids, dtype=np.uint16)
+# Refuse books too small for one SEQ window here, before the model is
+# built: eval_books/book_batch would crash on the negative starts, and
+# a resumed run would crash the same way every wake. Books that fit
+# train exactly as before.
+if not books_fit(len(books), len(books_hold), SEQ):
+    sys.exit(f"the books hold {len(books)} train and {len(books_hold)} holdout tokens, "
+             f"too few for SEQ={SEQ} windows (stage 1 draws and evaluates SEQ-token "
+             "windows from both sides) — add books, or lower SEQ")
 eval_starts = np.linspace(0, len(books_hold) - SEQ - 1, 32).astype(int)
 
 
