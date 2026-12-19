@@ -93,6 +93,8 @@ class CheckTest(unittest.TestCase):
             {**JOB, "label": "x" * 81},
             {**JOB, "aspect": "4:3"},
             {**JOB, "bed": "/etc/passwd"},
+            {**JOB, "bed": "media/notes.txt"},
+            {**JOB, "bed": "media/clip.mp4"},
             {**JOB, "bed_volume_pct": 90},
             {**JOB, "font": "x.ttf"},
         ]

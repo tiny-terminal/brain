@@ -96,7 +96,8 @@ def check_cut(body: Any) -> dict[str, Any]:
     if aspect not in SIZES:
         raise CutError(f"aspect is one of {', '.join(SIZES)}")
     bed = body.get("bed")
-    if bed is not None and (not isinstance(bed, str) or not bed.startswith(("media/", "assets/"))):
+    if bed is not None and (not isinstance(bed, str) or not bed.startswith(("media/", "assets/"))
+                            or not bed.lower().endswith((".m4a", ".mp3", ".wav", ".aac", ".flac", ".ogg", ".opus"))):
         raise CutError("a bed is an audio file under media/ or assets/")
     volume = body.get("bed_volume_pct", 12)
     if isinstance(volume, bool) or not isinstance(volume, int) or not BED_VOLUME_PCT[0] <= volume <= BED_VOLUME_PCT[1]:
