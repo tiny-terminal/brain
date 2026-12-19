@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_vin_is_taken_out(self):
+        self.assertEqual(scrub('id 1HGCM82633A654321 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id WBA3A5C51CF123456 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 1HGCM82633A65432 ok'), 'id 1HGCM82633A65432 ok')
+        self.assertEqual(scrub('id 1HGCM82633A6543210 ok'), 'id 1HGCM82633A6543210 ok')
+        self.assertEqual(scrub('id 1hgcm82633a654321 ok'), 'id 1hgcm82633a654321 ok')
+        self.assertEqual(scrub('id 1IGCM82633A654321 ok'), 'id 1IGCM82633A654321 ok')
+        self.assertEqual(scrub('id 1OGCM82633A654321 ok'), 'id 1OGCM82633A654321 ok')
+        self.assertEqual(scrub('id 1QGCM82633A654321 ok'), 'id 1QGCM82633A654321 ok')
+        self.assertEqual(scrub('id Z1HGCM82633A654321 ok'), 'id Z1HGCM82633A654321 ok')
+        self.assertEqual(scrub('id 1HGCM82633A654321Z ok'), 'id 1HGCM82633A654321Z ok')
+        self.assertEqual(scrub('id 1HGCM-82633A654321 ok'), 'id 1HGCM-82633A654321 ok')
+        self.assertEqual(scrub('id 1HGCM82633 A654321 ok'), 'id 1HGCM82633 A654321 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
