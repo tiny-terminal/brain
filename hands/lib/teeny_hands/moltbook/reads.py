@@ -192,7 +192,15 @@ def _author_number(post: Mapping[str, Any], *keys: str) -> int | None:
     if isinstance(author, Mapping):
         for key in keys:
             value = author.get(key)
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
+            # A count is a finite whole number: int() of an infinite or NaN
+            # karma crashed the brief, a fractional one truncated, and a
+            # negative one read as a count below every karma floor.
+            # The range comes first: float() of a huge int (10**400)
+            # raises OverflowError before any bound could refuse it.
+            if (isinstance(value, (int, float)) and not isinstance(value, bool)
+                    and 0 <= value <= 10**12
+                    and value == value and abs(value) != float("inf")
+                    and float(value).is_integer()):
                 return int(value)
     return None
 
