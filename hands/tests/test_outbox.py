@@ -74,6 +74,31 @@ class Outbox(unittest.TestCase):
         self.assertEqual(outbox.answer(said, "host-1-ab"), ["out-1", "out-3"])
         self.assertEqual([u["id"] for u in outbox.unanswered()], ["out-2"])
 
+    def test_a_ledger_with_the_wrong_shape_reads_as_the_notes_still_held(self):
+        # outbox.json that parses but holds the wrong shape used to crash
+        # every sync (int("many"), a row that is not an object) or hand
+        # out an id no operator note can answer (next: -3 -> out--3) or
+        # one already held (next: 1.5 truncated to 1). The rows that are
+        # still notes keep their ids, the rest are re-ided past them.
+        self.write("kept.md", T0 - 3 * DAY)
+        self.write("torn.md", T0 - 3 * DAY)
+        ledger = self.root / "state" / "broker" / "outbox.json"
+        ledger.parent.mkdir(parents=True)
+        ledger.write_text(json.dumps({"next": "many", "notes": {
+            "kept.md": {"id": "out-7", "at": T0 - 3 * DAY, "answered": "yes"},
+            "torn.md": "oops",
+            "gone.md": {"id": "out-9", "at": "soon", "answered": None},
+            "huge.md": {"id": "out-11", "at": 10**309, "answered": None},
+        }}))
+        got = outbox.sync()
+        self.assertEqual([(r["name"], r["id"]) for r in got],
+                         [("kept.md", "out-7"), ("torn.md", "out-12")])
+        self.assertEqual([u["id"] for u in outbox.unanswered()], ["out-7", "out-12"])
+        for bad_next in (-3, 1.5, True, 1):  # 1 is positive but would re-issue out-7
+            ledger.write_text(json.dumps({"next": bad_next, "notes": {
+                "kept.md": {"id": "out-7", "at": T0 - 3 * DAY, "answered": None}}}))
+            self.assertEqual(outbox._load()["next"], 8)
+
     def test_re_counts_only_at_the_start_of_a_line(self):
         self.assertEqual(outbox.answered_ids("Re: OUT-4 thanks\nsee re: out-5 later\n  re: out-6"), ["out-4", "out-6"])
         self.assertEqual(outbox.answered_ids("nothing here"), [])
