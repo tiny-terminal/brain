@@ -31,6 +31,15 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_tanzanian_nida_is_taken_out(self):
+        self.assertEqual(scrub('id 19900101123456789012 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 20051231222233334444 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 1990010112345678901 ok'), 'id 1990010112345678901 ok')
+        self.assertEqual(scrub('id 199001011234567890123 ok'), 'id 199001011234567890123 ok')
+        self.assertEqual(scrub('id 18900101123456789012 ok'), 'id 18900101123456789012 ok')
+        self.assertEqual(scrub('id 19901301123456789012 ok'), 'id 19901301123456789012 ok')
+        self.assertEqual(scrub('id 19900132123456789012 ok'), 'id 19900132123456789012 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
