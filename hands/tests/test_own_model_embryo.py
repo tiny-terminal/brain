@@ -95,7 +95,7 @@ class ChatEmbryo(unittest.TestCase):
         self.assertEqual(clean.tidy("\U0001F604 the rack is hot, a holder. ship it \u2014 now #ai"), "the rack is hot. ship it, now")
 
     def test_lines_past_innuendo_or_about_real_harm_never_train(self):
-        self.assertTrue(clean.explicit("pressed against her thigh"))
+        self.assertTrue(clean.explicit("pressed against her thigh")); self.assertTrue(clean.explicit("masturbation by the rack")); self.assertTrue(clean.explicit("masturbating in the server room")); self.assertTrue(clean.explicit("he masturbates to the hum of the fans"))
         self.assertFalse(clean.explicit("say dick as calmly as quarterly revenue"))
         # round 3's roast described a sex act in words that pass one by one
         self.assertTrue(clean.explicit("paying for the privilege of being fucked by a dead robot"))
