@@ -57,6 +57,22 @@ from teeny_hands import hand
 Json = dict[str, Any]
 
 FLAG = "MEMORY_PUBLISH"
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A head naming `seq` or `hash` twice could state the chain it is checked against only in its last values."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 MEMORY_DIR = "memory"
 PAGE = f"{MEMORY_DIR}/MEMORY.md"
 CHAIN = f"{MEMORY_DIR}/chain.jsonl"
@@ -124,7 +140,7 @@ def read_snapshot(path: Path) -> tuple[Json, str] | None:
         return None
     head, page = text[4:].split("\n---\n", 1)
     try:
-        meta = json.loads(head)
+        meta = _loads(head)
     except (ValueError, RecursionError):
         return None
     return (meta, page) if isinstance(meta, dict) else None
@@ -147,7 +163,7 @@ def verify(root: Path) -> tuple[int, str, set[str]]:
     lines = chain.read_text(encoding="ascii").splitlines() if chain.is_file() else []
     for number, line in enumerate(lines, 1):
         try:
-            entry = json.loads(line)
+            entry = _loads(line)
         except (ValueError, RecursionError):
             raise hand.Refused("the memory chain does not verify", at=f"chain.jsonl:{number}") from None
         if (not isinstance(entry, dict) or canonical(entry) != line or entry.get("seq") != seq + 1
@@ -162,7 +178,7 @@ def verify(root: Path) -> tuple[int, str, set[str]]:
     head = root / HEAD
     if seq or head.is_file():
         try:
-            stated = json.loads(head.read_text(encoding="ascii"))
+            stated = _loads(head.read_text(encoding="ascii"))
         except (OSError, ValueError, RecursionError):
             stated = None
         if stated != {"seq": seq, "hash": prev}:
@@ -174,16 +190,26 @@ def _withheld_path() -> Path:
     return hand.state_dir() / "dream" / "withheld.json"
 
 
-def _withheld() -> dict[str, Json]:
+def _withheld() -> dict[str, Json] | None:
+    """The withheld ledger, {} when there is none yet, or None when the
+    file is there but cannot be read as one: a record naming `why`
+    twice, a torn write, a shape that is not an object. None is not
+    "nothing withheld" — the holds in an unreadable ledger still hold
+    until a person resolves the file, so no snapshot is retried and
+    the file is never overwritten from an empty reading."""
     try:
-        value = json.loads(_withheld_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError):
+        value = _loads(_withheld_path().read_text(encoding="utf-8"))
+    except FileNotFoundError:
         return {}
-    return value if isinstance(value, dict) else {}
+    except (OSError, ValueError, RecursionError):
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def _withhold(name: str, why: Json) -> None:
     record = _withheld()
+    if record is None:
+        return  # unreadable ledger: leave it exactly as it is
     record[name] = {**why, "at": hand.now()}
     path = _withheld_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -233,6 +259,11 @@ def add(root: Path, live: bool, check_secrets: Callable[[str], None], repo: str 
         # The receipts still go out; the memory waits for a person.
         return {"refused": broken.reason, **broken.detail}
     withheld = _withheld() if live else {}
+    if withheld is None:
+        # The receipts still go out; the memory waits for a person.
+        # Publishing past an unreadable ledger would retry snapshots
+        # it may already hold, and the next hold would overwrite it.
+        return {"refused": "the withheld ledger cannot be read", "at": "withheld.json"}
     out: Json = {"published": [], "withheld": []}
     if not live:
         out["would_screen"] = True

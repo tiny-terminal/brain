@@ -1376,7 +1376,48 @@ class MemorySnapshotsTest(ReceiptsCase):
         withheld = self.root / "state" / "dream" / "withheld.json"
         withheld.parent.mkdir(parents=True, exist_ok=True)
         withheld.write_text(deep, encoding="utf-8")
-        self.assertEqual(receipts.diary_memory._withheld(), {})
+        self.assertIsNone(receipts.diary_memory._withheld())
+
+    def test_a_head_or_snapshot_that_names_a_key_twice_does_not_verify(self):
+        # A plain json load keeps the last duplicate: a head naming seq
+        # and hash twice (wrong, then right) stated exactly the chain
+        # it is checked against, and a snapshot head naming a count
+        # twice read as its last count.
+        broken = self.root / "dup-memory"
+        (broken / "memory").mkdir(parents=True)
+        (broken / "memory" / "chain.jsonl").write_text("", encoding="ascii")
+        (broken / "memory" / "head.json").write_text(
+            '{"seq": 9, "seq": 0, "hash": "x", "hash": "' + receipts.diary_memory.GENESIS + '"}', encoding="ascii")
+        with self.assertRaises(hand.Refused):
+            receipts.diary_memory.verify(broken)
+        snap = self.root / "state" / "dream" / "snapshots"
+        snap.mkdir(parents=True, exist_ok=True)
+        path = snap / "20260914T083000Z-midday.md"
+        path.write_text('---\n{"add": 1, "add": 0}\n---\n# page\n', encoding="utf-8")
+        self.assertIsNone(receipts.diary_memory.read_snapshot(path))
+        # The other two changed call sites: a chain line naming a key
+        # twice refuses, and a withheld file naming one twice is an
+        # unreadable ledger, not an empty one.
+        (broken / "memory" / "chain.jsonl").write_text(
+            '{"seq": 9, "seq": 1}\n', encoding="ascii")
+        with self.assertRaises(hand.Refused):
+            receipts.diary_memory.verify(broken)
+        withheld = self.root / "state" / "dream" / "withheld.json"
+        withheld.parent.mkdir(parents=True, exist_ok=True)
+        ledger = '{"snap": {"why": "held", "why": "secret"}, "other": {"why": "held"}}'
+        withheld.write_text(ledger, encoding="utf-8")
+        self.assertIsNone(receipts.diary_memory._withheld())
+        # Nothing is retried past it and nothing overwrites it: a new
+        # hold leaves the file byte for byte, and a live run refuses
+        # before publishing anything.
+        receipts.diary_memory._withhold("new-snap", {"why": "secret"})
+        self.assertEqual(withheld.read_text(encoding="utf-8"), ledger)
+        self.secrets("MEMORY_PUBLISH=1\n")
+        clean = self.root / "clean-memory"
+        (clean / "memory").mkdir(parents=True)
+        out = receipts.diary_memory.add(clean, True, lambda diff: None)
+        self.assertIn("withheld ledger", out["refused"])
+        self.assertEqual(withheld.read_text(encoding="utf-8"), ledger)
 
     def test_private_details_are_redacted_before_anything_else(self):
         bare = self.remote()
