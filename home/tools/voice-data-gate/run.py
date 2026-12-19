@@ -73,9 +73,18 @@ def squeeze(value):
 
 
 def check(data, manifest, min_own, train=None):
-    labels = parse(manifest, "the manifest")
-    if not isinstance(labels, dict):
+    raw_labels = parse(manifest, "the manifest")
+    if not isinstance(raw_labels, dict):
         raise Unreadable("the manifest is not an object of id to label")
+    # An id spelled with combining marks in the manifest is the same id
+    # as its composed spelling in a record: fold both sides to NFC, and
+    # refuse a manifest that labels that one id twice.
+    labels = {}
+    for key, label in raw_labels.items():
+        folded = unicodedata.normalize("NFC", key)
+        if folded in labels and labels[folded] != label:
+            raise Unreadable("the manifest labels one id twice")
+        labels[folded] = label
     counts = dict.fromkeys(LABELS, 0)
     missing = unknown = total = overlap = 0
     ids, contents = set(), set()
@@ -89,6 +98,7 @@ def check(data, manifest, min_own, train=None):
         total += 1
         key = record.pop("id", None)
         if isinstance(key, str):
+            key = unicodedata.normalize("NFC", key)  # as the manifest keys were folded
             if key in ids:
                 raise Unreadable(f"line {number} repeats an id")
             ids.add(key)

@@ -110,6 +110,22 @@ class VoiceDataGateTest(unittest.TestCase):
                 if code:
                     self.assertEqual(out["reasons"], ["too many exact duplicates"])
 
+    def test_an_id_written_with_combining_marks_still_finds_its_label(self):
+        # The manifest may spell an id decomposed (cafe + combining acute)
+        # while the record spells it composed: the same id, so its label
+        # is found, and the two spellings cannot label it twice or stand
+        # as two records.
+        records = [record(n) for n in range(19)]
+        records.append(record(19) | {"id": "caf\u00e9-19"})
+        labels = {f"r{n}": "own" for n in range(19)} | {"cafe\u0301-19": "own"}
+        code, out = self.gate(records, labels)
+        self.assertEqual((code, out["pass"], out["no_label"]), (0, True, 0))
+        code, out = self.gate(records, labels | {"caf\u00e9-19": "other"})
+        self.assertEqual(code, 2)
+        both = records + [record(20) | {"id": "cafe\u0301-19"}]
+        code, out = self.gate(both, labels)
+        self.assertEqual(code, 2)
+
     def test_a_duplicate_with_its_number_written_another_way_is_still_a_duplicate(self):
         # 1 and 1.0 are the same number in the messages, so a copy that
         # only respells it is the same training example again, exactly
