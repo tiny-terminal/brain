@@ -103,7 +103,11 @@ def sync() -> list[dict[str, Any]]:
     data = _load()
     notes = data["notes"]
     changed = False
-    for name, mtime in (found or {}).items():
+    # Ids go in the order the notes were written, not filename order: a
+    # batch first seen together (notes older than the ledger) would
+    # otherwise number a younger note before an older one whenever its
+    # name sorts first, and the wake digest lists them oldest first.
+    for name, mtime in sorted((found or {}).items(), key=lambda item: (item[1], item[0])):
         if name not in notes:
             notes[name] = {"id": f"out-{data['next']}", "at": min(mtime, hand.now()), "answered": None}
             data["next"] += 1
@@ -116,7 +120,11 @@ def sync() -> list[dict[str, Any]]:
     if changed:
         _save(data)
     here = [{"name": n, **r} for n, r in notes.items() if not r.get("gone") and found is not None and n in found]
-    return sorted(here, key=lambda r: (float(r.get("at") or 0), r["id"]))
+    # Numeric id order, not string order: a batch of ten or more notes
+    # sharing one `at` lists out-1..out-12 in assignment order, where a
+    # string sort would run out-1, out-10, out-11, out-12, out-2, ...
+    return sorted(here, key=lambda r: (float(r.get("at") or 0),
+                                        int(r["id"].split("-")[1])))
 
 
 def answered_ids(text: str) -> list[str]:
@@ -165,3 +173,4 @@ def main() -> int:
     print(json.dumps({"ok": True, "notes": rows,
                       "answer": "deploy/tell.sh --mind with a line `re: out-<n>` marks a note answered"}))
     return 0
+
