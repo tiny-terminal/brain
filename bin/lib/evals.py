@@ -88,6 +88,20 @@ DEFAULT_CONCURRENCY = 4
 MAX_CONCURRENCY = 16
 
 
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A judge naming `better` twice would decide a pair on its last pick, and a draft line naming `ok` twice would score on its last verdict."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 class EvalError(Exception):
     pass
 
@@ -414,8 +428,8 @@ def parse_answer(answer: str) -> dict:
     if not starts:
         raise EvalError("no JSON in the answer")
     try:
-        value, _ = json.JSONDecoder().raw_decode(text[min(starts):])
-    except (json.JSONDecodeError, RecursionError) as exc:
+        value, _ = json.JSONDecoder(object_pairs_hook=_unique_object).raw_decode(text[min(starts):])
+    except (ValueError, RecursionError) as exc:
         raise EvalError(f"not JSON: {exc}") from None
     if isinstance(value, dict) and isinstance(value.get("text"), str) and value["text"].strip():
         return {"text": value["text"].strip()}
@@ -607,8 +621,8 @@ def draft(evals: Path, hands_lib: Path, out: Path, samples: int, ids: list[str],
     kept: list[dict] = []
     if resume and out.is_file():
         try:
-            old = json.loads(meta_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            old = _loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
             old = None
         why = _reusable(old, now)
         if why is None:
@@ -731,8 +745,8 @@ def verdict(answer: str) -> dict:
         text = text.rsplit("```", 1)[0]
     start = text.find("{")
     try:
-        value, _ = json.JSONDecoder().raw_decode(text[start:]) if start >= 0 else (None, 0)
-    except (json.JSONDecodeError, RecursionError):
+        value, _ = json.JSONDecoder(object_pairs_hook=_unique_object).raw_decode(text[start:]) if start >= 0 else (None, 0)
+    except (ValueError, RecursionError):
         value = None
     if not isinstance(value, dict) or str(value.get("better")) not in ("1", "2", "tie"):
         return {"better": "tie", "breaks": {"1": [], "2": []}, "notes": "the judge's answer was unusable", "usable": False}
@@ -757,7 +771,7 @@ def _read_jsonl(path: Path) -> list[dict]:
     with open(path, "rb") as fh:
         for raw in fh:
             try:
-                value = json.loads(raw.decode("utf-8"))
+                value = _loads(raw.decode("utf-8"))
             except (ValueError, RecursionError):
                 continue
             # A dict that names no (task, sample) pair is no draft or verdict:
@@ -1488,7 +1502,7 @@ def rescore(report_path: Path, confirm: tuple[Path, Path, Path] | None = None,
     judge's verdicts on them), and whatever confirmed it before
     (`confirmed_by`) kept."""
     try:
-        first = json.loads(report_path.read_text(encoding="utf-8"))
+        first = _loads(report_path.read_text(encoding="utf-8"))
         runs = first["runs"]
     except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
         raise EvalError(f"{report_path}: not a compare report ({exc})") from None
@@ -1572,7 +1586,7 @@ def main(argv: list[str]) -> int:
             print(json.dumps(out))
             return 0 if out["ok"] else 1
         elif cmd == "judge-message" and len(args) == 3:
-            print(judge_message(Path(args[0]), Path(args[1]), load_task(Path(args[0]), args[2]), json.loads(sys.stdin.read())))
+            print(judge_message(Path(args[0]), Path(args[1]), load_task(Path(args[0]), args[2]), _loads(sys.stdin.read())))
             return 0
         elif cmd == "judge" and len(args) > 6 and args[5] == "--":
             out = {"judged": judge(Path(args[0]), Path(args[1]), Path(args[2]), Path(args[3]), Path(args[4]), args[6:],

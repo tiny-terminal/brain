@@ -1135,5 +1135,24 @@ class DraftAnswerRead(unittest.TestCase):
         self.assertEqual(evals.parse_answer('{"text": "hi"}'), {"text": "hi"})
 
 
+
+
+
+class DuplicateKey(unittest.TestCase):
+    def test_a_judge_or_draft_that_names_a_key_twice_decides_nothing(self):
+        # A plain json load keeps the last duplicate: a judge naming
+        # better twice decided on its last pick, and a draft line
+        # naming ok twice scored on its last verdict.
+        got = evals.verdict('{"better": "1", "better": "2"}')
+        self.assertEqual((got["better"], got["usable"]), ("tie", False))
+        with self.assertRaises(evals.EvalError):
+            evals.parse_answer('{"skip": "no", "text": "yes"}'.replace('"skip"', '"text"'))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "drafts.jsonl"
+            path.write_text('{"task": "t", "sample": 1, "ok": false, "ok": true}\n'
+                            '{"task": "t", "sample": 2, "ok": true}\n')
+            self.assertEqual([r["sample"] for r in evals._read_jsonl(path)], [2])
+
+
 if __name__ == "__main__":
     unittest.main()
