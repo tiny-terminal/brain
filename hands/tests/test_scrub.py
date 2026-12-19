@@ -31,6 +31,15 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_home_path_is_taken_out(self):
+        self.assertEqual(scrub("path /home/farhan/notes.txt ok"), "path [path] ok")
+        self.assertEqual(scrub("path /Users/farhan ok"), "path [path] ok")
+        self.assertEqual(scrub("path /home ok"), "path /home ok")
+        self.assertEqual(scrub("path /home/ ok"), "path /home/ ok")
+        self.assertEqual(scrub("path /usr/local/bin ok"), "path /usr/local/bin ok")
+        self.assertEqual(scrub("path home/farhan ok"), "path home/farhan ok")
+        self.assertEqual(scrub("path /Users ok"), "path /Users ok")
+
 
 if __name__ == "__main__":
     unittest.main()
