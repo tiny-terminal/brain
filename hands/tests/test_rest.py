@@ -64,6 +64,27 @@ class RestTest(unittest.TestCase):
             self.api.call("GET", "/deep", auth=False)
         self.assertEqual(caught.exception.status, 429)
 
+    def test_a_wait_that_is_not_a_finite_number_is_no_wait(self):
+        # An infinite Retry-After (or one too big to read as a float)
+        # used to ride out as retry_after and crash the hand turning
+        # it into whole seconds; it is no wait, and the 429 stands.
+        cases = (
+            ({"Retry-After": "inf"}, b'{"error": "slow down"}'),
+            ({"Retry-After": "1e400"}, b'{"error": "slow down"}'),
+            ({}, b'{"error": "slow down", "retry_after_seconds": 1' + b"0" * 400 + b"}"),
+            ({}, b'{"error": "slow down", "retry_after_minutes": Infinity}'),
+        )
+        for headers, body in cases:
+            _Handler.routes = {"/limited": (429, {"Content-Type": "application/json", **headers}, body)}
+            with self.assertRaises(RestError, msg=(headers, body[:60])) as caught:
+                self.api.call("GET", "/limited", auth=False)
+            self.assertEqual(caught.exception.status, 429)
+            self.assertIsNone(caught.exception.retry_after)
+        _Handler.routes = {"/limited": (429, {"Retry-After": "42"}, b'{"error": "slow down"}')}
+        with self.assertRaises(RestError) as caught:
+            self.api.call("GET", "/limited", auth=False)
+        self.assertEqual(caught.exception.retry_after, 42.0)
+
 
 if __name__ == "__main__":
     unittest.main()
