@@ -221,6 +221,29 @@ class FilterTest(Base):
         self.assertEqual(views["chart:tt:2"], 200)
         self.assertEqual(got["unavailable"], [])
 
+    def test_an_overlong_or_empty_t_duration_is_unknown_not_a_failed_provider(self):
+        # A 5000-digit component trips Python's int conversion limit, and
+        # "P1DT" names a time part with nothing in it: either used to fail
+        # or misread the whole provider read, losing every candidate
+        # beside it. A zero-padded real length still reads as itself.
+        self.youtube_items = [
+            item("aaaaaaaaaaa", duration="P" + "9" * 5000 + "D"),
+            item("bbbbbbbbbbb", duration="P1DT"),
+            item("ccccccccccc", duration="PT" + "0" * 5000 + "45S"),
+            item("ddddddddddd", views=100),
+        ]
+        got = self.top()
+        self.assertEqual(sorted(self.ids(got)), ["chart:yt:ccccccccccc", "chart:yt:ddddddddddd"])
+        seconds = {c["id"]: c["seconds"] for c in got["candidates"]}
+        self.assertEqual(seconds["chart:yt:ccccccccccc"], 45.0)
+        self.assertEqual(got["unavailable"], [])
+        # The parser itself, not just the chart filter after it: an empty
+        # time part and a ten-significant-digit component are unknown,
+        # while nine significant digits still parse.
+        self.assertIsNone(charts._iso_duration("P1DT"))
+        self.assertIsNone(charts._iso_duration("P1234567890D"))
+        self.assertEqual(charts._iso_duration("P123456789D"), 123456789 * 86400.0)
+
     def test_a_video_listed_twice_is_one_candidate(self):
         self.ingest.lists[TT.format("alice")] = [entry("1", views=5), entry("1", views=9)]
         self.assertEqual(self.ids(self.top()), ["chart:tt:1"])
