@@ -19,6 +19,24 @@ import sys
 from pathlib import Path
 
 
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. An adapter config naming `use_dora` twice would be converted on its last word, and a metrics line naming its loss twice would pick a checkpoint on its last loss."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 def tokenizer_name(base: str) -> str:
     """thinkingmachines/Inkling-2-Mini:peft:65536:free -> thinkingmachines/Inkling-2-Mini"""
     return base.split(":", 1)[0]
@@ -142,7 +160,7 @@ def convert(out: Path, base: str) -> bool:
     from safetensors.torch import save_file  # noqa: PLC0415
 
     weights, config = out / "adapter_model.safetensors", out / "adapter_config.json"
-    said = json.loads(config.read_text(encoding="utf-8"))
+    said = _loads(config.read_text(encoding="utf-8"))
     if any(said.get(k) for k in ("rank_pattern", "alpha_pattern", "use_rslora", "use_dora", "modules_to_save")):
         raise ValueError("this adapter's config is not the plain LoRA the conversion knows")
     with safe_open(str(weights), "pt") as fh:
@@ -177,9 +195,18 @@ def pick(log: Path, last_sampler: str | None, last_state: str | None) -> dict:
     handed. Without a held-out set, the last one."""
     def lines(name: str) -> list[dict]:
         try:
-            return [json.loads(line) for line in (log / name).read_text().splitlines() if line.strip()]
+            raw = (log / name).read_text().splitlines()
         except FileNotFoundError:
             return []
+        out = []
+        for line in raw:
+            if not line.strip():
+                continue
+            try:
+                out.append(_loads(line))
+            except ValueError:
+                continue
+        return out
 
     metrics = lines("metrics.jsonl")
     loss = {m["step"]: m["test/nll"] for m in metrics if "test/nll" in m and "step" in m}
@@ -228,7 +255,7 @@ def sample(ask: dict) -> dict:
 
 def main(argv: list[str]) -> int:
     verb = argv[1] if len(argv) > 1 else ""
-    ask = json.load(sys.stdin)
+    ask = _loads(sys.stdin.read())
     if verb == "train":
         answer = train(ask)
     elif verb == "sample":

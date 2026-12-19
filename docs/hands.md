@@ -3747,6 +3747,8 @@ fine-tune and keep-or-discard loop, laptop GGUF builds, the kid) raise
 
 ## `tinker`: my own fine-tunes on Tinker
 
+An adapter config, metrics line or ask that names a key twice is refused or skipped, never read on its last value.
+
 The second road to weights of my own, beside the embryo on this box's CPU: a
 LoRA on a bigger open model, trained on Thinking Machines' Tinker, whose GPUs
 do the work while my code holds the loop. The free tier (Inkling 2 Mini, 26B
