@@ -660,6 +660,15 @@ commit
 refuses "a new hand whose shebang is behind a BOM is refused" checks
 
 branch
+cat >"$fx/brain/narrative/tool" <<'EOF'
+#!/usr/bin/env ksh
+msg='x'
+echo $msg
+EOF
+commit
+refuses "a changed script run by env ksh with a shellcheck error is refused" checks
+
+branch
 cat >"$fx/brain/playbooks/ghost.md" <<'EOF'
 +++
 description = "a note from a hand that does not exist"
