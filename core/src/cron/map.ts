@@ -26,6 +26,39 @@ function parseAt(at: string): number {
   return Date.parse(at.toUpperCase());
 }
 
+/** One cron field: `*`, a number or name in range, a range of those, a list, each with a step of 1 or more. */
+function cronFieldOk(field: string, lo: number, hi: number, names: readonly string[] = []): boolean {
+  const value = (v: string): number | undefined => {
+    if (/^\d+$/.test(v)) return Number(v);
+    const at = names.indexOf(v.toUpperCase());
+    return at < 0 ? undefined : lo + at;
+  };
+  return field.split(",").every((part) => {
+    const [base, step, ...rest] = part.split("/");
+    if (rest.length > 0 || (step !== undefined && (!/^\d+$/.test(step) || Number(step) < 1))) return false;
+    if (base === "*") return true;
+    const ends = (base ?? "").split("-");
+    if (ends.length > 2) return false;
+    const nums = ends.map(value);
+    return nums.every((n) => n !== undefined && n >= lo && n <= hi) && (nums.length === 1 || nums[0]! <= nums[1]!);
+  });
+}
+
+/** A 5-field (minute hour day month weekday) or 6-field (seconds first) cron expression whose fields are in range. */
+function cronExprOk(expr: string): boolean {
+  const fields = expr.trim().split(/\s+/);
+  if (fields.length !== 5 && fields.length !== 6) return false;
+  const ranges: Array<[number, number, readonly string[]?]> = [
+    ...(fields.length === 6 ? [[0, 59] as [number, number]] : []),
+    [0, 59],
+    [0, 23],
+    [1, 31],
+    [1, 12, ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]],
+    [0, 7, ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"]],
+  ];
+  return fields.every((f, i) => cronFieldOk(f, ranges[i]![0], ranges[i]![1], ranges[i]![2]));
+}
+
 export function parseSchedule(raw: unknown): Schedule {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new RpcError("schedule must be an object", -32602);
   const s = raw as Record<string, unknown>;
@@ -35,7 +68,7 @@ export function parseSchedule(raw: unknown): Schedule {
     return { kind: "at", at: new Date(at).toISOString() };
   }
   if (s.kind === "cron") {
-    if (typeof s.expr !== "string" || !/^\S+(\s+\S+){4,5}$/.test(s.expr.trim())) throw new RpcError("schedule.expr must be a 5 or 6 field cron expression", -32602);
+    if (typeof s.expr !== "string" || !cronExprOk(s.expr)) throw new RpcError("schedule.expr must be a 5 or 6 field cron expression with each field in range", -32602);
     const tz = typeof s.tz === "string" && s.tz !== "" ? s.tz : "UTC";
     try {
       new Intl.DateTimeFormat("en-US", { timeZone: tz });

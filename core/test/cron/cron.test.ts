@@ -77,6 +77,10 @@ describe("methods match the contract", () => {
     await expect(call("cron_add", { name: "x", job_type: "agent", agent_id: "a", schedule: { kind: "cron", expr: "* * * * *" }, delivery: { mode: "none" } })).rejects.toThrow();
     expect(() => parseSchedule({ kind: "cron", expr: "nope", tz: "UTC" })).toThrow();
     expect(() => parseSchedule({ kind: "cron", expr: "* * * * *", tz: "Mars/Base" })).toThrow();
+    for (const expr of ["99 * * * *", "* 24 * * *", "* * 0 * *", "* * * 13 *", "* * * * 8", "*/0 * * * *", "5-2 * * * *", "a b c d e"]) {
+      expect(() => parseSchedule({ kind: "cron", expr, tz: "UTC" }), expr).toThrow(/cron expression/);
+    }
+    expect(parseSchedule({ kind: "cron", expr: "*/5 8-22/2 * JAN MON-FRI", tz: "UTC" })).toEqual({ kind: "cron", expr: "*/5 8-22/2 * JAN MON-FRI", tz: "UTC" });
     expect(() => parseSchedule({ kind: "weekly" })).toThrow();
     // a day that does not exist must refuse, not roll over to the next month
     expect(() => parseSchedule({ kind: "at", at: "2026-02-30T12:00:00Z" })).toThrow(/RFC 3339/);
