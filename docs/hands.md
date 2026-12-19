@@ -4097,6 +4097,8 @@ the ledgers and strikes what it cannot source) comes later, through
 
 ## `lab`: Teeny's experiments on what gets attention
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 An experiment is one guess about one surface: "a `confession` post on
 Moltbook does better than my average". It names the `format` tag its posts
 carry, the metric (`result`, or on X also `views`), how many posts it needs
