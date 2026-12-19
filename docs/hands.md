@@ -2230,7 +2230,8 @@ release tag and never edited here. It runs as the `reel` compose service
 `deploy/README.md`), behind Teeny's own front, `deploy/reel/serve.py`, which
 takes one job route and answers 403 to every other upstream route (script
 generation, stock search, uploads). The hand reaches it at `REEL_URL`
-(`http://reel:8080`).
+(`http://reel:8080`; an http(s) base with a host and a possible port
+and no query, fragment or credentials, since the path is glued onto it).
 
 | Verb | | Does |
 |---|---|---|
