@@ -2301,6 +2301,8 @@ and fails when a field Teeny or its front sends is renamed or gone.
 
 ## `meme`: exact words on Teeny's pictures, comics, and reaction GIFs
 
+A numeric argument is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 A model misspells words it draws, so words go on pictures by code
 (`teeny_hands/meme/compose.py`, Pillow). The pictures come from
 `state/media/` (`image`'s stills, other memes) or `brain/assets/` (the ready
