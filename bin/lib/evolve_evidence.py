@@ -317,9 +317,10 @@ def builds(db: Ledgers, since: float) -> Json | None:
 def job_names(path: Path) -> set[str]:
     try:
         with open(path, "rb") as fh:
-            return set((tomllib.load(fh).get("jobs") or {}))
-    except (OSError, tomllib.TOMLDecodeError):
+            jobs = tomllib.load(fh).get("jobs")
+    except (OSError, ValueError):  # unreadable, not UTF-8, or not TOML: no jobs read
         return set()
+    return set(jobs) if isinstance(jobs, dict) else set()
 
 
 def failing(cron_failures: Mapping[str, int] | None, act_failures: Mapping[str, Any], brain_cron: Path,
