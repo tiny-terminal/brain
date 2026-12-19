@@ -74,6 +74,16 @@ class EnsureTest(unittest.TestCase):
                                             "context_window": 1000000, "vision": True})
         self.assertEqual(len(core.registry), 2)
 
+    def test_a_bool_window_is_no_window_and_every_duplicate_is_given_one(self):
+        # True is an int in Python, but it is not a context window: the
+        # model was read as known and never given a real one. A duplicate
+        # entry left at the old value would keep disagreeing with the fix.
+        core = FakeCore([{"id": "claude-fable-5.2", "provider": "local-openai", "context_window": True},
+                         {"id": "claude-fable-5.2", "provider": "local-openai", "context_window": 0}])
+        out = model_window.ensure(["claude-fable-5.2"], core, self.listing)
+        self.assertEqual(out["added"], {"claude-fable-5.2": 1000000})
+        self.assertEqual([e["context_window"] for e in core.registry], [1000000, 1000000])
+
     def test_an_alias_is_found(self):
         core = FakeCore([])
         self.assertEqual(model_window.ensure(["short"], core, self.listing)["added"], {"short": 200000})
