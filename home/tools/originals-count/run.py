@@ -121,6 +121,14 @@ def parse_args(argv: list[str], today: dt.date) -> dict:
             if not arg.startswith("--") or not args:
                 raise Usage(f"{arg} needs a value")
             value = args.pop(0)
+            if value.startswith("--"):
+                # --source $DIR --log with DIR empty and unquoted arrives
+                # as --source --log: taking --log as the folder counts a
+                # directory named --log (or blames unpublished receipts
+                # for its missing head) and the log append never runs.
+                # A folder really named --log is still ./--log, or
+                # --source=--log.
+                raise Usage(f"{arg} needs a value")
         opts[name] = value
     if not _ASCII_DIGITS.fullmatch(opts["days"]):
         raise Usage(f"days must be a whole number, not {opts['days']!r}")
