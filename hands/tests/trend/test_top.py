@@ -80,13 +80,22 @@ class TopTest(Scratch):
         self.assertEqual(again["key"], first["key"])
 
     def test_a_cache_nested_too_deeply_or_with_the_wrong_shape_is_read_fresh(self):
-        cache = self.root / "state" / "trend" / "top" / "k.json"
+        cache = self.root / "state" / "trend" / "top" / "k.10-1-3.json"
         cache.parent.mkdir(parents=True)
         for kept in ("[" * 10000 + "]" * 10000, '{"stories": "not-a-list"}'):
             cache.write_text(kept)
             got = top.top("k", 10, 1, 3)
             self.assertFalse(got["cached"])
             self.assertEqual([s["id"] for s in got["stories"]], ["s1", "s4", "s3", "s2"])
+
+    def test_a_slot_read_with_another_shape_is_not_the_cached_answer(self):
+        top.top("2026-11-18:morning", 10, 1, 3)
+        n = len(self.calls())
+        wider = top.top("2026-11-18:morning", 10, 2, 3)
+        self.assertFalse(wider["cached"])
+        self.assertGreater(len(self.calls()), n)
+        self.assertIn("posts", wider["stories"][1])
+        self.assertTrue(top.top("2026-11-18:morning", 10, 2, 3)["cached"])
 
     def test_with_no_slot_the_key_is_the_utc_hour(self):
         self.assertEqual(top.top(None, 10, 0, 1)["key"], "2026-11-18T11")
@@ -114,7 +123,7 @@ class TopTest(Scratch):
             with self.assertRaises(hand.HandError) as caught:
                 top.top("k", 10, 1, 3)
             self.assertEqual(caught.exception.detail["reason"], reason, how)
-        self.assertFalse((self.root / "state" / "trend" / "top" / "k.json").exists())
+        self.assertFalse((self.root / "state" / "trend" / "top" / "k.10-1-3.json").exists())
 
     def test_a_digg_that_cannot_be_reached_is_said_and_never_a_crash(self):
         self.behave_keys({"top:ai": "down", "top:tech": "down", "top:world-business": "down",
