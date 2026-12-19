@@ -56,6 +56,9 @@ export function parseLanes(raw: unknown): LanesConfig {
       throw new Error(`${where}.fallbacks must be a list of model ids`);
     }
     if (e.fallbacks !== undefined && e.model === undefined) throw new Error(`${where}.fallbacks needs a model`);
+    if (Array.isArray(e.fallbacks) && (e.fallbacks.includes(e.model) || new Set(e.fallbacks).size !== e.fallbacks.length)) {
+      throw new Error(`${where}.fallbacks must not repeat the model or each other`);
+    }
     if (!Array.isArray(e.match) || e.match.length === 0 || e.match.some((m) => typeof m !== "string" || !m)) {
       throw new Error(`${where}.match must be a non-empty list of session-key globs`);
     }

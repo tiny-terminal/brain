@@ -48,6 +48,9 @@ export function parseLanesToml(text: string): LaneSpec[] {
       throw new Error(`${where}: fallbacks must be a list of model ids`);
     }
     if (l.fallbacks !== undefined && l.model === undefined) throw new Error(`${where}: fallbacks needs a model`);
+    if (Array.isArray(l.fallbacks) && (l.fallbacks.includes(l.model) || new Set(l.fallbacks).size !== l.fallbacks.length)) {
+      throw new Error(`${where}: fallbacks must not repeat the model or each other`);
+    }
     if (!Array.isArray(l.match) || l.match.length === 0 || l.match.some((m) => typeof m !== "string" || !m)) {
       throw new Error(`${where}: match must be a non-empty list of session-key globs`);
     }

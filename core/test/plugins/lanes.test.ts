@@ -204,6 +204,11 @@ describe("parsing", () => {
     expect(() => parseLanes({ ...ok, lanes: [{ id: "a", fallbacks: [], match: ["x"] }] })).toThrow(/needs a model/);
     expect(() => parseLanes({ ...ok, lanes: [{ id: "a", model: "bad model", match: ["x"] }] })).toThrow(/model/);
     expect(() => parseLanes({ ...ok, lanes: [{ id: "a", match: ["x"], dailyTokens: -1 }] })).toThrow(/positive/);
+    // A fallback that repeats the model (or another fallback) is not a fallback:
+    // the run would retry the very model that just failed and call it a chain.
+    expect(() => parseLanes({ ...ok, lanes: [{ id: "a", model: "kimi-k3", fallbacks: ["kimi-k3"], match: ["x"] }] })).toThrow(/fallbacks/);
+    expect(() => parseLanes({ ...ok, lanes: [{ id: "a", model: "kimi-k3", fallbacks: ["glm-5.3-flash", "glm-5.3-flash"], match: ["x"] }] })).toThrow(/fallbacks/);
+    expect(() => parseLanesToml('[[lane]]\nid = "a"\nmodel = "kimi-k3"\nfallbacks = ["kimi-k3"]\nmatch = ["x"]\n')).toThrow(/fallbacks/);
   });
 
   it("reads lanes.toml into the plugin's shape, in order", () => {
