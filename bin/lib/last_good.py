@@ -29,6 +29,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -50,10 +51,16 @@ def _write(path: Path, value: dict) -> None:
     os.replace(tmp, path)
 
 
+#: What `record` writes: a full commit id, never a ref or an option.
+_COMMIT = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
+
+
 def _read(path: Path) -> dict | None:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
+        # A state file nested too deeply to read is no state file, not a
+        # crash on the boot path that exists to recover from a bad boot.
         return None
     return value if isinstance(value, dict) else None
 
@@ -71,7 +78,10 @@ def fallback(root: Path, state: Path, reason: str) -> tuple[bool, str]:
     if os.environ.get("SPINE_LAB") == "1":
         return False, "a lab spine never falls back"
     good = _read(state / "last-good")
-    if not good or not isinstance(good.get("commit"), str):
+    if not good or not isinstance(good.get("commit"), str) or not _COMMIT.fullmatch(good["commit"]):
+        # Only the full commit id `record` wrote is checked out: a ref name
+        # or a leading-dash string in a torn or hand-edited file is no
+        # last-good, never a checkout argument.
         return False, "no state/last-good"
     head = _git(root, "rev-parse", "HEAD")
     if head.returncode != 0:
