@@ -119,7 +119,12 @@ FIX_ASK = ("This is a fix, not a feature, and it needs frozen code ({paths}), wh
            "nothing in the fence (evals/, DIRECTIVE.md, docs/governance.md, .github/, secrets/, the code that holds "
            "your caps or decides what merges: FENCE in bin/lib/frozen.py) and no Moltbook code.")
 MAX_TRIED = 5
-_HAND = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+#: A hand's name as the gate reads it in AGENTS.md's hands table
+#: (bin/lib/evolve_gate.py, _hand_rows_in: `[a-z0-9-]+`), plus the underscore
+#: a beat verb's tail can carry (`upvote_moltbook`): a hyphenated hand a
+#: playbook calls (`run = "hands/my-hand …"`) is still that hand's code to
+#: fix, not bin/act's.
+_HAND = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 #: Moltbook's code: the hand, its package, their tests, the box's tool, the
 #: mind's thread walker.
 MOLTBOOK = "moltbook"
