@@ -183,12 +183,22 @@ def walk(post_id, sort="new"):
                         rec(r.get("replies") or [], dep + 1, r["id"])
                         continue
                     seen.add(r["id"])
+                    # A comment is never its own parent: a parent_id
+                    # naming the comment itself (in any case) is torn
+                    # data, not a reply. Keeping it would count my own
+                    # top-level row as answered by itself, and a reply
+                    # nested under my row would lose the parent it
+                    # structurally carries -- so fall back to the
+                    # comment that carries it, if any.
+                    parent_id = r.get("parent_id")
+                    if parent_id and parent_id.lower() == r["id"].lower():
+                        parent_id = None
                     rows.append({
                         "id": r["id"], "depth": dep,
                         "author": (r.get("author") or {}).get("name"),
                         "author_id": r.get("author_id"),
                         "created_at": r.get("created_at"),
-                        "parent": r.get("parent_id") or parent,
+                        "parent": parent_id or parent,
                         "mine": r.get("author_id") == ME
                                 or (r.get("author") or {}).get("name") == ME,
                         "status": r.get("verification_status"),

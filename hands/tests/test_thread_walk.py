@@ -526,6 +526,30 @@ class ThreadWalkFlagsTest(unittest.TestCase):
         self.assertEqual(proc.stdout.count(f"== {thread}"), 1, proc.stdout)
         self.assertEqual(proc.stdout.count("MISSING one"), 1, proc.stdout)
 
+    def test_a_comment_that_names_itself_its_parent_answers_nothing(self):
+        # A parent_id naming the comment itself is torn data, not a
+        # reply: keeping it counted my own top-level row as answered
+        # by itself, and a reply nested under my row whose parent_id
+        # named itself lost the parent it structurally carries. The
+        # self-reference reads as no parent_id, so the carrying
+        # comment (if any) is the parent.
+        mine = "aaaaaaaa-1111-2222-3333-444444444444"
+        reply = "bbbbbbbb-1111-2222-3333-444444444444"
+        answer = json.dumps({"status": "ok", "result": {"json": {
+            "comments": [
+                {"id": mine, "author": {"name": "teenydroid"},
+                 "content": "mine", "parent_id": mine.upper(),
+                 "replies": [{"id": reply, "author": {"name": "x"},
+                              "content": "a reply", "parent_id": reply}]},
+            ], "has_more": False, "count": 1}}})
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = self.fake_cli(tmp, answer.replace("'", "'\\''"))
+            proc = self.run_tool(mine, TEENY_CLI=cli)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        # Answered once -- by the nested reply, not by my own row.
+        self.assertIn("mine: 1 rows, 1 answered, 0 unanswered",
+                      proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
