@@ -313,8 +313,14 @@ def thread_authors(conversation_id: str, most: int = 3, first: Collection[str] =
                      (conversation_id,))
     finally:
         conn.close()
+    # A handle is one account however it is capitalised (`history` reads it
+    # that way): the newest spelling is the one kept, and a waiting author
+    # named in another case still comes first.
+    waiting = {who.lower() for who in first}
     out: list[str] = []
+    seen: set[str] = set()
     for r in sorted(rows, key=_at, reverse=True):
-        if r["author_username"] not in out:
+        if r["author_username"].lower() not in seen:
+            seen.add(r["author_username"].lower())
             out.append(r["author_username"])
-    return sorted(out, key=lambda who: who not in first)[:most]
+    return sorted(out, key=lambda who: who.lower() not in waiting)[:most]

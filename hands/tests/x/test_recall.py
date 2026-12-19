@@ -112,6 +112,18 @@ class RecallTest(Scratch):
                         lines.index("- 2 h ago, a post: gm timeline"))
         self.assertFalse(any("an old one" in line for line in lines))  # the last day only
 
+    def test_a_thread_author_is_one_account_however_their_handle_is_capitalised(self):
+        for mid, who, at in (("60", "cy", T0 - 400), ("61", "bob", T0 - 300),
+                             ("62", "ana", T0 - 200), ("63", "Ana", T0 - 100)):
+            self.conn.execute("INSERT INTO x_mentions (id, author_username, conversation_id, text, post, status,"
+                              " seen_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                              (mid, who, "100", "hi", "{}", "offered", at, at))
+        # Ana's two spellings are one of my three authors, not two of them,
+        # so cy keeps a place; and a waiting author named in another case
+        # still comes first.
+        self.assertEqual(recall.thread_authors("100"), ["Ana", "bob", "cy"])
+        self.assertEqual(recall.thread_authors("100", first=["BOB"]), ["bob", "Ana", "cy"])
+
     def test_no_ledger_no_lines(self):
         self.conn.executescript("DROP TABLE x_posts; DROP TABLE x_mentions; DROP TABLE x_cache;")
         self.assertEqual(recall.said_lately(), [])
