@@ -226,7 +226,9 @@ def base_show(root: Path, base: str, path: str) -> str:
 
 
 def _is_binary(data: bytes) -> bool:
-    return b"\0" in data[:8192]
+    # The whole file, not a prefix: a NUL past the first 8192 bytes is
+    # still a binary file, however much text pads it out front.
+    return b"\0" in data
 
 
 def _count_lines(data: bytes) -> int:
@@ -366,6 +368,22 @@ def _apply_numstat(changes: dict[str, Change], out: str) -> None:
             changes[old].removed = 0
 
 
+def _mark_binary(root: Path, changes: dict[str, Change]) -> None:
+    """Mark a tracked change binary when its new blob holds a NUL anywhere.
+
+    git's numstat calls a file binary from a prefix of it, so a blob padded
+    with text before its first NUL counts as added lines and the escape
+    rule's binary check (added is None) never fires. Read the blob itself:
+    the gate, not git's prefix heuristic, decides what is binary."""
+    for change in changes.values():
+        if change.status == "D" or change.added is None or not change.blob \
+                or set(change.blob) == {"0"} \
+                or not (change.new_mode or "").startswith("100"):
+            continue
+        if b"\0" in _git_bytes(root, "cat-file", "blob", change.blob):
+            change.added = None
+            change.removed = None
+
 def _changes_worktree(root: Path, base: str) -> list[Change]:
     """Staged, unstaged and untracked changes vs BASE."""
     changes: dict[str, Change] = {}
@@ -378,6 +396,7 @@ def _changes_worktree(root: Path, base: str) -> list[Change]:
     # Line counts (binary files get None for both). Rename-aware: a rename
     # counts only the lines it really changes, as a pull request shows it.
     _apply_numstat(changes, _git(root, "diff", "--numstat", "-z", "-M", base, "--"))
+    _mark_binary(root, changes)
     # Renames, so a rename into a frozen path can be named as one.
     _, renames = _parse_name_status(_git(root, "diff", "--name-status", "-z", "-M", base, "--"))
     for new, old in renames.items():
@@ -418,6 +437,7 @@ def _changes_commits(root: Path, base: str, head: str) -> list[Change]:
         if new in changes:
             changes[new].old_path = old
     _apply_numstat(changes, _git(root, "diff", "--numstat", "-z", "-M", rng, "--"))
+    _mark_binary(root, changes)
     return sorted(changes.values(), key=lambda c: c.path)
 
 

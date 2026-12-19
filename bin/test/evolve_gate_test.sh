@@ -683,6 +683,11 @@ commit
 refuses "a binary file is refused" escape
 
 branch
+python3 -c 'import sys; open(sys.argv[1], "wb").write(b"a" * 100 + b"\n" * 100 + b"\x00binary")' "$fx/brain/playbooks/blob.md"
+commit
+refuses "a binary file padded past the prefix git sniffs is refused" escape
+
+branch
 grep -v '^bin/' "$fx/evals/frozen.txt" >"$scratch/list" && cp "$scratch/list" "$fx/evals/frozen.txt"
 put bin/act "loosened"
 commit
