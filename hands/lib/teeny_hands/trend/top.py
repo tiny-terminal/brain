@@ -37,6 +37,17 @@ def _clean(value: Any, limit: int) -> str:
     return _SPACE.sub(" ", value).strip()[:limit] if isinstance(value, str) else ""
 
 
+def _no_repeats(pairs: list[tuple[str, Any]]) -> Json:
+    """One JSON object, refusing a key named twice: a kept answer that says
+    two things is no cache, not whichever value came last."""
+    out: Json = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"repeated key {key!r}")
+        out[key] = value
+    return out
+
+
 def _screened(*texts: str) -> bool:
     """True when no text carries a slur (teeny_hands.slurs: the guard
     lexicon's `hate` category). Nothing else of the lexicon is held against
@@ -173,7 +184,7 @@ def top(slot: str | None, limit: int, leading: int, most_posts: int, fresh: bool
     path = _path(key)
     if not fresh and path.is_file():
         try:
-            kept = json.loads(path.read_text(encoding="utf-8"))
+            kept = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_no_repeats)
         except (OSError, ValueError, RecursionError):
             kept = None
         if isinstance(kept, dict) and isinstance(kept.get("stories"), list) and kept["stories"]:

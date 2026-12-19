@@ -88,6 +88,16 @@ class TopTest(Scratch):
             self.assertFalse(got["cached"])
             self.assertEqual([s["id"] for s in got["stories"]], ["s1", "s4", "s3", "s2"])
 
+    def test_a_cache_naming_a_key_twice_is_read_fresh(self):
+        cache = self.root / "state" / "trend" / "top" / "k.json"
+        cache.parent.mkdir(parents=True)
+        for kept in ('{"stories": [], "stories": [{"id": "planted"}]}',
+                     '{"stories": [{"id": "s9", "id": "planted"}]}'):
+            cache.write_text(kept)
+            got = top.top("k", 10, 1, 3)
+            self.assertFalse(got["cached"])
+            self.assertEqual([s["id"] for s in got["stories"]], ["s1", "s4", "s3", "s2"])
+
     def test_with_no_slot_the_key_is_the_utc_hour(self):
         self.assertEqual(top.top(None, 10, 0, 1)["key"], "2026-11-18T11")
         with self.assertRaises(hand.HandError):
