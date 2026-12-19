@@ -147,6 +147,17 @@ class BoardTest(unittest.TestCase):
         self.assertTrue(line.startswith("X last 7d: 7 measured, avg result 4.9; best take 10"), line)
         self.assertLessEqual(len(line), board.LINE_CHARS)
 
+    def test_a_write_that_reads_the_same_as_a_best_one_is_still_in_the_worst(self):
+        # Three writes that read the same: the best two are taken, and
+        # the third is still in the rest the worst are drawn from, not
+        # dropped for equalling a best one.
+        same = {"id": "1", "kind": "post", "format": None, "experiment": None,
+                "text": "same words", "result": 10, "checkpoint": 24, "at": T0 - DAY}
+        low = {**same, "id": "2", "text": "other words", "result": 0}
+        best, worst = board.rank([dict(same), dict(same), dict(same), low], top=2)
+        self.assertEqual(best, [same, same])
+        self.assertEqual(worst, [low, same])
+
     def test_moltbook_posts_and_comments(self):
         conn = moltbook_rules.db()
         conn.execute("INSERT INTO moltbook_posts (post_id, at, submolt, title, status, format)"

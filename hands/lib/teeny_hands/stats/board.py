@@ -294,7 +294,10 @@ def rank(writes: Iterable[Json], top: int = TOP) -> tuple[list[Json], list[Json]
     `top` worst of the rest, the worst first: a write is never both."""
     ranked = sorted(writes, key=lambda w: (-w["result"], -w["at"]))
     best = ranked[:top]
-    rest = [w for w in ranked if w not in best]
+    # The rest by position, not by value: a write that reads the same as
+    # one of the best is still a write of its own in the rest, not the
+    # best one again.
+    rest = ranked[top:]
     return best, list(reversed(rest))[:top]
 
 
