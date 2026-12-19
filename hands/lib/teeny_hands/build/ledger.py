@@ -93,6 +93,10 @@ def listing(status: str | None = None, limit: int = 50) -> Json:
     """`hands/build jobs`: the builder's jobs, newest first."""
     if status is not None and status not in STATUSES:
         raise hand.HandError(f"status must be one of {', '.join(STATUSES)}")
+    if type(limit) is not int or not 1 <= limit <= 500:
+        # SQLite reads LIMIT -1 as no limit at all: a negative count would
+        # hand back the whole ledger, not the newest few jobs.
+        raise hand.HandError("limit is 1..500")
     conn = db()
     try:
         query = "SELECT * FROM build_jobs"
