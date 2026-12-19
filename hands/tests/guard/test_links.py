@@ -113,6 +113,53 @@ class JudgeLinkTest(unittest.TestCase):
         ]:
             self.assertIsNot(verdict(url), ALLOWED, url)
 
+    def test_dot_segments_cannot_walk_out_of_an_allowed_path(self):
+        # A browser resolves dot segments before it requests the page, so
+        # "/tiny-terminal/../evil" opens github.com/evil: the allowlist
+        # judges the path that will be opened, not the spelling.
+        for url in [
+            "https://github.com/tiny-terminal/../evilcorp",
+            "https://github.com/tiny-terminal/%2e%2e/evilcorp",
+            "https://github.com/tiny-terminal/.%2e/evilcorp",
+            "https://github.com/tiny-terminal/%2e./evilcorp",
+            "https://huggingface.co/teenydroid/../evilmodel",
+            "https://t.me/TinyHumanAi/../other_channel",
+        ]:
+            self.assertIsNot(verdict(url), ALLOWED, url)
+
+    def test_dot_segments_inside_an_allowed_path_stay_allowed(self):
+        for url in [
+            "https://github.com/tiny-terminal/./brain",
+            "https://github.com/tiny-terminal/sub/../brain",
+            "https://github.com/tiny-terminal/%2e/brain",
+        ]:
+            self.assertIs(verdict(url), ALLOWED, url)
+        self.assertEqual(
+            find_links("https://github.com/tiny-terminal/a/b/../../brain")[0].url.path,
+            "/tiny-terminal/brain",
+        )
+
+    def test_backslash_dot_segments_cannot_walk_out_of_an_allowed_path(self):
+        # For http/https a browser treats a backslash as a path
+        # separator too, so "..\\evilcorp" opens /evilcorp exactly
+        # like "../evilcorp": the allowlist judges that path.
+        for url in [
+            "https://github.com/tiny-terminal/..\\evilcorp",
+            "https://github.com/tiny-terminal\\..\\evilcorp",
+            "https://github.com/tiny-terminal/%2e%2e\\evilcorp",
+            "https://github.com/tiny-terminal/.%2e\\evilcorp",
+            "https://huggingface.co/teenydroid/..\\evilmodel",
+            "https://t.me/TinyHumanAi/..\\other_channel",
+        ]:
+            self.assertIsNot(verdict(url), ALLOWED, url)
+        # A backslash inside an allowed path stays allowed, and a
+        # percent-encoded backslash is not a separator to a browser.
+        self.assertIs(verdict("https://github.com/tiny-terminal\\brain"), ALLOWED)
+        self.assertEqual(
+            find_links("https://github.com/tiny-terminal/a\\..\\brain")[0].url.path,
+            "/tiny-terminal/brain",
+        )
+
     def test_says_which_trick_it_saw(self):
         self.assertEqual(verdict("https://tinyhumans.ai@evil.example/"), "credentials in the URL")
         self.assertEqual(verdict("https://tinyhumаns.ai/"), "punycode host")
@@ -203,6 +250,287 @@ class FilterLinksTest(unittest.TestCase):
         result = filter_links("evil.com and evil.com", allowlist())
         self.assertEqual(result.text, "and")
         self.assertEqual(len(result.removed), 2)
+
+    def test_a_terminal_dot_segment_is_judged_by_the_path_it_opens(self):
+        # The trailing ".." is part of the link, not sentence punctuation:
+        # a browser opens "/" for it, so the guard must not trim it to
+        # "/tiny-terminal/" and wave the original text through.
+        result = filter_links("[repo](https://github.com/evilcorp/../tiny-terminal/..)", allowlist())
+        self.assertEqual(result.kept, [])
+        self.assertEqual(len(result.removed), 1)
+        self.assertEqual(result.removed[0]["link"], "https://github.com/evilcorp/../tiny-terminal/..")
+        self.assertEqual(find_links("https://github.com/evilcorp/../tiny-terminal/..")[0].url.path, "/")
+        for url in [
+            "https://github.com/tiny-terminal/..",
+            "https://github.com/tiny-terminal/%2e.",
+            "https://huggingface.co/teenydroid/..",
+        ]:
+            self.assertIsNot(verdict(url), ALLOWED, url)
+        # A URL that really ends inside the prefix still goes out, and a
+        # sentence period after it is still punctuation, not path.
+        self.assertIs(verdict("https://github.com/tiny-terminal/brain"), ALLOWED)
+        self.assertEqual(raws("read https://github.com/tiny-terminal/brain."), ["https://github.com/tiny-terminal/brain"])
+        kept = filter_links("the code is at https://github.com/tiny-terminal/brain", allowlist())
+        self.assertEqual(kept.kept, ["https://github.com/tiny-terminal/brain"])
+        self.assertEqual(kept.removed, [])
+
+    def test_trimming_never_creates_a_dot_segment(self):
+        # "..." is a path segment a browser opens as written, not ".."
+        # with a sentence period after it: trimming one dot would walk
+        # "/coin/..." back to the root-only "/" and wave a coin page
+        # through. No trimming step may leave a dot segment nobody
+        # wrote, so "https://pump.fun/coin/..,." is judged as "/coin/..,": the comma
+        # stays, because removing it would leave a ".." nobody wrote.
+        for url in ["https://pump.fun/coin/...", "https://pump.fun/coin/..,"]:
+            self.assertIsNot(verdict(url), ALLOWED, url)
+        self.assertEqual(find_links("https://pump.fun/coin/...")[0].url.path, "/coin/...")
+        self.assertEqual(find_links("https://pump.fun/coin/..,")[0].url.path, "/coin/..,")
+        # The comma is part of the segment a browser opens, so the
+        # bare link is preserved exactly as written, comma and all.
+        self.assertEqual(raws("see https://pump.fun/coin/.., now"), ["https://pump.fun/coin/..,"])
+        # And "..." inside an allowed prefix is that prefix's page:
+        # trimming it to ".." used to walk the link out of the prefix
+        # and refuse a link that opens inside it.
+        self.assertIs(verdict("https://github.com/tiny-terminal/..."), ALLOWED)
+        self.assertEqual(find_links("https://github.com/tiny-terminal/...")[0].url.path, "/tiny-terminal/...")
+        self.assertIs(verdict("https://github.com/tiny-terminal/..,"), ALLOWED)
+        self.assertEqual(find_links("https://github.com/tiny-terminal/..,")[0].url.path, "/tiny-terminal/..,")
+
+    def test_a_markdown_destination_is_judged_exactly_as_written(self):
+        # Inside ]( ... ) the destination ends where the bracket ends:
+        # no path character is sentence punctuation there, so the coin
+        # page is cut with its "..." intact, and the repository link
+        # keeps the "..." that opens inside its prefix.
+        result = filter_links("[coin](https://pump.fun/coin/...)", allowlist())
+        self.assertEqual(result.kept, [])
+        self.assertEqual([r["link"] for r in result.removed], ["https://pump.fun/coin/..."])
+        self.assertNotIn("pump.fun", result.text)
+        result = filter_links("[coin](https://pump.fun/coin/..,.)", allowlist())
+        self.assertEqual([r["link"] for r in result.removed], ["https://pump.fun/coin/..,."])
+        kept = filter_links("[repo](https://github.com/tiny-terminal/...)", allowlist())
+        self.assertEqual(kept.kept, ["https://github.com/tiny-terminal/..."])
+        self.assertEqual(kept.removed, [])
+        self.assertEqual(kept.text, "[repo](https://github.com/tiny-terminal/...)")
+        # An autolink and a reference definition state their
+        # destination the same way, and are judged the same way.
+        self.assertEqual(filter_links("<https://pump.fun/coin/...>", allowlist()).kept, [])
+        self.assertEqual(filter_links("[coin]: https://pump.fun/coin/...", allowlist()).kept, [])
+        # A bare link in prose still sheds its sentence period.
+        self.assertEqual(raws("read https://github.com/tiny-terminal/brain."), ["https://github.com/tiny-terminal/brain"])
+
+
+    def test_a_reference_destination_on_the_next_line_is_judged_as_written(self):
+        # Markdown allows the one line ending after the colon, so
+        # "[c]:\nhttps://pump.fun/:" states the same destination as
+        # the same-line form: judged as written, its "/:" is a path
+        # the root-only entry refuses, never a bare link whose colon
+        # sentence punctuation trims back to "/".
+        for text in [
+            "[c]: https://pump.fun/:",
+            "[c]\n\n[c]:\nhttps://pump.fun/:",
+            "[c]:\n  https://pump.fun/:",
+            "[c]:\n<https://pump.fun/:>",
+            "[x]( https://pump.fun/: )",
+            "[x](\nhttps://pump.fun/:)",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(raws(text), ["https://pump.fun/:"])
+                self.assertIsNot(verdict(text), ALLOWED)
+                self.assertEqual(filter_links(text, allowlist()).kept, [])
+        # The plain root stated the same ways still goes out.
+        for text in ["[c]: https://pump.fun/", "[c]:\nhttps://pump.fun/", "[x](https://pump.fun/)"]:
+            with self.subTest(text=text):
+                self.assertIs(verdict(text), ALLOWED)
+        # A blank line after the header ends the definition: the URL
+        # after it is prose, and keeps the bare-link reading.
+        self.assertEqual(raws("[c]:\n\nhttps://pump.fun/:"), ["https://pump.fun/"])
+
+
+    def test_balanced_parentheses_in_a_markdown_destination_are_judged_whole(self):
+        # The destination is "/coin/..(x)/..": "..(x)" is an ordinary
+        # segment and the last ".." pops it, so a browser opens
+        # "/coin/". Judging only up to the "(" would normalise
+        # "/coin/.." to "/" and wave a coin page through the
+        # root-only entry.
+        for text in [
+            "[x](https://pump.fun/coin/..(x)/..)",
+            "[x](https://pump.fun/coin/..\\(x\\)/..)",
+            "[x](<https://pump.fun/coin/..(x)/..>)",
+            "<https://pump.fun/coin/..(x)/..>",
+            "[c]: https://pump.fun/coin/..(x)/..",
+            "[c]:\nhttps://pump.fun/coin/..(x)/..",
+        ]:
+            with self.subTest(text=text):
+                self.assertIsNot(verdict(text), ALLOWED)
+                self.assertEqual(find_links(text)[0].url.path, "/coin/")
+                self.assertEqual(filter_links(text, allowlist()).kept, [])
+        self.assertEqual(raws("[x](https://pump.fun/coin/..(x)/..)"),
+                         ["https://pump.fun/coin/..(x)/.."])
+        # An angle destination may hold a space; the space is part of
+        # the segment a browser opens, not the end of the link.
+        result = filter_links("[x](<https://pump.fun/coin/.. (x)>)", allowlist())
+        self.assertEqual(result.kept, [])
+        self.assertEqual([r["link"] for r in result.removed], ["https://pump.fun/coin/.. (x)"])
+        # Balanced parentheses inside an allowed prefix stay allowed,
+        # and a title after the destination is not part of it.
+        self.assertIs(verdict("[x](https://github.com/tiny-terminal/brain_(v2))"), ALLOWED)
+        self.assertEqual(find_links("[x](https://github.com/tiny-terminal/brain_(v2))")[0].url.path,
+                         "/tiny-terminal/brain_(v2)")
+        self.assertIs(verdict('[x](https://pump.fun/ "home")'), ALLOWED)
+        self.assertEqual(raws('[x](https://pump.fun/ "home")'), ["https://pump.fun/"])
+
+    def test_an_escaped_bracket_in_a_reference_label_still_states_its_destination(self):
+        # "[ref\]]:" is a definition whose label is "ref]": the
+        # escaped bracket closes nothing. Rejecting the header read
+        # the next line's angle destination as a bare autolink, which
+        # stops at its first space and judges a truncated path.
+        escape = "[ref\\]]:\n<https://github.com/tiny-terminal/x y/../..>"
+        self.assertEqual(raws(escape), ["https://github.com/tiny-terminal/x y/../.."])
+        self.assertEqual(find_links(escape)[0].url.path, "/")
+        self.assertIsNot(verdict(escape), ALLOWED)
+        self.assertEqual(filter_links(escape, allowlist()).kept, [])
+        # The same header can state a destination that stays allowed
+        # once it is read whole: "/release notes/.." opens "/".
+        valid = "[ref\\]]:\n<https://pump.fun/release notes/..>"
+        self.assertEqual(find_links(valid)[0].url.path, "/")
+        self.assertIs(verdict(valid), ALLOWED)
+        # A plain destination after an ordinary label is stated the
+        # same way.
+        self.assertIs(verdict("[ref]: https://github.com/tiny-terminal/brain"), ALLOWED)
+        # A blank line still separates the header from the text: the
+        # URL after it is prose and keeps the bare-link reading.
+        self.assertEqual(raws("[ref\\]]:\n\nhttps://pump.fun/:"), ["https://pump.fun/"])
+
+    def test_a_plain_destination_is_judged_whole_past_brackets_and_quotes(self):
+        # GFM lets brackets, braces and quotes stand inside a plain
+        # destination; only whitespace (a title follows it) ends one.
+        # Stopping at "[" judged "/release" for a destination that
+        # opens "/", and waved a prefix escape through whole.
+        self.assertEqual(raws("[home](https://pump.fun/release[1]/..)"),
+                         ["https://pump.fun/release[1]/.."])
+        self.assertEqual(find_links("[home](https://pump.fun/release[1]/..)")[0].url.path, "/")
+        self.assertIs(verdict("[home](https://pump.fun/release[1]/..)"), ALLOWED)
+        escape = "[x](https://github.com/tiny-terminal/a[1]/../../..)"
+        self.assertEqual(find_links(escape)[0].url.path, "/")
+        self.assertIsNot(verdict(escape), ALLOWED)
+        self.assertEqual(filter_links(escape, allowlist()).kept, [])
+        self.assertIs(verdict("[x](https://pump.fun/a{b}'c'/..)"), ALLOWED)
+        self.assertIs(verdict("[c]: https://pump.fun/release[1]/.."), ALLOWED)
+
+    def test_a_name_inside_a_consumed_destination_is_not_a_second_link(self):
+        # The destination is "https://pump.fun/(x.com)": the name in
+        # its parentheses belongs to that link. Resuming matching
+        # after the pattern's shorter match found "x.com" again and
+        # reported it kept while the cut removed it.
+        result = filter_links("[x](https://pump.fun/(x.com))", allowlist())
+        self.assertEqual(raws("[x](https://pump.fun/(x.com))"), ["https://pump.fun/(x.com)"])
+        self.assertEqual(result.kept, [])
+        self.assertEqual([r["link"] for r in result.removed], ["https://pump.fun/(x.com)"])
+        # A separate link after the closing delimiter is still found.
+        text = "[x](https://pump.fun/(x.com)) see https://x.com/after"
+        self.assertEqual(raws(text), ["https://pump.fun/(x.com)", "https://x.com/after"])
+        result = filter_links(text, allowlist())
+        self.assertEqual(result.kept, ["https://x.com/after"])
+        self.assertEqual(result.text, "[x] see https://x.com/after")
+        # Inside a destination that stays, the inner name is not
+        # judged as a link of its own either.
+        self.assertEqual(raws("[x](https://x.com/(evil.com))"), ["https://x.com/(evil.com)"])
+        self.assertEqual(filter_links("[x](https://x.com/(evil.com))", allowlist()).kept,
+                         ["https://x.com/(evil.com)"])
+
+    def test_deobfuscation_never_creates_a_dot_segment_in_a_stated_destination(self):
+        # A renderer hands a stated destination to the browser as
+        # written, and a browser opens "(dot)(dot)" as a segment of
+        # that name: "/coin/abc/(dot)(dot)/.." opens "/coin/abc/",
+        # not the root-only "/" whole-text deobfuscation invented by
+        # folding it to "/coin/abc/../..". The host still folds, so
+        # an obfuscated host is judged as the host it names.
+        for text in [
+            "[x](https://pump.fun/coin/abc/(dot)(dot)/..)",
+            "[x](<https://pump.fun/coin/abc/(dot)(dot)/..>)",
+            "<https://pump.fun/coin/abc/(dot)(dot)/..>",
+            "[c]: https://pump.fun/coin/abc/(dot)(dot)/..",
+            "[x](https://pump.fun/coin/abc/[.][.]/..)",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(find_links(text)[0].url.path, "/coin/abc/")
+                self.assertIsNot(verdict(text), ALLOWED)
+                self.assertEqual(filter_links(text, allowlist()).kept, [])
+        self.assertIs(verdict("[x](https://pump(dot)fun/)"), ALLOWED)
+        self.assertIsNot(verdict("[x](https://pump(dot)fun/coin)"), ALLOWED)
+        self.assertEqual(find_links("[x](https://pump(dot)fun/coin)")[0].url.host, "pump.fun")
+        # A dot segment written as one is still resolved: the
+        # literal "/coin/.." opens the root the entry allows.
+        self.assertIs(verdict("[x](https://pump.fun/coin/..)"), ALLOWED)
+
+    def test_character_references_in_a_markdown_destination_are_decoded(self):
+        # "&period;&period;" is ".." to the renderer, so the path a
+        # browser opens walks out of the allowed prefix: judging the
+        # spelling kept "/tinyhumansai/&period;&period;/evil" inside
+        # the prefix while the emitted link opened "/evil". Numeric
+        # references read the same way. A standalone autolink stays
+        # literal: GFM decodes no references inside "<...>".
+        for text in [
+            "[x](https://github.com/tinyhumansai/&period;&period;/evil)",
+            "[x](https://github.com/tinyhumansai/&#46;&#46;/evil)",
+            "[x](https://github.com/tinyhumansai/&#x2e;&#x2e;/evil)",
+            "[x](<https://github.com/tinyhumansai/&period;&period;/evil>)",
+            "[c]: https://github.com/tinyhumansai/&period;&period;/evil",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(find_links(text)[0].url.path, "/evil")
+                self.assertIsNot(verdict(text), ALLOWED)
+                self.assertEqual(filter_links(text, allowlist()).kept, [])
+        autolink = "<https://github.com/tinyhumansai/&period;&period;/evil>"
+        self.assertEqual(find_links(autolink)[0].url.path, "/tinyhumansai/&period;&period;/evil")
+        self.assertIs(verdict(autolink), ALLOWED)
+        # An escaped "&" opens no reference: "\&period;" is the
+        # literal text a browser opens, inside the prefix.
+        escaped = "[x](https://github.com/tinyhumansai/\\&period;&period;/evil)"
+        self.assertEqual(find_links(escaped)[0].url.path, "/tinyhumansai/&period;./evil")
+        self.assertIs(verdict(escaped), ALLOWED)
+        # A reference in the host is the host it decodes to.
+        self.assertEqual(find_links("[x](https://evil&period;com/)")[0].url.host, "evil.com")
+        self.assertIsNot(verdict("[x](https://evil&period;com/)"), ALLOWED)
+
+    def test_an_unclosed_or_unopened_link_suppresses_nothing_inside_it(self):
+        # "[x](https://x.com/<https://evil.com>" never closes, so it
+        # states no destination: the text renders as written and the
+        # autolink inside it is live. Consuming the would-be
+        # destination skipped the inner link whole.
+        for text in [
+            "[x](https://x.com/<https://evil.com>",
+            "[x](https://x.com/ \\"title\\" <https://evil.com>",
+            "\\[x](https://x.com/<https://evil.com>)",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(raws(text), ["https://x.com/", "https://evil.com"])
+                result = filter_links(text, allowlist())
+                self.assertEqual([r["link"] for r in result.removed], ["https://evil.com"])
+                self.assertNotIn("evil.com", result.text)
+        # The same destination inside a link that does close is part
+        # of that link, and its title is not scanned for links.
+        self.assertEqual(raws("[x](https://x.com/<https://evil.com>)"),
+                         ["https://x.com/<https://evil.com>"])
+        self.assertEqual(filter_links("[x](https://x.com/<https://evil.com>)", allowlist()).kept,
+                         ["https://x.com/<https://evil.com>"])
+        titled = "[x](https://x.com/ \\"<https://evil.com>\\")"
+        self.assertEqual(raws(titled), ["https://x.com/"])
+        self.assertEqual(filter_links(titled, allowlist()).kept, ["https://x.com/"])
+
+    def test_backslashes_in_a_standalone_autolink_stay_literal(self):
+        # GFM reads no backslash escapes inside "<...>": the
+        # backslash is the URL parser's to read (a separator in an
+        # https path), never markdown's to delete, and ">" closes
+        # the autolink even after one.
+        link = find_links("<https://x.com/notes\\!>")[0]
+        self.assertEqual(link.raw, "https://x.com/notes\\!")
+        self.assertEqual(link.url.path, "/notes/!")
+        self.assertEqual(raws("<https://x.com/a\\>b>"), ["https://x.com/a\\"])
+        # A link's or a definition's angle destination is markdown
+        # syntax, so its escapes are still read there.
+        self.assertEqual(find_links("[x](<https://x.com/a\\>b>)")[0].url.path, "/a>b")
+        self.assertEqual(find_links("[c]: <https://x.com/a\\>b>")[0].url.path, "/a>b")
 
 
 class LinkAllowlistSettingTest(support.Scratch):

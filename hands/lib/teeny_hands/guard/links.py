@@ -12,6 +12,7 @@ is on the list. A port of `crates/teeny-safety/src/links.rs` (itself
 
 from __future__ import annotations
 
+import html.entities
 import re
 import urllib.parse
 from dataclasses import dataclass, field
@@ -149,6 +150,55 @@ def deobfuscate(text: str) -> str:
     return _SPACED_SCHEME.sub(r"http\1://", text)
 
 
+def _sub_mapped(pattern: re.Pattern[str], replace, text: str, spans: list[tuple[int, int]]):
+    out: list[str] = []
+    out_spans: list[tuple[int, int]] = []
+    at = 0
+    for found in pattern.finditer(text):
+        out.append(text[at:found.start()])
+        out_spans.extend(spans[at:found.start()])
+        replacement = replace(found)
+        span = (spans[found.start()][0], spans[found.end() - 1][1])
+        out.append(replacement)
+        out_spans.extend([span] * len(replacement))
+        at = found.end()
+    out.append(text[at:])
+    out_spans.extend(spans[at:])
+    return "".join(out), out_spans
+
+
+def _deobfuscate_mapped(text: str) -> tuple[str, list[tuple[int, int]]]:
+    """`deobfuscate`, with where each character of the result stood in the
+    text as written: spans[i] is the (start, end) the i-th de-obfuscated
+    character came from, so a destination found in the folded text can be
+    read back exactly as the author wrote it."""
+    spans = [(i, i + 1) for i in range(len(text))]
+    plain, spans = _sub_mapped(_DOTS, lambda m: ".", text, spans)
+    plain, spans = _sub_mapped(_HXXP, lambda m: m.group(0).replace("x", "t").replace("X", "t"), plain, spans)
+    plain, spans = _sub_mapped(_SPACED_SCHEME, lambda m: f"http{m.group(1)}://", plain, spans)
+    return plain, spans
+
+
+def _fold_authority(raw: str) -> str:
+    """A stated destination with obfuscation folded in the scheme and the
+    authority only. A renderer hands the destination to the browser as
+    written, and a browser opens "(dot)(dot)" as a segment of that name, not
+    as the ".." whole-text deobfuscation would invent: folding the path
+    would let "/coin/abc/(dot)(dot)/.." pass as the root-only "/" while the
+    emitted link opens "/coin/abc/". The host is folded all the same, so
+    "pump(dot)fun" is still judged as the host it names."""
+    raw = _HXXP.sub(lambda m: m.group(0).replace("x", "t").replace("X", "t"), raw)
+    raw = _SPACED_SCHEME.sub(r"http\1://", raw)
+    scheme = raw.find("://")
+    start = scheme + 3 if scheme != -1 else 0
+    end = len(raw)
+    for stop in "/\\?\#"\:
+        at = raw.find(stop, start)
+        if at != -1:
+            end = min(end, at)
+    return raw[:start] + _DOTS.sub(".", raw[start:end]) + raw[end:]
+
+
 # `(?<![\w@.-])` in the legacy pattern, `\w` being ASCII there: a link glued to
 # a word, an address or a handle is not a link of its own. A bare name's tld
 # has to end where the name does, as it does for a linkifier: in
@@ -238,7 +288,41 @@ def parse_url(absolute: str) -> Url | None:
         tail, _, fragment = tail.partition("#")
     if "?" in tail:
         tail, _, query = tail.partition("?")
-    return Url(scheme, username, password, host, port, tail or "/", query, fragment)
+    return Url(scheme, username, password, host, port, _normalize_path(tail), query, fragment)
+
+
+_SINGLE_DOT = {".", "%2e"}
+_DOUBLE_DOT = {"..", ".%2e", "%2e.", "%2e%2e"}
+
+
+def _normalize_path(path: str) -> str:
+    """The path a browser opens: WHATWG dot segments (`.`, `%2e`, `..`,
+    `.%2e`, `%2e.`, `%2e%2e`) are resolved before the request, so
+    "/tiny-terminal/../evil" is "/evil" when tapped. The allowlist must
+    judge that path, not the spelling that hides it."""
+    if not path:
+        return "/"
+    # For http/https a browser also treats a backslash as a path
+    # separator, so "..\\evil" walks up exactly like "../evil".
+    # parse_url already folds backslashes before the tail reaches
+    # here; fold again so this guard stays correct on its own.
+    path = path.replace("\\", "/")
+    out: list[str] = []
+    segments = path.split("/")[1:]
+    for i, segment in enumerate(segments):
+        last = i == len(segments) - 1
+        lowered = segment.lower()
+        if lowered in _DOUBLE_DOT:
+            if out:
+                out.pop()
+            if last:
+                out.append("")
+        elif lowered in _SINGLE_DOT:
+            if last:
+                out.append("")
+        else:
+            out.append(segment)
+    return "/" + "/".join(out)
 
 
 @dataclass(frozen=True)
@@ -310,6 +394,331 @@ def _inline_spans(text: str, start: int, end: int) -> list[tuple[int, int]]:
 _IDENTIFIER_GOES_ON = ("_", "(", "[")
 
 
+def _ends_with_dot_segment(raw: str) -> bool:
+    """Whether `raw` ends in a path dot segment (`.`, `..`, `%2e.` and
+    their spellings), with no query or fragment after it: the segment a
+    browser resolves before it requests the page."""
+    if "?" in raw or "#" in raw:
+        return False
+    segment = raw.replace("\\", "/").rsplit("/", 1)[-1]
+    lowered = segment.lower()
+    return lowered in _SINGLE_DOT or lowered in _DOUBLE_DOT
+
+
+def _written_dot_segment(raw: str) -> bool:
+    """Whether `raw` was written ending in a dot segment exactly:
+    "/coin/.." was; "/coin/..,", "/coin/..." and "/coin/..,." were
+    not — their last segment is "..,", "..." or "..,.", an ordinary
+    segment a browser opens as written, comma and all."""
+    if "?" in raw or "#" in raw:
+        return False
+    segment = raw.replace("\\", "/").rsplit("/", 1)[-1]
+    lowered = segment.lower()
+    return lowered in _SINGLE_DOT or lowered in _DOUBLE_DOT
+
+
+def _trim_trailing_punctuation(raw: str) -> str:
+    """A bare link as written, without the sentence punctuation after
+    it: "read tinyhumans.ai." is the link "tinyhumans.ai". A terminal
+    dot segment is not punctuation, though: "/tiny-terminal/.." opens
+    "/" in a browser, so its dots stay, or the guard would judge
+    "/tiny-terminal/" while the text that goes out still opens "/".
+    Trimming never creates a dot segment either: "/coin/..." opens
+    "/coin/...", not the "/" its first two dots would open alone, so
+    the dots of "..." stay, and the comma in "/coin/..,." stays
+    because removing it would leave a ".." nobody wrote. A comma
+    right after two dots makes an ordinary segment, not a written
+    dot segment: "/coin/..," is judged as "/coin/..," exactly as
+    written, so trimming never walks it back to the root-only "/".
+    Only a segment written exactly as a dot segment is judged as
+    one."""
+    written = _written_dot_segment(raw)
+    while raw and raw[-1] in ".,;:!?":
+        if raw[-1] == "." and _ends_with_dot_segment(raw):
+            break
+        trimmed = raw[:-1]
+        if not written and _ends_with_dot_segment(trimmed):
+            break
+        raw = trimmed
+    return raw
+
+
+# A link label may hold an escaped bracket (`[ref\]]:` is a definition
+# whose label is "ref]"), so the label scan reads a backslash escape as
+# one character and only an unescaped `]` closes it.
+_REFERENCE_DESTINATION = re.compile(r"^ {0,3}\[(?:\\.|[^\\\]\n])+\]:[  \t]*<?$")
+# A reference definition's header line on its own: the destination may
+# stand on the next line, after the one line ending markdown allows
+# between the colon and the destination it states.
+_REFERENCE_HEADER = re.compile(r"^ {0,3}\[(?:\\.|[^\\\]\n])+\]:[ \t]*<?\r?$")
+
+
+def _is_reference_destination(text: str, start: int) -> bool:
+    """Whether the match at `start` is a reference definition's
+    destination: `[ref]: ...` on its own line, or the destination on
+    the line after the header (`[ref]:` then the destination, which
+    markdown reads as the same definition). A blank line between the
+    header and the text is not a definition: only the one line ending
+    after the colon belongs to it, so prose after a blank line keeps
+    the bare-link reading."""
+    # An angle opener belongs to the definition, not to the match.
+    end = start - 1 if start and text[start - 1] == "<" else start
+    at = end
+    while at and text[at - 1] in " \t":
+        at -= 1
+    if at and text[at - 1] == "\n":
+        header_start = text.rfind("\n", 0, at - 1) + 1
+        return bool(_REFERENCE_HEADER.match(text[header_start:at - 1]))
+    line_start = text.rfind("\n", 0, end) + 1
+    return bool(_REFERENCE_DESTINATION.match(text[line_start:end]))
+
+
+def _escaped(text: str, at: int) -> bool:
+    """Whether the character at `at` is backslash-escaped: an odd run of
+    backslashes stands before it."""
+    backslashes = 0
+    while at - backslashes - 1 >= 0 and text[at - backslashes - 1] == "\\\":
+        backslashes += 1
+    return backslashes % 2 == 1
+
+
+def _label_opens(text: str, close: int) -> bool:
+    """Whether the `]` at `close` ends a link label: an unescaped `[`
+    opens it, brackets balanced and escapes skipped. "\\\[x](...)" opens
+    nothing — the bracket is literal text — so its parentheses state no
+    destination and suppress nothing inside them."""
+    depth = 0
+    at = close
+    while at >= 0:
+        char = text[at]
+        if char in "[]" and not _escaped(text, at):
+            depth += 1 if char == "]" else -1
+            if depth == 0:
+                return True
+        at -= 1
+    return False
+
+
+def _inline_destination_open(text: str, start: int) -> str | None:
+    """How the match at `start` opens as an inline destination:
+    "angle" for `](<...>)`, "plain" for `](...)`, else None. Spaces,
+    tabs and the one line ending markdown allows may stand between
+    `](` and the destination (and before an angle opener). The `]`
+    must end a label an unescaped `[` opened: "\\\[x](...)" is prose,
+    and the links inside its parentheses render on their own."""
+    angle = bool(start and text[start - 1] == "<")
+    at = start - 1 if angle else start
+    while at and text[at - 1] in " \t":
+        at -= 1
+    if at and text[at - 1] == "\n":
+        at -= 1
+        if at and text[at - 1] == "\r":
+            at -= 1
+        while at and text[at - 1] in " \t":
+            at -= 1
+    if text[max(0, at - 2):at] == "](" and _label_opens(text, at - 2):
+        return "angle" if angle else "plain"
+    return None
+
+
+# The ASCII punctuation a backslash escapes in markdown: `\(` is a
+# parenthesis that opens nothing, `\>` closes no angle destination.
+_ASCII_PUNCTUATION = frozenset("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
+# A markdown character reference: a named HTML5 entity or a numeric
+# reference, semicolon required, as CommonMark reads them in a link
+# destination. "&period;&period;" is ".." to the renderer, so judging
+# the spelling would let it walk out of an allowed prefix unseen.
+_CHARACTER_REFERENCE = re.compile(r"&(?:#([0-9]{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z][A-Za-z0-9]{1,31}));")
+
+
+def _decode_character_reference(found: re.Match[str]) -> str:
+    decimal, hexadecimal, named = found.groups()
+    if named is not None:
+        return html.entities.html5.get(f"{named};", found.group(0))
+    codepoint = int(decimal, 10) if decimal is not None else int(hexadecimal, 16)
+    if codepoint == 0 or codepoint > 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF:
+        return "\uFFFD"
+    return chr(codepoint)
+
+
+def _decode_destination(raw: str) -> str:
+    """A stated markdown destination as the renderer reads it: backslash
+    escapes and character references both resolved, in one pass, so an
+    escaped `&` stays the literal character it was written as instead of
+    opening a reference. A standalone autolink is not read this way: GFM
+    keeps `<...>` literal, escapes and references included."""
+    out: list[str] = []
+    at = 0
+    while at < len(raw):
+        char = raw[at]
+        if char == "\\" and at + 1 < len(raw) and raw[at + 1] in _ASCII_PUNCTUATION:
+            out.append(raw[at + 1])
+            at += 2
+            continue
+        if char == "&":
+            found = _CHARACTER_REFERENCE.match(raw, at)
+            if found is not None:
+                out.append(_decode_character_reference(found))
+                at = found.end()
+                continue
+        out.append(char)
+        at += 1
+    return "".join(out)
+
+
+def _scan_plain_destination(text: str, start: int, opening: int) -> int | None:
+    """Where a non-angle destination starting at `start` ends, or
+    None when its parentheses do not balance before a terminator.
+    Parentheses belong to the destination in balanced pairs (escaped
+    ones never count): at the opening depth a `)` ends it (closing
+    an inline link at depth 1, unmatched before a reference
+    destination at depth 0). Only whitespace and control characters
+    end it at the opening depth (a title follows whitespace): GFM
+    lets brackets, braces and quotes stand inside a plain
+    destination, so stopping at one would judge a truncated URL.
+    Ending deeper is no destination markdown states, so the caller
+    falls back to the bare reading."""
+    depth = opening
+    at = start
+    while at < len(text):
+        char = text[at]
+        if char == "\\" and at + 1 < len(text) and text[at + 1] in _ASCII_PUNCTUATION:
+            at += 2
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            if depth == opening:
+                return at
+            depth -= 1
+        elif char in " \t\n\r" or ord(char) < 0x20:
+            return at if depth == opening else None
+        at += 1
+    return at if depth == opening else None
+
+
+def _scan_angle_destination(text: str, start: int, allow_space: bool, escapes: bool = True) -> int | None:
+    """Where an angle destination starting at `start` (just after
+    `<`) ends: its first unescaped `>`, or None when a line ending,
+    an unescaped `<`, or the end of the text comes first. A link's
+    or definition's angle destination may hold spaces and any
+    parentheses; an autolink's may hold neither spaces nor line
+    endings, so a space there is no autolink and the caller falls
+    back to the bare reading. Backslash escapes are markdown's, and
+    an autolink is not markdown destination syntax: GFM reads no
+    escapes inside `<...>`, so with `escapes=False` a backslash is
+    an ordinary character and the first `>` closes the autolink."""
+    at = start
+    while at < len(text):
+        char = text[at]
+        if escapes and char == "\\" and at + 1 < len(text) and text[at + 1] in _ASCII_PUNCTUATION:
+            at += 2
+            continue
+        if char == ">":
+            return at
+        if char == "<" or char in "\n\r" or ord(char) < 0x20:
+            return None
+        if char in " \t" and not allow_space:
+            return None
+        at += 1
+    return None
+
+
+def _skip_link_whitespace(text: str, at: int) -> int:
+    while at < len(text) and text[at] in " \t\n\r":
+        at += 1
+    return at
+
+
+def _inline_link_close(text: str, at: int) -> int | None:
+    """Where the inline link whose destination ends at `at` closes: the
+    index just past its `)`, after the whitespace and the optional title
+    markdown allows between the destination and the close. None when no
+    `)` completes it: "[x](https://x.com/<https://evil.com>" states no
+    destination, so the autolink inside it renders on its own and must
+    be judged on its own, not skipped as part of a link that never was."""
+    at = _skip_link_whitespace(text, at)
+    if at < len(text) and text[at] in "\"'(":
+        opener = text[at]
+        closer = ")" if opener == "(" else opener
+        at += 1
+        while at < len(text):
+            char = text[at]
+            if char == "\\" and at + 1 < len(text) and text[at + 1] in _ASCII_PUNCTUATION:
+                at += 2
+                continue
+            if char == closer:
+                at += 1
+                break
+            if opener == "(" and char == "(":
+                return None
+            at += 1
+        else:
+            return None
+        at = _skip_link_whitespace(text, at)
+    if at < len(text) and text[at] == ")":
+        return at + 1
+    return None
+
+
+def _explicit_destination(text: str, start: int) -> tuple[int, str, int] | None:
+    """Where the stated destination at `start` ends, whole, what kind
+    of destination states it, and where matching may resume: an inline
+    destination's balanced parentheses and an angle destination's
+    spaces belong to it, so the bare-link pattern, which stops at the
+    first parenthesis, does not say where it ends. The kind is
+    "markdown" for a link's or a definition's destination, whose
+    backslash escapes and character references are read, and
+    "autolink" for a standalone `<...>`, which stays literal. An
+    inline destination counts only when its link completes — the
+    closing `)` stands after the destination and its optional title —
+    and matching resumes past that `)`, title included, because a
+    name inside a valid link's title is no link of its own either.
+    None when no destination is stated there, the stated one does
+    not balance, or its link never closes: the caller then reads
+    the match as before, and anything inside the would-be link is
+    found and judged on its own."""
+    inline = _inline_destination_open(text, start)
+    if inline == "angle":
+        end = _scan_angle_destination(text, start, allow_space=True)
+        if end is None:
+            return None
+        close = _inline_link_close(text, end + 1)
+        return (end, "markdown", close) if close is not None else None
+    if inline == "plain":
+        end = _scan_plain_destination(text, start, opening=1)
+        if end is None:
+            return None
+        close = _inline_link_close(text, end)
+        return (end, "markdown", close) if close is not None else None
+    if _is_reference_destination(text, start):
+        if start and text[start - 1] == "<":
+            end = _scan_angle_destination(text, start, allow_space=True)
+        else:
+            end = _scan_plain_destination(text, start, opening=0)
+        return (end, "markdown", end) if end is not None else None
+    if start and text[start - 1] == "<":
+        end = _scan_angle_destination(text, start, allow_space=False, escapes=False)
+        return (end, "autolink", end) if end is not None else None
+    return None
+
+
+def _is_explicit_destination(text: str, start: int, end: int) -> bool:
+    """Whether the match at (start, end) is a destination markdown
+    states outright: a link's or image's `](...)` (angle-bracketed
+    `](<...>)` too), a reference definition's `[ref]: ...` (its
+    destination on the next line too), or an autolink's `<...>`. A
+    stated destination is judged exactly as written, path
+    characters and all: the `)` or `>` that closes it already says
+    where it ends, so no sentence punctuation is trimmed from
+    inside it. Only a bare link in prose gets that trimming."""
+    if _inline_destination_open(text, start) is not None:
+        return True
+    if start and text[start - 1] == "<" and text[end:end + 1] == ">":
+        return True
+    return _is_reference_destination(text, start)
+
+
 def find_links(text: str, code_is_code: bool = False) -> list[FoundLink]:
     """Every link in the text, obfuscated ones included. A bare "name.tld" counts
     only when the tld is one people actually get links on, so "node.js" and
@@ -326,28 +735,63 @@ def find_links(text: str, code_is_code: bool = False) -> list[FoundLink]:
     and `.keep/y` are files, `evil.com/x` is still a link. Anything with a
     scheme or a www is a link wherever it sits, code or not."""
     found = []
-    plain = deobfuscate(text)
+    plain, spans = _deobfuscate_mapped(text)
     code = code_spans(plain) if code_is_code else []
-    for match in _URL_PATTERN.finditer(plain):
-        raw = match.group(0).rstrip(".,;:!?")
+    pos = 0
+    while True:
+        match = _URL_PATTERN.search(plain, pos)
+        if match is None:
+            break
+        matched = match.group(0)
+        start = match.start()
+        # A stated destination is judged as the renderer reads it,
+        # whole: its balanced parentheses belong to it, so
+        # "/coin/..(x)/.." is judged by the "/coin/" a browser opens,
+        # not by the "/coin/.." the bare-link pattern stops at. It is
+        # read back as written, not as deobfuscation folded it:
+        # "(dot)(dot)" in its path is a segment of that name, never
+        # the ".." folding would invent, while an obfuscated host is
+        # still folded and judged as the host it names. A markdown
+        # destination's escapes and character references are read
+        # ("&period;&period;" opens ".."); a standalone autolink
+        # stays literal, because GFM reads neither inside `<...>`,
+        # so the URL parser, not markdown, says what its `\` opens.
+        # Only a bare link in prose sheds sentence punctuation.
+        scanned = _explicit_destination(plain, start)
+        if scanned is not None and scanned[0] > start:
+            scan_end, kind, consume_end = scanned
+            raw = plain[start:scan_end]
+            judged = _fold_authority(text[spans[start][0]:spans[scan_end - 1][1]])
+            if kind == "markdown":
+                judged = _decode_destination(judged)
+        else:
+            consume_end = start
+            raw = matched if _is_explicit_destination(plain, start, match.end()) else _trim_trailing_punctuation(matched)
+            judged = raw
+        # Matching resumes after the whole consumed destination, not
+        # after the pattern's shorter match inside it: a name inside
+        # the destination ("(x.com)") is part of that link, never a
+        # second link of its own. A separate link after the closing
+        # delimiter still stands past the resume point and is found.
+        pos = max(match.end(), start + len(raw), consume_end)
         if not raw:
             continue
-        explicit = _has_scheme(raw) or raw[:4].lower() == "www."
+        explicit = _has_scheme(judged) or judged[:4].lower() == "www."
         if not explicit:
             if any(start <= match.start() and match.start() + len(raw) <= end for start, end in code):
                 continue
             if code_is_code and raw == match.group(0) and "/" not in raw and ":" not in raw:
                 if plain[match.end():match.end() + 1] in _IDENTIFIER_GOES_ON:
                     continue
-            host = re.split(r"[/:?#]", raw)[0]
+            host = re.split(r"[/:?#]", judged)[0]
             tld = host.rsplit(".", 1)[-1].lower()
             # With a path, a made-up tld is still worth stripping: it costs a
             # word and it cannot be tapped anyway. Not on GitHub, where a cut
             # refuses the whole draft and a path after a made-up tld is a file:
             # `.github/workflows`, `.keep/snap`, `outer.rows/outer.status`.
-            if tld not in LINKABLE_TLDS and ("/" not in raw or code_is_code):
+            if tld not in LINKABLE_TLDS and ("/" not in judged or code_is_code):
                 continue
-        absolute = raw if _has_scheme(raw) else f"https://{raw}"
+        absolute = judged if _has_scheme(judged) else f"https://{judged}"
         found.append(FoundLink(raw, parse_url(absolute), (match.start(), match.start() + len(raw))))
     return found
 
