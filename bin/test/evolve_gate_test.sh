@@ -746,6 +746,22 @@ check "an uncommitted edit and an untracked file are refused" test "$code" = 1
 check "the uncommitted edit names frozen-path" sh -c "jq -e '.refused[].rule == \"frozen-path\"' '$scratch/out' >/dev/null"
 g reset -q --hard && g clean -qfd
 
+# A hand name holding glob characters (a library hand a[1]) still runs its
+# own test file: unescaped, the discover pattern matches test_a1.py instead
+# and unittest happily runs zero tests.
+check "a hand name with glob characters runs its own test file" python3 - "$repo" "$scratch" <<'PYEOF'
+import fnmatch
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1] + "/bin/lib")
+import evolve_gate
+copy = Path(sys.argv[2]) / "glob-hand"
+(copy / "hands" / "tests").mkdir(parents=True, exist_ok=True)
+(copy / "hands" / "tests" / "test_a[1].py").write_text("")
+args = evolve_gate._hand_test_args(copy, "a[1]")
+assert args is not None and fnmatch.fnmatch("test_a[1].py", args[-1]), args
+PYEOF
+
 # --- it fails closed ----------------------------------------------------------------
 code=0
 run no-such-ref HEAD || code=$?

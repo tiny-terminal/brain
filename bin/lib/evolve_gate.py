@@ -85,6 +85,7 @@ which itself imports nothing of the repository.
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
 import py_compile
@@ -283,7 +284,7 @@ def _hand_test_args(copy: Path, name: str) -> list[str] | None:
     when it has none (bin/lib/evolve.py, _hand_tests)."""
     tests = copy / "hands" / "tests"
     if (tests / f"test_{name}.py").is_file():
-        return ["discover", "-s", "hands/tests", "-t", "hands/tests", "-p", f"test_{name}.py"]
+        return ["discover", "-s", "hands/tests", "-t", "hands/tests", "-p", f"test_{glob.escape(name)}.py"]
     if (tests / name / "__init__.py").is_file():
         return ["discover", "-s", f"hands/tests/{name}", "-t", "hands/tests"]
     return None
