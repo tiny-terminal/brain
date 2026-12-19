@@ -74,6 +74,11 @@ def allowed(url: str, hosts: list[str]) -> bool:
     if parts.scheme not in ("https", "http") or parts.username or parts.password or _bad_port(parts):
         return False
     host = (parts.hostname or "").lower().rstrip(".")
+    # A suffix is not a subdomain: ".github.com" and "a..github.com" end with
+    # a listed host but are not plain hosts under it, and parse() would
+    # refuse either name in the list itself.
+    if not _HOST.match(host):
+        return False
     return any(host == h or host.endswith("." + h) for h in hosts)
 
 
