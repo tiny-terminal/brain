@@ -121,7 +121,14 @@ def _read_file(folder: int, name: str) -> str | None:
                 break
             except BlockingIOError:
                 time.sleep(0.05)
-        data = os.read(fd, MAX_FILE + 1)
+        chunks, left = [], MAX_FILE + 1
+        while left:
+            chunk = os.read(fd, left)  # one read may return only part of the file
+            if not chunk:
+                break
+            chunks.append(chunk)
+            left -= len(chunk)
+        data = b"".join(chunks)
         return None if len(data) > MAX_FILE else data.decode("utf-8", errors="replace")
     except OSError:
         return None

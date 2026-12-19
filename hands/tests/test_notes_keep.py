@@ -124,6 +124,17 @@ class SnapshotTest(KeepCase):
         self.assertLessEqual(len(self.stamps()), 48 + 15)
 
 
+class ReadTest(KeepCase):
+    def test_a_file_read_in_chunks_is_copied_whole(self):
+        self.journal(2)
+        fd = os.open(self.notes, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with mock.patch("os.read", side_effect=[b"entry 0\n", b"entry 1\n", b""]):
+                self.assertEqual(notes_keep._read_file(fd, "JOURNAL.md"), "entry 0\nentry 1\n")
+        finally:
+            os.close(fd)
+
+
 class SymlinkTest(KeepCase):
     def test_a_symlink_in_notes_is_never_followed(self):
         secret = self.scratch / "teeny.env"
