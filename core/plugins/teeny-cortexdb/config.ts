@@ -50,8 +50,8 @@ function absolute(v: unknown, name: string): string {
   return s;
 }
 
-function posInt(v: unknown, name: string): number {
-  if (typeof v !== "number" || !Number.isInteger(v) || v < 1) fail(`${name} must be a positive integer`);
+function posInt(v: unknown, name: string, ceiling: number = Number.MAX_SAFE_INTEGER): number {
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1 || v > ceiling) fail(`${name} must be a positive integer no larger than ${ceiling}`);
   return v as number;
 }
 
@@ -81,7 +81,9 @@ export function parseConfig(raw: unknown): CortexPluginConfig {
     scope: str(c.scope, "scope"),
     engineFile: absolute(c.engineFile, "engineFile"),
     masterKeyFile: absolute(c.masterKeyFile, "masterKeyFile"),
-    recall: { agents, timeoutMs: posInt(recall.timeoutMs, "recall.timeoutMs") },
+    // Node clamps a setTimeout past 2^31 - 1 to 1 ms, so a larger timeout
+    // would make every recall time out at once instead of waiting.
+    recall: { agents, timeoutMs: posInt(recall.timeoutMs, "recall.timeoutMs", 2_147_483_647) },
     capture: {
       agents: strings(capture.agents, "capture.agents"),
       maxChars: posInt(capture.maxChars, "capture.maxChars"),
