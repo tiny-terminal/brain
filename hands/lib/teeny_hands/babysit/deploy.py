@@ -171,8 +171,16 @@ def _path() -> Path:
 
 
 def _read() -> Json | None:
+    def no_repeats(pairs: list[tuple[str, Any]]) -> Json:
+        out: Json = {}
+        for key, value in pairs:
+            if key in out:
+                raise ValueError(f"{key!r} given twice")
+            out[key] = value
+        return out
+
     try:
-        value = json.loads(_path().read_text(encoding="utf-8"))
+        value = json.loads(_path().read_text(encoding="utf-8"), object_pairs_hook=no_repeats)
     except (OSError, ValueError):
         return None
     return value if isinstance(value, dict) and isinstance(value.get("sha"), str) else None
@@ -479,6 +487,11 @@ def _why(held: str | None) -> str:
         return f"held: {held}"
     pending = _read()
     if pending is None:
+        if _path().exists():
+            # There is a pending file, but it cannot be read (not JSON, a
+            # key named twice, no sha): its contents stay undeployed, and
+            # that is not an empty queue.
+            return f"the pending deploy file {PENDING} cannot be read; nothing in it is deployed"
         return "nothing is queued" + ("" if policy.deploy_all_on() else " (BABYSIT_DEPLOY_ALL is off)")
     for key in ("refused", "waiting", "dry_run"):
         if pending.get(key):

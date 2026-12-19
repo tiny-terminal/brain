@@ -222,6 +222,15 @@ class DeployTest(DeployScratch):
     def test_nothing_pending_is_nothing_to_do(self):
         self.assertIsNone(deploy.run())
 
+    def test_a_pending_deploy_that_names_its_sha_twice_is_no_pending_deploy(self):
+        # The last sha must not silently win: a torn or hand-edited
+        # pending file would deploy a commit nobody queued.
+        sha = self.merged({"brain/playbooks/morning.md": "say gm later\n"})
+        path = hand.state_dir() / deploy.PENDING
+        path.write_text('{"repo": "%s", "number": 7, "sha": "%s", "sha": "%s"}\n' % (REPO, self.start, sha))
+        self.assertIsNone(deploy.run())
+        self.assertEqual(self.head(), self.start)
+
     def test_the_sweep_runs_a_pending_deploy_last(self):
         self.gh.route("GET", f"/repos/{REPO}/pulls", [])
         self.gh.route("GET", f"/repos/{DIARY}/pulls", [])
@@ -294,6 +303,22 @@ class LagTest(DeployScratch):
         self.assertEqual(deploy.lag()["behind"], 1)
         self.assertEqual(self.verbs(), ["deploy_behind"])
         self.assertEqual(self.head(), self.start)  # it only looks
+
+    def test_an_unreadable_pending_file_is_named_not_an_empty_queue(self):
+        # A pending file that cannot be read (here: its sha named twice)
+        # stays undeployed, and lag must say so, naming the file, instead
+        # of reporting an empty queue.
+        sha = self.merged({"docs/notes.md": "later\n"})
+        path = hand.state_dir() / deploy.PENDING
+        path.write_text('{"repo": "%s", "number": 7, "sha": "%s", "sha": "%s"}\n' % (REPO, self.start, sha))
+        self.advance(0)
+        self.assertIsNone(deploy.lag())
+        self.advance(31)
+        out = deploy.lag()
+        self.assertIn(deploy.PENDING, out["why"])
+        self.assertIn("cannot be read", out["why"])
+        self.assertNotIn("nothing is queued", out["why"])
+        self.assertEqual(self.head(), self.start)  # its contents stay undeployed
 
     def test_catching_up_clears_the_marker(self):
         self.merged({"docs/notes.md": "later\n"})
