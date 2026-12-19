@@ -18,16 +18,19 @@ _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
-_IPV6 = re.compile(r"\b(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}\b"
-                   r"|\b(?:[0-9A-Fa-f]{1,4}:)*[0-9A-Fa-f]{1,4}::(?:[0-9A-Fa-f]{1,4}:)*[0-9A-Fa-f]{0,4}(?![0-9A-Za-z])"
-                   r"|(?<![0-9A-Za-z_])::[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*\b")
+#: A zone id (fe80::1%eth0, or %25eth0 as a URI spells it) is part of the
+#: address: left standing, it names the interface the address sits on.
+_ZONE = r"(?:%[0-9A-Za-z._~-]+)?"
+_IPV6 = re.compile(r"\b(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}\b" + _ZONE +
+                   r"|\b(?:[0-9A-Fa-f]{1,4}:)*[0-9A-Fa-f]{1,4}::(?:[0-9A-Fa-f]{1,4}:)*[0-9A-Fa-f]{0,4}(?![0-9A-Za-z])" + _ZONE +
+                   r"|(?<![0-9A-Za-z_])::[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*\b" + _ZONE)
 #: An IPv6 literal that ends in a dotted quad (::ffff:192.0.2.1,
 #: 2001:db8::192.0.2.1, or six groups then the quad). It goes first and
 #: whole: left to _IPV6, the hex-looking first octet ("192") is taken as
 #: the last group and the rest of the quad (".0.2.1") leaks.
 _IPV6_QUAD = re.compile(r"(?<![0-9A-Za-z_:])(?:(?:[0-9A-Fa-f]{1,4}:){6}"
                         r"|(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*)?::(?:[0-9A-Fa-f]{1,4}:)*)"
-                        r"(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
+                        r"(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)" + _ZONE)
 _KEYISH = re.compile(r"\b(?:sk|pk|ghp|gho|github_pat|xox[a-z]?|AKIA)[-_A-Za-z0-9]{6,}|[A-Za-z0-9_-]{32,}")
 
 

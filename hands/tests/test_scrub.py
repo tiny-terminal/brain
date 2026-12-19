@@ -31,6 +31,13 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_an_ipv6_zone_id_goes_with_its_address(self):
+        # The zone names the interface (eth0): left standing after the
+        # address went, it still says which interface the host sits on.
+        self.assertEqual(scrub("host fe80::1%eth0 down"), "host [host] down")
+        self.assertEqual(scrub("host fe80::1%25eth0 down"), "host [host] down")
+        self.assertEqual(scrub("host ::ffff:192.0.2.1%eth0 down"), "host [host] down")
+        self.assertEqual(scrub("meet at 12:34:56 today"), "meet at 12:34:56 today")
 
 if __name__ == "__main__":
     unittest.main()
