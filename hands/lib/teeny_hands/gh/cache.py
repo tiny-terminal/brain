@@ -72,7 +72,7 @@ def _write(key: str, kind: str, value: Any) -> None:
             conn.execute("DELETE FROM gh_cache WHERE expires_at <= ?", (at,))
         finally:
             conn.close()
-    except sqlite3.Error as exc:
+    except (sqlite3.Error, TypeError, ValueError) as exc:
         print(f"hands/gh: could not cache ({type(exc).__name__})", file=sys.stderr)
 
 

@@ -4,7 +4,7 @@ log, against the fake GitHub."""
 from __future__ import annotations
 
 from .support import TOKEN, Scratch
-from teeny_hands.gh import contributing, reads
+from teeny_hands.gh import cache, contributing, reads
 from teeny_hands.gh.client import GitHubApi, GitHubError, split_repo, where
 
 
@@ -68,6 +68,12 @@ class ReadsTest(Scratch):
         reads.whoami()
         reads.whoami()
         self.assertEqual(len(self.gh.requests("GET", "/user")), 1)
+
+    def test_a_value_that_cannot_be_cached_is_still_the_answer(self):
+        # The store is a miss when it cannot be written, never a failed read:
+        # a value json cannot hold must not turn a good fetch into an error.
+        value = {"seen": {1, 2}}
+        self.assertIs(cache.cached("whoami", ("unserializable",), lambda: value), value)
 
     def test_the_cache_can_be_switched_off(self):
         self.configure(GH_CACHE_ENABLED="0")
