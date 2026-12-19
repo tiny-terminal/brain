@@ -55,6 +55,11 @@ def local_path(url: str, root: Path, limit: int) -> Path | None:
         return None
     if not path.is_relative_to(base) or not path.is_file():
         return None
+    # The name in the address said picture; the file it lands on must too:
+    # a link inside the mount named link.jpg can point at notes.txt beside
+    # it, and copying that as the picture download is not a picture.
+    if not path.name.lower().endswith(EXTENSIONS):
+        return None
     if path.stat().st_size > limit:
         return None
     return path

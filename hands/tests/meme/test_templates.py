@@ -340,6 +340,16 @@ class ArtTest(Scratch):
             with self.subTest(url=url):
                 self.assertIsNone(art.local_path(url, self.mount, 1000))
 
+    def test_a_link_that_lands_on_a_non_picture_is_refused(self):
+        # The address names a picture; the file inside the mount it lands
+        # on is not one, so the front must not copy it as the picture.
+        (self.mount / "assets" / "notes.txt").write_text("not a picture")
+        (self.mount / "assets" / "link.jpg").symlink_to(self.mount / "assets" / "notes.txt")
+        self.assertIsNone(art.local_path("http://teeny-art/assets/link.jpg", self.mount, 1000))
+        (self.mount / "assets" / "real.jpg").symlink_to(self.mount / "assets" / "tiny" / "t.jpg")
+        self.assertEqual(art.local_path("http://teeny-art/assets/real.jpg", self.mount, 1000),
+                         (self.mount / "assets" / "tiny" / "t.jpg").resolve())
+
     def test_a_file_over_the_limit_is_refused(self):
         self.assertIsNone(art.local_path("http://teeny-art/media/m.png", self.mount, 50))
 
