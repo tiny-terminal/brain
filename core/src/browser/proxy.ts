@@ -51,7 +51,10 @@ export function proxyDomains(root: string): string[] {
   const out: string[] = [];
   for (const raw of text.split("\n")) {
     const host = (raw.split("#", 1)[0] ?? "").trim().toLowerCase().replace(/^\.+|\.+$/g, "");
-    if (host && /^[a-z0-9.-]+$/.test(host) && !out.includes(host)) out.push(host);
+    // A host is dot-joined labels, each starting and ending alphanumeric:
+    // "a..b" or "-bad-.com" can never match a real host in the PAC or the
+    // CONNECT check, so listing one only hides a typo in the shipped list.
+    if (host.length <= 253 && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/.test(host) && !out.includes(host)) out.push(host);
   }
   return out;
 }

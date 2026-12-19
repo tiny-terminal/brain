@@ -130,7 +130,7 @@ describe("the shipped proxy list", () => {
     try {
       expect(proxyDomains(dir)).toEqual([]);
       mkdirSync(join(dir, "deploy"));
-      writeFileSync(join(dir, "deploy", "browser-proxy-domains.txt"), "# sites\n.Reddit.com.\n\nredd.it # short links\nbad host\nreddit.com\n");
+      writeFileSync(join(dir, "deploy", "browser-proxy-domains.txt"), "# sites\n.Reddit.com.\n\nredd.it # short links\nbad host\nreddit.com\na..b\n-bad-.com\n-\n");
       expect(proxyDomains(dir)).toEqual(["reddit.com", "redd.it"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
