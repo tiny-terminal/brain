@@ -44,6 +44,24 @@ UPLOAD_POLL_ATTEMPTS = 20
 #: The longest single wait between STATUS polls, whatever X suggests.
 MAX_POLL_WAIT_SECONDS = 10
 
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A Giphy answer naming `data` twice would attach its last GIF, silently dropping the first one the answer named."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 #: X sorts uploads into categories, not by MIME type, and rejects the post
 #: (not the upload) when one lands in the wrong pipeline, so the category is
 #: tied to the type here.
@@ -299,7 +317,7 @@ def attach_gif(x: XApi, gif_id: str) -> str:
     if status != 200:
         raise hand.HandError(f"the GIF could not be fetched (Giphy answered {status})")
     try:
-        gif = json.loads(body).get("data")
+        gif = _loads(body).get("data")
     except (ValueError, AttributeError):
         gif = None
     url = _rendition(gif) if isinstance(gif, Mapping) else None
