@@ -274,7 +274,7 @@ def _refused(action: Json) -> Json:
 def _hold_id(action: Any) -> int | None:
     result = action.get("result") if isinstance(action, dict) else None
     hold = result.get("hold_id") if isinstance(result, dict) else None
-    return hold if isinstance(hold, int) else None
+    return hold if isinstance(hold, int) and not isinstance(hold, bool) else None
 
 
 def _drafted_by(src: eo.Sources, tree: Path, since: float, until: float) -> dict[int, str]:
