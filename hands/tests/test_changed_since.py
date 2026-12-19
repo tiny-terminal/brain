@@ -223,6 +223,24 @@ class ChangedSinceTest(unittest.TestCase):
         self.assertEqual(result["gap_seconds"], 7200)
         self.assertEqual(result["next_at"], "2026-12-03T08:05:00Z")
 
+    def test_a_log_that_cannot_be_appended_does_not_hide_due_or_stats(self):
+        # A read that cannot be logged records nothing (above), but a due
+        # check only answers: my mind gates its dispatch read on
+        # `if ... dispatches --due`, so a log path that cannot be appended
+        # (here a directory where the file belongs) exiting 2 read as
+        # not-due and the dispatch read silently never ran. Stats says the
+        # same in its own comment: a corrupt log must not hide the answer.
+        self.read(T0)
+        log = Path(self.directory, "log.jsonl")
+        log.unlink()
+        log.mkdir()
+        result = self.due(T1)
+        self.assertTrue(result["due"])
+        self.assertFalse(self.due("2026-12-03T07:00:00Z")["due"])
+        code, result, error = self.call("stats", "--hours", "48", "--now", T2)
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual(result["checks_made"], 0)
+
     def test_stats_calls_are_logged(self):
         self.read(T0)
         self.call("stats", "--hours", "48", "--now", T1)

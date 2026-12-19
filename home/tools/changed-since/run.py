@@ -115,6 +115,18 @@ def append_log(directory, entry):
         handle.write(json.dumps(entry, sort_keys=True) + "\n")
 
 
+def append_log_quietly(directory, entry):
+    # Due and stats only answer, so a log that cannot be appended must
+    # not hide the answer: a due check exiting 2 reads as not-due to the
+    # shell `if` gating the dispatch read, and the read silently never
+    # runs. A read stays strict (command_read): it records state, so a
+    # log failure there must record nothing.
+    try:
+        append_log(directory, entry)
+    except OSError:
+        pass
+
+
 def save_state(directory, name, value):
     # Atomic replacement keeps a cut-off wake from turning a good state into
     # a misleading one. The caller holds the per-name lock across read/write.
@@ -146,7 +158,7 @@ def command_due(directory, name, at):
     state = load_state(directory / f"{name}.json", at)
     due = state is None or at >= parse_time(state["next_at"])
     next_at = state["next_at"] if state else None
-    append_log(directory, {"at": fmt_time(at), "name": name, "kind": "due", "due": due})
+    append_log_quietly(directory, {"at": fmt_time(at), "name": name, "kind": "due", "due": due})
     emit(name=name, due=due, next_at=next_at, reason=None if state else "missing_or_corrupt_state")
     # A not-due result is a normal skip, but must stop a shell `if` from
     # running the producer and advancing the backoff before the next check.
@@ -201,7 +213,7 @@ def command_stats(directory, flags, at):
         raise ValueError("stats window out of range") from None
     # A corrupt log is data to ignore, never a reason to hide a due check.
     directory.mkdir(parents=True, exist_ok=True)
-    append_log(directory, {"at": fmt_time(at), "name": "stats", "kind": "stats", "hours": hours})
+    append_log_quietly(directory, {"at": fmt_time(at), "name": "stats", "kind": "stats", "hours": hours})
     counts = {"checks_made": 0, "skipped": 0, "changed": 0, "unchanged": 0, "due_calls": 0}
     try:
         # I decode each line strictly below: a line that is not UTF-8 is
