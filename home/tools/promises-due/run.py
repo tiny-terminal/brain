@@ -77,6 +77,23 @@ def resolve_due(match, today):
     return date(year, month, day)
 
 
+def _kept_by(match, today):
+    """A dated kept marker counts only once its date has arrived.
+
+    The date resolves in the same +-180 day window as a due date, so
+    "kept dec 20" read on dec 17 is a plan for three days from now, not
+    a promise already kept. A date that cannot resolve in that window
+    (feb 29 in a non-leap stretch) keeps the old reading: the marker
+    was written after the fact, in some leap year.
+    """
+    if not 1 <= int(match["day"]) <= monthrange(2000, MONTHS[match["month"].lower()])[1]:
+        return False
+    try:
+        return resolve_due(match, today) <= today
+    except ValueError:
+        return True
+
+
 def promise_status(line, item_id, text, today):
     item = {"id": item_id, "line": line, "due": None, "status": "open"}
     matches = list(DUE_DATE.finditer(text))
@@ -92,8 +109,7 @@ def promise_status(line, item_id, text, today):
             item["due"] = due.isoformat()
 
     if KEPT.search(text) or any(
-        1 <= int(match["day"]) <= monthrange(2000, MONTHS[match["month"].lower()])[1]
-        for match in KEPT_DATE.finditer(text)
+        _kept_by(match, today) for match in KEPT_DATE.finditer(text)
     ):
         item["status"] = "kept"
     elif due is not None:
