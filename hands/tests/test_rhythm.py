@@ -162,6 +162,35 @@ class WanderTest(unittest.TestCase):
         self.assertEqual(state["mood"], "")
         self.assertNotIn("wander_turn", state)
 
+    def test_a_mind_state_with_the_wrong_shape_reads_as_fresh_defaults(self):
+        # mind.json that parses but holds words/lists/a bool where the
+        # numbers belong: load() handed them on and energy()/spent() died
+        # on float()/int() in every beat's header, instead of the fresh
+        # defaults a missing or broken state already gets. The mood, which
+        # is the right shape, survives.
+        for energy in ("full", [], True, float("nan"), 10**309):
+            (hand.state_dir() / "mind.json").write_text(json.dumps(
+                {"day": "2026-09-14", "energy": energy, "energy_at": [],
+                 "actions_today": "many", "mood": "calm"}))
+            state = rhythm.load()
+            self.assertEqual(rhythm.energy(state), rhythm.FULL_ENERGY)
+            self.assertEqual(state["actions_today"], 0)
+            self.assertEqual(state["mood"], "calm")
+
+    def test_a_repaired_energy_at_is_kept_so_energy_regenerates(self):
+        # energy is a real low reading but energy_at is the wrong shape:
+        # repairing the timestamp only in memory meant every load reset
+        # it to now, so the energy stayed low until an unrelated save.
+        (hand.state_dir() / "mind.json").write_text(json.dumps(
+            {"day": "2026-09-14", "energy": 20, "energy_at": [], "mood": "calm"}))
+        state = rhythm.load()
+        self.assertEqual(rhythm.energy(state), 20)
+        kept = json.loads((hand.state_dir() / "mind.json").read_text())
+        self.assertEqual(kept["energy_at"], T0)
+        self.assertEqual(kept["mood"], "calm")
+        os.environ["TEENY_NOW"] = str(T0 + 3600)
+        self.assertEqual(rhythm.energy(rhythm.load()), 20 + rhythm.REGEN_PER_HOUR)
+
     def test_a_source_that_is_down_or_empty_falls_through_to_the_next(self):
         self.look(0)
         self.answers[("hn", "top")] = (1, {"ok": False, "error": "boom"})
