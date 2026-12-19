@@ -148,7 +148,7 @@ export class Jev {
     const answers = await this.post(this.wire({ note, images, questions }));
     const probabilities = cells.map((_, i) => {
       const a = answers[`tile_${i + 1}`];
-      return a && a.type === "noul" && Number.isFinite(a.noul) ? a.noul : 0;
+      return a && a.type === "noul" && Number.isFinite(a.noul) && a.noul >= 0 && a.noul <= 1 ? a.noul : 0;
     });
     return pick(cells, probabilities, EMULATION_GRID);
   }
@@ -201,6 +201,9 @@ function union(a: Rect, b: Rect): Rect {
 
 /** The best cell, grown by every positive cell connected to it (8-neighbours); geometry.rs `pick`. */
 export function pick(cells: readonly Rect[], probabilities: readonly number[], n: number): Pick {
+  // A probability is a plain number in [0, 1]: anything else reads as 0, so
+  // an answer past 1 cannot report a confidence past certain.
+  probabilities = probabilities.map((p) => (Number.isFinite(p) && p >= 0 && p <= 1 ? p : 0));
   let best = 0;
   for (let i = 1; i < probabilities.length; i++) if ((probabilities[i] ?? 0) > (probabilities[best] ?? 0)) best = i;
   const confidence = probabilities[best] ?? 0;
