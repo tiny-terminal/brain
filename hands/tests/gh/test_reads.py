@@ -4,7 +4,7 @@ log, against the fake GitHub."""
 from __future__ import annotations
 
 from .support import TOKEN, Scratch
-from teeny_hands.gh import contributing, reads
+from teeny_hands.gh import cache, contributing, reads
 from teeny_hands.gh.client import GitHubApi, GitHubError, split_repo, where
 
 
@@ -68,6 +68,21 @@ class ReadsTest(Scratch):
         reads.whoami()
         reads.whoami()
         self.assertEqual(len(self.gh.requests("GET", "/user")), 1)
+
+    def test_a_value_nested_too_deeply_is_a_miss_not_a_failed_read(self):
+        # json recurses per level: a fresh answer nested past the limit
+        # raises RecursionError, not ValueError, when the cache tries to
+        # store it, and a store that cannot be written is a miss, never
+        # a failed read.
+        deep = []
+        cur = deep
+        for _ in range(5000):
+            nxt = []
+            cur.append(nxt)
+            cur = nxt
+        self.assertIs(cache.cached("repo", ("deep",), lambda: deep), deep)
+        self.me()
+        self.assertEqual(reads.whoami()["login"], "tiny-terminal")
 
     def test_the_cache_can_be_switched_off(self):
         self.configure(GH_CACHE_ENABLED="0")
