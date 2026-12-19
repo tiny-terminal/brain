@@ -127,7 +127,9 @@ def _jsonl(text: str) -> Iterable[Json]:
     for line in text.splitlines():
         try:
             row = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
+            # A line nested too deeply is a torn row like any other: it
+            # loses only itself, not the whole dream section.
             continue
         if isinstance(row, dict):
             yield row

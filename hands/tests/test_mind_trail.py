@@ -32,6 +32,11 @@ class Parts(unittest.TestCase):
         self.assertEqual(closed, ["[x] receipts", "~~old idea~~", "(dropped) bots"])
         self.assertIsNone(mt.CLOSED.search("get it done by friday"), "a word inside a title is not a mark")
 
+    def test_a_row_nested_too_deeply_loses_only_itself(self):
+        deep = "[" * 20000 + "]" * 20000
+        rows = list(mt._jsonl(deep + '\n{"path": "/do"}\n'))
+        self.assertEqual(rows, [{"path": "/do"}])
+
     def test_reads_are_counted_apart_from_acts(self):
         self.assertTrue(mt._is_read({"path": "/pulse"}))
         self.assertTrue(mt._is_read({"path": "/gh", "verb": "gh issues"}))
