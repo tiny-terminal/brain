@@ -65,7 +65,21 @@ def _ts(value: Any) -> float | None:
         return float(value)
     if isinstance(value, str) and re.fullmatch(r"\d+(\.\d+)?", value.strip()):
         return float(value)
-    return eligibility.epoch(value.strip()) if isinstance(value, str) else None
+    if not isinstance(value, str):
+        return None
+    stamp = value.strip()
+    found = eligibility.epoch(stamp)
+    if found is not None:
+        return found
+    # A round deadline is my own playbook's input, not an X stamp: keep
+    # reading a plain ISO time for it, naive read as UTC.
+    try:
+        moment = _dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=_dt.timezone.utc)
+    return moment.timestamp()
 
 
 def _round(conn: sqlite3.Connection, round_id: int) -> sqlite3.Row:
@@ -93,7 +107,7 @@ def _public(row: Mapping[str, Any]) -> Json:
         "post_id": row["post_id"],
         "cluster": row["cluster"],
     }
-    for key in ("threshold", "best_entry_id", "best_skipped", "outcome", "merkle_root", "distributor", "vault",
+    for key in ("threshold", "best_entry_id", "best_post_id", "best_skipped", "outcome", "merkle_root", "distributor", "vault",
                 "seed_slot", "seed_sha256", "lookups_used"):
         if row[key] is not None:
             out[key] = row[key]
@@ -275,6 +289,18 @@ def collect(conn: sqlite3.Connection, row: sqlite3.Row, exclude: set[str]) -> Js
     No X call is made here, ever."""
     if not _table(conn, "x_mentions"):
         return {"entries": 0}
+    # A pick recorded before picks named their reply (best_post_id NULL)
+    # authorized the reply stored for its entry: the first reply as the
+    # older reading kept it. Name that reply now, before this
+    # recollection can replace it, so the draw can tell the authorized
+    # reply from a replacement (see draw_round).
+    if row["best_entry_id"] is not None and "best_post_id" in row.keys() and row["best_post_id"] is None \
+            and _table(conn, "giveaway_entries"):
+        kept = conn.execute("SELECT post_id FROM giveaway_entries WHERE id = ? AND round_id = ?",
+                            (row["best_entry_id"], row["id"])).fetchone()
+        if kept is not None:
+            conn.execute("UPDATE giveaway_rounds SET best_post_id = ? WHERE id = ? AND best_post_id IS NULL",
+                         (str(kept["post_id"]), row["id"]))
     columns = {r[1] for r in conn.execute("PRAGMA table_info(x_mentions)")}
     author_cols = [c for c in ("author_created_at", "author_followers", "author_verified") if c in columns]
     extra = "".join(f", {c}" for c in author_cols)
@@ -338,13 +364,29 @@ def screen(conn: sqlite3.Connection, row: sqlite3.Row) -> tuple[list[sqlite3.Row
     from ..world.collect import classify
 
     entries = conn.execute("SELECT * FROM giveaway_entries WHERE round_id = ? ORDER BY created_at, id", (row["id"],)).fetchall()
+    # collect() only refreshes authors who still have a qualifying reply,
+    # so an entry collected under an older reading of its reply stamp
+    # outlives that reading: re-read the entry's own reply stamp here. A
+    # stamp that no longer reads as an X time before the deadline is not
+    # entry evidence, however the entry was collected.
+    stale: set[int] = set()
+    if _table(conn, "x_mentions"):
+        stamps = {str(r["id"]): r["created_at"] for r in conn.execute(
+            "SELECT id, created_at FROM x_mentions WHERE conversation_id = ?", (row["post_id"],))}
+        for entry in entries:
+            if str(entry["post_id"]) in stamps:
+                at = eligibility.epoch(stamps[str(entry["post_id"])])
+                if at is None or at >= row["deadline"]:
+                    stale.add(entry["id"])
     facts = _facts(conn, entries)
-    dupes = eligibility.duplicates(dict(e) for e in entries)
+    # A stale entry is not entry evidence, so it cannot make another
+    # entrant's reply a duplicate either.
+    dupes = eligibility.duplicates(dict(e) for e in entries if e["id"] not in stale)
     first_by_address: dict[str, int] = {}
     reasons: dict[int, str | None] = {}
     me = publish.own_handle()
     for entry in entries:
-        reason = eligibility.local_reason(
+        reason = "reply time is not an X time before the deadline" if entry["id"] in stale else eligibility.local_reason(
             entry, own_handle=me, agent=classify("x", entry["handle"]) == "agent", duplicate=entry["id"] in dupes,
             facts=facts[entry["id"]], deadline=row["deadline"],
         )
@@ -426,6 +468,9 @@ def judge(body: Any) -> Json:
                 raise hand.Refused("no such entry in this round", rule="entry")
             if entry["handle"].lower() == publish.own_handle():
                 raise hand.Refused("Teeny cannot win its own round", rule="own")
+            wanted_post = body.get("post_id")
+            if wanted_post is not None and str(wanted_post) != str(entry["post_id"]):
+                raise hand.Refused("that entry's reply changed since it was picked; pick again from the current entries", rule="stale_entry")
             _, reasons_by_id, _ = screen(conn, row)
             why = reasons_by_id.get(entry_id)
             if why:
@@ -435,11 +480,12 @@ def judge(body: Any) -> Json:
             posted = x_publish.follow_up(thread_tip(conn, row["post_id"]), {"text": text})
             if posted.get("dry_run"):
                 return {"dry_run": True, "would_judge": {"round_id": round_id, "entry_id": entry_id, "handle": entry["handle"],
+                                                         "post_id": str(entry["post_id"]),
                                                          "reasons": reasons.strip()}, "would_post": posted.get("would_post")}
             conn.execute(
-                "UPDATE giveaway_rounds SET best_entry_id = ?, judge_reasons = ?, judged_at = ?, judge_post_id = ?"
-                " WHERE id = ? AND best_entry_id IS NULL",
-                (entry_id, reasons.strip(), hand.now(), posted.get("id"), round_id),
+                "UPDATE giveaway_rounds SET best_entry_id = ?, best_post_id = ?, judge_reasons = ?, judged_at = ?,"
+                " judge_post_id = ? WHERE id = ? AND best_entry_id IS NULL",
+                (entry_id, str(entry["post_id"]), reasons.strip(), hand.now(), posted.get("id"), round_id),
             )
             return {"judged": _public(_round(conn, round_id)), "winner": entry["handle"], "post": posted}
         finally:
@@ -510,9 +556,27 @@ def draw_round(round_id: int, x: Any = None) -> Json:
 
             best_id = row["best_entry_id"]
             best_skipped = row["best_skipped"]
-            if best_id is not None and reasons.get(best_id):
-                best_skipped = f"the best reply is no longer eligible: {reasons[best_id]}"
-                best_id = None
+            # A pick authorizes one reply, not whatever reply its entry
+            # holds at draw time. The pick names that reply
+            # (best_post_id; a pick recorded before it did is bound to
+            # the stored reply collect() kept for it). If recollection
+            # replaced the entry's reply — the original's stamp no
+            # longer reads as an X time, say — the replacement and its
+            # address were never judged, so the pick is void for the
+            # best-reply prize instead of redirecting to them. The
+            # entry itself still stands or falls by the normal rules.
+            if best_id is not None:
+                picked = by_id.get(best_id)
+                authorized = row["best_post_id"] if "best_post_id" in row.keys() else None
+                if picked is None:
+                    best_skipped = "the best reply's entry is no longer collected"
+                    best_id = None
+                elif authorized is not None and str(picked["post_id"]) != str(authorized):
+                    best_skipped = "the best reply's entry now holds a different reply than the one judged"
+                    best_id = None
+                elif reasons.get(best_id):
+                    best_skipped = f"the best reply is no longer eligible: {reasons[best_id]}"
+                    best_id = None
             lookups = int(row["lookups_used"])
             looked: set[int] = set()
 
@@ -868,7 +932,7 @@ def announcements() -> Json:
             if (status == "open" and now >= row["deadline"] and row["best_reply_raw"] and row["best_entry_id"] is None
                     and not row["best_skipped"] and now < row["deadline"] + JUDGE_GRACE_HOURS * store.HOUR):
                 entries_rows, reasons, _ = screen(conn, row)
-                picks = [{"entry_id": e["id"], "handle": e["handle"], "text": e["text"][:JUDGE_TEXT_CHARS]}
+                picks = [{"entry_id": e["id"], "handle": e["handle"], "post_id": e["post_id"], "text": e["text"][:JUDGE_TEXT_CHARS]}
                          for e in entries_rows if reasons[e["id"]] is None][:JUDGE_ENTRIES]
                 if picks:
                     out["to_judge"].append({**brief, "prompt": row["prompt"],

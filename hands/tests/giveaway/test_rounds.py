@@ -138,6 +138,30 @@ class JudgeTest(RoundCase):
         self.refused("tag", {"round_id": 1, "entry_id": alice, "reasons": "r", "text": "alice wins"})
         self.refused("entry", {"round_id": 1, "entry_id": 999, "reasons": "r", "text": "drop #1"})
 
+    def test_the_judge_refuses_a_pick_whose_reply_changed(self):
+        self.at(DEADLINE + HOUR)
+        rounds.entries()
+        alice = self.entry_id("alice")
+        picks = rounds.announcements()["to_judge"][0]["entries"]
+        self.assertEqual([p["post_id"] for p in picks if p["entry_id"] == alice],
+                         [self.entry("alice")["post_id"]])
+        self.refused("stale_entry", {"round_id": 1, "entry_id": alice, "post_id": "999999",
+                                     "reasons": "r", "text": "drop #1 alice"})
+
+    def test_the_judge_playbook_quotes_the_post_id_it_names(self):
+        # post_id travels as text end to end: an unquoted copy can lose
+        # digits in bin/act's jq pass and refuse an unchanged pick as stale.
+        playbook = (REPO / "brain" / "playbooks" / "giveaway-judge.md").read_text()
+        self.assertIn('"post_id": "<the winning entry\'s post_id>"', playbook)
+        self.at(DEADLINE + HOUR)
+        rounds.entries()
+        alice = self.entry_id("alice")
+        self.web.route("POST", "/2/tweets", {"data": {"id": "5100"}}, status=201)
+        out = rounds.judge({"round_id": 1, "entry_id": alice, "post_id": self.entry("alice")["post_id"],
+                            "reasons": "funniest", "text": "drop #1 best reply: @alice"})  # fmt: skip
+        self.assertEqual(out["winner"], "alice")
+        self.assertEqual(self.row()["best_post_id"], self.entry("alice")["post_id"])
+
     def test_the_pick_is_threaded_under_the_round_post(self):
         self.judged("alice")
         posted = self.web.requests("POST", "/2/tweets")[-1].json()
@@ -155,6 +179,85 @@ class JudgeTest(RoundCase):
         self.assertIsNone(out["best_reply"])
         self.assertIn("not judged", self.row()["best_skipped"])
         self.assertEqual(len(out["winners"]), 4)
+
+
+class PickBindingTest(RoundCase):
+    """A pick authorizes the reply I judged, not a replacement."""
+
+    def setUp(self):
+        super().setUp()
+        self.opened()
+        self.four_good()
+        # alice also has a later qualifying reply carrying another address:
+        # if her first reply stops reading as an entry, recollection
+        # replaces her entry with this one, address included.
+        self.reply("6101", "alice", f"drop #1 {address(11)}", T0 + 3 * HOUR, user_id="90001")
+
+    def break_original_stamp(self):
+        conn = store.db()
+        try:
+            conn.execute("UPDATE x_mentions SET created_at = 'not-a-time' WHERE id = '6001'")
+        finally:
+            conn.close()
+
+    def make_pick_legacy(self):
+        conn = store.db()
+        try:
+            conn.execute("UPDATE giveaway_rounds SET best_post_id = NULL WHERE id = 1")
+        finally:
+            conn.close()
+
+    def test_a_legacy_pick_is_not_redirected_to_a_replacement_reply(self):
+        self.judged("alice")
+        self.make_pick_legacy()
+        self.break_original_stamp()
+        self.at(DEADLINE + 2 * HOUR)
+        out = rounds.draw_round(1)
+        # the replacement was collected under alice's entry...
+        self.assertEqual(self.entry("alice")["post_id"], "6101")
+        self.assertEqual(self.entry("alice")["address"], address(11))
+        # ...but the legacy pick bound itself to the reply it authorized,
+        # and the announced prize did not redirect to the replacement
+        self.assertEqual(self.row()["best_post_id"], "6001")
+        self.assertIsNone(out["best_reply"])
+        self.assertIn("different reply", self.row()["best_skipped"])
+        self.assertNotIn("best_reply", [d["kind"] for d in self.draws().values()])
+        self.assertNotEqual(self.draws()["alice"]["kind"], "best_reply")
+        self.assertEqual(sum(d["amount_raw"] or 0 for d in self.draws().values()), 4 * EACH)
+
+    def test_a_pick_names_its_reply_and_the_draw_honors_it(self):
+        self.judged("alice")
+        self.assertEqual(self.row()["best_post_id"], "6001")
+        self.at(DEADLINE + 2 * HOUR)
+        out = rounds.draw_round(1)
+        self.assertEqual(out["best_reply"], "alice")
+        self.assertEqual(self.draws()["alice"]["kind"], "best_reply")
+        self.assertIn(self.draws()["alice"]["amount_raw"], (BEST, EACH + BEST))
+
+    def test_a_pick_whose_reply_was_replaced_is_void_not_redirected(self):
+        self.judged("alice")
+        self.break_original_stamp()
+        self.at(DEADLINE + 2 * HOUR)
+        out = rounds.draw_round(1)
+        self.assertEqual(self.entry("alice")["post_id"], "6101")
+        self.assertIsNone(out["best_reply"])
+        self.assertIn("different reply", self.row()["best_skipped"])
+        self.assertNotIn("best_reply", [d["kind"] for d in self.draws().values()])
+        self.assertEqual(sum(d["amount_raw"] or 0 for d in self.draws().values()), 4 * EACH)
+
+    def test_an_unchanged_pick_draws_the_same_twice(self):
+        self.judged("alice")
+        self.at(DEADLINE + 2 * HOUR)
+        first = rounds.draw_round(1)
+        conn = store.db()
+        try:
+            conn.execute("UPDATE giveaway_rounds SET status = 'open' WHERE id = 1")
+        finally:
+            conn.close()
+        second = rounds.draw_round(1)
+        self.assertEqual(first["best_reply"], "alice")
+        self.assertEqual(second["best_reply"], "alice")
+        self.assertEqual(sorted(first["winners"]), sorted(second["winners"]))
 
 
 class EligibilityTest(RoundCase):
@@ -243,6 +346,84 @@ class EligibilityTest(RoundCase):
         self.assertEqual(out["winners"], [])
         self.assertEqual(self.row()["status"], "void")
 
+    def test_an_account_creation_stamp_outside_xs_shape_stays_unknown(self):
+        # None of these is a stamp X sends: a year X never existed in, a
+        # date with no time, a naive or offset time, a week or basic date,
+        # a creation dated in the future. Each used to read as a known age
+        # (the 1900 one passed the 90-day gate, the 2999 one failed it) and
+        # the batched lookup never ran.
+        for stamp in ("1900-01-01T00:00:00Z", "2999-01-01T00:00:00Z", "2020-01-01",
+                      "2020-01-01 12:00:00", "2020-01-01T00:00:00-14:00",
+                      "2020-W01-1T00:00:00Z", "20200101T000000+00:00",
+                      "2005-12-31T23:59:59Z", 1577836800, None):
+            facts = eligibility.Facts()
+            facts.merge(stamp, 1000, True)
+            self.assertIsNone(facts.created_at, stamp)
+            self.assertTrue(facts.needs_lookup(), stamp)
+            self.assertEqual(eligibility.account_reason(facts, DEADLINE, final=True),
+                             eligibility.NO_AGE, stamp)
+
+    def test_a_plain_x_creation_stamp_reads_as_the_age_it_names(self):
+        old = eligibility.Facts()
+        old.merge(iso(T0 - 400 * DAY), 1000, True)
+        self.assertEqual(old.created_at, T0 - 400 * DAY)
+        self.assertFalse(old.needs_lookup())
+        self.assertIsNone(eligibility.account_reason(old, DEADLINE, final=True))
+        young = eligibility.Facts()
+        young.merge(iso(DEADLINE - 30 * DAY), 1000, True)
+        self.assertEqual(eligibility.account_reason(young, DEADLINE, final=True), eligibility.YOUNG)
+        # A bad first reading does not block the plain one that follows.
+        corrected = eligibility.Facts()
+        corrected.merge("1900-01-01T00:00:00Z", 1000, True)
+        corrected.merge(iso(T0 - 400 * DAY), 1000, True)
+        self.assertEqual(corrected.created_at, T0 - 400 * DAY)
+
+    def test_a_reply_stamp_outside_xs_shape_is_not_an_entry_time(self):
+        self.assertIsNone(eligibility.epoch("1900-01-01T00:00:00Z"))
+        self.assertIsNone(eligibility.epoch("2020-01-01"))
+        self.assertEqual(eligibility.epoch(iso(T0)), T0)
+
+    def test_an_entry_whose_reply_stamp_no_longer_reads_as_an_x_time_is_not_eligible(self):
+        # An entry collected when its reply stamp still read as a time
+        # keeps its row after the stamp stops reading as one (a parser
+        # change, a corrected stamp): screening re-reads the reply stamp,
+        # so the stale entry is refused and claims no address.
+        self.opened()
+        self.four_good()
+        rounds.entries()
+        conn = store.db()
+        try:
+            conn.execute("UPDATE x_mentions SET created_at = '2020-01-01' WHERE id = ?",
+                         (self.entry("alice")["post_id"],))
+            conn.commit()
+            _, reasons, _ = rounds.screen(conn, store.get(conn, 1))
+        finally:
+            conn.close()
+        self.assertEqual(reasons[self.entry_id("alice")],
+                         "reply time is not an X time before the deadline")
+        self.assertIsNone(reasons[self.entry_id("bob")])
+
+    def test_a_stale_entry_does_not_make_another_reply_a_duplicate(self):
+        # A stale entry is not entry evidence, so its text cannot be the
+        # earlier half of a duplicate pair either: a later reply that
+        # repeats it is judged on its own stamp, not on the stale row's.
+        text = "the quick brown fox jumps over the lazy dog tonight"
+        self.opened()
+        self.entrant(1, "alice", text=f"{text} {address(1)}")
+        self.entrant(2, "bob", text=f"{text} {address(2)}")
+        rounds.entries()
+        conn = store.db()
+        try:
+            conn.execute("UPDATE x_mentions SET created_at = '2020-01-01' WHERE id = ?",
+                         (self.entry("alice")["post_id"],))
+            conn.commit()
+            _, reasons, _ = rounds.screen(conn, store.get(conn, 1))
+        finally:
+            conn.close()
+        self.assertEqual(reasons[self.entry_id("alice")],
+                         "reply time is not an X time before the deadline")
+        self.assertIsNone(reasons[self.entry_id("bob")])
+
 
 class DrawTest(RoundCase):
     def drawn(self) -> dict:
@@ -301,7 +482,10 @@ class DrawTest(RoundCase):
         if "gina" not in out["winners"]:
             conn = store.db()
             first = out["winners"][0]
-            conn.execute("UPDATE giveaway_rounds SET status = 'open', best_entry_id = ? WHERE id = 1", (self.entry_id(first),))
+            # a pick names its reply too: move both, as judge() records them
+            conn.execute("UPDATE giveaway_rounds SET status = 'open', best_entry_id = ?,"
+                         " best_post_id = (SELECT post_id FROM giveaway_entries WHERE id = ?) WHERE id = 1",
+                         (self.entry_id(first), self.entry_id(first)))  # fmt: skip
             conn.close()
             rounds.draw_round(1)
             gina = first
