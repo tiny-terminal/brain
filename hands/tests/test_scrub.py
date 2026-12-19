@@ -31,6 +31,20 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_us_patent_number_is_taken_out(self):
+        self.assertEqual(scrub('patent US11234567B2 ok'), 'patent [redacted] ok')
+        self.assertEqual(scrub('patent US7654321B1 ok'), 'patent [redacted] ok')
+        self.assertEqual(scrub('patent US123456B2 ok'), 'patent US123456B2 ok')
+        self.assertEqual(scrub('patent US123456789B2 ok'), 'patent US123456789B2 ok')
+        self.assertEqual(scrub('patent us11234567B2 ok'), 'patent us11234567B2 ok')
+        self.assertEqual(scrub('patent US11234567b2 ok'), 'patent US11234567b2 ok')
+        self.assertEqual(scrub('patent US11234567B ok'), 'patent US11234567B ok')
+        self.assertEqual(scrub('patent US11234567B22 ok'), 'patent US11234567B22 ok')
+        self.assertEqual(scrub('patent AUS11234567B2 ok'), 'patent AUS11234567B2 ok')
+        self.assertEqual(scrub('patent US11234567B2A ok'), 'patent US11234567B2A ok')
+        self.assertEqual(scrub('patent US 11234567B2 ok'), 'patent US 11234567B2 ok')
+        self.assertEqual(scrub('patent US-11234567-B2 ok'), 'patent US-11234567-B2 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
