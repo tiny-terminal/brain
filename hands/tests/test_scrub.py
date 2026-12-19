@@ -31,6 +31,19 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_swiss_ahv_is_taken_out(self):
+        self.assertEqual(scrub('id 756.1234.5678.90 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 756.0000.0000.00 ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id 755.1234.5678.90 ok'), 'id 755.1234.5678.90 ok')
+        self.assertEqual(scrub('id 756.123.5678.90 ok'), 'id 756.123.5678.90 ok')
+        self.assertEqual(scrub('id 756.12345.5678.90 ok'), 'id 756.12345.5678.90 ok')
+        self.assertEqual(scrub('id 756.1234.5678.9 ok'), 'id 756.1234.5678.9 ok')
+        self.assertEqual(scrub('id 756.1234.5678.900 ok'), 'id 756.1234.5678.900 ok')
+        self.assertEqual(scrub('id 1756.1234.5678.90 ok'), 'id 1756.1234.5678.90 ok')
+        self.assertEqual(scrub('id 1.756.1234.5678.90 ok'), 'id 1.756.1234.5678.90 ok')
+        self.assertEqual(scrub('id 756.1234.5678.90.1 ok'), 'id 756.1234.5678.90.1 ok')
+        self.assertEqual(scrub('id 7561234567890 ok'), 'id 7561234567890 ok')
+
 
 if __name__ == "__main__":
     unittest.main()
