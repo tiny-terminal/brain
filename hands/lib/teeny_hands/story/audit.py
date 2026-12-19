@@ -96,7 +96,13 @@ class Resolver:
             return "unchecked" if GH_REF.fullmatch(key) else "a gh ref is gh:<owner/repo>#<n>"
         if kind == "evolve":
             if self._archive is None:
-                self._archive = lore.archive()
+                try:
+                    self._archive = lore.archive()
+                except OSError:
+                    # An evolve archive I cannot read holds no entries I can
+                    # source from, so every evolve ref is unsourced below
+                    # instead of the whole audit crashing on the read.
+                    self._archive = {}
             return None if key in self._archive else "no such evolve entry"
         if kind == "file":
             root = hand.root().resolve()

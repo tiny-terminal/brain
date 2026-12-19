@@ -635,6 +635,17 @@ class AuditTest(StoryScratch):
         finally:
             resolver.close()
 
+    def test_an_evolve_archive_i_cannot_read_is_unsourced_instead_of_crashing(self):
+        # An evolve archive I cannot read holds no entries I can
+        # source from: the evolve ref is flagged unsourced and the
+        # audit still finishes instead of raising on the read.
+        store.beat({**BEAT, "refs": ["evolve:g3c1"]})
+        with mock.patch.object(audit.lore, "archive", side_effect=OSError("gone")):
+            got = audit.audit("rent")
+        whys = {(u["ref"], u["why"]) for u in got["storylines"][0]["unsourced"]}
+        self.assertEqual(whys, {("evolve:g3c1", "no such evolve entry")})
+        self.assertFalse(got["clean"])
+
     def test_a_clean_beat_passes_and_one_with_no_post_or_refs_does_not(self):
         store.beat(BEAT)
         self.assertTrue(audit.audit("rent")["clean"])
