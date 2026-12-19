@@ -208,6 +208,17 @@ class DigestTest(Scratch):
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM listen_heard").fetchone()[0], 0)
 
 
+    def test_a_torn_count_is_no_count_not_a_lost_scan(self):
+        ledger.record([
+            {"source": "hn", "ref": "1", "title": "a", "score": 10**30, "comments": float("inf")},
+            {"source": "hn", "ref": "2", "title": "b", "score": True, "comments": 1.9},
+            {"source": "hn", "ref": "3", "title": "c", "score": 7, "comments": 2},
+        ])
+        got = {i["ref"]: i for i in ledger.digest(1, 5)["heard"]["hn"]}
+        self.assertEqual((got["1"]["score"], got["1"]["comments"]), (0, 0))
+        self.assertEqual((got["2"]["score"], got["2"]["comments"]), (0, 0))
+        self.assertEqual((got["3"]["score"], got["3"]["comments"]), (7, 2))
+
     def test_a_sparse_rescan_does_not_erase_what_was_heard(self):
         # Heard first as about Teeny, then again under a topic only: the
         # second, sparser item must not drop about_me/by/summary from the

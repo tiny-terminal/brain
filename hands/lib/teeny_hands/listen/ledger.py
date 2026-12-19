@@ -12,6 +12,8 @@ It writes only state/hands.db, so `DRY_RUN` does not apply (as hands/hn's
 from __future__ import annotations
 
 import json
+import math
+import re
 from typing import Any, Iterable, Mapping
 
 from .. import hand
@@ -45,10 +47,20 @@ def db():
 
 
 def _int(value: Any) -> int:
-    try:
-        return int(value or 0)
-    except (TypeError, ValueError):
+    """A count a source sent, or 0: a bool, a fraction, a non-finite or a
+    count sqlite cannot hold is no count, never a crash that rolls back
+    the whole scan (the sources pass their numbers through raw)."""
+    if isinstance(value, bool):
         return 0
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            return 0
+        value = int(value)
+    elif isinstance(value, str) and re.fullmatch(r"-?[0-9]{1,19}", value.strip()):
+        value = int(value.strip())
+    if not isinstance(value, int) or not -(2**63) <= value < 2**63:
+        return 0
+    return value
 
 
 def record(items: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], float]:
