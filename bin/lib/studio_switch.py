@@ -123,7 +123,9 @@ def on(environ: Mapping[str, str] | None = None, secrets: Path | None = None) ->
 
 def replaced(playbook: str, environ: Mapping[str, str] | None = None) -> bool:
     """Whether PLAYBOOK's slot is the studio's now (and so it is not run)."""
-    return playbook in REPLACED and on(environ)
+    # Read the switch first: an unreadable STUDIO is an error for every
+    # playbook, not a "no" for the ones the studio did not replace.
+    return on(environ) and playbook in REPLACED
 
 
 def veto_kind(playbook: str, environ: Mapping[str, str] | None = None) -> str | None:

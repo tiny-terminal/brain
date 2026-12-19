@@ -84,6 +84,11 @@ class SwitchTest(unittest.TestCase):
             self.assertIn("not UTF-8", got.stderr)
         self.write(b"STUDIO=maybe\n")
         self.assertEqual(self.cli("replaced", "take").returncode, studio_switch.ERROR)
+        # A playbook the studio did not replace is no answer either: the
+        # switch fails closed, so it is an error, never a "no" that posts.
+        self.assertEqual(self.cli("replaced", "brief").returncode, studio_switch.ERROR)
+        with self.assertRaises(studio_switch.SwitchError):
+            studio_switch.replaced("brief", {"STUDIO": "maybe"})
 
     def test_the_doctor_fails_an_unreadable_switch_and_warns_on_judges_that_are_the_writer(self):
         self.write(b"STUDIO=maybe\n")
