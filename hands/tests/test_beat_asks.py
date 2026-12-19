@@ -176,6 +176,29 @@ class BeatAsks(unittest.TestCase):
                          ["its ref names no ledger", "its ref names no ledger", "its ref names no ledger"])
         self.assertEqual(beat_asks.waiting(), [])
 
+    def test_a_torn_created_at_closes_a_pitch_and_never_crashes_waiting(self):
+        # SQLite keeps a non-numeric string in the REAL column as written;
+        # float() on it used to crash refresh (a pitch) and waiting (any
+        # ask) on every beat instead of reading one stamp as unreadable.
+        conn = beat_asks._db()
+        try:
+            with hand.transaction(conn):
+                conn.execute("INSERT INTO beat_asks (intent, ref, about, created_at)"
+                             " VALUES ('pitch_x', 'pitch:torn', 'a pitch', 'soon')")
+                conn.execute("INSERT INTO beat_asks (intent, ref, about, created_at)"
+                             " VALUES ('hand_to_mind', 'request:9', 'a hand-over', 'soon')")
+        finally:
+            conn.close()
+        [waiting] = [a for a in beat_asks.waiting() if a["ref"] == "request:9"]
+        self.assertEqual(waiting["age"], 0.0)
+        closed = beat_asks.refresh()
+        # The hand-over closes too (request 9 is gone from its ledger);
+        # the pitch is the one that ends for its torn stamp.
+        self.assertEqual([(c["intent"], "no readable time" in c["ended"]) for c in closed],
+                         [("pitch_x", True), ("hand_to_mind", False)])
+        [said] = self.told()
+        self.assertIn("no readable time", said["text"])
+
     def test_an_unknown_intent_is_refused(self):
         with self.assertRaises(hand.HandError):
             beat_asks.record("reply_x", "x:1", "hi")

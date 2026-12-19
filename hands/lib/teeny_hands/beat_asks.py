@@ -38,6 +38,7 @@ statuses are kept; never anybody else's.
 
 from __future__ import annotations
 
+import math
 import sqlite3
 import sys
 from typing import Any, Mapping
@@ -111,6 +112,21 @@ def record(intent: str, ref: str, about: Any, thread: str | None = None, last: s
     return int(row[0])
 
 
+def _created_at(value: Any) -> float | None:
+    """A stored created_at as a finite epoch, or None when it is torn.
+
+    The column is REAL, but SQLite keeps a non-numeric string (or an
+    infinity) in it as it was written; float() on that crashed refresh
+    and waiting -- every beat -- instead of reading one ask's stamp as
+    unreadable, the way a torn ref already closes as naming no ledger.
+    """
+    try:
+        when = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return when if math.isfinite(when) else None
+
+
 def _close(conn: sqlite3.Connection, ask_id: int, ended: str) -> None:
     conn.execute("UPDATE beat_asks SET status = 'closed', ended = ?, last = ?, closed_at = ? WHERE id = ?",
                  (ended, ended, hand.now(), ask_id))
@@ -134,8 +150,10 @@ def _adopt(conn: sqlite3.Connection, found: list[sqlite3.Row]) -> None:
     """Every one of FOUND that has no row yet. Read before the write
     transaction: another connection may not take the lock while it is held."""
     for r in found:
+        created = _created_at(r["created_at"])
         conn.execute("INSERT OR IGNORE INTO beat_asks (intent, ref, about, created_at, last) VALUES (?, ?, ?, ?, ?)",
-                     (REQUEST_SOURCES[r["source"]], f"request:{r['id']}", _about(r["text"]), float(r["created_at"]),
+                     (REQUEST_SOURCES[r["source"]], f"request:{r['id']}", _about(r["text"]),
+                      created if created is not None else hand.now(),
                       _ASK_LAST.get(r["status"], r["status"])))
 
 
@@ -248,10 +266,14 @@ def refresh() -> list[Json]:
                 elif kind == "task" and ref_id is not None:
                     last, ended = _task_state(ref_id)
                 elif kind == "pitch":
-                    if hand.now() - float(row["created_at"]) < STUDIO_HOURS * 3600:
+                    created = _created_at(row["created_at"])
+                    if created is None:
+                        last = ended = ("its record carries no readable time, so I cannot tell "
+                                        "how long the studio showed it")
+                    elif hand.now() - created < STUDIO_HOURS * 3600:
                         last, ended = "on the studio's desk", None
                     else:
-                        last = ended = _pitch_ended(float(row["created_at"]))
+                        last = ended = _pitch_ended(created)
                 else:
                     last, ended = "unknown", "its ref names no ledger"
             except sqlite3.Error as exc:
@@ -290,9 +312,13 @@ def waiting() -> list[Json]:
         rows = conn.execute("SELECT * FROM beat_asks WHERE status = 'open' ORDER BY created_at DESC, id DESC").fetchall()
     finally:
         conn.close()
-    return [{"id": r["id"], "intent": r["intent"], "ref": r["ref"], "about": r["about"],
-             "age": max(0.0, hand.now() - float(r["created_at"])), "last": r["last"] or "sent"}
-            for r in sorted(rows, key=lambda r: ORDER.get(r["intent"], 3))]
+    out = []
+    for r in sorted(rows, key=lambda r: ORDER.get(r["intent"], 3)):
+        created = _created_at(r["created_at"])
+        out.append({"id": r["id"], "intent": r["intent"], "ref": r["ref"], "about": r["about"],
+                    "age": max(0.0, hand.now() - created) if created is not None else 0.0,
+                    "last": r["last"] or "sent"})
+    return out
 
 
 def closed_since(since: float) -> list[Json]:
