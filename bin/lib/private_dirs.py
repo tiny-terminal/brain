@@ -53,6 +53,32 @@ def problems(directory: Path) -> list[str]:
     return found
 
 
+def _path(raw: str) -> Path:
+    """`raw` made absolute, with `..` folded only past a real folder.
+
+    Folding it past a link (as abspath does) names a different folder than
+    the kernel opens: `link/../brain` is the link target's sibling, not
+    the link's. Keeping that `..` lets `problems` see and refuse the link.
+    """
+    path = Path(raw)
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    parts: list[str] = []
+    for part in path.parts[1:]:
+        if part == ".":
+            continue
+        if part == ".." and parts and parts[-1] != "..":
+            try:
+                linked = stat.S_ISLNK(Path("/", *parts).lstat().st_mode)
+            except OSError:
+                linked = False
+            if not linked:
+                parts.pop()
+                continue
+        parts.append(part)
+    return Path("/", *parts)
+
+
 def fix(directory: Path, stop: Path) -> list[str]:
     """Removes group/other write from `directory` up to `stop`, where owned."""
     fixed: list[str] = []
@@ -81,12 +107,12 @@ def main(argv: list[str]) -> int:
     if not 1 <= len(args) <= 2:
         print(__doc__.strip().splitlines()[2], file=sys.stderr)
         return 2
-    directory = Path(os.path.abspath(args[0]))
-    stop = Path(os.path.abspath(args[1])) if len(args) == 2 else directory
+    directory = _path(args[0])
+    stop = _path(args[1]) if len(args) == 2 else directory
     if stop != directory and stop not in directory.parents:
         print(f"{stop} is not {directory} or one of its parents", file=sys.stderr)
         return 2
-    if do_fix:
+    if do_fix and ".." not in directory.parts:
         for path in fix(directory, stop):
             print(f"tightened {path} (no group or other write)", file=sys.stderr)
     found = problems(directory)
