@@ -660,6 +660,11 @@ commit
 refuses "a new hand whose shebang is behind a BOM is refused" checks
 
 branch
+printf '#!/usr/bin/fizsh\necho $msg\n' >"$fx/brain/narrative/tool"
+commit
+passes "a fizsh script is not shellchecked as sh"
+
+branch
 cat >"$fx/brain/playbooks/ghost.md" <<'EOF'
 +++
 description = "a note from a hand that does not exist"
