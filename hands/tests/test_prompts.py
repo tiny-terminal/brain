@@ -851,6 +851,22 @@ class SaidLatelyTest(unittest.TestCase):
         self.assertNotIn("hidden one", said)
         self.assertLess(said.index("post number 11"), said.index("post number 10"))
 
+    def test_a_post_with_no_readable_stamp_is_skipped_not_the_section(self):
+        import sqlite3
+
+        conn = sqlite3.connect(self.root / "state" / "hands.db")
+        # Ten unreadable rows would fill the whole X window if the limit
+        # were applied before skipping them; readable posts still ride.
+        bad = [(f"bad-text-{n}", "not-a-time") for n in range(10)]
+        for rid, at in (*bad, ("bad-inf", float("inf")), ("bad-huge", 1e30), ("bad-null", None)):
+            conn.execute("INSERT INTO x_posts VALUES (?, 'post', ?, ?)", (rid, f"unreadable {rid}", at))
+        conn.commit()
+        conn.close()
+        said = prompts.said_lately(self.brain)
+        self.assertIn("- X, 2026-11-11: post number 11 with a newline", said)
+        self.assertIn("- X, 2026-11-11: post number 2 with", said)  # the full readable window
+        self.assertNotIn("unreadable", said)
+
     def test_no_ledger_is_no_section(self):
         (self.root / "state" / "hands.db").unlink()
         prompts.build(self.brain)
