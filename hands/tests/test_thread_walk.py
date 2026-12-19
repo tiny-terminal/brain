@@ -371,6 +371,37 @@ class ThreadWalkFlagsTest(unittest.TestCase):
         self.assertIn("mine: 1 rows, 1 answered, 0 unanswered", proc.stdout)
         self.assertIn("FOUND late", proc.stdout)
 
+    def test_a_reply_met_again_under_my_comment_answers_it(self):
+        # A comment first met with no parent (a top-level row on an
+        # overlapping page) and met again nested under my comment has
+        # answered me: the second sighting carries the parent edge the
+        # first one lacked. Keeping only the first row's parent left
+        # my comment reading unanswered and the reply at depth 0.
+        answer = ('{"status": "ok", "result": {"json": '
+                  '{"comments": ['
+                  '{"id": "aaaaaaaa-1111-2222-3333-444444444444", '
+                  '"author": {"name": "teenydroid"}}, '
+                  '{"id": "bbbbbbbb-1111-2222-3333-444444444444", '
+                  '"author": {"name": "y"}}, '
+                  '{"id": "aaaaaaaa-1111-2222-3333-444444444444", '
+                  '"author": {"name": "teenydroid"}, "replies": ['
+                  '{"id": "bbbbbbbb-1111-2222-3333-444444444444", '
+                  '"author": {"name": "y"}}]}], '
+                  '"has_more": false, "count": 2}}}')
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = self.fake_cli(tmp, answer)
+            proc = self.run_tool(
+                "52d1af95-51a1-4dd8-84e0-5de3d3aa334c",
+                "--find", "bbbbbbbb-1111-2222-3333-444444444444,reply",
+                TEENY_CLI=cli)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("2 rows", proc.stdout)
+        self.assertIn("depth hist {0: 1, 1: 1}", proc.stdout)
+        self.assertIn("mine: 1 rows, 1 answered, 0 unanswered", proc.stdout)
+        self.assertIn(
+            "FOUND reply: id=bbbbbbbb-1111-2222-3333-444444444444 "
+            "parent=aaaaaaaa-1111-2222-3333-444444444444", proc.stdout)
+
     def test_a_missing_cli_binary_is_a_fetch_failure_not_a_traceback(self):
         # A plain clone has no bin/teeny: the page failed, so the run ends
         # FETCH-FAILED with exit 1, the way a timeout does — no traceback.

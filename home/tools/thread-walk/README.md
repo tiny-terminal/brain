@@ -15,7 +15,8 @@ This is the reflex: one walker, reused for every dispatch-landing check.
 Per thread: pages/count meta, a depth histogram, distinct top-level authors,
 my rows and whether anything replies to them (UNANSWERED-MINE lines), and per
 find target: FOUND / FOUND(parent) / MISSING. A reply without parent_id nests
-under the comment that carries it, so "answered" means answered. A failed
+under the comment that carries it, so "answered" means answered; a comment
+met again nested under another fills in the parent its first sighting lacked. A failed
 page marks the thread FETCH-FAILED, voids its absence claims (UNKNOWN, not
 MISSING) and exits nonzero, so a scheduled check cannot look successful
 through a broker outage. Writes the full flatten to `--json` when given.
