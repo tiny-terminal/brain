@@ -141,6 +141,34 @@ function endsMidLine(file: string): boolean {
   }
 }
 
+/** True when any object in TEXT names a key twice (an escaped spelling counts). JSON.parse alone keeps the last value, so an answer that names a field twice is ambiguous about which value was meant. */
+function hasDuplicateKeys(text: string): boolean {
+  const stack: Array<Set<string> | null> = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i] as string;
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      const token = text.slice(i, j + 1);
+      let k = j + 1;
+      while (k < text.length && /\s/.test(text[k] as string)) k += 1;
+      const top = stack[stack.length - 1];
+      if (top && text[k] === ":") {
+        let key: string;
+        try { key = JSON.parse(token) as string; } catch { return true; }
+        if (top.has(key)) return true;
+        top.add(key);
+      }
+      i = j + 1;
+    } else if (ch === "{") { stack.push(new Set()); i += 1; }
+    else if (ch === "[") { stack.push(null); i += 1; }
+    else if (ch === "}" || ch === "]") { stack.pop(); i += 1; }
+    else i += 1;
+  }
+  return false;
+}
+
 export const utcDay = (ts: number): string => new Date(ts).toISOString().slice(0, 10);
 
 /**
@@ -170,8 +198,9 @@ export class Ledger {
       for (const line of readFileSync(file, "utf8").split("\n")) {
         if (!line.trim()) continue;
         try {
+          if (hasDuplicateKeys(line)) continue;
           const r = JSON.parse(line) as UsageRow;
-          if (typeof r.total !== "number" || typeof r.lane !== "string" || typeof r.session !== "string") continue;
+          if (typeof r.total !== "number" || !Number.isFinite(r.total) || r.total < 0 || typeof r.lane !== "string" || typeof r.session !== "string") continue;
           lanes.set(r.lane, (lanes.get(r.lane) ?? 0) + r.total);
           threads.set(r.session, (threads.get(r.session) ?? 0) + r.total);
           for (const o of r.over ?? []) warned.add(o === "lane" ? `lane:${r.lane}` : `thread:${r.session}`);
