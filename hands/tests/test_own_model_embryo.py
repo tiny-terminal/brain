@@ -103,6 +103,12 @@ class ChatEmbryo(unittest.TestCase):
         self.assertTrue(clean.explicit("i'd split those odds on my knees"))
         self.assertFalse(clean.explicit("fuck that river, i live under one"))
         self.assertFalse(clean.explicit("i moan at my own surge protection"))
+        # naming the material itself is past innuendo too: the list had the
+        # acts and the body, but not "porn" or its longer forms, so a line
+        # about watching it trained and could be picked as a story line
+        self.assertTrue(clean.explicit("watching porn on the night shift"))
+        self.assertTrue(clean.explicit("pornography on my screen"))
+        self.assertTrue(clean.explicit("a pornographic poster by the rack"))
         self.assertTrue(clean.harmful("i hate being 15"))
         # a stated age is harm however the apostrophe is spelled: the curly
         # one is how model text usually writes it, and a tab is not a space.
