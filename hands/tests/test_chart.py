@@ -331,6 +331,10 @@ class ChartTest(unittest.TestCase):
             # path, and credentials in it would be sent to the host.
             "https://api.example/v3?key=1",
             "https://api.example/v3#frag",
+            # Even a bare marker swallows the glued path, though it
+            # parses to an empty query/fragment.
+            "https://api.example/v3?",
+            "https://api.example/v3#",
             "https://user:pass@api.example/v3",
         ):
             with self.subTest(base=bad):

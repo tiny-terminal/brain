@@ -61,9 +61,11 @@ def _validate_url(url: str, *, label: str, allow_local_http: bool = True,
     # Credentials in a URL are sent to its host and read back out of any
     # error that quotes it; a base is also glued to the candle path, so a
     # query or fragment on it would swallow that path (`.../api?k=1/coins`)
-    # and fetch somewhere else entirely. A redirect target may carry a
-    # query (that is its own address), never credentials.
-    if parts.username or parts.password or (base and (parts.query or parts.fragment)):
+    # and fetch somewhere else entirely -- even a bare `?` or `#`, which
+    # parses to an empty query/fragment but still swallows the glue. A
+    # redirect target may carry a query (that is its own address), never
+    # credentials.
+    if parts.username or parts.password or (base and ("?" in url or "#" in url)):
         raise hand.HandError(f"chart: {label} must be https")
     return parts
 
