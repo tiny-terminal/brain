@@ -445,7 +445,7 @@ describe("the memory tools", () => {
 
 describe("screening", () => {
   it("blanks the secrets a turn could carry", () => {
-    for (const secret of ["sk-abcdefghijklmnopqrstuvwx", "ghp_abcdefghijklmnopqrstuvwxyz0123", "AKIAABCDEFGHIJKLMNOP", "{{keychain:x.com}}", "password: hunter2hunter2", "a".repeat(64), "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----"]) {
+    for (const secret of ["sk-abcdefghijklmnopqrstuvwx", "ghp_abcdefghijklmnopqrstuvwxyz0123", "AKIAABCDEFGHIJKLMNOP", `hf_${"a".repeat(34)}`, "{{keychain:x.com}}", "password: hunter2hunter2", "a".repeat(64), "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----"]) {
       expect(redactSecrets(`before ${secret} after`), secret).toBe("before [redacted] after");
     }
     const phrase = "abandon ability able about above absent absorb abstract absurd abuse access accident";
@@ -454,6 +454,7 @@ describe("screening", () => {
     expect(screenForCapture(`note the mnemonic: ${phrase}`)).toEqual({ ok: true, text: "note the [redacted]" });
     expect(screenForStore(`mnemonic: ${phrase}`)).toEqual({ ok: true, text: "[redacted]" });
     expect(redactSecrets("nothing secret about the harbour")).toBe("nothing secret about the harbour");
+    expect(redactSecrets("an hf_short label stays")).toBe("an hf_short label stays");
   });
 
   it("refuses instruction-like text for capture, but lets an explicit store through with secrets blanked", () => {
