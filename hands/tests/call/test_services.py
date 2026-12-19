@@ -71,7 +71,12 @@ class LoadTest(unittest.TestCase):
 
     def test_a_bare_ip_or_localhost_is_refused(self):
         for base in ("https://127.0.0.1/v1", "https://10.0.0.1", "https://[::1]/v1", "https://localhost/v1",
-                     "https://api.localhost/v1", "https://intranet/v1"):
+                     "https://api.localhost/v1", "https://intranet/v1",
+                     # The other spellings a resolver reads as an IPv4 address.
+                     "https://127.1/v1", "https://0177.0.0.1/v1", "https://0x7f.0.0.1/v1", "https://0x7f.1/v1",
+                     # A trailing dot is the same host to a resolver.
+                     "https://127.1./v1", "https://127.0.0.1./v1", "https://0x7f.1./v1",
+                     "https://localhost./v1", "https://api.localhost./v1"):
             self.refused(GOOD.replace("https://api.example.com/v1", base), "host")
 
     def test_loopback_only_through_the_tests_own_argument(self):
