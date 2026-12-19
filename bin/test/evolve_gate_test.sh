@@ -106,6 +106,19 @@ mkdir -p "$fx/hands/lib/teeny_hands/finch" "$fx/hands/lib/teeny_hands/wren"
 printf 'VERSION = 1\n' >"$fx/hands/lib/teeny_hands/finch/__init__.py"
 printf 'VERSION = 1\n' >"$fx/hands/lib/teeny_hands/wren/__init__.py"
 cp "$repo/hands/tests/__init__.py" "$fx/hands/tests/__init__.py"
+# finch's test on main: it passes while finch's library holds no extra
+# module saying VALUE = 3, so a candidate adding that module must be
+# refused by finch's own tests running, not pass unchecked.
+cat >"$fx/hands/tests/test_finch.py" <<'EOF'
+import unittest
+from pathlib import Path
+
+class FinchTest(unittest.TestCase):
+    def test_extra_value(self):
+        extra = Path("hands/lib/teeny_hands/finch/extra.py")
+        text = extra.read_text() if extra.exists() else ""
+        self.assertNotIn("VALUE = 3", text)
+EOF
 printf 'x\n' >"$fx/bin/act"
 printf 'x\n' >"$fx/hands/guard"
 printf 'x\n' >"$fx/hands/x"
@@ -619,6 +632,15 @@ branch
 put hands/lib/teeny_hands/finch/extra.py "VERSION = 2"
 commit
 passes "a library-only change to a hand with no launcher needs no row"
+
+branch
+put hands/lib/teeny_hands/finch/extra.py "VALUE = 3"
+commit
+if [ "$have_sandbox" = 1 ]; then
+  refuses "a new module under an existing hand's library runs that hand's tests" checks
+else
+  passes "a new module under an existing hand's library passes without a sandbox (tests skipped)"
+fi
 
 branch
 hand_noisy

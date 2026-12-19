@@ -856,7 +856,7 @@ def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
                      if f"hands/{name}" not in base_tree
                      and (copy / "hands" / name).is_file()
                      and not (copy / "hands" / name).is_symlink()]
-    if not new and not tested and not new_launchers:
+    if not hands and not tested and not new_launchers:
         return refused, skipped
 
     # Rule 7, the static half: every new hand has a test that parses, and a
@@ -927,7 +927,10 @@ def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
                                    f"new hand {name} did not print exactly one JSON object"))
             continue
 
-    for name in sorted(set(new) | set(tested)):
+    # Every hand the diff names, not only a new or tested one: a new module
+    # under an existing hand's library is neither, so its hand's tests
+    # never ran and a module that breaks them passed rule 8 unchecked.
+    for name in sorted(set(hands) | set(tested)):
         args = _hand_test_args(copy, name)
         if args is None:
             continue
