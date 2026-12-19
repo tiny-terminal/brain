@@ -54,21 +54,46 @@ def problems(directory: Path) -> list[str]:
 
 
 def fix(directory: Path, stop: Path) -> list[str]:
-    """Removes group/other write from `directory` up to `stop`, where owned."""
+    """Removes group/other write from `directory` up to `stop`, where owned.
+
+    I walk down from `stop` through directory descriptors opened
+    without following a link, and tighten each folder through its
+    own descriptor. Walking up by path instead tightened whatever
+    a linked component in the middle named: `state/link/secrets`
+    with `link` naming a folder elsewhere had me chmod that
+    folder's `secrets`, outside the tree I was asked to fix, while
+    `problems()` was reporting the link itself as the fault. A
+    link (or a non-folder) ends the walk: folders above it are
+    still tightened, nothing below it is touched.
+    """
     fixed: list[str] = []
     user = os.geteuid()
-    path = directory
-    while True:
-        try:
-            info = path.lstat()
-        except OSError:
-            break
-        if stat.S_ISDIR(info.st_mode) and info.st_uid == user and info.st_mode & 0o022:
-            os.chmod(path, stat.S_IMODE(info.st_mode) & ~0o022)
-            fixed.append(str(path))
-        if path == stop or path == path.parent:
-            break
-        path = path.parent
+    try:
+        parts = directory.relative_to(stop).parts
+    except ValueError:
+        return fixed
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        fd = os.open(stop, flags)
+    except OSError:
+        return fixed
+    path = stop
+    try:
+        for part in (None, *parts):
+            if part is not None:
+                try:
+                    next_fd = os.open(part, flags, dir_fd=fd)
+                except OSError:
+                    break
+                os.close(fd)
+                fd = next_fd
+                path = path / part
+            info = os.fstat(fd)
+            if info.st_uid == user and info.st_mode & 0o022:
+                os.fchmod(fd, stat.S_IMODE(info.st_mode) & ~0o022)
+                fixed.append(str(path))
+    finally:
+        os.close(fd)
     return fixed
 
 
