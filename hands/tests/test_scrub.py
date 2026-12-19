@@ -12,6 +12,36 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("mail me at jane.doe@example.com please"),
                          "mail me at [address] please")
 
+    def test_a_bare_domain_url_is_taken_out_whole(self):
+        # No scheme and no www: the path and its token still go.
+        self.assertEqual(scrub("see example.com/reset?token=abc123 please"),
+                         "see [url] please")
+        self.assertEqual(scrub("open api.example.co.uk:8080/admin please"),
+                         "open [url] please")
+        # Any TLD counts, not only a listed few, and a trailing dot
+        # or a bare IP host does not save the token either.
+        for bare in ("example.gov/reset?token=abc123",
+                     "example.edu/reset?token=abc123",
+                     "example.fr/reset?token=abc123",
+                     "example.museum/reset?token=abc123",
+                     "example.com./reset?token=abc123",
+                     "192.0.2.1:8080/reset?token=abc123",
+                     "localhost:8080/reset?token=abc123"):
+            self.assertEqual(scrub(f"see {bare} please"), "see [url] please")
+        # An address prefix goes with the URL, mailbox name and all;
+        # left behind, it is no longer an address the email pass takes.
+        for bare in ("jane.doe@example.com/reset?token=abc123",
+                     "jane.doe@example.com?token=abc123",
+                     "jane.doe@example.com:8080/admin"):
+            self.assertEqual(scrub(f"see {bare} please"), "see [url] please")
+        # A file name or a version is not a bare domain.
+        self.assertEqual(scrub("a file named notes.md/today stays"),
+                         "a file named notes.md/today stays")
+        self.assertEqual(scrub("a file named data.json/today stays"),
+                         "a file named data.json/today stays")
+        self.assertEqual(scrub("version 2.0/com stays"),
+                         "version 2.0/com stays")
+
     def test_an_ipv6_address_is_taken_out(self):
         self.assertEqual(scrub("my server is 2001:db8:85a3::8a2e:370:7334 ok"),
                          "my server is [host] ok")

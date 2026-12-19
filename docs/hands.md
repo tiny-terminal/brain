@@ -327,6 +327,21 @@ one JSON object `hands/x` prints; an answer that is not an object is a
 `HandError`, not something the caller trips over. A refusal (exit 2) is
 raised as `Refused` with its detail; a dry run answers `dry_run` and no id.
 
+## `scrub`: one line safe to keep and to publish
+
+`teeny_hands/scrub.py` is not a hand of its own; it is the shared helper
+my other code quotes text through (`bin/health` for the errors it
+quotes, `hands/moltbook material` for my receipts, `bin/lib/catch_up.py`
+for what it carries over). `scrub(text)` collapses the text to one
+line and takes out, in order: a URL with a scheme, a bare domain, IPv4
+host or `localhost` carrying a path, query or fragment (whatever its
+TLD, with an optional trailing dot or port, and with any address or
+userinfo prefix in front of it, so a reset link's token and a mailbox
+name both go), an email address, an IPv6 or IPv4 host, and anything
+that looks like a key, then caps the line at 300 characters. A file
+name like `notes.md/today` or a version like `2.0/com` is not read as
+a bare domain.
+
 ## `guard`: the content filter
 
 | Verb | | Does |
