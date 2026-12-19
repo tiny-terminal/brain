@@ -6,7 +6,7 @@ export class ShlexError extends Error {}
 
 const WHITESPACE = " \t\r\n";
 /** Characters that may be escaped inside double quotes. */
-const ESCAPED_IN_DOUBLE = '\\"';
+const ESCAPED_IN_DOUBLE = '\\"$`';
 
 export function shlexSplit(input: string): string[] {
   const tokens: string[] = [];
@@ -46,7 +46,7 @@ export function shlexSplit(input: string): string[] {
         if (c === "\\") {
           if (i + 1 >= input.length) throw new ShlexError("No escaped character");
           const next = input[i + 1] as string;
-          // In double quotes a backslash only escapes \ and ", else it stays.
+          // In double quotes a backslash only escapes \\, ", $ and `, else it stays (Python's shlex).
           token += ESCAPED_IN_DOUBLE.includes(next) ? next : `\\${next}`;
           i += 2;
         } else {

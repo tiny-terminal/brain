@@ -199,6 +199,7 @@ describe("shlexSplit", () => {
   it("splits like Python's shlex.split", () => {
     expect(shlexSplit("hands/x mentions --status 'a b' \"c d\" e\\ f")).toEqual(["hands/x", "mentions", "--status", "a b", "c d", "e f"]);
     expect(shlexSplit('a "b\\"c" "d\\e"')).toEqual(["a", 'b"c', "d\\e"]);
+    expect(shlexSplit('a "\\$b" "\\`c\\`"')).toEqual(["a", "$b", "`c`"]);
     expect(shlexSplit("a '' b")).toEqual(["a", "", "b"]);
     expect(shlexSplit("   ")).toEqual([]);
     expect(() => shlexSplit("a 'b")).toThrow("No closing quotation");
