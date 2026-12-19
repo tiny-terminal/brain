@@ -47,6 +47,7 @@ def _safe_endpoint(url: str) -> bool:
     try:
         parts = urlsplit(url)
         host = (parts.hostname or "").lower()
+        parts.port  # noqa: B018 - raises on a port past the last one there is
     except ValueError:
         return False
     if parts.scheme == "https":

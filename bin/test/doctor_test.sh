@@ -765,6 +765,7 @@ for broken in \
   '.plugins.entries["teeny-cortexdb"].config.auth.bearer = "abc"@@config.auth.bearer holds a secret value' \
   '.plugins.entries["teeny-cortexdb"].config.url = "http://cortex.example.com:3141"@@config.url is not https or loopback' \
   '.plugins.entries["teeny-cortexdb"].config.url = "ftp://x"@@config.url is not https or loopback' \
+  '.plugins.entries["teeny-cortexdb"].config.url = "https://cortex.example.com:99999"@@config.url is not https or loopback' \
   '.plugins.entries["teeny-cortexdb"].config.url = "http://127.0.0.1:pw@cortex.example.com:3141"@@config.url is not https or loopback' \
   'del(.plugins.entries["teeny-cortexdb"].config)@@plugins.entries.teeny-cortexdb.config is not set'; do
   filter="${broken%%@@*}" reason="${broken#*@@}"
