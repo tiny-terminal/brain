@@ -75,7 +75,9 @@ export function parseArgs(argv: readonly string[]): Args {
     if (arg === "--check") {
       check = true;
     } else if (arg.startsWith("--") && i + 1 < argv.length) {
-      flags.set(arg.slice(2), argv[++i] as string);
+      const name = arg.slice(2);
+      if (flags.has(name)) throw new Refusal(`flag --${name} is given twice; it will not guess which value was meant\n${USAGE}`);
+      flags.set(name, argv[++i] as string);
     } else {
       throw new Refusal(USAGE);
     }
