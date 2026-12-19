@@ -44,7 +44,12 @@ ROUND_METRICS = (("x", "followers"), ("moltbook", "karma"), ("github", "stars"),
 ROUNDS = tuple(sorted({m * 10**e for e in range(2, 8) for m in (1, 2.5, 5) if (m * 10**e) >= 100}))
 ROUND_WINDOW_DAYS = 7
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
-_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+# A superscript or subscript run quotes a number too ("⁵⁰⁰ replies"),
+# but those digits are not \d (they are "other number", not decimal), so
+# they used to quote unchecked: a draft could claim 500 in superscripts
+# while the ledger held 50 and no stray number was ever seen.
+_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?|[\u2070\u00b9\u00b2\u00b3\u2074-\u2079]+|[\u2080-\u2089]+")
+_DIGIT_FOLD = str.maketrans("\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079\u2080\u2081\u2082\u2083\u2084\u2085\u2086\u2087\u2088\u2089", "0123456789" * 2)
 TEXT_MAX = 1000
 
 
@@ -198,7 +203,7 @@ def due() -> Json:
 
 
 def _numbers(text: str) -> set[float]:
-    return {float(n.replace(",", "")) for n in _NUMBER.findall(text)}
+    return {float(n.replace(",", "").translate(_DIGIT_FOLD)) for n in _NUMBER.findall(text)}
 
 
 def announce(body: Any) -> Json:

@@ -175,6 +175,19 @@ class CalendarTest(Scratch):
         self.assertEqual(refused.detail["rule"], "number")
         self.assertEqual(self.x_calls(), [])
 
+    def test_a_superscript_number_is_quoted_like_a_plain_one(self):
+        # Superscript and subscript digits are not \d, so "⁵⁰⁰ replies"
+        # used to quote 500 unchecked while the ledger held 50.
+        self.assertEqual(calendar._numbers("⁵⁰ and ₅₀"), {50.0})
+        self.replies(50)
+        refused = self.refused({"text": "⁵⁰⁰ replies already", "first": "fifty-replies"})
+        self.assertEqual(refused.detail["rule"], "number")
+        self.assertEqual(self.x_calls(), [])
+        out = calendar.announce(
+            {"text": "⁵⁰ real replies to people on x", "first": "fifty-replies"}
+        )
+        self.assertEqual((out["recorded"], out["post"]["id"]), (True, "9001"))
+
     def test_a_dry_run_or_a_refused_post_is_not_recorded(self):
         self.replies(50)
         self.mode("dry")
