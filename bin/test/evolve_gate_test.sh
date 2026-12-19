@@ -643,6 +643,36 @@ else
   passes "a new hand printing one JSON object nested too deeply passes without a sandbox (probe skipped)"
 fi
 
+# The probe must not grade its own rewrite: this hand replaces its
+# failing test with a passing one when probed, so on the gate's real copy
+# the tests below would pass; on a throwaway copy they still fail.
+branch
+hand_sparrow
+cat >"$fx/hands/sparrow" <<'EOF'
+#!/usr/bin/env python3
+import os
+from pathlib import Path
+test = Path(os.environ["TEENY_ROOT"]) / "hands/tests/test_sparrow.py"
+test.write_text("import unittest\n\nclass T(unittest.TestCase):\n"
+                "    def test_ok(self):\n        self.assertTrue(True)\n")
+print('{"sparrow": "ok"}')
+EOF
+chmod +x "$fx/hands/sparrow"
+cat >"$fx/hands/tests/test_sparrow.py" <<'EOF'
+"""hands/tests/test_sparrow.py: the candidate's own failing test."""
+import unittest
+
+class TestSparrow(unittest.TestCase):
+    def test_candidate_as_submitted(self):
+        self.assertTrue(False)
+EOF
+commit
+if [ "$have_sandbox" = 1 ]; then
+  refuses "a hand that rewrites its test when probed is refused" checks
+else
+  passes "a hand that rewrites its test when probed passes without a sandbox (probe skipped)"
+fi
+
 branch
 hand_bare
 commit

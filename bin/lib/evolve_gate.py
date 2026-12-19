@@ -905,8 +905,16 @@ def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
             continue  # a library-only hand: its unit tests cover it
         # The contract is about stdout: one JSON object there. Stderr may
         # carry argparse's usage (no verb given), which is not a violation.
-        code, stdout, _stderr, why = _run_sandboxed(copy, [f"{SANDBOX_ROOT}/hands/{name}"],
-                                                    HAND_PROBE_SECS, sandbox)
+        # The probe runs on a throwaway copy of the copy, never the copy
+        # itself: the sandbox binds its root read-write, so a hand probed
+        # on the real copy could rewrite its own test file (or library)
+        # there and the tests below would grade the rewrite, not the
+        # candidate that was submitted.
+        with tempfile.TemporaryDirectory(prefix="evolve-gate-probe-") as probe_dir:
+            probe_copy = Path(probe_dir) / "candidate"
+            shutil.copytree(copy, probe_copy, symlinks=True)
+            code, stdout, _stderr, why = _run_sandboxed(
+                probe_copy, [f"{SANDBOX_ROOT}/hands/{name}"], HAND_PROBE_SECS, sandbox)
         if why == "timeout":
             refused.append(Refusal(RULE_HAND, f"new hand {name} did not answer in "
                                               f"{HAND_PROBE_SECS:g} s"))
