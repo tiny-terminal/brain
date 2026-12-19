@@ -56,6 +56,24 @@ from . import policy
 
 Json = dict[str, Any]
 
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A verdict file naming `verdict` twice would read as its last word, so a `regressed` measurement could be overwritten in the same object by a later `pass` and the babysitter would merge on it."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 LABEL = "babysit:eval-regressed"
 FOLDER = "babysit-eval"
 VERDICTS = ("pass", "regressed", "inconclusive", "unmeasurable")
@@ -107,7 +125,7 @@ def verdict(head: str) -> Json | None:
     if not _SHA.fullmatch(head or ""):
         return None
     try:
-        got = json.loads(_path(head).read_text(encoding="utf-8"))
+        got = _loads(_path(head).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     return got if isinstance(got, dict) and got.get("verdict") in VERDICTS else None
