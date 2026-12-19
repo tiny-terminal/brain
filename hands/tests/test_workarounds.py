@@ -100,6 +100,39 @@ class ScanTest(Scratch):
             ("tool", "x-wrap", "x:post:spacing"),
         ])
 
+    def test_a_skill_saved_with_crlf_or_a_bom_still_names_its_stand_in(self):
+        # The same front matter, saved the way a Windows editor saves it:
+        # CRLF line endings, with or without a BOM. The stand-in is named
+        # either way, so the ask must not silently never be filed.
+        for name, text in (
+            ("crlf-wrap", "---\r\nname: crlf-wrap\r\nstands_in_for: guard check links\r\n---\r\nbody\r\n"),
+            ("bom-wrap", "\ufeff---\nname: bom-wrap\nstands_in_for: mail send contacts\n---\nbody\n"),
+        ):
+            folder = self.skills / name
+            folder.mkdir()
+            (folder / "SKILL.md").write_bytes(text.encode("utf-8"))
+        self.assertEqual(self.found(), [
+            ("skill", "bom-wrap", "mail:send:contacts"),
+            ("skill", "crlf-wrap", "guard:check:links"),
+        ])
+
+    def test_a_fence_cut_at_the_read_limit_is_not_a_closing_fence(self):
+        # The read stops at MAX_BYTES: an unclosed fence whose line is
+        # cut there ("\n---not-a-fence" across the boundary) leaves a
+        # prefix ending in "\n---", which is not a closing fence at end
+        # of file, so the stand-in inside must not be filed. A closing
+        # fence at the real end of a complete file still counts.
+        head = "---\nname: cut-wrap\nstands_in_for: guard check links\n"
+        pad = "x" * (workarounds.MAX_BYTES - len(head) - len("\n---"))
+        cut = self.skills / "cut-wrap"
+        cut.mkdir()
+        (cut / "SKILL.md").write_text(head + pad + "\n---not-a-fence\n")
+        eof = self.skills / "eof-wrap"
+        eof.mkdir()
+        (eof / "SKILL.md").write_text(
+            "---\nname: eof-wrap\nstands_in_for: mail send contacts\n---")
+        self.assertEqual(self.found(), [("skill", "eof-wrap", "mail:send:contacts")])
+
     def test_it_never_follows_a_link_and_never_makes_a_folder(self):
         outside = self.root / "outside"
         outside.mkdir()
