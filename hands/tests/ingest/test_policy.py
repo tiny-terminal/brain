@@ -208,7 +208,7 @@ class RefusalTest(unittest.TestCase):
     def test_a_live_stream_an_age_limit_or_a_long_video_is_refused(self):
         for more in ({"is_live": True}, {"live_status": "is_live"}, {"live_status": "is_upcoming"},
                      {"age_limit": 18}, {"age_limit": 1}, {"duration": 601}, {"duration": None}, {"duration": 0},
-                     {"duration": "long"}):
+                     {"duration": "long"}, {"duration": float("nan")}, {"duration": float("inf")}):
             with self.subTest(more=more):
                 self.assertIsInstance(policy.refusal(self.info(**more)), str)
 
@@ -266,6 +266,15 @@ class ListingEntryTest(unittest.TestCase):
         self.assertIsNone(policy.listing_entry({"url": "http://www.tiktok.com/@a/video/1", "id": "1"}))
         self.assertIsNone(policy.listing_entry({"url": "https://www.tiktok.com/@a/video/1"}))
         self.assertIsNone(policy.listing_entry("nope"))
+
+    def test_a_duration_that_is_not_a_finite_number_is_no_seconds(self):
+        for bad in (float("nan"), float("inf"), 10**400):
+            with self.subTest(bad=bad):
+                entry = policy.listing_entry({"url": "https://www.tiktok.com/@a/video/1", "id": "1",
+                                              "duration": bad})
+                self.assertIsNone(entry["seconds"])
+                got = policy.probe_fields({"id": "1", "duration": bad}, "tiktok", "https://vm.tiktok.com/ZM1/")
+                self.assertIsNone(got["seconds"])
 
     def test_a_listing_may_not_be_a_video_on_a_host_off_the_list(self):
         self.assertEqual(policy.listing_entry({"webpage_url": "https://www.tiktok.com/@a/video/1", "id": "1"})["video_id"], "1")

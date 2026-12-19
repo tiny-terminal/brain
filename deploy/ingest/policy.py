@@ -19,6 +19,7 @@ it runs.
 from __future__ import annotations
 
 import datetime as _dt
+import math
 import re
 import secrets
 from typing import Any, Iterable
@@ -208,6 +209,11 @@ def refusal(info: Any) -> str | None:
     seconds = info.get("duration")
     if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or seconds <= 0:
         return "no known length"
+    # NaN is neither <= 0 nor over the cap, so without this it was taken
+    # as a known length and the fetch went ahead unbounded. Only a float
+    # can be non-finite; a huge int is caught by the cap below.
+    if isinstance(seconds, float) and not math.isfinite(seconds):
+        return "no known length"
     if seconds > MAX_VIDEO_SECONDS:
         return f"longer than {MAX_VIDEO_SECONDS} seconds"
     return None
@@ -218,6 +224,19 @@ def _text(value: Any, limit: int = MAX_TEXT) -> str | None:
         return None
     out = _CONTROL.sub("", " ".join(value.split()))[:limit].strip()
     return out or None
+
+
+def _seconds(value: Any) -> float | None:
+    """A duration as the answer's `seconds`, or None when it is not a finite
+    number: NaN and infinity are not lengths, and a huge int is not one
+    float() can hold either."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        seconds = float(value)
+    except OverflowError:
+        return None
+    return round(seconds, 3) if math.isfinite(seconds) else None
 
 
 def _count(value: Any) -> int | None:
@@ -255,7 +274,6 @@ def probe_fields(info: dict, source: str, url: str) -> dict[str, Any]:
     """The probe answer from yt-dlp's `info`."""
     categories = info.get("categories")
     category = _text(categories[0], 60) if isinstance(categories, list) and categories else _text(info.get("category"), 60)
-    seconds = info.get("duration")
     dims = {k: (info.get(k) if isinstance(info.get(k), int) and not isinstance(info.get(k), bool) and 0 < info.get(k) < 20000 else None)
             for k in ("width", "height")}
     return {
@@ -264,7 +282,7 @@ def probe_fields(info: dict, source: str, url: str) -> dict[str, Any]:
         "url": _own_url(info, url),
         "title": _text(info.get("title")),
         "uploader": _text(info.get("uploader") or info.get("channel") or info.get("creator"), 100),
-        "seconds": round(float(seconds), 3) if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) else None,
+        "seconds": _seconds(info.get("duration")),
         "views": _count(info.get("view_count")),
         "age_limit": info.get("age_limit") if isinstance(info.get("age_limit"), int) and not isinstance(info.get("age_limit"), bool) else 0,
         "live": bool(info.get("is_live")) or info.get("live_status") in ("is_live", "is_upcoming", "post_live"),
@@ -294,13 +312,12 @@ def listing_entry(entry: Any) -> dict[str, Any] | None:
         return None
     if url is None:
         return None
-    seconds = entry.get("duration")
     return {
         "url": url,
         "video_id": video_id,
         "title": _text(entry.get("title")),
         "uploader": _text(entry.get("uploader") or entry.get("channel") or entry.get("creator"), 100),
-        "seconds": round(float(seconds), 3) if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) else None,
+        "seconds": _seconds(entry.get("duration")),
         "views": _count(entry.get("view_count")),
         "published_at": _published(entry),
     }
