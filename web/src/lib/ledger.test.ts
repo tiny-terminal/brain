@@ -56,10 +56,12 @@ describe("malformed upstream API payloads and blank env fallback", () => {
     expect(apiUrl("/ledger?limit=1")).toBe("https://bot.example/ledger?limit=1")
   })
 
-  it("apiUrl rejects non-http(s), malformed, credentialed, or query/fragment bases and strips repeated trailing slashes", () => {
+  it("apiUrl rejects non-http(s), plain-http non-local, malformed, credentialed, or query/fragment bases and strips repeated trailing slashes", () => {
     const badUrls = [
       "file:///etc/passwd",
       "ftp://bot.example",
+      "http://bot.example",
+      "http://bot.example/mind",
       "javascript:alert(1)",
       "not a url",
       "https://user:pass@bot.example",
@@ -83,6 +85,10 @@ describe("malformed upstream API payloads and blank env fallback", () => {
       expect(apiUrl("/ledger?limit=1"), bad).toBeUndefined()
     }
 
+    for (const local of ["http://127.0.0.1:9", "http://localhost:9", "http://[::1]:9"]) {
+      process.env.MIND_API_URL = local
+      expect(apiUrl("/ledger?limit=1"), local).toBe(local + "/ledger?limit=1")
+    }
     process.env.MIND_API_URL = "https://bot.example///"
     expect(apiUrl("/ledger?limit=1")).toBe("https://bot.example/ledger?limit=1")
 

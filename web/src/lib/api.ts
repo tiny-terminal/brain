@@ -5,8 +5,11 @@ function normalizeBase(raw: string, stripMind: boolean): string | undefined {
   } catch {
     return undefined
   }
-  if (
-    (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+    const localHttp =
+    parsed.protocol === 'http:' &&
+    ['127.0.0.1', 'localhost', '[::1]', '::1'].includes(parsed.hostname)
+    if (
+    (parsed.protocol !== 'https:' && !localHttp) ||
     parsed.username ||
     parsed.password ||
     parsed.search ||
