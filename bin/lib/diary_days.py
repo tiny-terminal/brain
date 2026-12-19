@@ -83,8 +83,11 @@ def source_pages() -> list[tuple[str, Path]]:
     folder = hand.state_dir() / "diary"
     today = _today()
     found = []
-    for path in sorted(folder.glob("*.md")) if folder.is_dir() else []:
-        if DATE.fullmatch(path.stem) and path.stem < today:
+    # A linked folder or page is not a page bin/reflect wrote: publishing
+    # what it points at would put a file from outside state/diary/ in public.
+    pages = sorted(folder.glob("*.md")) if folder.is_dir() and not folder.is_symlink() else []
+    for path in pages:
+        if DATE.fullmatch(path.stem) and path.stem < today and not path.is_symlink():
             found.append((path.stem, path))
     return found
 
