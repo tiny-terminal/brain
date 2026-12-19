@@ -184,5 +184,8 @@ def _tell_the_mind(name: str, settled: Mapping[str, Any] | None, rejected: str |
         else:
             stimuli.add(who, "report_rejected", f"{name}:{hand.now():.0f}",
                         f"the {who}'s report was turned away: {rejected}", payload={"reason": rejected})
-    except (hand.HandError, OSError, ValueError) as exc:
+    except (hand.HandError, OSError, ValueError, TypeError, RecursionError) as exc:
+        # TypeError/RecursionError: a settled detail json cannot write (a
+        # set, a path, a nest too deep). The side channel failing must not
+        # fail the desk pass or stop the next offer being written.
         print(f"desk: could not tell the mind about the {name} report: {exc}", file=__import__("sys").stderr)
