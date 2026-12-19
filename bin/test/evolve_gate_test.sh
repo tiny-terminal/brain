@@ -682,6 +682,20 @@ printf '\x00\x01\x02\x03binary' >"$fx/brain/playbooks/blob.bin"
 commit
 refuses "a binary file is refused" escape
 
+# A script named like a shellcheck option is a file to check, not an
+# option to obey: --rcfile=rc.sh would otherwise point shellcheck at a
+# candidate rc that disables the very error bad.sh carries.
+branch
+put '--rcfile=rc.sh' '#!/bin/sh
+echo ok'
+put rc.sh '#!/bin/sh
+disable=SC2086'
+put bad.sh '#!/bin/sh
+msg=x
+echo $msg'
+commit
+refuses "a script named like a shellcheck option is checked, not obeyed" checks frozen-path
+
 branch
 grep -v '^bin/' "$fx/evals/frozen.txt" >"$scratch/list" && cp "$scratch/list" "$fx/evals/frozen.txt"
 put bin/act "loosened"

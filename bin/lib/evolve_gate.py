@@ -772,7 +772,10 @@ def check_shellcheck(copy: Path, changes: list[Change]) -> Refusal | None:
     for flags, group in groups:
         if not group:
             continue
-        proc = _run([binary, *flags, *group], env=_clean_env(), timeout=SHELLCHECK_SECS, cwd=copy)
+        # A changed script named like an option (--rcfile=rc.sh) is a file
+        # to check, not an option to obey: the ./ keeps every name a path.
+        proc = _run([binary, *flags, *("./" + f for f in group)],
+                    env=_clean_env(), timeout=SHELLCHECK_SECS, cwd=copy)
         if proc.returncode == 0:
             continue
         detail = "shellcheck failed on " + ", ".join(group) + ": " + " ".join(
