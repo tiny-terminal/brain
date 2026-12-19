@@ -697,6 +697,11 @@ def _age_hours(at: Any) -> float | None:
         return None
     if not math.isfinite(at):
         return None
+    # A time well ahead of ours is no age at all: clamped to 0.0 it would
+    # read as the freshest thread on the board. An hour of clock skew
+    # still reads as just posted.
+    if at > hand.now() + HOUR:
+        return None
     age = round(max(0.0, hand.now() - at) / HOUR, 1)
     return age if math.isfinite(age) else None
 

@@ -324,6 +324,20 @@ class CatalogTest(Scratch):
         self.assertTrue(all("age_hours" not in t for t in got["threads"]))
         self.assertEqual(len(reads.sparks("x", 1, seed="s")["sparks"]), 1)
 
+    def test_a_thread_dated_well_ahead_has_no_age_not_a_fresh_one(self):
+        # A post time a day (or a year) ahead of ours is not a thread just
+        # posted: clamped to 0.0 it would read as the freshest on the
+        # board. Within an hour of clock skew it still reads as new, and
+        # the thread itself is still listed either way.
+        self.catalog("x",
+                     op(1, com="the moon is a hard drive and it is almost full", at=T0 + 24 * HOUR),
+                     op(2, com="the moon landing was staged in a television studio", at=T0 + 30 * MINUTE))
+        got = reads.catalog("x", 10)
+        by_no = {t["no"]: t for t in got["threads"]}
+        self.assertEqual(sorted(by_no), [1, 2])
+        self.assertNotIn("age_hours", by_no[1])
+        self.assertEqual(by_no[2]["age_hours"], 0.0)
+
     def test_a_bool_or_out_of_range_thread_number_is_not_a_thread(self):
         # JSON true is an int in Python, and a negative or oversize number
         # is no thread either: none of them may leave as an id or a link.
