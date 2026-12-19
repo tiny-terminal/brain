@@ -530,6 +530,18 @@ class PickTest(unittest.TestCase):
         got = runner.pick(self.log({149: 1.0, 150: 2.19, 300: 2.36}, [150, 300]), "tinker://r/sampler_weights/final", None)
         self.assertEqual(got["picked"], "step 150")
 
+    def test_a_checkpoint_name_that_is_not_plain_digits_is_skipped_not_a_crash(self):
+        from teeny_hands.tinker import runner
+
+        log = self.log({250: 2.03}, [250])
+        with (log / "checkpoints.jsonl").open("a", encoding="utf-8") as fh:
+            for name in ("²", "9" * 5000):
+                fh.write(json.dumps({"name": name, "batch": 0,
+                                     "sampler_path": f"tinker://r/sampler_weights/{name}"}) + "\n")
+        got = runner.pick(log, "tinker://r/sampler_weights/final", None)
+        self.assertEqual(got["picked"], "step 250")
+        self.assertEqual(got["sampler_path"], "tinker://r/sampler_weights/000250")
+
     def test_without_a_held_out_score_it_keeps_the_last(self):
         from teeny_hands.tinker import runner
 

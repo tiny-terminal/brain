@@ -168,7 +168,16 @@ def step_of(checkpoint: dict) -> int | None:
     """A checkpoint's global step: its name ("000150"). Its "batch" counts
     within an epoch and starts again at 0, so it is not the step."""
     name = str(checkpoint.get("name", ""))
-    return int(name) if name.isdigit() else None
+    if not (name.isascii() and name.isdigit()):
+        return None
+    try:
+        return int(name)
+    except ValueError:
+        # isdigit() is wider than int(): a superscript ("²") passes it
+        # and then raises, as does a digit string past Python's conversion
+        # limit. A checkpoint named that way has no readable step, like a
+        # name that is not digits at all, not a crash in pick.
+        return None
 
 
 def pick(log: Path, last_sampler: str | None, last_state: str | None) -> dict:
