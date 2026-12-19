@@ -59,7 +59,30 @@ def _epoch(stamp: Any) -> float | None:
 
 
 def _int(value: Any) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
+    """A follower count as X sends it: a whole number the ledger can hold.
+    Anything else (a count past sqlite's integer, a negative one) is no
+    count, not a crash when the row is written."""
+    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 2**63 - 1:
+        return value
+    return None
+
+
+def _id(value: Any) -> str | None:
+    """A user id as X sends it: digits, as a string (or the same whole
+    number). Anything else names nobody the ledger could ever be asked
+    about, so it is no id rather than a row keyed on its spelling."""
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        return value
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return str(value)
+    return None
+
+
+def _text(value: Any) -> str | None:
+    """A username or a stamp as X sends it: text with something in it.
+    Anything else is absent, so it cannot take the row (or the username
+    an earlier event left) down with it when the ledger writes it."""
+    return value if isinstance(value, str) and value else None
 
 
 def _user(side: Any) -> Mapping[str, Any]:
@@ -86,14 +109,14 @@ def from_delivery(delivery: Any, me_id: str) -> list[Json]:
         return []
     payload = data.get("payload") if isinstance(data.get("payload"), Mapping) else {}
     source, target = _user(payload.get("source")), _user(payload.get("target"))
-    follower, followed = source.get("id"), target.get("id")
-    if not follower or str(followed) != me_id or str(follower) == me_id:
+    follower, followed = _id(source.get("id")), _id(target.get("id"))
+    if follower is None or followed != me_id or follower == me_id:
         return []
-    event: Json = {"kind": data["event_type"], "userId": str(follower), "at": _epoch(data.get("created_at")) or hand.now()}
+    event: Json = {"kind": data["event_type"], "userId": follower, "at": _epoch(data.get("created_at")) or hand.now()}
     metrics = source.get("public_metrics") if isinstance(source.get("public_metrics"), Mapping) else {}
     for key, value in (
-        ("username", source.get("username")),
-        ("createdAt", source.get("created_at")),
+        ("username", _text(source.get("username"))),
+        ("createdAt", _text(source.get("created_at"))),
         ("followers", _int(metrics.get("followers_count"))),
         ("verified", source.get("verified") if isinstance(source.get("verified"), bool) else None),
     ):

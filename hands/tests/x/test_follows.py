@@ -96,6 +96,24 @@ class FollowEventsTest(Deliveries):
         self.assertEqual((row["user_created_at"], row["followers"], row["verified"]), ("2020-01-02T03:04:05.000Z", 250, 0))
         self.assertEqual(follows.follow_state(["7", "8"]), {"7": True, "8": None})
 
+    def test_a_follow_whose_follower_fields_are_in_the_wrong_shape_is_still_recorded(self):
+        # The fields beside the id are read only in the shapes X sends
+        # them. A username or a stamp sent as an object, or a follower
+        # count past what the ledger holds, used to reach the row write
+        # and raise there, losing the follow itself: the account read
+        # as unknown and only a paid lookup could say it follows.
+        fren = {**FREN, "username": {"name": "fren"}, "created_at": ["2020-01-02"],
+                "public_metrics": {"followers_count": 10**30}}
+        status, body = self.post(follow_event("follow.follow", fren, TEENY))
+        self.assertEqual((status, body["follows"]), (200, 1))
+        self.assertEqual(follows.follow_state(["7"]), {"7": True})
+        row = self.follows_rows()["7"]
+        self.assertEqual((row["username"], row["user_created_at"], row["followers"]), (None, None, None))
+        # And an id that is not an id names nobody: no row is keyed on
+        # the spelling of an object.
+        self.post(follow_event("follow.follow", {**FREN, "id": {"id": "8"}}, TEENY))
+        self.assertEqual(sorted(self.follows_rows()), ["7"])
+
     def test_an_unfollow_makes_the_follower_known_not_to_follow(self):
         self.post(follow_event("follow.follow", FREN, TEENY))
         self.post(follow_event("follow.unfollow", FREN, TEENY, at="2026-10-08T00:00:00.000Z"))
