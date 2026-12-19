@@ -99,6 +99,17 @@ class SkipsThatLeanOnTheMemoryPage(unittest.TestCase):
             with self.subTest(where=where):
                 self.assertIsNotNone(wr.memory_skip_reason("already", where, "it is written down"))
 
+    def test_the_memory_file_is_found_under_its_path_spellings(self):
+        # The same file, respelled: a doubled slash, a `.` segment
+        # or a trailing slash does not make the page a carrier.
+        for where in ("brain//MEMORY.md", "brain/./MEMORY.md", "./brain//./MEMORY.md",
+                      "brain/MEMORY.md/", "brain/MEMORY.md/.", "brain//MEMORY.md:42"):
+            with self.subTest(where=where):
+                self.assertIsNotNone(wr.memory_skip_reason("already", where, "it is written down"))
+        # A playbook under the same spellings still stands.
+        self.assertIsNone(wr.memory_skip_reason("already", "brain//playbooks//morning.md",
+                                                "the morning playbook carries it"))
+
     def test_an_already_naming_no_file_is_refused(self):
         for where in ("", "   "):
             with self.subTest(where=repr(where)):

@@ -66,13 +66,22 @@ def _first_path(where: object) -> str:
     ([m67] ...)` or `./MEMORY.md,` as readily as the bare path."""
     words = str(where or "").split()
     path = words[0].strip("`'\"()[]<>") if words else ""
-    while path.startswith("./"):
-        path = path[2:]
     path = path.rstrip(".,;:!?`'\"()[]<>").lower()
     # A citation of a line in the file (`brain/MEMORY.md:42`, `#L42`) names
     # the same file; the line is not part of the path.
     path = path.split("#", 1)[0]
-    return re.sub(r":\d+(?:-\d+)?$", "", path)
+    path = re.sub(r":\d+(?:-\d+)?$", "", path)
+    # `brain//MEMORY.md`, `brain/./MEMORY.md` and a trailing slash
+    # name the same file as `brain/MEMORY.md`; a skip does not
+    # stop leaning on the page by respelling its path.
+    path = re.sub(r"/+", "/", path)
+    while "/./" in path:
+        path = path.replace("/./", "/")
+    while path.startswith("./"):
+        path = path[2:]
+    if path.endswith("/."):
+        path = path[:-2]
+    return path.rstrip("/")
 
 
 def memory_skip_reason(why: str, where: str, note: str) -> str | None:
