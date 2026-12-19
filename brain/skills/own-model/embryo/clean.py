@@ -57,6 +57,10 @@ def first_sentence(text: str) -> str:
 
 
 def lr_at(step: int, steps: int, peak: float, warmup: int = 30) -> float:
+    # A step before the start schedules no learning rate, never a
+    # negative one, and a warmup of none is a warmup of one step
+    # rather than a division by zero at step zero.
+    step, warmup = max(0, step), max(1, warmup)
     if step <= warmup:
         return peak * step / warmup
     done = (step - warmup) / max(1, steps - warmup)
