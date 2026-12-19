@@ -19,6 +19,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import os
 import sys
 import unicodedata
 from pathlib import Path
@@ -170,8 +171,16 @@ def main():
         report.update({"pass": False, "error": str(exc)})
     # The log comes first: a pass that left no row is not a pass.
     try:
-        with open(args.log, "a", encoding="utf-8") as log:
-            log.write(json.dumps(report) + "\n")
+        with open(args.log, "a+b") as log:
+            # A last line cut short by an earlier failed write must not
+            # swallow this report: it starts on its own line, or a pass
+            # leaves no row that can be read back.
+            log.seek(0, os.SEEK_END)
+            lead = b""
+            if log.tell():
+                log.seek(-1, os.SEEK_END)
+                lead = b"" if log.read(1) == b"\n" else b"\n"
+            log.write(lead + (json.dumps(report) + "\n").encode("utf-8"))
     except (OSError, ValueError) as exc:
         report.update({"pass": False, "error": f"cannot write the log ({type(exc).__name__})"})
         code = 2
