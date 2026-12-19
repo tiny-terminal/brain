@@ -31,6 +31,14 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_hong_kong_hkid_is_taken_out(self):
+        self.assertEqual(scrub('id A123456(3) ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id AB123456(9) ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id A12345(3) ok'), 'id A12345(3) ok')
+        self.assertEqual(scrub('id A1234567(3) ok'), 'id A1234567(3) ok')
+        self.assertEqual(scrub('id A1234563 ok'), 'id A1234563 ok')
+        self.assertEqual(scrub('id a123456(3) ok'), 'id a123456(3) ok')
+
 
 if __name__ == "__main__":
     unittest.main()
