@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -81,6 +82,22 @@ class GitTest(unittest.TestCase):
         with self.assertRaises(hand.HandError) as caught:
             git.run(self.scratch, "push", f"https://x:{token}@127.0.0.1:1/nope.git", "HEAD", token=token)
         self.assertNotIn(token, str(caught.exception))
+
+    def test_a_token_straddling_the_cut_is_not_left_in_a_failure(self):
+        # I cut a failure to 300 characters; a token that starts before
+        # the cut and ends after it must not leave its head behind.
+        token = "ghp_FAKEtokenFAKEtokenFAKEtoken0000"
+        done = subprocess.CompletedProcess([], 1, b"", ("x" * 290 + token).encode())
+        with mock.patch.object(git.subprocess, "run", return_value=done):
+            with self.assertRaises(hand.HandError) as caught:
+                git.run(self.scratch, "push", "HEAD", token=token)
+        self.assertNotIn(token[:10], str(caught.exception))
+
+    def test_a_failed_command_with_no_arguments_is_a_hand_error(self):
+        done = subprocess.CompletedProcess([], 1, b"", b"usage: git")
+        with mock.patch.object(git.subprocess, "run", return_value=done):
+            with self.assertRaises(hand.HandError):
+                git.run(self.scratch)
 
     def test_check_commits_in_a_scratch_repository_and_reports_who(self):
         proc = subprocess.run([str(REPO / "hands" / "git"), "check"], capture_output=True, text=True, env=os.environ)

@@ -84,10 +84,16 @@ def run(cwd: Path | None, *args: str, token: str | None = None, user: str | None
         raise hand.HandError(f"git took over {int(timeout)} s") from None
     if check and done.returncode != 0:
         detail = done.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or [""]
-        message = detail[0][:300]
+        # Redact before cutting: cutting first can leave the head of a
+        # token that straddles the cut in the message, where the whole
+        # token no longer matches to be replaced.
+        message = detail[0]
         if token:
             message = message.replace(token, "***")
-        raise hand.HandError(f"git {args[0]} failed: {message}")
+        what = args[0] if args else "command"
+        if token:
+            what = what.replace(token, "***")
+        raise hand.HandError(f"git {what} failed: {message[:300]}")
     return done
 
 
