@@ -129,10 +129,18 @@ def _body(value: Any, method: str, present: bool) -> tuple[Json | None, list[str
         raise _shape("a GET carries no body; pass what it needs as query")
     if not isinstance(value, dict):
         raise _shape("body is a JSON object")
-    said = list(_leaves(value))
+    try:
+        said = list(_leaves(value))
+    except RecursionError:
+        # json.loads reads nesting far past what walking it in Python can:
+        # a body nested that deeply is a shape refusal, not a crash.
+        raise _shape("the body is nested too deeply") from None
     if any(len(s) > MAX_STRING for s in said):
         raise hand.Refused(f"a string in the body is over {MAX_STRING} characters", rule="size")
-    size = len(json.dumps(value).encode())
+    try:
+        size = len(json.dumps(value).encode())
+    except RecursionError:
+        raise _shape("the body is nested too deeply") from None
     if size > MAX_BODY:
         raise hand.Refused(f"the body is {size} bytes as sent; at most {MAX_BODY} (32 KiB)", rule="size")
     return value, said
@@ -164,4 +172,6 @@ def parse(raw: Any) -> Call:
         json.dumps(raw, ensure_ascii=False).encode("utf-8")
     except UnicodeEncodeError:
         raise _shape("the call holds text that is not valid Unicode (a lone surrogate)") from None
+    except RecursionError:
+        raise _shape("the body is nested too deeply") from None
     return Call(service, method, path, query, body, tuple(body_said + query_said))

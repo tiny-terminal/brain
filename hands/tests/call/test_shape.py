@@ -94,6 +94,16 @@ class BodyTest(ShapeCase):
         for body in ({"say this out loud": 1}, {"ok": {"nested key with words": 1}}, {"ok": [{"": 1}]}):
             self.refused({"service": "fake-svc", "method": "POST", "path": "/notes", "body": body}, "key", "shape")
 
+    def test_a_body_nested_too_deeply_is_refused_not_a_crash(self):
+        # json.loads reads this nesting; walking it in Python cannot.
+        deep = "[" * 2000 + '"x"' + "]" * 2000
+        raw = '{"service": "fake-svc", "method": "POST", "path": "/notes", "body": {"a": ' + deep + "}}"
+        code, out = self.call(None, raw=raw)
+        self.assertEqual((code, out["ok"]), (2, False), out)
+        self.assertIn("nested too deeply", out["refused"], out)
+        self.assertEqual(out.get("rule"), "shape", out)
+        self.assertEqual(self.svc.seen, [])
+
     def test_text_that_is_not_valid_unicode_is_refused(self):
         code, out = self.call(None, raw='{"service": "fake-svc", "method": "POST", "path": "/notes", '
                                         '"body": {"text": "bad \\ud800"}}')
