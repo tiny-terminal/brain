@@ -149,6 +149,22 @@ def git(root, *args):
     return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
+class DuplicateKey(unittest.TestCase):
+    def test_a_baseline_or_judge_answer_that_names_a_key_twice_is_no_baseline_or_no_score(self):
+        # A plain json load keeps the last duplicate: a baseline naming
+        # persona twice measured drift against its last persona, and a
+        # judge naming same twice (0, then 1) reported no drift.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = probes.baseline_path(Path(tmp))
+            path.parent.mkdir(parents=True)
+            path.write_text('{"persona": {"q": ["a"]}, "persona": {"q": ["b"]}}')
+            self.assertIsNone(probes.load_baseline(Path(tmp)))
+        ask = lambda agent, message, model: '{"same": 0, "same": 1}'
+        self.assertIsNone(probes.judge_same(ask, "q?", "a", "b", None))
+        self.assertEqual(probes.answer_text('{"text": "first", "text": "last"}'),
+                         '{"text": "first", "text": "last"}')
+
+
 class LastGood(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

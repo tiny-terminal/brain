@@ -44,6 +44,20 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
 Json = dict[str, Any]
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A judge naming `same` twice (0, then 1) would report no drift, and a baseline naming `persona` twice would measure against its last persona."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 Ask = Callable[[str, str, "str | None"], str]
 
 CODE = Path(__file__).resolve().parents[2]
@@ -153,10 +167,10 @@ def answer_text(raw: str) -> str:
     start = text.find("{")
     if start >= 0:
         try:
-            value, _ = json.JSONDecoder().raw_decode(text[start:])
+            value, _ = json.JSONDecoder(object_pairs_hook=_unique_object).raw_decode(text[start:])
             if isinstance(value, dict) and isinstance(value.get("text"), str):
                 return value["text"].strip()[:ANSWER_CHARS]
-        except json.JSONDecodeError:
+        except ValueError:
             pass
     return text[:ANSWER_CHARS]
 
@@ -243,8 +257,8 @@ def _judged(raw: str, key: str) -> Any:
     if start < 0:
         return None
     try:
-        value, _ = json.JSONDecoder().raw_decode(text[start:])
-    except json.JSONDecodeError:
+        value, _ = json.JSONDecoder(object_pairs_hook=_unique_object).raw_decode(text[start:])
+    except ValueError:
         return None
     return value.get(key) if isinstance(value, dict) else None
 
@@ -349,7 +363,7 @@ def baseline_path(evolve_dir: Path) -> Path:
 
 def load_baseline(evolve_dir: Path) -> Json | None:
     try:
-        value = json.loads(baseline_path(evolve_dir).read_text(encoding="utf-8"))
+        value = _loads(baseline_path(evolve_dir).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     return value if isinstance(value, dict) and isinstance(value.get("persona"), dict) else None
