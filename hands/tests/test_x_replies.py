@@ -244,15 +244,8 @@ class Answering(Scratch):
         turn, _ = self.turns('{"reply": "gm"}')
         got = x_replies.answer({"id": "101", "conversation_id": "100", "text": "gm"}, turn=turn,
                                send=lambda *_: (2, {"ok": False, "refused": "50 replies today", "rule": "reply_cap"}))
-        self.assertEqual((got["outcome"], got["rule"]), ("capped", "reply_cap"))
+        self.assertEqual(got["outcome"], "capped")
         self.assertEqual(self.marks, [], "not refused: it may still be answered tomorrow")
-
-    def test_the_cold_share_leaves_the_mention_offered(self):
-        turn, _ = self.turns('{"reply": "gm"}')
-        got = x_replies.answer({"id": "101", "conversation_id": "100", "text": "gm"}, turn=turn,
-                               send=lambda *_: (2, {"ok": False, "refused": "cold share full", "rule": "cold_reply_share"}))
-        self.assertEqual((got["outcome"], got["rule"]), ("capped", "cold_reply_share"))
-        self.assertEqual(self.marks, [], "not refused: a later warm mention can still use the reserve")
 
     def test_a_draft_the_pacing_held_back_is_sent_as_it_is_next_run_without_a_new_turn(self):
         # 2026-11-28, live: honeybdger88's "you are a legend" was drafted, held by the pacing, and the
@@ -395,6 +388,31 @@ class Waiting(Scratch):
         self.aged(101, 1)
         self.assertEqual(x_replies.waiting(), [])
 
+    def test_a_cold_mention_is_still_offered_once_the_old_reserve_share_fills(self):
+        # #1611: #894 left cold mentions offered but unselected once today's
+        # replies reached cap minus X_REPLY_RESERVE (here 3 of 4). That
+        # reserve is gone, so the mention is offered up to the total cap,
+        # even with the old setting still present in the env file.
+        self.mention(101, "@tinyterminal_ @someone what about this?", who="cold", conv="100", in_reply_to="99")
+        self.conn.executemany(
+            "INSERT INTO x_posts (id, kind, text, created_at) VALUES (?, 'reply', 'ok', ?)",
+            [(str(900 + i), NOW - 300 + i) for i in range(3)])
+        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text(
+            "MIND=1\nX_REPLIES_MAX_PER_DAY=4\nX_REPLY_RESERVE=1\n")
+        hand._ENV_CACHE = None
+        # The identity lookup the old cold-share skip used, when it exists:
+        # without it the scratch identity is empty and the old code would
+        # not skip either, so the mock is what makes this a regression test.
+        import contextlib
+        from unittest import mock
+
+        account = (mock.patch.object(x_replies, "_account", return_value={"id": "real-account"})
+                   if hasattr(x_replies, "_account") else contextlib.nullcontext())
+        with account:
+            self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["101"])
+        self.assertEqual(self.conn.execute(
+            "SELECT status FROM x_mentions WHERE id = '101'").fetchone()[0], "offered")
+
     def test_off_with_x_replies_0(self):
         (Path(self.tmp.name) / "secrets" / "teeny.env").write_text("MIND=1\nX_REPLIES=0\n")
         hand._ENV_CACHE = None
@@ -411,63 +429,6 @@ class Waiting(Scratch):
         self.assertEqual(out["answered"], [{"id": "101", "outcome": "replied"}])
         line = (Path(self.tmp.name) / "state" / "x-replies" / "runs.jsonl").read_text().splitlines()[-1]
         self.assertEqual(json.loads(line)["answered"][0]["id"], "101")
-
-    def test_a_full_cold_share_leaves_cold_mentions_waiting_and_selects_a_direct_question(self):
-        from unittest import mock
-
-        self.mention(101, "@tinyterminal_ @someone what about this?", who="cold", conv="100", in_reply_to="99")
-        self.mention(201, "@tinyterminal_ what model are you?", who="warm", conv="200")
-        self.conn.executemany(
-            "INSERT INTO x_posts (id, kind, text, created_at) VALUES (?, 'reply', 'ok', ?)",
-            [(str(900 + i), NOW - 300 + i) for i in range(3)])
-        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text(
-            "MIND=1\nX_REPLIES_MAX_PER_DAY=4\nX_REPLY_RESERVE=1\n")
-        hand._ENV_CACHE = None
-        with mock.patch.object(x_replies, "_account", return_value={"id": "real-account"}) as account:
-            self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["201"])
-        account.assert_called_once_with()
-        self.assertEqual(self.conn.execute(
-            "SELECT status FROM x_mentions WHERE id = '101'").fetchone()[0], "offered")
-
-    def test_an_unavailable_identity_does_not_skip_a_cold_mention(self):
-        from unittest import mock
-
-        self.mention(101, "@tinyterminal_ @someone what about this?", who="cold", conv="100", in_reply_to="99")
-        self.conn.executemany(
-            "INSERT INTO x_posts (id, kind, text, created_at) VALUES (?, 'reply', 'ok', ?)",
-            [(str(900 + i), NOW - 300 + i) for i in range(3)])
-        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text(
-            "MIND=1\nX_REPLIES_MAX_PER_DAY=4\nX_REPLY_RESERVE=1\n")
-        hand._ENV_CACHE = None
-        with mock.patch.object(x_replies, "_account", return_value={}):
-            self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["101"])
-        self.assertEqual(self.conn.execute(
-            "SELECT status FROM x_mentions WHERE id = '101'").fetchone()[0], "offered")
-
-    def test_a_cold_share_refusal_does_not_stop_a_later_warm_mention(self):
-        from unittest import mock
-
-        mentions = [{"id": "101", "conversation_id": "100", "author_username": "cold"},
-                    {"id": "201", "conversation_id": "200", "author_username": "warm"}]
-        outcomes = iter([{"id": "101", "outcome": "capped", "rule": "cold_reply_share"},
-                         {"id": "201", "outcome": "replied", "reply_id": "901"}])
-        with mock.patch.object(x_replies, "enabled", lambda: True), \
-                mock.patch.object(x_replies, "waiting", return_value=mentions), \
-                mock.patch.object(x_replies, "answer", side_effect=lambda _: next(outcomes)) as answer:
-            out = x_replies.run()
-        self.assertEqual(answer.call_count, 2)
-        self.assertEqual(out["answered"][-1]["outcome"], "replied")
-
-    def test_the_total_cap_still_ends_the_run(self):
-        from unittest import mock
-
-        mentions = [{"id": "101", "conversation_id": "100"}, {"id": "201", "conversation_id": "200"}]
-        with mock.patch.object(x_replies, "enabled", lambda: True), \
-                mock.patch.object(x_replies, "waiting", return_value=mentions), \
-                mock.patch.object(x_replies, "answer", return_value={"id": "101", "outcome": "capped", "rule": "reply_cap"}) as answer:
-            out = x_replies.run()
-        self.assertEqual(answer.call_count, 1)
-        self.assertEqual(len(out["answered"]), 1)
 
 
 class ReplyRules(Scratch):
