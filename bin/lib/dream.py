@@ -239,6 +239,8 @@ def learnings(since: float) -> tuple[list[str], dict[str, Json]]:
     each with its alias; and the aliases, to the items they stand for. Empty
     when the core does not answer: a dream does not wait on its memory."""
     found: list[Json] = []
+    seen_ids: set[str] = set()
+    seen_cursors: set[str] = set()
     cursor = None
     try:
         while len(found) < MAX_LEARNINGS:
@@ -248,12 +250,20 @@ def learnings(since: float) -> tuple[list[str], dict[str, Json]]:
                 params["cursor"] = cursor
             page = _oh("memory_items_list", params)
             items = page.get("items") if isinstance(page, dict) else None
-            if not items:
+            if not isinstance(items, list) or not items:
                 break
-            found += [i for i in items if isinstance(i, dict) and i.get("kind") == "learning" and i.get("id")]
+            for item in items:
+                if (isinstance(item, dict) and item.get("kind") == "learning" and item.get("id")
+                        and str(item["id"]) not in seen_ids):
+                    seen_ids.add(str(item["id"]))
+                    found.append(item)
             cursor = page.get("next_cursor")
-            if not cursor:
+            # A cursor the core hands back twice (or one that is no cursor
+            # at all) would page the same learnings forever: a dream does
+            # not wait on its memory, so stop with what it already holds.
+            if not isinstance(cursor, str) or not cursor or cursor in seen_cursors:
                 break
+            seen_cursors.add(cursor)
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError):
         return [], {}
     found = found[:MAX_LEARNINGS]

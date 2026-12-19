@@ -48,7 +48,10 @@ elif method == "memory_learn":
     print(json.dumps({"id": "l1"}))
 elif method == "memory_items_list":
     items = json.loads(open(os.environ["FAKE_ITEMS"]).read()) if os.environ.get("FAKE_ITEMS") else []
-    print(json.dumps({"items": items}))
+    page = {"items": items}
+    if os.environ.get("FAKE_CURSOR"):
+        page["next_cursor"] = os.environ["FAKE_CURSOR"]
+    print(json.dumps(page))
 elif method == "memory_forget":
     print(json.dumps({"forgotten": len(params.get("ids", []))}))
 else:
@@ -117,7 +120,7 @@ class DreamTest(unittest.TestCase):
             FAKE_ITEMS=str(self.items),
             CALENDAR_TZ="UTC",
         )
-        for key in ("TEENY_DREAM_THREAD", "TEENY_REFLECT_THREAD", "FAKE_TURN_SLEEP"):
+        for key in ("TEENY_DREAM_THREAD", "TEENY_REFLECT_THREAD", "FAKE_TURN_SLEEP", "FAKE_CURSOR"):
             os.environ.pop(key, None)
         hand._ENV_CACHE = None
 
@@ -519,6 +522,20 @@ class DreamTest(unittest.TestCase):
         self.assertNotIn("a whole batch", message)
         [listed] = self.calls_of("memory_items_list")[:1]
         self.assertEqual(listed["params"]["filter"]["kinds"], ["learning"])
+
+    def test_a_cursor_the_core_hands_back_twice_does_not_page_forever(self):
+        # Every page names the same next cursor: following it again would
+        # re-read the same learnings until the cap (or, with no learnings
+        # on the page, forever), and a dream does not wait on its memory.
+        os.environ["FAKE_CURSOR"] = "again"
+        self.answer({"ops": [], "diary": "d"})
+        got = self.dream()
+        self.assertTrue(got["ok"], got)
+        self.assertEqual(len(self.calls_of("memory_items_list")), 2)
+        message = self.message()
+        self.assertIn("[c1]", message)
+        self.assertIn("[c2]", message)
+        self.assertNotIn("[c3]", message)  # the second page held no new learning
 
     # --- forget --------------------------------------------------------------
 
