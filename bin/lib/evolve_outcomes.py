@@ -63,6 +63,20 @@ from teeny_hands import authorship  # noqa: E402  (stdlib only, frozen)
 
 Json = dict[str, Any]
 
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A run-log row naming a key twice would be scored on its last value, and a judge answer naming `verdict` twice would record only its last verdict on whether a merged change worked or hurt."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 #: The check kinds, and what each counts. Each takes exactly the fields in
 #: FIELDS (and `direction`, but `judged`).
 KINDS = {
@@ -430,7 +444,7 @@ def _jsonl(path: Path) -> list[Json]:
             except UnicodeDecodeError:
                 continue
             try:
-                value = json.loads(line)
+                value = _loads(line)
             except (ValueError, RecursionError):
                 continue
             if isinstance(value, dict):
@@ -812,7 +826,7 @@ def _judged_answer(raw: Any) -> tuple[str, str] | None:
     if start < 0:
         return None
     try:
-        value, _ = json.JSONDecoder().raw_decode(text[start:])
+        value, _ = json.JSONDecoder(object_pairs_hook=_unique_object).raw_decode(text[start:])
     except ValueError:
         return None
     if not isinstance(value, dict) or value.get("verdict") not in ("worked", "no-effect", "hurt"):
