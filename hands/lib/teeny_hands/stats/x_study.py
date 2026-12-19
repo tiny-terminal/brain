@@ -15,6 +15,7 @@ where most of Teeny's writing now goes.
 
 from __future__ import annotations
 
+import math
 import sqlite3
 from datetime import datetime, timezone
 from typing import Any, Iterable
@@ -41,8 +42,27 @@ def _clip(text: Any, most: int = TEXT_CHARS) -> str:
     return text if len(text) <= most else text[: most - 3].rstrip() + "..."
 
 
+def _num(value: Any) -> float | None:
+    """A measured number, or None: finite, plain, and small enough to float."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, int) and abs(value) > 10**15:
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _at(value: Any) -> float | None:
+    """A write's time as epoch seconds, or None: a plain finite number inside
+    the representable epoch, so an absurd-but-finite `at` (milliseconds
+    stored as seconds, 10**15, 1e30) reads as unmeasured instead of
+    crashing `datetime.fromtimestamp`."""
+    at = _num(value)
+    return at if at is not None and 0 <= at <= 253_402_300_799 else None
+
+
 def _avg(values: list[float]) -> int | float:
-    value = round(sum(values) / len(values), 1) if values else 0
+    kept = [v for v in (_num(value) for value in values) if v is not None]
+    value = round(sum(kept) / len(kept), 1) if kept else 0
     return int(value) if float(value).is_integer() else value
 
 
@@ -65,16 +85,17 @@ def _writes(conn: sqlite3.Connection, since: float, until: float) -> list[Json]:
 
 
 def _group_line(label: str, writes: list[Json]) -> str:
-    views = [float(w["views"]) for w in writes if "views" in w]
+    views = [v for w in writes if (v := _num(w.get("views"))) is not None]
+    results = [v for w in writes if (v := _num(w.get("result"))) is not None]
     return (f"{label} n={len(writes)} avg views {_avg(views) if views else '-'}"
-            f" eng {_avg([float(w['result']) for w in writes])}")
+            f" eng {_avg(results) if results else '-'}")
 
 
 def _groups(writes: Iterable[Json], key) -> list[tuple[str, list[Json]]]:
     out: dict[str, list[Json]] = {}
     for w in writes:
         out.setdefault(key(w), []).append(w)
-    return sorted(out.items(), key=lambda kv: -_avg([float(w["result"]) for w in kv[1]]))
+    return sorted(out.items(), key=lambda kv: -_avg([v for w in kv[1] if (v := _num(w.get("result"))) is not None]))
 
 
 def _spread(groups: list, most: int = GROUPS_SHOWN) -> list:
@@ -86,8 +107,9 @@ def _spread(groups: list, most: int = GROUPS_SHOWN) -> list:
 
 
 def _post_line(w: Json) -> str:
-    when = datetime.fromtimestamp(float(w["at"]), timezone.utc).strftime("%m-%d")
-    views = f", {w['views']} views" if "views" in w else ""
+    at = _at(w.get("at"))
+    when = datetime.fromtimestamp(at, timezone.utc).strftime("%m-%d") if at is not None else "-- --"
+    views = f", {w['views']} views" if _num(w.get("views")) is not None else ""
     return f"{w['result']} eng{views} ({when}, {w['producer'] or 'legacy'}, {w['format'] or '-'}): \"{_clip(w['text'])}\""
 
 
@@ -124,15 +146,17 @@ def summary_lines(got: Json | None = None) -> list[str]:
     if replies:
         days_of: dict[str, set[str]] = {}
         for w in replies:
-            if w.get("to"):
-                day = datetime.fromtimestamp(float(w["at"]), timezone.utc).strftime("%Y-%m-%d")
+            at = _at(w.get("at"))
+            if w.get("to") and at is not None:
+                day = datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%d")
                 days_of.setdefault(str(w["to"]).lower(), set()).add(day)
         regulars = sorted((h for h, d in days_of.items() if len(d) >= 2), key=lambda h: (-len(days_of[h]), h))
         shown = ", ".join(f"@{h}" for h in regulars[:REGULARS_SHOWN])
         lines.append(f"X replies, last {min(WINDOWS)}d: {len(replies)} measured to {len(days_of)} accounts;"
                      f" {len(regulars)} regulars (answered on 2+ days)" + (f": {shown}" if shown else ""))
     longest = windows.get(max(WINDOWS)) or []
-    originals = sorted((w for w in longest if w["kind"] in ORIGINALS), key=lambda w: (-w["result"], -w.get("views", 0)))
+    originals = sorted((w for w in longest if w["kind"] in ORIGINALS and _num(w.get("result")) is not None),
+                       key=lambda w: (-_num(w["result"]), -(_num(w.get("views")) or 0)))
     if originals:
         lines += [f"X best original, last {max(WINDOWS)}d: {_post_line(w)}" for w in originals[:TOP]]
         worst = [w for w in reversed(originals) if w not in originals[:TOP]][:TOP]
