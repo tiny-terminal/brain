@@ -56,6 +56,21 @@ from typing import Any, Iterable, Mapping
 
 HERE = Path(__file__).resolve().parent
 
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A pending issue naming its title or body twice would be opened as its last wording, not the one the drop recorded."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 LEVELS = {1: "operator", 2: "collaborator", 3: "consultant", 4: "approver", 5: "observer"}
 CAPABILITIES = ("post", "reply", "mail", "browse", "build", "spend", "self-edit", "merge", "self-merge",
                 "servers")
@@ -460,7 +475,7 @@ def open_issue(root: Path, secrets: Path, gh: Any = None) -> Json:
     issue pending."""
     pending = secrets / "autonomy" / "issue-pending.json"
     try:
-        issue = json.loads(pending.read_text(encoding="utf-8"))
+        issue = _loads(pending.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {"opened": False, "why": "nothing pending"}
     sys.path.insert(0, str(HERE.parents[1] / "hands" / "lib"))

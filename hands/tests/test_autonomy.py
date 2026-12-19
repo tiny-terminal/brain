@@ -392,6 +392,17 @@ class ModelChangeTest(Scratch):
         self.assertEqual((out["opened"], out["dry_run"], out["would_open_issue"]), (False, True, "tiny-terminal/brain"))
         self.assertTrue((self.secrets / "autonomy" / "issue-pending.json").exists())
 
+    def test_a_pending_issue_that_names_a_key_twice_is_nothing_pending(self):
+        # A plain json load keeps the last duplicate, so a pending
+        # issue naming its body twice would be opened with its second
+        # wording, not the one the model change recorded.
+        folder = self.secrets / "autonomy"
+        folder.mkdir(parents=True)
+        (folder / "issue-pending.json").write_text(
+            '{"key": "k", "title": "t", "body": "recorded", "body": "swapped", "at": "2026-01-01"}')
+        out = autonomy.open_issue(self.root, self.secrets)
+        self.assertEqual((out["opened"], out["why"]), (False, "nothing pending"))
+
     def test_live_it_opens_once(self):
         autonomy.record_models(self.root, self.secrets, at=1795000000)
         self.change_model("model-b")
