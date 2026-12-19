@@ -35,6 +35,16 @@ LOCKDOWN = (
 )
 _MISSING = object()
 
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A config naming `enabled` twice (true, then false) would pass the lockdown on its last value, and an audit naming `findings` twice would report only its last list."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
 #: The plugin that owns the memory slot when CortexDB is configured (core/plugins/teeny-cortexdb).
 MEMORY_PLUGIN = "teeny-cortexdb"
 #: Keys that would be a secret value in a plugin's config: the CortexDB key stays sealed in state/memory-engine.json.
@@ -201,7 +211,7 @@ def audit(text: str) -> tuple[str, str]:
     if start < 0:
         return "fail", "the audit printed no JSON: " + (text.strip()[:200] or "nothing")
     try:
-        report = json.JSONDecoder().raw_decode(text[start:])[0]
+        report = json.JSONDecoder(object_pairs_hook=_unique_object).raw_decode(text[start:])[0]
     except ValueError:
         return "fail", "the audit printed JSON that does not parse"
     findings = report.get("findings") if isinstance(report, dict) else None
@@ -226,7 +236,7 @@ def main(argv: list[str]) -> int:
     if len(argv) == 3 and argv[1] == "lockdown":
         try:
             with open(argv[2], encoding="utf-8") as fh:
-                doc = json.load(fh)
+                doc = json.load(fh, object_pairs_hook=_unique_object)
         except (OSError, ValueError) as exc:
             print(f"the OpenClaw config cannot be read: {exc}")
             return 1
