@@ -31,6 +31,15 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_aws_arn_is_taken_out(self):
+        self.assertEqual(scrub('id arn:aws:iam::123456789012:user/farhan ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id arn:aws:s3:::my-bucket/notes.txt ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id arn:aws-us-gov:ec2:us-gov-west-1:123456789012:instance/i-0123abcd ok'), 'id [redacted] ok')
+        self.assertEqual(scrub('id arn:aws ok'), 'id arn:aws ok')
+        self.assertEqual(scrub('id arn:foo:iam::123456789012:user/x ok'), 'id arn:foo:iam::123456789012:user/x ok')
+        self.assertEqual(scrub('id arn:aws:iam ok'), 'id arn:aws:iam ok')
+        self.assertEqual(scrub('id arn:aws:iam::123:user/x ok'), 'id arn:aws:iam::123:user/x ok')
+
 
 if __name__ == "__main__":
     unittest.main()
