@@ -83,7 +83,7 @@ def run(name: str, settle: Callable[[Any], Mapping[str, Any]], claim: Callable[[
             report_path.unlink()
             rejected_path.unlink(missing_ok=True)
             reason_path.unlink(missing_ok=True)
-        except (ValueError, hand.Refused, hand.HandError) as exc:
+        except (ValueError, RecursionError, hand.Refused, hand.HandError) as exc:
             rejected = exc.reason if isinstance(exc, hand.Refused) else str(exc)
             os.replace(report_path, rejected_path)
             _write(reason_path, {"reason": rejected})
@@ -155,7 +155,7 @@ def _nothing_to_report(name: str, offer_path: Path, report_path: Path) -> bool:
     try:
         offer = json.loads(offer_path.read_text())
         report = json.loads(report_path.read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return False
     if not isinstance(offer, dict) or not isinstance(report, dict):
         return False
