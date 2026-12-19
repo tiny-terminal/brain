@@ -94,5 +94,41 @@ class NamedPatternTest(unittest.TestCase):
         self.assertEqual((none["ok"], none["ran"]), (False, 0), none)
 
 
+class ScratchFolderTest(unittest.TestCase):
+    """The run's scratch folder is verify's own, fresh each run: a job whose
+    `.tmp-tests` is a symlink to a folder outside the job (or a folder of
+    its own files) keeps what that name holds — the cleanup empties only
+    the scratch folder verify made."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="verify-scratch-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.job = self.tmp / "job"
+        self.job.mkdir()
+        (self.job / "test_ok.py").write_text(PASSING)
+
+    @unittest.skipUnless(JAILED, "this kernel has no Landlock")
+    def test_a_tmp_tests_symlink_out_of_the_job_is_not_emptied(self):
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "keep.txt").write_text("not the job's to lose\n")
+        (self.job / ".tmp-tests").symlink_to(outside, target_is_directory=True)
+        out = verify.run(self.job)
+        self.assertTrue(out["ok"], out)
+        self.assertEqual((outside / "keep.txt").read_text(), "not the job's to lose\n")
+        self.assertTrue((self.job / ".tmp-tests").is_symlink())
+        self.assertEqual(list(self.job.glob(".tmp-tests-*")), [])
+
+    @unittest.skipUnless(JAILED, "this kernel has no Landlock")
+    def test_a_tmp_tests_folder_of_the_jobs_own_is_kept(self):
+        own = self.job / ".tmp-tests"
+        own.mkdir()
+        (own / "keep.txt").write_text("the job's own\n")
+        out = verify.run(self.job)
+        self.assertTrue(out["ok"], out)
+        self.assertEqual((own / "keep.txt").read_text(), "the job's own\n")
+        self.assertEqual(list(self.job.glob(".tmp-tests-*")), [])
+
+
 if __name__ == "__main__":
     unittest.main()

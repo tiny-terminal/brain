@@ -32,8 +32,10 @@ from __future__ import annotations
 import ctypes
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -220,8 +222,11 @@ def run(workdir: Path, timeout: float = TIMEOUT_SECS, *, start: str | None = Non
     abi = landlock_abi()
     if abi < 1:
         return {**out, "output": "no Landlock on this kernel: the ship step never runs a job's tests unjailed"}
-    tmp = folder / ".tmp-tests"
-    tmp.mkdir(exist_ok=True)
+    # A fresh folder of my own, never the job's `.tmp-tests`: that name is
+    # the job's to write, so it may already hold its files, or be a symlink
+    # to a folder outside the job — and the cleanup below emptied whatever
+    # it named, outside the jail the tests ran in.
+    tmp = Path(tempfile.mkdtemp(prefix=".tmp-tests-", dir=folder))
     env = {"PATH": "/usr/bin:/bin", "HOME": str(folder), "TMPDIR": str(tmp), "LANG": "C.UTF-8",
            "PYTHONDONTWRITEBYTECODE": "1"}
     try:
@@ -231,12 +236,9 @@ def run(workdir: Path, timeout: float = TIMEOUT_SECS, *, start: str | None = Non
         text = (exc.stdout or "") + (exc.stderr or "") if isinstance(exc.stdout, str) else ""
         return {**out, "jailed": True, "output": _tail(f"{text}\nstopped after {int(timeout)} s")}
     finally:
-        try:
-            for leftover in sorted(tmp.rglob("*"), reverse=True):
-                leftover.rmdir() if leftover.is_dir() else leftover.unlink()
-            tmp.rmdir()
-        except OSError:
-            pass
+        # rmtree never follows a symlink a test left inside the scratch
+        # folder: the link itself goes, what it names stays.
+        shutil.rmtree(tmp, ignore_errors=True)
     text = (proc.stdout or "") + (proc.stderr or "")
     if proc.returncode == 97:
         return {**out, "output": "the jail could not be set up; nothing ran"}
