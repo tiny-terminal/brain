@@ -759,7 +759,7 @@ def spans_of(entry: Mapping[str, Any], spans: Iterable[int]) -> tuple[int, ...]:
     shorter one is too thin to say anything, and a longer one is a second
     look at the same question."""
     rec = entry.get("check_power")
-    if isinstance(rec, Mapping) and "items" in rec and isinstance(rec.get("days"), int):
+    if isinstance(rec, Mapping) and "items" in rec and isinstance(rec.get("days"), int) and not isinstance(rec.get("days"), bool) and rec["days"] > 0:
         return (rec["days"],)
     return tuple(sorted(spans))
 
