@@ -131,10 +131,18 @@ def encode(image: Any, ext: str, limit: int = X_IMAGE_MAX_BYTES) -> tuple[bytes,
                 if len(data) < limit:
                     return data, "jpg"
         width, height = current.size
-        width, height = int(width * SCALE_STEP), int(height * SCALE_STEP)
-        if min(width, height) < MIN_SIDE:
-            raise hand.Refused(f"the picture cannot be brought under {limit:,} bytes without going below "
-                               f"{MIN_SIDE} pixels a side", rule="size")
+        short = min(width, height)
+        if int(short * SCALE_STEP) < MIN_SIDE < short:
+            # One full step would jump over the floor: land on it exactly
+            # instead of refusing a picture that may fit there.
+            scale = MIN_SIDE / short
+            width, height = ((MIN_SIDE, round(height * scale)) if width == short
+                             else (round(width * scale), MIN_SIDE))
+        else:
+            width, height = int(width * SCALE_STEP), int(height * SCALE_STEP)
+            if min(width, height) < MIN_SIDE:
+                raise hand.Refused(f"the picture cannot be brought under {limit:,} bytes without going below "
+                                   f"{MIN_SIDE} pixels a side", rule="size")
         current = current.resize((width, height), Image.Resampling.LANCZOS)
 
 

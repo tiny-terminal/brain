@@ -124,6 +124,19 @@ class ShrinkTest(PictureTest):
         self.assertLess(len(data), fit.X_IMAGE_MAX_BYTES)
         self.assertLess(Image.open(io.BytesIO(data)).size[0], size[0])
 
+    def test_a_wide_transparent_picture_is_scaled_to_the_floor_not_refused_above_it(self):
+        # 4000x350: one 0.9 step lands the short side at 315, under the
+        # 320 floor, so encode refused a picture that fits at exactly 320.
+        from PIL import Image
+
+        rng = random.Random(7)
+        size = (4000, 350)
+        image = Image.frombytes("RGBA", size, rng.randbytes(size[0] * size[1] * 4))
+        data, ext = fit.encode(image, "png")
+        self.assertEqual(ext, "png")
+        self.assertLess(len(data), fit.X_IMAGE_MAX_BYTES)
+        self.assertEqual(min(Image.open(io.BytesIO(data)).size), fit.MIN_SIDE)
+
     def test_a_limit_that_would_need_a_tiny_picture_is_refused(self):
         with self.assertRaises(hand.Refused) as caught:
             fit.under_limit(noise_png(400, 400), "png", limit=1_000)
