@@ -66,6 +66,20 @@ BRAIN_REPO = "tiny-terminal/brain"
 
 Json = dict[str, Any]
 
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. An archive line naming `pr_url` twice (none, then one) would count a proof its first value never showed."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 
 # --- where the ledgers are ---------------------------------------------------------------
 
@@ -152,7 +166,7 @@ def near_duplicates(texts: list[tuple[float, str]], threshold: float = NEAR_DUPL
 
 def _detail(raw: Any) -> Json:
     try:
-        value = json.loads(raw) if isinstance(raw, str) else {}
+        value = _loads(raw) if isinstance(raw, str) else {}
     except ValueError:
         return {}
     return value if isinstance(value, dict) else {}
@@ -168,7 +182,7 @@ def _archive() -> list[Json]:
         return []
     for line in lines:
         try:
-            entry = json.loads(line)
+            entry = _loads(line)
         except ValueError:
             continue
         if isinstance(entry, dict) and entry.get("id") is not None:
