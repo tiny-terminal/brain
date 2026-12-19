@@ -110,7 +110,13 @@ def path_for(coin: str, days: int) -> Path:
     """
     coin, days = _validate_coin_days(coin, days)
     directory = hand.state_dir() / "media" / "chart"
-    directory.mkdir(parents=True, exist_ok=True)
+    # The folder cannot always be made (a regular file in its place, a full
+    # disk, a read-only state): I say so plainly instead of ending in a
+    # traceback the caller cannot act on.
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise hand.HandError(f"chart: cannot write the chart PNG in {directory}: {exc}") from None
     return directory / f"{coin}-{days}d-{int(hand.now())}-{uuid.uuid4().hex}.png"
 
 
@@ -208,7 +214,10 @@ def render(candles: list[tuple], path: Path) -> dict[str, Any]:
     text(MARGIN_L, HEIGHT - MARGIN_B - 8, _fmt(low) + " low", TEXT)
     label = _fmt(high) + " high"
     text(WIDTH - MARGIN_L - 6 * len(label), MARGIN_T, label, TEXT)
-    Path(path).write_bytes(_png(pixels, WIDTH, HEIGHT))
+    try:
+        Path(path).write_bytes(_png(pixels, WIDTH, HEIGHT))
+    except OSError as exc:
+        raise hand.HandError(f"chart: cannot write the chart PNG to {path}: {exc}") from None
     return {
         "path": str(path),
         "width": WIDTH,

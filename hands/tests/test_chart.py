@@ -466,6 +466,18 @@ class ChartTest(unittest.TestCase):
         }
         self.assertEqual(rows, {render.HEIGHT // 2})
 
+    def test_an_unwritable_chart_png_is_a_hand_error_not_a_traceback(self) -> None:
+        media = self.root / "state" / "media"
+        media.mkdir(parents=True)
+        (media / "chart").write_text("not a folder")
+        with self.assertRaises(hand.HandError) as caught:
+            render.path_for("tiny", 7)
+        self.assertIn("cannot write", str(caught.exception))
+        flat = [(int(T0 * 1000), 1.0, 1.0, 1.0, 1.0)]
+        with self.assertRaises(hand.HandError) as caught:
+            render.render(flat, media)
+        self.assertIn("cannot write", str(caught.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
