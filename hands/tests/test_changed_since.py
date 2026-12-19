@@ -257,6 +257,31 @@ class ChangedSinceTest(unittest.TestCase):
         self.assertEqual(result["checks_made"], 1)
         self.assertEqual(result["due_calls"], 1)
 
+    def test_a_torn_log_line_without_a_boolean_answer_is_not_counted(self):
+        # The writer always answers changed/due with a boolean. A torn
+        # line answering "yes", 1, or not at all used to count as a check
+        # that neither changed nor stayed (checks_made past changed plus
+        # unchanged), and a due line like it as a due call that never
+        # said whether it skipped.
+        self.read(T0)
+        self.due(T1)
+        torn = [
+            {"at": T1, "name": "queue", "kind": "read", "changed": "yes"},
+            {"at": T1, "name": "queue", "kind": "read"},
+            {"at": T1, "name": "queue", "kind": "due", "due": "false"},
+            {"at": T1, "name": "queue", "kind": "due", "due": 0},
+        ]
+        with Path(self.directory, "log.jsonl").open("a", encoding="utf-8") as handle:
+            for entry in torn:
+                handle.write(json.dumps(entry) + "\n")
+        code, result, _ = self.call("stats", "--hours", "48", "--now", T2)
+        self.assertEqual(code, 0)
+        self.assertEqual(result["checks_made"], 1)
+        self.assertEqual(result["changed"], 1)
+        self.assertEqual(result["unchanged"], 0)
+        self.assertEqual(result["due_calls"], 1)
+        self.assertEqual(result["skipped"], 0)
+
     def test_a_state_file_nested_too_deeply_reads_as_missing_not_a_traceback(self):
         # A state file nested deeper than this interpreter can parse (json
         # recurses per level) is corrupt state, the same as any other bad

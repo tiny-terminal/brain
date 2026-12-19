@@ -217,15 +217,20 @@ def command_stats(directory, flags, at):
                 continue
             if entry.get("kind") == "stats":
                 continue
-            if entry.get("kind") == "read":
+            # The writer always answers changed/due with a boolean. A torn
+            # line that answers with anything else (or not at all) is
+            # corrupt data to skip: counting it would report a check that
+            # neither changed nor stayed, or a due call that never said
+            # whether it skipped.
+            if entry.get("kind") == "read" and isinstance(entry.get("changed"), bool):
                 counts["checks_made"] += 1
-                if entry.get("changed") is True:
+                if entry["changed"]:
                     counts["changed"] += 1
-                elif entry.get("changed") is False:
+                else:
                     counts["unchanged"] += 1
-            elif entry.get("kind") == "due":
+            elif entry.get("kind") == "due" and isinstance(entry.get("due"), bool):
                 counts["due_calls"] += 1
-                if entry.get("due") is False:
+                if entry["due"] is False:
                     counts["skipped"] += 1
         except (ValueError, TypeError, KeyError, RecursionError, json.JSONDecodeError):
             continue
