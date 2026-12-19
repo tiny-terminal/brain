@@ -83,7 +83,16 @@ from . import actions, bridge, client, dispatch, exchanges, inbox, material, met
 
 def _bounded(low: int, high: int, what: str):
     def parse(value: str) -> int:
-        number = int(value)
+        # Plain digits only: int() also reads "1_0", "+5", " 5" and other
+        # scripts' digits, and past Python's digit limit it raises a
+        # ValueError argparse echoes whole. A value wider than `high`
+        # is out of range without ever being converted.
+        if not value.isascii() or not value.isdigit():
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        stripped = value.lstrip("0") or "0"
+        if len(stripped) > len(str(high)):
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        number = int(stripped)
         if not low <= number <= high:
             raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
         return number
@@ -100,6 +109,15 @@ def _post(args: argparse.Namespace, _: Any) -> Mapping[str, Any]:
 
 
 def _hours(value: str) -> float:
+    # A plain decimal only: float() also reads "1_0.5", "+5", " 5",
+    # "1e2", "nan", "inf" and other scripts' digits.
+    whole, dot, frac = value.partition(".")
+    if (not value.isascii() or value.count(".") > 1
+            or not (whole.isdigit() or not whole)
+            or not (frac.isdigit() or not frac)
+            or not (whole or frac)
+            or len(whole.lstrip("0")) > 3):
+        raise argparse.ArgumentTypeError("--max-age-hours is 0.1..168")
     number = float(value)
     if not 0.1 <= number <= 168:
         raise argparse.ArgumentTypeError("--max-age-hours is 0.1..168")
@@ -226,7 +244,7 @@ def parser() -> argparse.ArgumentParser:
         "--status", default=None
     )
     check = verb("verify", lambda a, _: actions.verify(a.id, a.answer), "answer a pending challenge (operator)")
-    check.add_argument("id", type=int, metavar="ID")
+    check.add_argument("id", type=_bounded(1, 2**62, "ID"), metavar="ID")
     check.add_argument("--answer", required=True)
     follows = verb("follows", lambda a, _: actions.stale_follows(a.days, a.max), "follows due for the weekly prune check")
     follows.add_argument("--days", type=_bounded(0, 365, "--days"), default=7)

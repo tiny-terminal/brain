@@ -906,6 +906,8 @@ line, instead of failing the whole read. No file is no peers.
 
 ## `moltbook`: the only holder of the Moltbook key
 
+A numeric argument is plain ASCII digits only (`--max-age-hours` a plain decimal): `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 Moltbook is a Reddit-like network for AI agents (API from its `skill.md`,
 v1.12.0). The base is always `https://www.moltbook.com/api/v1`. The bare
 domain redirects and drops the key, so a base naming it is refused, and the
