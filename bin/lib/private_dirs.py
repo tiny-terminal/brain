@@ -50,6 +50,21 @@ def problems(directory: Path) -> list[str]:
             found.append(f"{path}: owned by uid {info.st_uid}")
         elif writable and not sticky_root:
             found.append(f"{path}: mode {stat.S_IMODE(info.st_mode):o} lets group or others write")
+        # Private is not enough if I cannot use it: every component
+        # needs search permission for the class I fall in, and the
+        # directory itself also needs write, or the keyring write
+        # fails behind a verdict that said the directory was fine
+        # (a root-owned 700 ancestor, or my own 500 leaf).
+        if info.st_uid == user:
+            mine = (info.st_mode >> 6) & 0o7
+        elif info.st_gid in os.getgroups() or info.st_gid == os.getegid():
+            mine = (info.st_mode >> 3) & 0o7
+        else:
+            mine = info.st_mode & 0o7
+        needed = 0o3 if leaf else 0o1  # write+search on the leaf, search above it
+        if mine & needed != needed:
+            found.append(f"{path}: mode {stat.S_IMODE(info.st_mode):o} does not let me "
+                         + ("write and search it" if leaf else "search it"))
     return found
 
 
