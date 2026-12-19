@@ -17,7 +17,7 @@ from unittest import mock
 from giveaway import contract
 from giveaway.support import AUTHORITY, DAY, DEADLINE, HOUR, OWN, ROUND_POST, T0, GiveawayCase, address, iso
 from teeny_hands import hand
-from teeny_hands.giveaway import chain, draw, eligibility, merkle, publish, rounds, store
+from teeny_hands.giveaway import caps, chain, draw, eligibility, merkle, publish, rounds, store
 
 REPO = Path(__file__).resolve().parents[3]
 EACH = 20_000 * 10**6
@@ -73,6 +73,27 @@ class RoundCase(GiveawayCase):
             return publish.round_json(conn, store.get(conn, round_id))
         finally:
             conn.close()
+
+
+class OpenTest(RoundCase):
+    def test_a_zero_best_reply_spelled_0_00_opens_with_no_prize(self):
+        self.opened(best_reply_tiny="0.00")
+        self.assertEqual(self.row()["best_reply_raw"], 0)
+
+    def test_zero_best_reply_in_other_spellings_is_no_prize(self):
+        conn = store.db()
+        try:
+            the_caps = caps.current()
+            for spelling in ("00", "0.000000", "+0", "-0", "0e0"):
+                plan = rounds._check_open(conn, self.open_body(best_reply_tiny=spelling), the_caps)
+                self.assertEqual(plan["best"], 0, spelling)
+        finally:
+            conn.close()
+
+    def test_a_nonzero_or_nonsense_best_reply_is_still_refused(self):
+        for spelling in ("abc", "-5", "0.0000001"):
+            with self.assertRaises(hand.Refused, msg=spelling):
+                rounds.open_round(self.open_body(best_reply_tiny=spelling))
 
 
 class EntriesTest(RoundCase):

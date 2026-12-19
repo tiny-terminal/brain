@@ -35,6 +35,7 @@ import datetime as _dt
 import json
 import re
 import sqlite3
+from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
 
 from .. import hand
@@ -151,6 +152,20 @@ def _followers() -> int:
     return int(got["value"])
 
 
+def _best_reply_tiny(value: Any) -> int:
+    """The best-reply prize, atomic: zero in any spelling ("0.00", "00") is
+    no prize, like "0"; anything else is a positive $TINY amount."""
+    if isinstance(value, str) and not value.strip():
+        return 0
+    try:
+        tokens = Decimal(str(value).strip())
+    except InvalidOperation:
+        raise ValueError("best_reply_tiny is a positive number of $TINY") from None
+    if tokens == 0:
+        return 0
+    return caps.to_atomic(value, "best_reply_tiny")
+
+
 def _check_open(conn: sqlite3.Connection, body: Mapping[str, Any], the_caps: caps.Caps) -> Json:
     unknown = sorted(set(body) - _OPEN_FIELDS)
     if unknown:
@@ -160,8 +175,7 @@ def _check_open(conn: sqlite3.Connection, body: Mapping[str, Any], the_caps: cap
         raise hand.Refused("format is drop, milestone or challenge", rule="format")
     try:
         pool = caps.to_atomic(body.get("pool_tiny"), "pool_tiny")
-        best_value = body.get("best_reply_tiny", "0")
-        best = 0 if str(best_value).strip() in ("0", "0.0", "") else caps.to_atomic(best_value, "best_reply_tiny")
+        best = _best_reply_tiny(body.get("best_reply_tiny", "0"))
     except ValueError as exc:
         raise hand.Refused(str(exc), rule="amount") from None
     winners = body.get("winners")
