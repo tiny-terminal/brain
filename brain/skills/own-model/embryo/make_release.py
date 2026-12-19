@@ -184,7 +184,11 @@ def main(run: str, bundle: str) -> None:
             sys.exit(f"{run} has no {needed}: the run hasn't finished (run train.py again until it says done)")
     os.makedirs(os.path.join(bundle, "data"), exist_ok=True)
     release = os.path.join(run, "release")
-    for name in MODEL_FILES + ("loss.png", "samples.txt", "loss.csv"):  # nothing from an older run survives
+    # chat_template.jinja is cleared but never copied: the template travels
+    # inside tokenizer_config.json (embed_template), and the hand takes no
+    # .jinja file, so one left in the bundle by an older run would sit
+    # beside the new weights as a stale template the publish refuses.
+    for name in MODEL_FILES + ("chat_template.jinja", "loss.png", "samples.txt", "loss.csv"):  # nothing from an older run survives
         target = os.path.join(bundle, name)
         if os.path.lexists(target):
             os.remove(target)

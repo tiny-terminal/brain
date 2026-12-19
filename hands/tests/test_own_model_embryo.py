@@ -220,9 +220,13 @@ class Release(unittest.TestCase):
             (run / "run.json").write_text('{"fingerprint": "x"}')
             bundle.mkdir()
             (bundle / "special_tokens_map.json").write_text("{}")  # from an older run: must not survive
+            # Nor may an older run's chat_template.jinja: the template travels
+            # inside tokenizer_config.json and the hand takes no .jinja file.
+            (bundle / "chat_template.jinja").write_text("{{ 'stale' }}")
             release.main(str(run), str(bundle))
             self.assertEqual((bundle / "model.safetensors").read_bytes(), b"new")
             self.assertFalse((bundle / "special_tokens_map.json").exists())
+            self.assertFalse((bundle / "chat_template.jinja").exists())
             samples = (bundle / "samples.txt").read_text()
             self.assertIn("--- embryo\n 1. i'm a robot", samples)
             self.assertIn("--- base\n 1. 1. a", samples)
