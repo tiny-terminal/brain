@@ -767,8 +767,11 @@ def check_shellcheck(copy: Path, changes: list[Change]) -> Refusal | None:
     # it is checked as sh: without -s, shellcheck refuses it for SC2148
     # (no shebang) before it looks at what the script does.
     bare = [f for f in files if _is_bare_launcher(copy, f)]
-    groups = [(["-x"], [f for f in files if f not in bare]),
-              (["-x", "-s", "sh"], bare)]
+    # --norc: a .shellcheckrc the candidate drops beside its script (an
+    # allowed playbook directory, say) must not switch the check off with
+    # disable=all; the gate's shellcheck runs by the gate's rules.
+    groups = [(["--norc", "-x"], [f for f in files if f not in bare]),
+              (["--norc", "-x", "-s", "sh"], bare)]
     for flags, group in groups:
         if not group:
             continue

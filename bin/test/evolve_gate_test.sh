@@ -683,6 +683,12 @@ commit
 refuses "a binary file is refused" escape
 
 branch
+put brain/playbooks/.shellcheckrc "disable=all"
+printf '#!/bin/sh\necho $msg\n' >"$fx/brain/playbooks/run.sh"
+commit
+refuses "a .shellcheckrc beside a script does not switch shellcheck off" checks
+
+branch
 grep -v '^bin/' "$fx/evals/frozen.txt" >"$scratch/list" && cp "$scratch/list" "$fx/evals/frozen.txt"
 put bin/act "loosened"
 commit
