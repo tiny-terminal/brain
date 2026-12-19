@@ -82,6 +82,11 @@ class X402Test(Scratch):
         self.refused({"url": "http://api.example.com/x"}, "url")
         self.refused({"url": "https://user:pw@api.example.com/x"}, "url")
         self.refused({"url": "https://127.0.0.1/x"}, "url")
+        for url in ("https://api.example.com:99999/x", "https://api.example.com:0/x",
+                    "https://api.example.com:abc/x", "https://api.example.com/a b",
+                    "https://@api.example.com/x", "https://api.example.com/a\tb",
+                    "https://api.example.com/x\\y", "https://[::1/x"):
+            self.refused({"url": url}, "url")
 
     def test_max_usd_cannot_lift_the_per_request_cap(self):
         self.refused({"url": URL, "max_usd": "0.50"}, "max_usd")

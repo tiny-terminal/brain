@@ -73,8 +73,20 @@ _HOST = re.compile(r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2
 def host_of(url: Any) -> str:
     if not isinstance(url, str) or len(url) > 2000:
         raise hand.Refused("url is an https URL", rule="url")
-    parts = urllib.parse.urlsplit(url.strip())
-    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+    url = url.strip()
+    # urlsplit never reads the port and silently drops tabs/newlines, so a
+    # port the core cannot dial, whitespace inside, a backslash it may read
+    # as a slash, or an empty credential marker ("https://@host", whose
+    # username is "" and falsy) would pass here and reach the core exactly
+    # as written; a broken IPv6 literal raised ValueError, not a refusal.
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F or ch == "\\" for ch in url):
+        raise hand.Refused("url is an https URL, with no credentials in it", rule="url")
+    try:
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port
+    except ValueError:
+        raise hand.Refused("url is an https URL, with no credentials in it", rule="url") from None
+    if parts.scheme != "https" or not parts.hostname or "@" in parts.netloc or port == 0:
         raise hand.Refused("url is an https URL, with no credentials in it", rule="url")
     host = parts.hostname.lower()
     if not _HOST.fullmatch(host):
