@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "lib"))
@@ -345,6 +346,34 @@ class HomeMoveTest(Scratch):
         self.assertFalse(mind_home.move(("notes", "inbox"), ("notes", "inbox", "done"), "b.md"))
         self.assertEqual(mind_home.names(("notes", "inbox")), ["a.md"])
         self.assertIsNone(mind_home.head(("notes", "inbox"), "b.md"))
+
+    def test_a_note_landing_there_meanwhile_is_not_replaced(self):
+        # The mind writes in its home while I move a note into done/: one
+        # that lands under the same name after I look is a file already
+        # there, so my move leaves both notes standing instead of
+        # replacing the one that landed.
+        mind_home.write(("notes", "inbox"), "a.md", "one")
+        mind_home.ensure("notes", "inbox", "done")
+        real_link = os.link
+
+        def landing(src, dst, *, src_dir_fd=None, dst_dir_fd=None):
+            mind_home.write(("notes", "inbox", "done"), "a.md", "two")
+            return real_link(src, dst, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+
+        with mock.patch.object(os, "link", landing):
+            self.assertFalse(mind_home.move(("notes", "inbox"),
+                                            ("notes", "inbox", "done"), "a.md"))
+        self.assertEqual(mind_home.head(("notes", "inbox"), "a.md"), "one")
+        self.assertEqual(mind_home.head(("notes", "inbox", "done"), "a.md"), "two")
+        # And a move onto a free name still moves the note whole.
+        # done/a.md is taken now, so the inbox note stays where it is.
+        self.assertFalse(mind_home.move(("notes", "inbox"),
+                                        ("notes", "inbox", "done"), "a.md"))
+        mind_home.write(("notes", "inbox"), "c.md", "three")
+        self.assertTrue(mind_home.move(("notes", "inbox"),
+                                       ("notes", "inbox", "done"), "c.md"))
+        self.assertEqual(mind_home.head(("notes", "inbox", "done"), "c.md"), "three")
+        self.assertEqual(mind_home.names(("notes", "inbox")), ["a.md"])
 
 
 if __name__ == "__main__":

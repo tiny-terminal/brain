@@ -184,12 +184,14 @@ def move(src: tuple[str, ...], dst: tuple[str, ...], name: str) -> bool:
                 return False
             if not stat.S_ISREG(found.st_mode):
                 return False
+            # Link, then unlink: a rename would replace a file that lands
+            # there between a check and the move, and I never move over a
+            # file already there. The link refuses a taken name itself.
             try:
-                os.stat(name, dir_fd=there, follow_symlinks=False)
+                os.link(name, name, src_dir_fd=here, dst_dir_fd=there)
+            except FileExistsError:
                 return False
-            except FileNotFoundError:
-                pass
-            os.rename(name, name, src_dir_fd=here, dst_dir_fd=there)
+            os.unlink(name, dir_fd=here)
             return True
         finally:
             os.close(there)
