@@ -3747,12 +3747,21 @@ def lost_pairs(report: Mapping[str, Any], heldout_ids: set[str]) -> list[Json]:
     """The pairs of a compare report the candidate lost, with the judge's
     notes, visible tasks only."""
     out = []
-    for pair in report.get("pairs") or []:
+    # A pairs field that is not a list (a number, a string) has no pairs:
+    # it reads as no notes, the same fallback as a report that is not an
+    # object. The same holds for a pair's notes: only a list of strings
+    # reads as notes, so a lone string is not read letter by letter.
+    pairs = report.get("pairs")
+    if not isinstance(pairs, list):
+        return []
+    for pair in pairs:
         if not isinstance(pair, Mapping) or pair.get("heldout") or pair.get("task") in heldout_ids:
             continue
         if pair.get("winner") != "base":
             continue
-        notes = [n.strip()[:300] for n in pair.get("notes") or [] if isinstance(n, str) and n.strip()][:2]
+        raw_notes = pair.get("notes")
+        notes = [n.strip()[:300] for n in raw_notes if isinstance(n, str) and n.strip()][:2] \
+            if isinstance(raw_notes, list) else []
         out.append({"task": pair.get("task"), "notes": notes})
     return out
 
