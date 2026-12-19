@@ -185,6 +185,8 @@ def lessons(entries: Mapping[str, Json], spans: Iterable[int], kinds_of: Any, mi
     by: dict[str, list[tuple[Json, str]]] = {}
     for e in merged:
         got = eo.outcome_of(e, spans)
+        if got not in (*eo.VERDICTS, eo.PENDING, eo.NO_CHECK):
+            got = eo.PENDING  # a torn verdict is not an outcome of its own
         for kind in kinds_of(e) or []:
             by.setdefault(kind, []).append((e, got))
     out = []
