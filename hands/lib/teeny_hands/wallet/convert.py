@@ -87,6 +87,7 @@ counts it. That row follows the conversion: `paid` when it is sent,
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -104,6 +105,18 @@ PROVIDER_NAMES = {"lifi": "LI.FI", "debridge": "deBridge"}
 #: A quote this close to expiry is fetched again rather than executed.
 EXPIRY_MARGIN_MS = 10_000
 APPROVAL_WAIT_SECONDS = 120.0
+
+
+def _seconds(name: str, default: float, low: float, high: float) -> float:
+    """A seconds setting as plain decimal, clamped; the default when unset or
+    unreadable. float() also reads "nan" and "inf": a NaN wait makes the
+    deadline comparison false forever, so the approval poll never ends, and
+    a negative or NaN poll raises out of time.sleep after the approval has
+    already been sent. A typo must not do either (as hand.number)."""
+    raw = hand.setting(name)
+    if raw is None or not re.fullmatch(r"[0-9]+(\.[0-9]*)?|\.[0-9]+", raw.strip()):
+        return default
+    return min(max(float(raw.strip()), low), high)
 
 
 @dataclass(frozen=True)
@@ -208,21 +221,31 @@ def _bad(reason: str) -> hand.Refused:
 
 
 def _int(value: Any, what: str) -> int:
-    try:
-        number = int(str(value))
-    except (TypeError, ValueError):
-        raise _bad(f"{what} is not a whole number") from None
-    if number < 0:
+    # Plain digits only: int() also reads "1_0", "+5", surrounding spaces and
+    # other scripts' digits, so a quote field written that way would silently
+    # name a different amount than the one it appears to name.
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise _bad(f"{what} is not a whole number")
+    if isinstance(value, str):
+        text = value.strip()
+        if not re.fullmatch(r"[0-9]{1,78}", text):
+            raise _bad(f"{what} is not a whole number")
+        value = int(text)
+    if value < 0:
         raise _bad(f"{what} is negative")
-    return number
+    return value
 
 
 def _usd(value: Any, what: str) -> int:
     """deBridge's approximateUsdValue (a JSON number) as micro-dollars."""
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         raise _bad(f"it gives no USD estimate for {what}")
+    # A string estimate is plain decimal only: Decimal also reads "1e2" and
+    # "1_0", which would value the quote a hundredfold (or tenfold) higher.
+    if isinstance(value, str) and not re.fullmatch(r"[0-9]+(\.[0-9]*)?|\.[0-9]+", value.strip()):
+        raise _bad(f"its USD estimate for {what} is not a number")
     try:
-        amount = Decimal(str(value))
+        amount = Decimal(str(value).strip())
     except InvalidOperation:
         raise _bad(f"its USD estimate for {what} is not a number") from None
     if not amount.is_finite() or amount < 0:
@@ -576,8 +599,8 @@ def _approve(conn: Any, row_id: int, c: Conversion, provider: str, spender: str,
         store.update_row(conn, "wallet_conversions", row_id, status="failed", error=f"approval: {exc}"[:300])
         raise hand.HandError(f"conversion {row_id}: the allowance for {PROVIDER_NAMES[provider]} could not be set ({exc}); nothing was swapped") from None
     store.update_row(conn, "wallet_conversions", row_id, approval_tx=approval_tx)
-    deadline = time.monotonic() + float(hand.setting("WALLET_APPROVAL_WAIT_SECONDS") or APPROVAL_WAIT_SECONDS)
-    poll = float(hand.setting("WALLET_APPROVAL_POLL_SECONDS") or 3)
+    deadline = time.monotonic() + _seconds("WALLET_APPROVAL_WAIT_SECONDS", APPROVAL_WAIT_SECONDS, 1.0, 3600.0)
+    poll = _seconds("WALLET_APPROVAL_POLL_SECONDS", 3.0, 0.1, 60.0)
     while True:
         try:
             status = core("wallet_tx_status", {"chain": "evm", "hash": approval_tx, "evmNetwork": network.evm_network}, timeout=30)
