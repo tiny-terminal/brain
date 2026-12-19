@@ -44,11 +44,16 @@ export class SettingsStore {
   private read(): StoredSettings {
     try {
       const parsed = JSON.parse(readFileSync(this.file, "utf8")) as Partial<StoredSettings>;
-      return {
+      const merged = {
         ...structuredClone(EMPTY),
         ...parsed,
         localAi: { ...EMPTY.localAi, ...parsed.localAi },
       };
+      // A torn timeout (1e999 parses as Infinity, a string, a negative) is not a turn budget: fall back to the default rather than hand it to every run.
+      if (!Number.isInteger(merged.agentTimeoutSecs) || merged.agentTimeoutSecs < 1) {
+        merged.agentTimeoutSecs = DEFAULT_AGENT_TIMEOUT_SECS;
+      }
+      return merged;
     } catch {
       return structuredClone(EMPTY);
     }
