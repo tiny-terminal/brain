@@ -342,7 +342,10 @@ def _apply_numstat(changes: dict[str, Change], out: str) -> None:
         i += 1
         if not record:
             continue
-        parts = record.split("\t")
+        # maxsplit: the path itself may hold a tab (a note named "a\tb.md"),
+        # and splitting on every tab would drop its line counts, leaving
+        # added=None and a false "binary file" refusal in rule_escape.
+        parts = record.split("\t", 2)
         if len(parts) != 3:
             continue
         added, removed, path = parts

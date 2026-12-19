@@ -480,6 +480,11 @@ put "brain/narrative/my note.md" "a note with a space in its name"
 commit
 passes "a path with a space in it passes"
 
+branch
+put $'brain/narrative/my\tnote.md' "a note with a tab in its name"
+commit
+passes "a path with a tab in it passes, not read as a binary file"
+
 # --- the negatives, one per rule -------------------------------------------------
 branch
 put bin/act "loosened"
