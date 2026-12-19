@@ -17,7 +17,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "lib"))
 
-from teeny_hands.rest import RestApi, RestError  # noqa: E402
+from teeny_hands.rest import RestApi, RestError, quote  # noqa: E402
 
 DEPTH = 20000
 NESTED = ("[" * DEPTH + "]" * DEPTH).encode()
@@ -63,6 +63,14 @@ class RestTest(unittest.TestCase):
         with self.assertRaises(RestError) as caught:
             self.api.call("GET", "/deep", auth=False)
         self.assertEqual(caught.exception.status, 429)
+
+
+class QuoteTest(unittest.TestCase):
+    def test_a_dot_segment_is_data_not_a_parent_reference(self):
+        self.assertEqual(quote(".."), "%2E%2E")
+        self.assertEqual(quote("."), "%2E")
+        self.assertEqual(quote("a/b"), "a%2Fb")
+        self.assertEqual(quote("a..b"), "a..b")
 
 
 if __name__ == "__main__":
