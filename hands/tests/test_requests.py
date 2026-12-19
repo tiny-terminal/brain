@@ -468,6 +468,17 @@ class VoteTest(Scratch):
                     ("r2", "id-b", "bob", "1", T0 + 200)])
         self.assertEqual(self.votes.current()["vote"]["so_far"]["accounts"], 2)
 
+    def test_my_own_id_only_reply_is_not_a_vote(self):
+        # A row tying my handle to my id shows the id is mine, so a later
+        # reply of mine carrying only that id is still my own post.
+        self.opened()
+        self._rows([("r1", "id-me", "tinyterminal_", "nice idea", T0 + 100),
+                    ("r2", "id-me", None, "1", T0 + 200),
+                    ("r3", "id-ann", "ann", "2", T0 + 300)])
+        got = self.votes.current()["vote"]["so_far"]
+        self.assertEqual(got["accounts"], 1)
+        self.assertEqual([t["votes"] for t in got["tally"]], [0, 1, 0])
+
     def test_the_winner_is_the_next_pick_and_nothing_else(self):
         self.opened()
         self.reply("ann", "2", T0 + 100)

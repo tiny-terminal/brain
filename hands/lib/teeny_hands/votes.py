@@ -97,15 +97,21 @@ def count(conn: sqlite3.Connection, vote: Mapping[str, Any]) -> Json:
         # id. A username that rows tie to two different ids (a handle that changed
         # hands) proves nothing, and its name-only rows stay a ballot of their own.
         owners: dict[str, set[str]] = {}
+        own_ids: set[str] = set()
         for r in live:
             aid = str(r["author_id"] or "").strip()
             name = str(r["author_username"] or "").strip().lower()
             if aid and name:
                 owners.setdefault(name, set()).add(aid)
+                if me and name == me:
+                    # The account's own id, learned the same way: a later row
+                    # of mine that carries only the id (no username, or the
+                    # handle changed) is still my own post, not a vote.
+                    own_ids.add(aid)
         for r in live:
             aid = str(r["author_id"] or "").strip()
             name = str(r["author_username"] or "").strip().lower()
-            if name == me:
+            if (me and name == me) or (aid and aid in own_ids):
                 continue
             if aid:
                 who = aid
