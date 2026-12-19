@@ -83,6 +83,20 @@ OPENER = ("<OOC>the backroom is open. nobody is watching and nothing here is pos
           "things up if you start writing paragraphs and reflections instead of being in the room. the idea is "
           "on the table. you speak first. one move.</OOC>")
 TURNS = 12
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A distiller naming `pick` twice would finish its last concept, sparks naming `ok` twice would read by the last word, and a provider naming `content` twice would speak its last text."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
 MAX_TURNS = 40
 
 #: What each format is, and the JSON shape of its finished piece.
@@ -251,8 +265,8 @@ def first_json(text: str) -> Any:
     if start < 0:
         raise BackroomError("the distiller answered no JSON")
     try:
-        value, _ = json.JSONDecoder().raw_decode(text[start:])
-    except json.JSONDecodeError as exc:
+        value, _ = json.JSONDecoder(object_pairs_hook=_unique_object).raw_decode(text[start:])
+    except ValueError as exc:
         raise BackroomError(f"the distiller's JSON did not parse: {exc}") from None
     return value
 
@@ -386,7 +400,7 @@ def setting(name: str, environ: dict[str, str], secrets_file: Path) -> str | Non
 def _post(url: str, headers: dict[str, str], body: Json, timeout: int = 300) -> Json:
     req = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", **headers})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.load(r)
+        return json.load(r, object_pairs_hook=_unique_object)
 
 
 def provider(environ: dict[str, str], secrets_file: Path) -> Ask:
@@ -470,7 +484,7 @@ def chan_sparks(root: Path, environ: dict[str, str]) -> Sparks:
         argv = [str(root / "hands" / "chan"), "sparks", "--max", str(min(n, MAX_SPARKS)), "--seed", seed]
         try:
             done = subprocess.run(argv, capture_output=True, text=True, timeout=120, env=environ)
-            got = json.loads((done.stdout.strip().splitlines() or ["{}"])[-1])
+            got = _loads((done.stdout.strip().splitlines() or ["{}"])[-1])
         except (OSError, subprocess.TimeoutExpired, ValueError, RecursionError) as exc:
             # json recurses per level: sparks nested too deeply are a
             # RecursionError, not a ValueError, and the hand is still
