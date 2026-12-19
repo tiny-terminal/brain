@@ -41,6 +41,18 @@ REPORTERS = {"task": "operator"}
 #: names it as `<key>_id`.
 OFFERED = {"task": "task"}
 
+def _no_repeats(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """An offer or report that names a key twice has no one meaning:
+    keeping the last would silently drop the first, so it is unreadable
+    — a report is turned away, never settled on its last value."""
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate key {key!r}")
+        out[key] = value
+    return out
+
+
 
 def folder() -> Path:
     path = hand.state_dir() / "workbench" / "desk"
@@ -78,7 +90,7 @@ def run(name: str, settle: Callable[[Any], Mapping[str, Any]], claim: Callable[[
         discarded = f"{report_path.name} named no {OFFERED[name]} and none was offered"
     elif report_path.exists():
         try:
-            report = json.loads(report_path.read_text())
+            report = json.loads(report_path.read_text(), object_pairs_hook=_no_repeats)
             settled = dict(settle(report))
             report_path.unlink()
             rejected_path.unlink(missing_ok=True)
@@ -153,8 +165,8 @@ def _nothing_to_report(name: str, offer_path: Path, report_path: Path) -> bool:
     if key is None:
         return False
     try:
-        offer = json.loads(offer_path.read_text())
-        report = json.loads(report_path.read_text())
+        offer = json.loads(offer_path.read_text(), object_pairs_hook=_no_repeats)
+        report = json.loads(report_path.read_text(), object_pairs_hook=_no_repeats)
     except (OSError, ValueError):
         return False
     if not isinstance(offer, dict) or not isinstance(report, dict):
