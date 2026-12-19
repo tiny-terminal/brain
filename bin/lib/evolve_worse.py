@@ -247,6 +247,8 @@ def share(check: Mapping[str, Any], src: eo.Sources, since: float, until: float)
     it is a share of (PER), or None when the kind has none or a ledger
     cannot be read."""
     kind = check.get("kind")
+    if not isinstance(kind, str):
+        return None  # a kind that is not a name has no share (a torn record)
     if kind == "refusals" and check.get(VERB) and check.get(PLAYBOOK):
         return None  # counts nothing in either source (evolve_outcomes.validate refuses it)
     if kind == "reach":
@@ -295,7 +297,7 @@ def compare(check: Mapping[str, Any], src: eo.Sources, before: tuple[float, floa
     `worse` is True or False, or None when there is no share to compare
     (`why` says which)."""
     out: Json = {"per": PER.get(str(check.get("kind")), "none"), "window": [_window(*before), _window(*after)]}
-    if check.get("kind") not in PER:
+    if not isinstance(check.get("kind"), str) or check.get("kind") not in PER:
         return {**out, "worse": None, "why": f"a {check.get('kind')} check has no activity to set its count against"}
     a, b = share(check, src, *before), share(check, src, *after)
     if a is None or b is None:
