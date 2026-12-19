@@ -29,6 +29,7 @@ nothing.
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections import Counter
 import sys
@@ -262,16 +263,30 @@ def _job_runs(clean: Json) -> tuple[int, Json]:
         return 2, {"refused": f"no cron job named {name}; `teeny pulse` (or your pulse line) names them",
                    "rule": "unknown"}
     ids = {str(j["id"]) for j in mine}
-    ran = sorted((r for r in runs if str(r.get("job_id")) in ids), key=lambda r: r.get("seq") or 0, reverse=True)[:5]
+
+    def number(value: Any) -> float | None:
+        # The core's store is read as it stands: a torn seq, stamp or
+        # duration is no number, not a sort that crashes or an Infinity
+        # in the answer the beat reads.
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) \
+            and math.isfinite(value) else None
+
+    ran = sorted((r for r in runs if str(r.get("job_id")) in ids),
+                 key=lambda r: number(r.get("seq")) or 0, reverse=True)[:5]
     job = mine[0]
 
     def when(ms: Any) -> str | None:
-        return cron_store._utc(ms) if isinstance(ms, (int, float)) else None
+        if number(ms) is None:
+            return None
+        try:
+            return cron_store._utc(ms)
+        except (OverflowError, ValueError, OSError):
+            return None
 
     return 0, {"job": str(job.get("name") or "").removeprefix("teeny."), "schedule": job.get("expression"),
                "enabled": bool(job.get("enabled")), "next_run": when(job.get("next_run_ms")),
                "runs": [{"started": when(r.get("started_ms")), "status": r.get("status"),
-                         "secs": round(r["duration_ms"] / 1000, 1) if isinstance(r.get("duration_ms"), (int, float)) else None} for r in ran]}
+                         "secs": round(number(r.get("duration_ms")) / 1000, 1) if number(r.get("duration_ms")) is not None else None} for r in ran]}
 
 
 @dataclass(frozen=True)

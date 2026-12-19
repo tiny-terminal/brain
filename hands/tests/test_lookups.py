@@ -209,6 +209,23 @@ class LookupTest(Scratch):
         self.assertEqual(code, 2)
         self.assertIn("no cron job named nope", missing["refused"])
 
+    def test_job_runs_reads_torn_numbers_as_no_number(self):
+        # A seq that is not a number beside one that is used to crash the
+        # sort, and a duration that is not finite came back as Infinity.
+        jobs = [{"id": "j1", "name": "teeny.moltbook-owed", "expression": "*/5 * * * *", "enabled": True,
+                 "next_run_ms": float("nan")}]
+        runs = [{"job_id": "j1", "seq": "3", "status": "ok", "started_ms": True, "duration_ms": float("inf")},
+                {"job_id": "j1", "seq": 2, "status": "error", "started_ms": T0 * 1000, "duration_ms": 1500}]
+        import cron_store
+
+        with mock.patch.object(cron_store, "jobs", return_value=jobs), mock.patch.object(cron_store, "runs", return_value=runs):
+            code, out = self.look("job_runs", job="moltbook-owed")
+        self.assertEqual(code, 0, out)
+        found = json.loads(out["found"])
+        self.assertIsNone(found["next_run"])
+        self.assertEqual([(r["status"], r["secs"]) for r in found["runs"]], [("error", 1.5), ("ok", None)])
+        self.assertIsNone(found["runs"][1]["started"])
+
     def test_job_runs_never_shows_what_any_job_printed(self):
         import cron_store
 
