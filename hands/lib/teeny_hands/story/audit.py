@@ -52,6 +52,14 @@ TABLES = {
     "bounties": "id",
 }
 
+#: The tables whose id is an integer the desk writes as plain digits.
+#: SQLite's column affinity would also read "1.0", "+1", " 1" and "1e0"
+#: as row 1, but no desk source is ever spelled that way: a ref in one
+#: of those shapes names no row the desk handed out, so it is unsourced,
+#: not resolved by the affinity. The text-id tables (x_mentions, x_posts,
+#: stimuli) keep their keys exactly as written.
+PLAIN_ID_TABLES = {"wallet_payments", "surplus_runs", "people_promises", "media_assets", "bounties"}
+
 
 class Resolver:
     def __init__(self) -> None:
@@ -113,6 +121,8 @@ class Resolver:
                 return "a stats ref is stats:<date>:<source>:<metric>"
             return None if self._row("stats", "date = ? AND source = ? AND metric = ?", tuple(parts)) else "no such stats row"
         if kind in TABLES:
+            if kind in PLAIN_ID_TABLES and not (key.isascii() and key.isdigit()):
+                return f"no such {kind} row"
             return None if self._row(kind, f"{TABLES[kind]} = ?", (key,)) else f"no such {kind} row"
         return "not a source ref"
 

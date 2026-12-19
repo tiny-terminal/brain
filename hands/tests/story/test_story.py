@@ -583,6 +583,22 @@ class AuditTest(StoryScratch):
         self.assertFalse(got["clean"])
         self.assertFalse(got["model_checked"])
 
+    def test_an_integer_id_ref_that_is_not_plain_digits_is_flagged(self):
+        # wallet_payments.id is an integer, and SQLite's column affinity
+        # reads "1.0", "+1", " 1" and "1e0" as row 1 -- but the desk only
+        # ever hands out "wallet_payments:1", so a ref spelled any other
+        # way names no source it gave and is unsourced, while the plain
+        # spelling beside them still resolves.
+        store.beat({**BEAT, "refs": ["wallet_payments:1", "wallet_payments:1.0", "wallet_payments:+1",
+                                     "wallet_payments: 1", "wallet_payments:1e0"]})
+        got = audit.audit("rent")
+        rent = next(s for s in got["storylines"] if s["key"] == "rent")
+        flagged = {u["ref"]: u["why"] for u in rent["unsourced"]}
+        self.assertEqual(flagged, {ref: "no such wallet_payments row" for ref in
+                                   ("wallet_payments:1.0", "wallet_payments:+1",
+                                    "wallet_payments: 1", "wallet_payments:1e0")})
+        self.assertFalse(got["clean"])
+
     def test_a_gh_ref_github_cannot_have_is_flagged_not_unchecked(self):
         # An owner ending in a hyphen, an owner with a doubled hyphen
         # and a repo ending in ".git" are shapes GitHub cannot have
