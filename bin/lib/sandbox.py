@@ -54,6 +54,20 @@ READY_SECS = 60
 #: it up and answer.
 PICKUP_SECS = 120
 BWRAP = "bwrap"
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A result naming `code` twice (1, then 0) would read as a passing run, and a job naming `args` twice would run its last arguments."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 _BWRAP_PROBE: dict[str, bool] = {}
 
 
@@ -211,7 +225,7 @@ def submit(jobs: Path, fill: Callable[[Path], None], args: list[str], timeout: f
             if raw_ack is None:
                 return None
             try:
-                return json.loads(raw_ack).get("token") or None
+                return _loads(raw_ack).get("token") or None
             except (ValueError, AttributeError):
                 return None
 
@@ -227,7 +241,7 @@ def submit(jobs: Path, fill: Callable[[Path], None], args: list[str], timeout: f
                 if token is None:
                     return None, "", "a result appeared before the sandbox runner took the job"
                 try:
-                    got = json.loads(raw)
+                    got = _loads(raw)
                 except ValueError:
                     return None, "", "the sandbox runner's answer did not parse"
                 if not isinstance(got, dict) or got.get("id") != job_id or got.get("token") != token:
@@ -346,7 +360,7 @@ def serve_one(jobs: Path, work: Path, reap: bool = False, drop: Drop | None = No
             return False
         folder = waiting[0].parent
         try:
-            job = json.loads(_read_capped(folder / "job.json", 64 * 1024) or b"{}")
+            job = _loads(_read_capped(folder / "job.json", 64 * 1024) or b"{}")
         except ValueError:
             job = {}
         job_id = str(job.get("id") or "")
