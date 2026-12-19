@@ -137,6 +137,29 @@ class InboxTest(Scratch):
         self.assertNotIn("payload", brief["world-scan:1"])
         self.assertEqual((brief["7"]["text"], brief["7"]["who"], brief["7"]["status"]), ("gm teeny", "ana", "pending"))
 
+    def test_a_negative_limit_is_refused_instead_of_taking_or_listing_everything(self):
+        for n in range(3):
+            stimuli.add("x", "mention", str(n), f"m{n}")
+        stimuli.note("remember this")
+        for call in (
+            lambda: stimuli.take(max_items=-1, max_chars=10_000),
+            lambda: stimuli.take(max_items=10, max_chars=-1),
+            lambda: stimuli.pending(max_items=-1),
+            lambda: stimuli.recent(max_items=-1),
+            lambda: stimuli.recent(max_items=10, chars=-1),
+            lambda: stimuli.notes(max_items=-1),
+        ):
+            with self.assertRaises(hand.HandError):
+                call()
+        # The refused take marked nothing: all three are still waiting.
+        self.assertEqual(stimuli.counts()["pending"], 3)
+        # Zero is still a real cap, not an error.
+        self.assertEqual(stimuli.take(max_items=0, max_chars=10_000)["stimuli"], [])
+        self.assertEqual(stimuli.pending(max_items=0), [])
+        self.assertEqual(stimuli.recent(max_items=0)["stimuli"], [])
+        self.assertEqual(stimuli.recent(max_items=1, chars=0)["stimuli"][0]["text"], "")
+        self.assertEqual(stimuli.notes(max_items=0)["notes"], [])
+
     def test_a_failed_tick_puts_its_batch_back(self):
         stimuli.add("x", "mention", "1", "first")
         tick = stimuli.take(max_items=10, max_chars=10_000)["tick"]

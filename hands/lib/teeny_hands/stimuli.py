@@ -114,6 +114,18 @@ def _clip(text: str, limit: int = MAX_TEXT_CHARS) -> str:
     return text if len(text) <= limit else text[:limit].rstrip() + " [...cut]"
 
 
+def _count(name: str, value: int) -> int:
+    """A limit I can slice or hand to SQLite: a whole count, never negative.
+
+    A negative slice takes all but the last rows, and SQLite reads
+    ``LIMIT -1`` as no limit at all, so a negative cap would take or list
+    nearly the whole inbox instead of none of it. Zero stays a real cap.
+    """
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise hand.HandError(f"{name} is a count of 0 or more")
+    return value
+
+
 def _row(row) -> Json:
     out = {k: row[k] for k in ("id", "surface", "kind", "ref", "who", "text", "at")}
     out["payload"] = json.loads(row["payload"] or "{}")
@@ -240,6 +252,8 @@ def take(max_items: int = 20, max_chars: int = 30_000, leave: Iterable[tuple[str
     text (always at least one), marked taken under a new tick id. The
     surfaces in FIRST come before the rest. Those of a (surface, kind) in
     `leave` stay pending in their place, for a later take."""
+    max_items = _count("max_items", max_items)
+    max_chars = _count("max_chars", max_chars)
     left = {(str(s), str(k)) for s, k in leave}
     now = hand.now()
     tick = secrets.token_hex(6)
@@ -302,6 +316,7 @@ def pending(max_items: int = 200, leave: Iterable[tuple[str, str]] = ()) -> list
     """What is waiting, oldest first, without taking it. Those of a
     (surface, kind) in `leave` are not counted, so a long queue the heartbeat
     drains never crowds out the rest."""
+    max_items = _count("max_items", max_items)
     left = [(str(a), str(b)) for a, b in leave]
     clause = "".join(" AND NOT (surface = ? AND kind = ?)" for _ in left)
     conn = db()
@@ -322,6 +337,9 @@ def recent(max_items: int = 50, chars: int | None = None) -> Json:
     """The newest stimuli, any status. With `chars`, each text is cut to
     that length and the payload left out: small enough to be a playbook's
     input (bin/act cuts an input at 20 000 characters, mid-JSON)."""
+    max_items = _count("max_items", max_items)
+    if chars is not None:
+        chars = _count("chars", chars)
     conn = db()
     rows = conn.execute("SELECT * FROM stimuli ORDER BY at DESC, rowid DESC LIMIT ?", (max_items,)).fetchall()
     out = [{**_row(r), "status": r["status"]} for r in rows]
@@ -449,6 +467,7 @@ def note(text: str, who: str | None = None, tick: str | None = None) -> Json:
 
 
 def notes(since: float = 0.0, who: str | None = None, max_items: int = 200) -> Json:
+    max_items = _count("max_items", max_items)
     conn = db()
     if who:
         rows = conn.execute(
