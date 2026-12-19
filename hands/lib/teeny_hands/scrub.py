@@ -15,6 +15,11 @@ _HOST = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 #: but every other scrub consumer (moltbook material, bin/health) left
 #: them standing.
 _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: Guam's postal codes are 96910-96932 in the United
+#: States ZIP system, written with the GU prefix for mail
+#: from abroad. The prefix and capitals name them, so a
+#: bare number or lowercase lookalike stands.
+_GUAM_POSTAL = re.compile(r"(?<![A-Za-z0-9])GU-969(?:1[0-9]|2[0-9]|3[0-2])(?![A-Za-z0-9])")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
@@ -35,6 +40,7 @@ def scrub(text: str, max_chars: int = MAX_CHARS) -> str:
     line = " ".join(str(text).split())
     line = _URL.sub("[url]", line)
     line = _EMAIL.sub("[address]", line)
+    line = _GUAM_POSTAL.sub("[address]", line)
     line = _IPV6_QUAD.sub("[host]", line)
     line = _IPV6.sub("[host]", line)
     line = _HOST.sub("[host]", line)
