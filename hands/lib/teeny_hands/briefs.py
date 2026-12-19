@@ -156,6 +156,11 @@ def leads(surface: str = "moltbook") -> Json:
 
 
 def listing(limit: int) -> Json:
+    if type(limit) is not int or not 1 <= limit <= 100:
+        # SQLite reads LIMIT -1 as no limit at all: a negative count would
+        # hand back every brief ever queued, not the newest few. The CLI
+        # already keeps --max to 1..100; listing itself kept nothing.
+        raise hand.Refused("--max is 1..100")
     conn = _db()
     try:
         rows = conn.execute("SELECT * FROM briefs ORDER BY created_at DESC, id DESC LIMIT ?", (limit,)).fetchall()
