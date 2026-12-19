@@ -357,3 +357,15 @@ describe("an agent job's run deadline", () => {
     expect(added()).not.toContain("--timeout-seconds");
   });
 });
+
+describe("commandOf", () => {
+  it("unwraps only my exact shell wrapper, and joins any other argv whole", () => {
+    const env = { HOME: "/home/fake", PATH: "/usr/bin:/bin", LANG: "C.UTF-8" };
+    expect(commandOf(shellArgv("bin/tick --detach", env))).toBe("bin/tick --detach");
+    // A foreign argv with `sh -c` after `env` never got the cleared
+    // environment or the timeout, so it is shown as it is.
+    expect(commandOf(["env", "FOO=bar", "sh", "-c", "bin/tick"])).toBe("env FOO=bar sh -c bin/tick");
+    expect(commandOf(["env", "-u", "sh", "-c", "bin/tick"])).toBe("env -u sh -c bin/tick");
+    expect(commandOf(["sh", "-c", "bin/tick"])).toBe("sh -c bin/tick");
+  });
+});

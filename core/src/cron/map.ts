@@ -72,8 +72,24 @@ export function shellArgv(command: string, env: ShellEnv, timeoutSecs = SHELL_TI
 /** The command a wrapper above holds (its last argument); any other argv is joined. */
 export function commandOf(argv: readonly string[] | undefined): string | undefined {
   if (!argv || argv.length === 0) return undefined;
-  const i = argv.indexOf("sh");
-  if (argv[0] === "env" && i >= 0 && argv[i + 1] === "-c") return argv[i + 2];
+  // Only the exact shellArgv shape is unwrapped: a foreign argv that merely
+  // contains `sh -c` somewhere after `env` did not get the cleared
+  // environment or the timeout, so I show it whole instead of dressing it
+  // up as one of my wrapped shell jobs.
+  const wrapped =
+    argv.length === 12 &&
+    argv[0] === "env" &&
+    argv[1] === "-i" &&
+    argv[2]!.startsWith("HOME=") &&
+    argv[3]!.startsWith("PATH=") &&
+    argv[4]!.startsWith("LANG=") &&
+    argv[5] === "timeout" &&
+    argv[6] === "-k" &&
+    argv[7] === "10" &&
+    /^\d+$/.test(argv[8]!) &&
+    argv[9] === "sh" &&
+    argv[10] === "-c";
+  if (wrapped) return argv[11];
   return argv.join(" ");
 }
 
