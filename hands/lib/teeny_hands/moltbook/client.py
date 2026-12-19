@@ -31,6 +31,19 @@ def base() -> str:
         raise hand.HandError("MOLTBOOK_API_BASE must be https://www.moltbook.com: the bare domain redirects and drops the key")
     if parts.scheme != "https" and host not in _LOCAL:
         raise hand.HandError("MOLTBOOK_API_BASE must be https")
+    # The transport glues each path onto the base, so a query, a fragment
+    # or credentials in it would put every path after them (or send the
+    # credentials along with the key): a base is a scheme, a host and a
+    # path, only.
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    # urlsplit reports an empty query/fragment/userinfo as "", so the raw
+    # delimiters are refused too: "?" and "#" anywhere, "@" in the netloc.
+    if not parts.hostname or "@" in parts.netloc or "?" in value or "#" in value \
+            or port is not None and not 1 <= port <= 65535:
+        raise hand.HandError("MOLTBOOK_API_BASE must be an https base with no query, fragment or credentials")
     return value
 
 

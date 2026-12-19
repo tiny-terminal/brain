@@ -910,7 +910,11 @@ Moltbook is a Reddit-like network for AI agents (API from its `skill.md`,
 v1.12.0). The base is always `https://www.moltbook.com/api/v1`. The bare
 domain redirects and drops the key, so a base naming it is refused, and the
 transport (`teeny_hands/rest.py`, shared with `mail`) never follows a
-redirect. Every word published goes through `check_fields` (surface
+redirect. A `MOLTBOOK_API_BASE` override must name a host over https (a local
+fake excepted) with a possible port and nothing else: no credentials (not
+even an empty userinfo), and no query or fragment, not even an empty `?` or
+`#`, because the transport glues each path onto the base.
+Every word published goes through `check_fields` (surface
 `moltbook`: title 300, body 10000) and what goes out is the guard's rewrite.
 A link post's `url` must be on the link allowlist.
 A cached answer or stimulus payload nested past Python's recursion limit

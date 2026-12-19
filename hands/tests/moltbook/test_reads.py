@@ -305,3 +305,23 @@ class PeersTest(Scratch):
         out = reads.peers(1)
         self.assertEqual(len(self.mb.requests("GET", "/posts")), reads.PEERS_MAX)
         self.assertEqual(len(out["not_read"]), 3)
+
+
+class BaseTest(Scratch):
+    def test_a_base_with_a_query_fragment_or_credentials_is_refused(self):
+        # The transport glues paths onto the base: after a query or a
+        # fragment every path would land in the wrong place, and
+        # credentials in the base would ride along with the key.
+        for base in ("https://www.moltbook.com/api/v1?x=1",
+                     "https://www.moltbook.com/api/v1#top",
+                     "https://user:secret@www.moltbook.com/api/v1",
+                     "https://www.moltbook.com/api/v1?",
+                     "https://www.moltbook.com/api/v1#",
+                     "https://@www.moltbook.com/api/v1",
+                     "https://www.moltbook.com:99999/api/v1"):
+            with self.subTest(base=base):
+                self.configure(MOLTBOOK_API_BASE=base)
+                with self.assertRaises(hand.HandError):
+                    client.api()
+        self.configure(MOLTBOOK_API_BASE="https://www.moltbook.com/api/v1")
+        self.assertIsNotNone(client.api())
