@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Automations, type Exec } from "../../src/cron/automations.js";
 import { createCron, type Cron } from "../../src/cron/index.js";
 import { commandOf, parseSchedule, shellArgv } from "../../src/cron/map.js";
 import type { CoreContext } from "../../src/server/types.js";
@@ -355,5 +356,33 @@ describe("an agent job's run deadline", () => {
   it("is left to OpenClaw's own default when the core has no setting (a bare unit test)", async () => {
     await call("cron_add", agentJob);
     expect(added()).not.toContain("--timeout-seconds");
+  });
+});
+
+describe("an automations answer in no shape I know", () => {
+  const answering = (stdout: string): Automations => {
+    const exec: Exec = async () => ({ code: 0, stdout, stderr: "" });
+    return new Automations("openclaw", {}, exec);
+  };
+
+  it("is not an empty job list or an empty run history", async () => {
+    // Only [] (or an empty jobs/entries list) is none: {} is an answer I
+    // cannot read, and reading it as none would say I have no jobs and no
+    // run ever failed.
+    await expect(answering("{}").list()).rejects.toThrow(/no job list I can read/);
+    await expect(answering('{"jobs": {}}').list()).rejects.toThrow(/no job list I can read/);
+    await expect(answering('{"jobs": [null]}').list()).rejects.toThrow(/no job list I can read/);
+    await expect(answering("").list()).rejects.toThrow(/no job list I can read/);
+    await expect(answering("{}").runs(undefined, 10, 0)).rejects.toThrow(/no run history I can read/);
+    await expect(answering('{"entries": {}}').runs(undefined, 10, 0)).rejects.toThrow(/no run history I can read/);
+    await expect(answering('{"entries": [null]}').runs(undefined, 10, 0)).rejects.toThrow(/no run history I can read/);
+  });
+
+  it("still reads the empty shapes as empty, and a listed job as itself", async () => {
+    await expect(answering("[]").list()).resolves.toEqual([]);
+    await expect(answering('{"jobs": []}').list()).resolves.toEqual([]);
+    await expect(answering('{"jobs": [{"id": "job-1"}]}').list()).resolves.toEqual([{ id: "job-1" }]);
+    await expect(answering("[]").runs(undefined, 10, 0)).resolves.toEqual([]);
+    await expect(answering('{"entries": []}').runs(undefined, 10, 0)).resolves.toEqual([]);
   });
 });

@@ -155,9 +155,18 @@ export class Automations {
   async runs(id: string | undefined, limit: number, offset: number): Promise<OcRun[]> {
     const args = id === undefined ? ["runs", "--all"] : ["runs", id];
     const out = await this.run([...args, "--limit", String(limit), "--offset", String(offset)]);
-    if (Array.isArray(out)) return out as OcRun[];
-    const o = out as { entries?: OcRun[]; runs?: OcRun[]; items?: OcRun[] } | null;
-    return o?.entries ?? o?.runs ?? o?.items ?? [];
+    if (Array.isArray(out)) return checkedRuns(out);
+    if (out && typeof out === "object") {
+      const o = out as { entries?: unknown; runs?: unknown; items?: unknown };
+      for (const rows of [o.entries, o.runs, o.items]) {
+        if (Array.isArray(rows)) return checkedRuns(rows);
+      }
+    }
+    // An answer in no shape I know is not an empty history: read as one, it
+    // would read as a history with no runs in it at all. The empty history
+    // is `[]` (or an empty entries/runs/items list), and only that reads
+    // as none.
+    throw new AutomationsError("openclaw automations runs printed no run history I can read");
   }
 
   /** A `config get` of a dotted path; null when it is unset. */
@@ -173,10 +182,26 @@ export class Automations {
   }
 }
 
+function checkedRuns(rows: unknown[]): OcRun[] {
+  if (rows.some((row) => !row || typeof row !== "object" || Array.isArray(row))) {
+    throw new AutomationsError("openclaw automations runs printed no run history I can read");
+  }
+  return rows as OcRun[];
+}
+
 function unwrapJobs(out: unknown): OcJob[] {
-  if (Array.isArray(out)) return out as OcJob[];
-  if (out && typeof out === "object" && Array.isArray((out as { jobs?: unknown }).jobs)) return (out as { jobs: OcJob[] }).jobs;
-  return [];
+  const jobs = Array.isArray(out)
+    ? out
+    : out && typeof out === "object" && Array.isArray((out as { jobs?: unknown }).jobs)
+      ? ((out as { jobs: unknown[] }).jobs)
+      : undefined;
+  // As with runs: an answer in no shape I know (or a row that is no job) is
+  // not an empty list. Read as one, cron_list would say I have no jobs and
+  // seeding would read every job it already has as missing.
+  if (!jobs || jobs.some((job) => !job || typeof job !== "object" || Array.isArray(job) || typeof (job as { id?: unknown }).id !== "string")) {
+    throw new AutomationsError("openclaw automations list printed no job list I can read");
+  }
+  return jobs as OcJob[];
 }
 
 function unwrapJob(out: unknown): OcJob | null {
