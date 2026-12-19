@@ -134,7 +134,11 @@ def parse_probe(text: str) -> dict[str, Any]:
     if not isinstance(info, dict):
         raise ValueError("ffprobe's answer is not an object")
     streams = [s for s in info.get("streams") or [] if isinstance(s, dict)]
-    video = next((s for s in streams if s.get("codec_type") == "video"), None)
+    # An attached picture is a cover, not the clip's picture: its size and
+    # frame rate are not the film's, and a file with only a cover has none.
+    video = next((s for s in streams if s.get("codec_type") == "video"
+                  and not (isinstance(s.get("disposition"), dict)
+                           and s["disposition"].get("attached_pic") in (1, True))), None)
     if video is None:
         raise ValueError("the clip has no picture")
     width, height = video.get("width"), video.get("height")
@@ -171,7 +175,7 @@ _FILES_ONLY = ["-protocol_whitelist", "file,pipe"]
 
 def ffprobe_argv(ffprobe: str, path: str) -> list[str]:
     return [ffprobe, "-v", "error", *_FILES_ONLY, "-show_entries",
-            "stream=codec_type,width,height,avg_frame_rate,r_frame_rate:format=duration", "-of", "json", path]
+            "stream=codec_type,width,height,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic:format=duration", "-of", "json", path]
 
 
 def scene_argv(ffmpeg: str, src: str) -> list[str]:

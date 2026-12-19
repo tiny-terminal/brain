@@ -173,6 +173,21 @@ class ReadTest(unittest.TestCase):
         self.assertEqual((got["width"], got["height"], got["audio"], got["seconds"]), (1080, 1920, True, 12.48))
         self.assertAlmostEqual(got["fps"], 29.97, places=2)
 
+    def test_a_cover_picture_is_not_the_clips_picture(self):
+        text = ('{"streams":[{"codec_type":"video","width":500,"height":500,"avg_frame_rate":"90000/1",'
+                '"disposition":{"attached_pic":1}},'
+                '{"codec_type":"video","width":1080,"height":1920,"avg_frame_rate":"30/1",'
+                '"disposition":{"attached_pic":0}},{"codec_type":"audio"}],'
+                '"format":{"duration":"12.5"}}')
+        got = shots.parse_probe(text)
+        self.assertEqual((got["width"], got["height"], got["fps"]), (1080, 1920, 30.0))
+        self.assertIn("stream_disposition=attached_pic", shots.ffprobe_argv("ffprobe", "/d/x.mp4")[-4])
+        cover_only = ('{"streams":[{"codec_type":"video","width":500,"height":500,'
+                      '"disposition":{"attached_pic":1}},{"codec_type":"audio"}],'
+                      '"format":{"duration":"12.5"}}')
+        with self.assertRaises(ValueError):
+            shots.parse_probe(cover_only)
+
     def test_a_clip_with_no_picture_or_length_is_not_a_clip(self):
         for text in ('{"streams":[{"codec_type":"audio"}],"format":{"duration":"3"}}',
                      '{"streams":[{"codec_type":"video","width":10,"height":10}],"format":{}}',
