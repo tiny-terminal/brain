@@ -36,8 +36,11 @@ def split(body: Any) -> tuple[Any, dict[str, Any]]:
         fmt = fmt.strip().lower()
     experiment = body.get("experiment")
     if experiment is not None:
-        if isinstance(experiment, str) and experiment.strip().isdecimal():
-            experiment = int(experiment.strip())
-        if isinstance(experiment, bool) or not isinstance(experiment, int) or experiment < 1:
+        # Plain digits only: another script's digits ("١٢") are not an id, and a
+        # run of digits too long for the ledger's INTEGER column is refused here,
+        # before anything is sent, not by sqlite after it.
+        if isinstance(experiment, str) and re.fullmatch(r"[0-9]+", experiment.strip()):
+            experiment = int(experiment.strip()) if len(experiment.strip().lstrip("0")) <= 19 else None
+        if isinstance(experiment, bool) or not isinstance(experiment, int) or not 1 <= experiment <= 2**63 - 1:
             raise hand.HandError('"experiment" is a lab experiment id (a positive whole number)')
     return rest, {"format": fmt, "experiment": experiment}

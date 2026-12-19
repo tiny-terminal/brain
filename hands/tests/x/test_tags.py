@@ -56,6 +56,12 @@ class TagsTest(Scratch):
             publish.post({"anchor": "hn:1", "text": "gm", "experiment": "²"})
         self.assertEqual(self.x.writes(), [])
 
+    def test_an_experiment_id_in_another_scripts_digits_is_an_error_and_nothing_is_sent(self):
+        for bad in ("١٢", "9" * 5000, 2**63):
+            with self.assertRaises(hand.HandError, msg=repr(bad)[:40]):
+                publish.post({"anchor": "hn:1", "text": "gm", "experiment": bad})
+        self.assertEqual(self.x.writes(), [])
+
     def test_an_old_ledger_gains_the_columns_and_keeps_its_rows(self):
         conn = hand.db()
         conn.executescript(
