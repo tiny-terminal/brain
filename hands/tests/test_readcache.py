@@ -61,6 +61,20 @@ class ReadCacheTest(unittest.TestCase):
     def test_a_kind_with_no_ttl_is_still_returned(self):
         self.assertEqual(self.cache.cached("other", (), lambda: {"ok": True}), {"ok": True})
 
+    def test_a_state_path_that_is_not_a_folder_is_a_miss_not_a_failed_read(self):
+        # state/ as a plain file: opening the store raises OSError (from
+        # state_dir's mkdir), not a sqlite error. The cache is a miss and
+        # the service is asked, as the module promises.
+        (self.root / "state").write_text("")
+        calls = []
+
+        def fetch():
+            calls.append(1)
+            return {"ok": True}
+
+        self.assertEqual(self.cache.cached("item", (), fetch), {"ok": True})
+        self.assertEqual(self.cache.cached("item", (), fetch), {"ok": True})
+        self.assertEqual(len(calls), 2)
 
 if __name__ == "__main__":
     unittest.main()
