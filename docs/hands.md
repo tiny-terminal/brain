@@ -2407,6 +2407,8 @@ on `hands/x post`.
 
 ## `build`: Teeny's own clone and the old build ledgers
 
+A build row whose `verified`, `rubric` or `tests` names a key twice is read as unreadable, never on its last value.
+
 The builder (the `builder` agent job, its desk, `bin/build-ship`, the daily
 job, `build-idea`, `pick-request`, `self-improve` and `upstream-pick`) was
 retired on 2026-11-24: the mind ships things itself, as pull requests

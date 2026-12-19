@@ -72,6 +72,24 @@ CREATE TABLE IF NOT EXISTS build_ideas (
 Json = dict[str, Any]
 
 
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A build row naming `verified` twice would be read as verified on its last word."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 def db() -> sqlite3.Connection:
     """hands.db with the builder's tables and the requests in place. A table
     already there is left exactly as it is (CREATE ... IF NOT EXISTS)."""
@@ -83,7 +101,7 @@ def _row(row: sqlite3.Row) -> Json:
     for key in ("verified", "rubric", "tests"):
         if isinstance(out.get(key), str):
             try:
-                out[key] = json.loads(out[key])
+                out[key] = _loads(out[key])
             except ValueError:
                 pass
     return out
