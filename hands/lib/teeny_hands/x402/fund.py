@@ -128,10 +128,14 @@ def _held(balance: Mapping[str, Any], chain: str, asset: str) -> int | None:
     else:
         network = ((balance.get("evm") or {}).get("networks") or {}).get(chain) or {}
         entry = network.get(asset.lower())
-    try:
-        return int(entry["raw"]) if isinstance(entry, Mapping) else None
-    except (KeyError, TypeError, ValueError):
-        return None
+    # Plain atomic units only: int() also reads "1_0" as 10, truncates
+    # 1.9 to 1, reads True as 1 and keeps a negative balance.
+    raw = entry.get("raw") if isinstance(entry, Mapping) else None
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return raw if raw >= 0 else None
+    if isinstance(raw, str) and raw.isascii() and raw.isdigit() and len(raw) <= 78:
+        return int(raw)
+    return None
 
 
 def _keep(asset: str, found: settings.Fund, the_caps: Any) -> int:
