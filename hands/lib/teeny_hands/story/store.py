@@ -75,6 +75,24 @@ REF_CHARS = 300
 SEED_FILE = Path("narrative") / "STORYLINES.toml"
 
 
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A beat's refs naming a source twice would be told from its last source."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
 def db() -> sqlite3.Connection:
     return hand.open_db(SCHEMA)
 
@@ -176,7 +194,7 @@ def seed() -> Json:
 
 def _beat(row: sqlite3.Row) -> Json:
     try:
-        refs = json.loads(row["refs"] or "[]")
+        refs = _loads(row["refs"] or "[]")
     except (ValueError, RecursionError):
         # Unparseable, or nested too deeply to parse: no refs it can name.
         refs = []
