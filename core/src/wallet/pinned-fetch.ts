@@ -34,6 +34,13 @@ export function pinnedFetch(url: string, init: RequestInit, addresses: readonly 
     return Promise.reject(new Error("the Host header does not match the request URL"));
   }
   headers.host = target.host;
+  // A fetch body can be more than a string (bytes, a form, a stream). Only the
+  // shapes written out below go on the wire; anything else is refused here,
+  // before connecting, rather than sent as an empty request that still pays.
+  const body = init.body;
+  if (body !== undefined && body !== null && typeof body !== "string" && !(body instanceof Uint8Array) && !(body instanceof ArrayBuffer)) {
+    return Promise.reject(new Error("the request body is not one I can send as it stands"));
+  }
   return new Promise((resolve, reject) => {
     const request = client.request(
       target,
@@ -81,7 +88,8 @@ export function pinnedFetch(url: string, init: RequestInit, addresses: readonly 
       },
     );
     request.on("error", reject);
-    if (typeof init.body === "string") request.write(init.body);
+    if (typeof body === "string" || body instanceof Uint8Array) request.write(body);
+    else if (body instanceof ArrayBuffer) request.write(Buffer.from(body));
     request.end();
   });
 }

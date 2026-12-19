@@ -483,6 +483,23 @@ describe("review fixes: pinnedFetch", () => {
     }
   });
 
+  it("sends a byte body whole, and refuses a body it cannot send instead of dropping it", async () => {
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => res.end(Buffer.concat(chunks)));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as { port: number }).port;
+    try {
+      const ok = await pinnedFetch(`http://good.invalid:${port}/x`, { method: "POST", body: new TextEncoder().encode("paid for") }, ["127.0.0.1"]);
+      expect(await ok.text()).toBe("paid for");
+      await expect(pinnedFetch(`http://good.invalid:${port}/x`, { method: "POST", body: new URLSearchParams({ a: "1" }) }, ["127.0.0.1"])).rejects.toThrow(/request body/);
+    } finally {
+      server.close();
+    }
+  });
+
   it("rejects, instead of throwing in an event handler, when the server answers a status Response() refuses", async () => {
     const { createServer: raw } = await import("node:net");
     const server = raw((socket) => {
