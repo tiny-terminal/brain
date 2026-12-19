@@ -55,10 +55,20 @@ REFUSED_SKIP_NOTE = ("Your memory page is not a carrier: it says what you decide
                      "must name a file in this repository that runs.")
 
 
+#: A build phrase said as a refusal ("don't build a tool", "never make a
+#: renderer", "not going to build a script") is a "don't do X" rule, not
+#: something to build: the negation stands immediately before the phrase.
+_NEGATED_BEFORE = re.compile(
+    r"(?:\b(?:don['’]t|do not|never|won['’]t|can['’]t|cannot|shouldn['’]t|mustn['’]t)"
+    r"(?:\s+ever)?|\bnot(?:\s+going\s+to)?|\bno\s+need\s+to)\s*$", re.I)
+
+
 def is_build_intent(text: str) -> bool:
     """Whether TEXT, an item of the memory page, says its author will build
     a thing."""
-    return bool(BUILD_INTENT.search(" ".join(str(text or "").split())))
+    flat = " ".join(str(text or "").split())
+    return any(not _NEGATED_BEFORE.search(flat[:match.start()])
+               for match in BUILD_INTENT.finditer(flat))
 
 
 def _first_path(where: object) -> str:

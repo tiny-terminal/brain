@@ -80,6 +80,16 @@ class BuildIntent(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertTrue(wr.is_build_intent(text))
 
+    def test_a_refusal_to_build_is_not_intent(self):
+        # A "don't do X" rule names the same tool a want would; read as a
+        # want, it goes to the wants lane instead of standing as a rule.
+        for text in ("don't build a tool for this; use the hand", "never make a renderer",
+                     "i won't build a script for that", "i will not build a tool",
+                     "i am not going to build a tool", "no need to make a bot"):
+            with self.subTest(text=text):
+                self.assertFalse(wr.is_build_intent(text))
+        self.assertTrue(wr.is_build_intent("don't build a tool; i will build a renderer instead"))
+
     def test_the_words_alone_are_not_intent(self):
         for text in ("the build is green", "she will build a case", "my own scheduled bridge job", ""):
             with self.subTest(text=text):
