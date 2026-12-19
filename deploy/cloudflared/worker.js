@@ -14,6 +14,43 @@
 
 const PATH = "/api/webhooks/x"
 
+// The most of a delivery I read: xhook's own cap (MAX_BODY in
+// hands/lib/teeny_hands/x/webhook.py), which refuses a longer body with a
+// 413. Reading the whole body first, as arrayBuffer() does, would let a
+// delivery far past that cap fill this Worker's memory before xhook ever
+// got to refuse it, so I stop at the cap here and refuse it the same way.
+const MAX_BODY = 1024 * 1024
+
+// The request body byte for byte, or null when it runs past MAX_BODY.
+async function readBody(request) {
+  if (request.body === null) return new ArrayBuffer(0)
+  const reader = request.body.getReader()
+  const chunks = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.byteLength
+    if (total > MAX_BODY) {
+      try {
+        await reader.cancel()
+      } catch {
+        // A reader that will not cancel cleanly does not change my answer:
+        // the delivery is already past my cap, so I still refuse it.
+      }
+      return null
+    }
+    chunks.push(value)
+  }
+  const body = new Uint8Array(total)
+  let at = 0
+  for (const chunk of chunks) {
+    body.set(chunk, at)
+    at += chunk.byteLength
+  }
+  return body.buffer
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url)
@@ -26,7 +63,8 @@ export default {
       const value = request.headers.get(name)
       if (value !== null) headers.set(name, value)
     }
-    const body = request.method === "POST" ? await request.arrayBuffer() : undefined
+    const body = request.method === "POST" ? await readBody(request) : undefined
+    if (body === null) return new Response("too large\n", { status: 413 })
     try {
       return await env.XHOOK.fetch(`http://xhook${PATH}${url.search}`, { method: request.method, headers, body })
     } catch {
