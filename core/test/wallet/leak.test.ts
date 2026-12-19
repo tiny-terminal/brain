@@ -215,6 +215,16 @@ describe("no method, error, log or file ever carries key material", () => {
     });
   });
 
+  it("scrubs the whole phrase even when one of its words was tracked first", async () => {
+    await withSecretScope(async () => {
+      trackSecret(PHRASE.split(" ")[0] as string);
+      trackSecret(PHRASE);
+      const err = safeError(new Error(`rpc exploded while handling ${PHRASE} and more`));
+      expect(err.message).not.toContain(PHRASE.split(" ").slice(1).join(" "));
+      expect(err.message).toContain("[redacted]");
+    });
+  });
+
   it("scrubs a phrase that straddles the 500th character, and forgets it when the call ends", async () => {
     await withSecretScope(async () => {
       trackSecret(PHRASE);

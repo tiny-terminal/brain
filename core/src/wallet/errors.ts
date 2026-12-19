@@ -66,7 +66,9 @@ export function trackSecret(text: string): void {
 
 export function scrub(text: string): string {
   let out = text;
-  for (const secret of scope.getStore() ?? []) {
+  // Longest first: a phrase and its own words are both tracked, and cutting a
+  // word out first would break the phrase so the rest of it no longer matches.
+  for (const secret of [...(scope.getStore() ?? [])].sort((a, b) => b.length - a.length)) {
     if (out.includes(secret)) out = out.split(secret).join("[redacted]");
   }
   return out;
