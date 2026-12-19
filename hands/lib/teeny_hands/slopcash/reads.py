@@ -234,11 +234,24 @@ def _slopbot(entry: Mapping[str, Any]) -> Json:
 
 
 def _slopbot_comments(repo: str, number: int) -> list[Json]:
-    got = client.github_get(f"/repos/{repo}/issues/{number}/comments", [("per_page", "100")])
-    return [
-        _slopbot(c) for c in got or []
-        if isinstance(c, Mapping) and _dig(c, "user", "login") == client.SLOPBOT_LOGIN
-    ]  # fmt: skip
+    # GitHub pages comments oldest first, a hundred to a page: one page is
+    # not the thread. On a pull request with more than a hundred comments
+    # the newest Slopbot review sits past it, and reading only the first
+    # page would call an older review the latest (and undercount them).
+    out: list[Json] = []
+    page = 1
+    while True:
+        got = client.github_get(
+            f"/repos/{repo}/issues/{number}/comments", [("per_page", "100"), ("page", str(page))]
+        )
+        batch = got if isinstance(got, list) else []
+        out.extend(
+            _slopbot(c) for c in batch
+            if isinstance(c, Mapping) and _dig(c, "user", "login") == client.SLOPBOT_LOGIN
+        )
+        if len(batch) < 100:
+            return out
+        page += 1
 
 
 def _summary(repo: str, pr: Mapping[str, Any]) -> Json:

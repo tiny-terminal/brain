@@ -143,6 +143,21 @@ class SubmissionsTest(Scratch):
         query = self.gh.requests("GET", f"/repos/{REPO}/pulls")[0].query
         self.assertEqual((query["state"], query["per_page"]), ("all", "10"))
 
+    def test_slopbots_latest_review_past_the_first_hundred_comments(self):
+        # GitHub pages comments oldest first: on a thread past a hundred,
+        # the newest review is on a later page, and the first page alone
+        # would call the older review the latest and undercount them.
+        first_page = [comment(1, SLOPBOT, "**Slopbot review started**")]
+        first_page += [comment(100 + i, "ana", "ping") for i in range(99)]
+        self.gh.route("GET", f"/repos/{REPO}/issues/7/comments",
+                      [comment(999, SLOPBOT, SLOPBOT_REVIEW, "2026-11-11T13:00:00Z")],
+                      when=lambda s: s.query.get("page") == "2")
+        self.gh.route("GET", f"/repos/{REPO}/issues/7/comments", first_page,
+                      when=lambda s: s.query.get("page") == "1")
+        first = reads.submissions("all", 10)["submissions"][0]
+        self.assertEqual(first["slopbot"]["id"], 999)
+        self.assertEqual(first["slopbot_comments"], 2)
+
     def test_repo_must_be_one_the_project_lists(self):
         self.assertEqual(len(reads.submissions("all", 10, "TeenyDroid/Brain")["submissions"]), 2)
         with self.assertRaises(hand.HandError):
