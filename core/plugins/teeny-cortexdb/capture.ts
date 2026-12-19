@@ -50,11 +50,15 @@ export function lastExchange(messages: readonly unknown[]): { user: string; assi
 
 /** `User: ...` and `Assistant: ...` cut so the pair fits `maxChars`, the user's share a third. */
 export function composeTurn(user: string, assistant: string, maxChars: number): string {
-  const userRoom = Math.floor(maxChars / 3);
-  const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, Math.max(0, n - 1))}…` : s);
+  const cap = Number.isFinite(maxChars) ? Math.max(0, Math.floor(maxChars)) : 0;
+  const userRoom = Math.floor(cap / 3);
+  // No room means no text, not an ellipsis: a cap under the labels' own
+  // length (a small capture.maxChars, less the agent prefix) used to come
+  // back longer than the cap it was cut to.
+  const cut = (s: string, n: number): string => (n <= 0 ? "" : s.length > n ? `${s.slice(0, n - 1)}…` : s);
   const u = cut(user, userRoom);
-  const a = cut(assistant, maxChars - u.length - 20);
-  return `User: ${u}\nAssistant: ${a}`;
+  const a = cut(assistant, cap - u.length - 20);
+  return `User: ${u}\nAssistant: ${a}`.slice(0, cap);
 }
 
 export class Capturer {

@@ -320,6 +320,10 @@ describe("auto-capture", () => {
     expect(lastExchange([{ role: "assistant", content: "orphan" }])).toBeUndefined();
     expect(lastExchange([null, 5, "x"])).toBeUndefined();
     expect(composeTurn("u".repeat(900), "a".repeat(900), 600).length).toBeLessThanOrEqual(600);
+    // A cap under the labels' own length is still a cap, not a floor.
+    for (const cap of [0, 5, 10, 19, 20, 30]) {
+      expect(composeTurn("u".repeat(50), "a".repeat(50), cap).length).toBeLessThanOrEqual(cap);
+    }
   });
 });
 
