@@ -176,7 +176,15 @@ def top(slot: str | None, limit: int, leading: int, most_posts: int, fresh: bool
             kept = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError):
             kept = None
-        if isinstance(kept, dict) and isinstance(kept.get("stories"), list) and kept["stories"]:
+        # A kept file is only this slot's leaderboard when it says so
+        # and its stories are stories: a list holding anything else, or
+        # another slot's answer under this key, is the wrong shape and
+        # reads fresh, like a stories that is not a list at all.
+        if isinstance(kept, dict) and kept.get("key") == key and isinstance(kept.get("stories"), list) \
+                and kept["stories"] and all(
+                    isinstance(s, dict) and all(isinstance(s.get(f), str) and s[f]
+                                                for f in ("id", "cluster", "title"))
+                    for s in kept["stories"]):
             return {**kept, "cached": True}
     stories: dict[str, Json] = {}
     unavailable: list[Json] = []

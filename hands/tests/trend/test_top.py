@@ -82,7 +82,10 @@ class TopTest(Scratch):
     def test_a_cache_nested_too_deeply_or_with_the_wrong_shape_is_read_fresh(self):
         cache = self.root / "state" / "trend" / "top" / "k.json"
         cache.parent.mkdir(parents=True)
-        for kept in ("[" * 10000 + "]" * 10000, '{"stories": "not-a-list"}'):
+        for kept in ("[" * 10000 + "]" * 10000, '{"stories": "not-a-list"}',
+                     '{"key": "k", "stories": [123]}',
+                     '{"key": "k", "stories": [{"id": "s9"}]}',
+                     '{"key": "other", "stories": [{"id": "s9", "cluster": "c", "title": "t"}]}'):
             cache.write_text(kept)
             got = top.top("k", 10, 1, 3)
             self.assertFalse(got["cached"])
