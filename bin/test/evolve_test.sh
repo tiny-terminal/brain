@@ -281,6 +281,27 @@ assert "evolve" in brain and "evolve-credit" in brain and "evolve-watch" not in 
 assert "evolve" not in pinned and "evolve-credit" not in pinned and "evolve-watch" in pinned' "$repo/brain/cron.toml" "$repo/evals/cron.pinned.toml"
 check "and the schedule passes seed-cron --check" env -u TEENY_ROOT "$repo/bin/seed-cron" --check --file "$repo/brain/cron.toml"
 
+
+check "x outcomes count every post and reply in the window, not a capped sample" python3 -c 'import sqlite3, sys, tempfile
+from pathlib import Path
+sys.path.insert(0, sys.argv[1] + "/bin/lib")
+import evolve_evidence as ev
+with tempfile.TemporaryDirectory() as d:
+    path = Path(d) / "hands.db"
+    conn = sqlite3.connect(path)
+    conn.executescript("CREATE TABLE x_posts(id TEXT, kind TEXT, text TEXT, created_at REAL, in_reply_to TEXT);"
+                       "CREATE TABLE x_mentions(id TEXT, conversation_id TEXT, author_id TEXT, seen_at REAL);"
+                       "CREATE TABLE x_post_metrics(post_id TEXT, likes INT, reposts INT, quotes INT,"
+                       " impressions INT, checkpoint INT);")
+    conn.executemany("INSERT INTO x_posts VALUES (?, ?, ?, ?, NULL)",
+                     [(str(i), "post", "t", 1000 + i) for i in range(61)])
+    conn.executemany("INSERT INTO x_posts VALUES (?, ?, ?, ?, NULL)",
+                     [("r" + str(i), "reply", "t", 2000 + i) for i in range(201)])
+    conn.commit(); conn.close()
+    out = ev.x_outcomes(ev.Ledgers(path), 0, 100000)
+    assert out["posts"]["made"] == 61 and out["posts"]["drew_nobody"] == 61, out["posts"]
+    assert out["replies"]["made"] == 201, out["replies"]' "$repo"
+
 if [ "$failures" -gt 0 ]; then
   printf '%d failure(s)\n' "$failures" >&2
   exit 1

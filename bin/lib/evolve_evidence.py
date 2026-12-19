@@ -129,11 +129,11 @@ def x_outcomes(db: Ledgers, since: float, now: float) -> Json | None:
     """Teeny's own posts and replies on X in the window, and who answered.
     A reply to a post lands in x_mentions with the post as its conversation."""
     posts = db.rows("SELECT id, kind, text, created_at FROM x_posts WHERE created_at >= ? AND kind IN ('post', 'quote') "
-                    "ORDER BY created_at DESC LIMIT 60", (since,))
+                    "ORDER BY created_at DESC", (since,))
     replies = db.rows(
         "SELECT p.id, p.text, p.created_at, m.conversation_id, m.author_id, m.id AS mention FROM x_posts p "
         "LEFT JOIN x_mentions m ON m.id = p.in_reply_to WHERE p.kind = 'reply' AND p.created_at >= ? "
-        "ORDER BY p.created_at DESC LIMIT 200", (since,))
+        "ORDER BY p.created_at DESC", (since,))
     if not posts and not replies:
         return None
     counted = _x_counted(db)
