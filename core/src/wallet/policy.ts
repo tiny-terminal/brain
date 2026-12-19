@@ -200,6 +200,15 @@ function capMatches(c: AssetCap, a: { chain: string; evmNetwork?: string | undef
 
 export const RPC_ORIGIN = { label: "interactive", class: "rpc" } as const;
 
+/** A plain decimal amount: leading zeros do not count toward the significant-digit limit. */
+function plainAmount(raw: string, maxSignificant = 78): bigint | undefined {
+  const text = raw.trim();
+  if (!/^\d+$/.test(text)) return undefined;
+  const significant = text.replace(/^0+/, "");
+  if (significant.length > maxSignificant) return undefined;
+  return significant === "" ? 0n : BigInt(significant);
+}
+
 /**
  * Decide whether QUOTE may execute. Throws the refusal (message starts with
  * WALLET_POLICY_REFUSED:) naming the cap and the amounts.
@@ -210,8 +219,11 @@ export function evaluateTransfer(policy: WalletPolicy, quote: TransferFacts, rec
   if (!matching) {
     throw refusal("asset_not_allowed", `${quote.assetSymbol} on ${quote.chain} is not in the wallet policy's asset allowlist`);
   }
-  if (!/^\s*\d+\s*$/.test(quote.amountRaw)) throw refusal("per_transaction", "the quote amount is not an integer");
-  const amount = BigInt(quote.amountRaw.trim());
+  const amount = plainAmount(quote.amountRaw);
+  if (amount === undefined) throw refusal("per_transaction", "the quote amount is not an integer");
+  if (quote.chain.toLowerCase() === "evm" && amount > (1n << 256n) - 1n) {
+    throw refusal("per_transaction", "the quote amount exceeds the EVM u256 maximum");
+  }
   const symbol = quote.assetSymbol;
   if (matching.perTxMaxRaw !== undefined && amount > matching.perTxMaxRaw) {
     throw refusal("per_transaction", `${amount} ${symbol} (atomic) exceeds the per-transaction cap of ${matching.perTxMaxRaw}`);
@@ -299,7 +311,7 @@ export interface MintTotal {
 }
 
 export function mintAmount(total: MintTotal): bigint {
-  return /^\s*\d+\s*$/.test(total.amountRaw) ? BigInt(total.amountRaw.trim()) : (1n << 128n) - 1n;
+  return plainAmount(total.amountRaw) ?? 10n ** 78n;
 }
 
 export interface ProgramSummaryFacts {
@@ -314,7 +326,8 @@ export function checkDeclared(summary: { totals: MintTotal[] }, declared: MintTo
   for (const debit of declared) {
     if (seen.includes(debit.mint)) throw refusal("transaction_not_allowed", `mint ${debit.mint} is declared twice`);
     seen.push(debit.mint);
-    if (!/^\d+$/.test(debit.amountRaw.trim()) || BigInt(debit.amountRaw.trim()) > 0xffffffffffffffffn) {
+    const declaredAmount = plainAmount(debit.amountRaw, 20);
+    if (declaredAmount === undefined || declaredAmount > 0xffffffffffffffffn) {
       throw refusal("transaction_not_allowed", `the declared amount of mint ${debit.mint} is not a whole number of atomic units`);
     }
   }
