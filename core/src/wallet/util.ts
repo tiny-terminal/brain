@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
@@ -142,9 +142,24 @@ export async function withFileLock<T>(file: string, body: () => Promise<T> | T):
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
   }
+  // A body that runs past the stale horizon must not look dead: refresh the
+  // lock's mtime while I hold it, or another process reclaims it mid-body and
+  // two holders run at once. Only ever touch a lock still carrying my token.
+  const heartbeat = setInterval(() => {
+    try {
+      if (readFileSync(lock, "utf8") === token) {
+        const now = new Date();
+        utimesSync(lock, now, now);
+      }
+    } catch {
+      /* already gone */
+    }
+  }, 20_000);
+  heartbeat.unref?.();
   try {
     return await body();
   } finally {
+    clearInterval(heartbeat);
     try {
       if (readFileSync(lock, "utf8") === token) rmSync(lock, { force: true });
     } catch {

@@ -1,8 +1,8 @@
 // Regression tests for the CodeRabbit review of #623: file helpers, ledger readers and EVM nonce ordering.
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { privateKeyToAccount } from "viem/accounts";
 import { signAndBroadcast } from "../../src/wallet/evm-chain.js";
 import { SpendLedger } from "../../src/wallet/ledger.js";
@@ -83,6 +83,25 @@ describe("withFileLock", () => {
     });
     expect(ran).toBe(true);
     expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it("keeps my lock fresh while my body runs past the stale horizon", async () => {
+    vi.useFakeTimers();
+    try {
+      const dir = tmp();
+      const file = join(dir, "f.json");
+      let release!: () => void;
+      const held = withFileLock(file, () => new Promise<void>((resolve) => { release = resolve; }));
+      await vi.advanceTimersByTimeAsync(0);
+      const before = statSync(`${file}.lock`).mtimeMs;
+      await vi.advanceTimersByTimeAsync(45_000);
+      expect(statSync(`${file}.lock`).mtimeMs).toBeGreaterThan(before);
+      release();
+      await held;
+      expect(readdirSync(dir)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not take a fresh lock another process holds", async () => {
