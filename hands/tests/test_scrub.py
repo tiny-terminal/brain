@@ -31,6 +31,14 @@ class ScrubTest(unittest.TestCase):
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
 
+    def test_ssh_fingerprint_is_taken_out(self):
+        self.assertEqual(scrub('key SHA256:Ab3dEf6hIjKlMnOpQrStUv+WxYz0123456789/AbCdE ok'), 'key [redacted] ok')
+        self.assertEqual(scrub('key SHA256:Ab3dEf6hIjKlMnOpQrStUv+WxYz0123456789/AbCdE= ok'), 'key [redacted] ok')
+        self.assertEqual(scrub('key SHA256:short ok'), 'key SHA256:short ok')
+        self.assertEqual(scrub('key sha256:Ab3dEf6hIjKlMnOpQrStUv+WxYz0123456789/AbCdE ok'), 'key sha256:Ab3dEf6hIjKlMnOpQrStUv+WxYz0123456789/AbCdE ok')
+        self.assertEqual(scrub('key SHA1:Ab3dEf6hIjKlMnOpQrStUv+WxYz0123456789/AbCdE ok'), 'key SHA1:Ab3dEf6hIjKlMnOpQrStUv+WxYz0123456789/AbCdE ok')
+        self.assertEqual(scrub('key SHA256:Ab3dEf6hIjKlMnOpQrStUv+WxYz0123456789/AbCdEf ok'), 'key SHA256:Ab3dEf6hIjKlMnOpQrStUv+WxYz0123456789/AbCdEf ok')
+
 
 if __name__ == "__main__":
     unittest.main()
