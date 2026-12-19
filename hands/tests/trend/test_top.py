@@ -198,6 +198,22 @@ class StoryTest(Scratch):
             got = top.story(cluster(7), 10)
         self.assertLessEqual(len(got["story"]["title"]), 300)
 
+    def test_a_story_post_or_head_carrying_a_slur_in_its_kind_or_id_is_dropped(self):
+        # A post's words and its author's name are screened, and so are
+        # the head's title and topic; the post's kind and the head's id
+        # are Digg's text too and carried a slur past the same screen.
+        self.sources(7, post("Ana", "a fine post", kind="retards"),
+                     post("Bo", "another fine post"))
+        got = top.story(cluster(7), 10)
+        self.assertEqual([p["by"] for p in got["posts"]], ["Bo"])
+        self.assertEqual(got["dropped_by_screen"], 1)
+        meta = {"clusterUrlId": "retards-on-stage", "title": "a story",
+                "topic": "ai", "url": "https://digg.com/ai/s7", "count": 0}
+        with unittest.mock.patch.object(digg, "posts", return_value=(meta, [])):
+            got = top.story(cluster(7), 10)
+        self.assertNotIn("id", got["story"])
+        self.assertEqual(got["dropped_by_screen"], 1)
+
     def test_a_story_is_named_by_its_uuid(self):
         with self.assertRaises(hand.HandError):
             top.story("s7", 10)

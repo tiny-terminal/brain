@@ -227,7 +227,11 @@ def story(cluster: str, most: int) -> Json:
         post = post_row(row)
         if not post:
             continue
-        if not _screened(post["text"], post.get("by", "")):
+        # A post is its kind as well as its words and its author's name:
+        # the kind is Digg's text too, cleaned and clipped like the rest,
+        # so it goes through the same screen instead of carrying a slur
+        # past it in a field nobody reads as words.
+        if not _screened(post["text"], post.get("by", ""), post["kind"]):
             dropped += 1
             continue
         out.append(post)
@@ -245,7 +249,7 @@ def story(cluster: str, most: int) -> Json:
             head[name] = cleaned
     if isinstance(meta.get("count"), int) and not isinstance(meta.get("count"), bool):
         head["sources"] = meta["count"]
-    for name in ("title", "topic"):
+    for name in ("id", "title", "topic"):
         if name in head and not _screened(head[name]):
             head.pop(name)
             dropped += 1
