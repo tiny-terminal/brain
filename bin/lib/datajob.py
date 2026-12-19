@@ -44,6 +44,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -63,6 +64,9 @@ FOLDER = "datajobs"
 MAX_SCRIPT = 64 * 1024
 MAX_STDIN = 256 * 1024
 MAX_STDOUT = 20_000
+#: Stderr is only ever quoted back 300 characters; a job may log more than
+#: that on its way to a good answer, but not without bound.
+MAX_STDERR = 1_000_000
 MAX_SECS = 60
 #: The exit a jail that could not be set up leaves.
 JAIL_FAILED = 97
@@ -152,6 +156,67 @@ def script_path(brain: Path, name: str) -> Path:
     return brain / FOLDER / f"{name}.py"
 
 
+def _run_capped(scratch: Path, stdin: str, env: dict, abi: int, timeout: float):
+    """The job, with its output held to the caps while it runs, not after.
+
+    Capturing through a pipe reads every byte into this process first: a job
+    printing without end grew the parent past 2 GB in three seconds before
+    the timeout, and the MAX_STDOUT check only ever saw what survived. The
+    streams land in files beside the scratch folder instead (the jail lets
+    the job write only inside scratch, so it cannot truncate its own
+    capture), and a stream past its cap stops the job there. Returns
+    (exit, stdout, stderr, flooded) with flooded naming the stream that
+    broke its cap, or None.
+    """
+    # Four bytes a character at most: past that, stdout is over MAX_STDOUT
+    # characters however it decodes, and it cannot shrink again.
+    caps = {"stdout": MAX_STDOUT * 4, "stderr": MAX_STDERR}
+    files = {}
+    try:
+        for stream in ("stdin", "stdout", "stderr"):
+            fd, path = tempfile.mkstemp(prefix=f"datajob-{stream}-", dir=scratch.parent)
+            files[stream] = (fd, Path(path))
+        os.write(files["stdin"][0], stdin.encode("utf-8"))
+        os.lseek(files["stdin"][0], 0, os.SEEK_SET)
+        proc = subprocess.Popen([sys.executable, "-I", "-B", "job.py"], cwd=scratch, env=env,
+                                stdin=files["stdin"][0], stdout=files["stdout"][0],
+                                stderr=files["stderr"][0],
+                                preexec_fn=lambda: _jail(str(scratch), abi), start_new_session=True)
+        def over_cap():
+            return next((stream for stream, cap in caps.items()
+                         if os.fstat(files[stream][0]).st_size > cap), None)
+
+        flooded = None
+        deadline = time.monotonic() + timeout
+        while proc.poll() is None:
+            flooded = over_cap()
+            if flooded or time.monotonic() >= deadline:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    # It exited between the poll and the kill: there is no
+                    # group left to stop, and its own exit is the result.
+                    proc.wait()
+                    break
+                proc.wait()
+                if not flooded:
+                    raise subprocess.TimeoutExpired(proc.args, timeout)
+                break
+            time.sleep(0.02)
+        # A job can flood a stream and exit inside one poll interval, so
+        # the caps are measured once more on what it actually left.
+        flooded = flooded or over_cap()
+        read = {}
+        for stream, cap in caps.items():
+            os.lseek(files[stream][0], 0, os.SEEK_SET)
+            read[stream] = os.read(files[stream][0], cap + 4).decode("utf-8", "replace")
+        return proc.returncode, read["stdout"], read["stderr"], flooded
+    finally:
+        for fd, path in files.values():
+            os.close(fd)
+            path.unlink(missing_ok=True)
+
+
 def run(brain: Path, name: str, stdin: str, timeout: float = MAX_SECS) -> Json:
     """`{ok, output?, error?, killed?, exit?}`. `output` is the script's JSON."""
     if not NAME.fullmatch(name):
@@ -173,24 +238,24 @@ def run(brain: Path, name: str, stdin: str, timeout: float = MAX_SECS) -> Json:
         shutil.copyfile(script, scratch / "job.py")
         env = {"PATH": "/usr/bin:/bin", "HOME": str(scratch), "TMPDIR": str(scratch), "LANG": "C.UTF-8"}
         try:
-            proc = subprocess.run([sys.executable, "-I", "-B", "job.py"], cwd=scratch, env=env, input=stdin,
-                                  capture_output=True, text=True, timeout=timeout,
-                                  preexec_fn=lambda: _jail(str(scratch), abi), start_new_session=True)
+            exit_code, stdout, stderr, flooded = _run_capped(scratch, stdin, env, abi, timeout)
         except subprocess.TimeoutExpired:
             out["error"] = f"stopped after {int(timeout)} s"
         else:
-            out["exit"] = proc.returncode
-            if proc.returncode == JAIL_FAILED:
-                out["error"] = "the jail could not be set up; nothing ran"
-            elif proc.returncode == -31:  # SIGSYS: the seccomp filter
-                out.update(killed=True, error="killed: it tried to open a network socket")
-            elif proc.returncode != 0:
-                out["error"] = f"exited {proc.returncode}: {proc.stderr.strip()[-300:]}"
-            elif len(proc.stdout) > MAX_STDOUT:
+            out["exit"] = exit_code
+            if flooded == "stdout" or len(stdout) > MAX_STDOUT:
                 out["error"] = f"its output is over {MAX_STDOUT} characters"
+            elif flooded == "stderr":
+                out["error"] = f"its error output is over {MAX_STDERR} bytes"
+            elif exit_code == JAIL_FAILED:
+                out["error"] = "the jail could not be set up; nothing ran"
+            elif exit_code == -31:  # SIGSYS: the seccomp filter
+                out.update(killed=True, error="killed: it tried to open a network socket")
+            elif exit_code != 0:
+                out["error"] = f"exited {exit_code}: {stderr.strip()[-300:]}"
             else:
                 try:
-                    out.update(ok=True, output=json.loads(proc.stdout))
+                    out.update(ok=True, output=json.loads(stdout))
                 except (ValueError, RecursionError):
                     # json recurses per level: an output nested too deeply
                     # is a RecursionError, not a ValueError, and it is
