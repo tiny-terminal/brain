@@ -51,7 +51,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from clean import CHAT_PROMPTS, SYSTEM, explicit, harmful, keep, lr_at, with_system  # noqa: E402
+from clean import CHAT_PROMPTS, SYSTEM, checkpoint_fits, explicit, harmful, keep, lr_at, unfrozen_layers, with_system  # noqa: E402
 
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
@@ -62,6 +62,9 @@ BOOKS, CHAT, OUT = os.environ["BOOKS"], os.environ["CHAT"], os.environ["OUT"]
 EXTRA = os.environ.get("EXTRA", "")
 THREADS = int(os.environ.get("THREADS", "16"))
 UNFROZEN = int(os.environ.get("UNFROZEN", "12"))
+if UNFROZEN < 0:
+    sys.exit(f"UNFROZEN must be 0 or more, not {UNFROZEN}: it counts the last blocks that train, "
+             "and 0 trains only the final norm")
 SEQ, BS = int(os.environ.get("SEQ", "512")), int(os.environ.get("BS", "8"))
 CHAT_BS = int(os.environ.get("CHAT_BS", str(2 * BS)))  # pairs are short (<= 384 tokens), so twice the book batch
 LR1, LR2 = float(os.environ.get("LR1", "5e-5")), float(os.environ.get("LR2", "5e-5"))
@@ -263,7 +266,7 @@ def eval_chat(model):
 model = AutoModelForCausalLM.from_pretrained(BASE, dtype=torch.float32)
 for p in model.parameters():
     p.requires_grad = False
-for module in list(model.model.layers[-UNFROZEN:]) + [model.model.norm]:
+for module in unfrozen_layers(model.model.layers, UNFROZEN) + [model.model.norm]:
     for p in module.parameters():
         p.requires_grad = True
 names = [n for n, p in model.named_parameters() if p.requires_grad]
@@ -285,7 +288,14 @@ def restore(snap):
 state_path = f"{OUT}/state.pt"
 if os.path.exists(state_path):
     st = torch.load(state_path, weights_only=True)  # tensors and plain values only: no pickled code runs
-    if st.get("fingerprint") != FINGERPRINT:
+    # The fingerprint hashes the UNFROZEN count, not what it selects: a
+    # checkpoint from before UNFROZEN=0 meant no blocks trained every
+    # block under this same fingerprint, and restore() would copy those
+    # weights into a zero-block run and export them as one. The saved
+    # names must be exactly the names this run trains, in both snapshots,
+    # or the checkpoint is refused like any other run's state.
+    saved = [st.get("weights"), st.get("best_snap")]
+    if st.get("fingerprint") != FINGERPRINT or any(s is not None and not checkpoint_fits(s, names) for s in saved):
         sys.exit(f"{state_path} is from a run with other inputs (base, layers, books or chat changed); "
                  "move it away to start fresh, or put the old inputs back to resume")
     restore(st["weights"])

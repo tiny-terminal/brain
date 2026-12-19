@@ -7,6 +7,11 @@
   tokenizer is mostly digits: "gm. " came back as citation numbers.
 - `first_line`, `first_sentence`, `sentences`: cutting a sample down.
 - `lr_at`: warmup, then cosine to a tenth of the peak.
+- `unfrozen_layers(layers, count)`: the last COUNT blocks train. Zero is
+  none of them, never all of them: `layers[-0:]` is the whole list.
+- `checkpoint_fits(saved, trainable)`: a saved checkpoint holds exactly the
+  parameter names this run trains, so a checkpoint from another layer
+  selection is refused instead of resumed.
 - `SYSTEM`, `with_system(template)`: the embryo is a chat model; its template's
   default system line becomes "you are teeny.", so a caller who sends no system
   message still gets me.
@@ -61,6 +66,32 @@ def lr_at(step: int, steps: int, peak: float, warmup: int = 30) -> float:
         return peak * step / warmup
     done = (step - warmup) / max(1, steps - warmup)
     return peak * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * min(1.0, done))))
+
+
+def unfrozen_layers(layers, count: int) -> list:
+    """The last COUNT of LAYERS, the blocks a run trains.
+
+    Zero is no block at all, so only the final norm trains: the plain
+    slice would read it as every block, because ``layers[-0:]`` is the
+    whole list, and turn the cheapest run into a full fine-tune. A
+    negative count is refused rather than read from the other end.
+    """
+    if count < 0:
+        raise ValueError(f"UNFROZEN must be 0 or more, not {count}")
+    return list(layers[-count:]) if count else []
+
+
+def checkpoint_fits(saved_names, trainable_names) -> bool:
+    """Whether a checkpoint saved exactly the names this run trains.
+
+    The resume fingerprint hashes the UNFROZEN count, not what the count
+    selects, so a checkpoint from before zero meant none -- when it
+    trained every block -- carries the same fingerprint as a zero-block
+    run today. Its saved names give it away: every block, where this run
+    trains only the final norm. Exact equality, so a checkpoint missing
+    a name this run trains is refused too, never half-restored.
+    """
+    return set(saved_names) == set(trainable_names)
 
 
 SYSTEM = "you are teeny."
