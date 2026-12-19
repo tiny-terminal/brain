@@ -170,6 +170,18 @@ def walk(post_id, sort="new"):
 
             def rec(rs, dep, parent=None):
                 for r in rs:
+                    # A uuid is case-insensitive, for a comment as for a
+                    # thread: the same comment met again in the other
+                    # case is one row, and a reply naming its parent in
+                    # the other case still answers it. An id that is no
+                    # uuid keeps its spelling, as before.
+                    cid = (r["id"].lower() if UUID_RE.fullmatch(r["id"])
+                           else r["id"])
+                    raw_parent = r.get("parent_id") or parent
+                    parent_id = (raw_parent.lower()
+                                 if isinstance(raw_parent, str)
+                                 and UUID_RE.fullmatch(raw_parent)
+                                 else raw_parent)
                     # One comment, one row: a reply met again (under
                     # another parent, or as a top-level comment on a
                     # later page) is the same comment, not a second one.
@@ -179,22 +191,22 @@ def walk(post_id, sort="new"):
                     # even when the row itself is already counted, or
                     # that reply reads as missing and its parent as
                     # unanswered.
-                    if r["id"] in seen:
-                        rec(r.get("replies") or [], dep + 1, r["id"])
+                    if cid in seen:
+                        rec(r.get("replies") or [], dep + 1, cid)
                         continue
-                    seen.add(r["id"])
+                    seen.add(cid)
                     rows.append({
-                        "id": r["id"], "depth": dep,
+                        "id": cid, "depth": dep,
                         "author": (r.get("author") or {}).get("name"),
                         "author_id": r.get("author_id"),
                         "created_at": r.get("created_at"),
-                        "parent": r.get("parent_id") or parent,
+                        "parent": parent_id,
                         "mine": r.get("author_id") == ME
                                 or (r.get("author") or {}).get("name") == ME,
                         "status": r.get("verification_status"),
                         "content": (r.get("content") or "")[:80],
                     })
-                    rec(r.get("replies") or [], dep + 1, r["id"])
+                    rec(r.get("replies") or [], dep + 1, cid)
 
             for c in comments:
                 rec([c], 0)

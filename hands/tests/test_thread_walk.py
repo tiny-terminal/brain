@@ -318,6 +318,27 @@ class ThreadWalkFlagsTest(unittest.TestCase):
         self.assertNotIn("SHORT-ID", proc.stdout)
         self.assertIn("FOUND upper", proc.stdout)
 
+    def test_a_comment_uuid_in_either_case_is_the_same_comment(self):
+        # A uuid is case-insensitive for a comment as for a thread:
+        # my comment met again in lowercase is not a second row, and
+        # a reply naming it as parent in lowercase answers the
+        # uppercase row instead of leaving it unanswered.
+        mine = "aaaaaaaa-1111-2222-3333-444444444444"
+        answer = json.dumps({"status": "ok", "result": {"json": {
+            "comments": [
+                {"id": mine.upper(), "author": {"name": "teenydroid"},
+                 "replies": [{"id": "bbbbbbbb-1111-2222-3333-444444444444",
+                              "author": {"name": "x"}, "parent_id": mine}]},
+                {"id": mine, "author": {"name": "teenydroid"}}],
+            "has_more": False, "count": 2}}})
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = self.fake_cli(tmp, answer.replace("'", "'\\''"))
+            proc = self.run_tool("52d1af95-51a1-4dd8-84e0-5de3d3aa334c",
+                                 TEENY_CLI=cli)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("2 rows", proc.stdout)
+        self.assertIn("mine: 1 rows, 1 answered, 0 unanswered", proc.stdout)
+
     def test_a_reply_met_twice_is_one_row(self):
         # The walk deduped top-level comments across pages, but a reply
         # met again -- under another parent, or as a top-level comment
