@@ -829,6 +829,11 @@ def sparks(boards_value: str | None, max_results: int, seed: str | None = None, 
     two from one thread. SEED makes the draw repeatable (the studio passes
     its run's seed); without one the draw is new each call. A board that
     cannot be read is named in `unavailable` and the rest still answer."""
+    # An empty seed is not a seed: it is the shape of an unset shell
+    # variable, and Random("") would quietly make every draw the same
+    # one. Omit the seed for a new draw, or name a real one.
+    if seed == "":
+        raise hand.HandError('"SEED" must not be empty; omit --seed for a new draw')
     names = client.boards(boards_value)
     rng = random.Random(seed if seed is not None else hand.now())
     dropped = Dropped()

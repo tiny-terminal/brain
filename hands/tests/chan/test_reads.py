@@ -538,6 +538,12 @@ class SparksTest(Scratch):
         others = {tuple(s["id"] for s in reads.sparks("x,lit", 6, seed=f"run-{n}")["sparks"]) for n in range(2, 8)}
         self.assertGreater(len(others), 1)
 
+    def test_an_empty_seed_is_refused_not_a_repeatable_draw(self):
+        with self.assertRaises(hand.HandError):
+            reads.sparks("x", 1, seed="")
+        self.assertEqual(reads.sparks("x", 1, seed=" ")["seed"], " ")
+        self.assertNotIn("seed", reads.sparks("x", 1))
+
     def test_each_board_is_read_once_however_many_sparks(self):
         reads.sparks("x,lit", 10, seed="a")
         reads.sparks("x,lit", 10, seed="b")
