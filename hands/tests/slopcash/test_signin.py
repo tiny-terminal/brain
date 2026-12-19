@@ -111,7 +111,10 @@ class SignInTest(Scratch):
             with self.assertRaises(hand.HandError, msg=bad):
                 client.api_base()
         for bad in ("https://", "https://slop.cash@evil.example/oauth", "https://identity.slop.cash/auth\x7f",
-                    "https://identity.slop.cash/auth\u202e", "https://identity.slop.cash/auth\u200b"):
+                    "https://identity.slop.cash/auth\u202e", "https://identity.slop.cash/auth\u200b",
+                    "https://[::1", "https://identity.slop.cash:99999/auth", "https://identity.slop.cash:abc/auth",
+                    "https://identity.slop.cash:0/auth", "https://identity.slop.cash:/auth",
+                    "https://identity%2eslop.cash/auth", "https://identity.slop.cash\\auth"):
             with self.assertRaises(hand.HandError, msg=bad):
                 signin._shown(bad)
 
