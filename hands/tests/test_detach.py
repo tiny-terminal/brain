@@ -106,6 +106,24 @@ class DetachTmpdirTest(unittest.TestCase):
         self.child_result()
         self.assertFalse((own / "left-over").exists())
 
+    def test_a_locked_job_does_not_take_a_linked_temp_dir_outside_state(self):
+        # A link where the temp dir belongs: rmtree cannot empty through
+        # it and mkdir accepts it, so the job's temp files would land in
+        # the folder it points at instead of its own under state/tmp.
+        outside = Path(self.tmp.name) / "outside"
+        outside.mkdir()
+        (outside / "keep").write_text("not the job's to empty")
+        own = self.root / "state" / "tmp" / "job" / "run"
+        own.parent.mkdir(parents=True)
+        own.symlink_to(outside, target_is_directory=True)
+        out = self.detach(Path(self.tmp.name) / "scratch", "--lock", "job")
+        self.assertEqual(out["kind"], "started")
+        got = self.child_result()
+        self.assertEqual(got["tmpdir"], str(own))
+        self.assertFalse(own.is_symlink())
+        self.assertEqual(Path(got["mkstemp"]).parent, own)
+        self.assertTrue((outside / "keep").exists())
+
     def test_an_unlocked_job_leaves_its_temp_dir_alone(self):
         own = self.root / "state" / "tmp" / "job" / "run"
         own.mkdir(parents=True)

@@ -74,6 +74,11 @@ def _open_log(path: Path):
 
 def _tmpdir(state: Path, log: str, empty: bool) -> Path:
     path = state / "tmp" / Path(log).with_suffix("")
+    if path.is_symlink():
+        # A link here would send the job's temp files wherever it points,
+        # outside state/tmp, and rmtree cannot empty through it either:
+        # the job gets a real folder of its own, as promised above.
+        path.unlink()
     if empty:
         shutil.rmtree(path, ignore_errors=True)
     path.mkdir(parents=True, exist_ok=True)
