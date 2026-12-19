@@ -412,7 +412,10 @@ def _scorecard(day: Path) -> dict[int, Json]:
             continue
         for row in card if isinstance(card, list) else []:
             if isinstance(row, dict) and str(row.get("issue", "")).lstrip("#").isdigit():
-                n = int(str(row["issue"]).lstrip("#"))
+                try:
+                    n = int(str(row["issue"]).lstrip("#"))
+                except ValueError:
+                    continue  # e.g. a superscript digit: isdigit() but not int()
                 out.setdefault(n, {"verdict": str(row.get("verdict") or "")[:20], "by": str(row.get("by") or "")[:20],
                                    "note": _short(row.get("note"), MAX_TRIED_CHARS)})
         if out:
