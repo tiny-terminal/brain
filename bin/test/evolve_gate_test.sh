@@ -659,6 +659,14 @@ hand_bom
 commit
 refuses "a new hand whose shebang is behind a BOM is refused" checks
 
+# toybox sh is a shell shellcheck reads as sh, but the interpreter's
+# name ends in neither "sh" nor "bash", so it used to be skipped whole.
+branch
+hand_bom
+printf '#!/bin/toybox sh\nmsg=%s\necho $msg\n' "'{\"ok\": true}'" >"$fx/hands/bom"
+commit
+refuses "a new hand run by toybox sh is shellchecked" checks
+
 branch
 cat >"$fx/brain/playbooks/ghost.md" <<'EOF'
 +++

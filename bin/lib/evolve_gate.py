@@ -734,7 +734,11 @@ def _shell_files(copy: Path, changes: list[Change]) -> list[str]:
                 out.append(change.path)
             continue
         interp, args = match.group(1), match.group(2)
-        if interp.endswith(("sh", "bash")) or (
+        # toybox is a shell only with its sh applet named, as busybox is:
+        # shellcheck reads #!/bin/toybox sh as sh, but the interpreter's
+        # own name ends in neither "sh" nor "bash", so it was skipped.
+        toybox = interp.rsplit("/", 1)[-1] == "toybox" and re.match(r"\s+sh\b", args)
+        if toybox or interp.endswith(("sh", "bash")) or (
                 interp.endswith("env") and re.search(r"\b(sh|bash)\b", args)):
             out.append(change.path)
     return out
