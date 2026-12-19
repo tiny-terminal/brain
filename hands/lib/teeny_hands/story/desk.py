@@ -51,6 +51,23 @@ from ..stats import board
 from . import store
 
 Json = dict[str, Any]
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A health file naming `failures` twice would report its last list as the outage still going on, and a stimulus payload naming a field twice would be desked on its last value."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
 DAY = 86400.0
 
 STAKES = ("money", "broke", "refused", "fell", "rose", "promise", "shipped", "said")
@@ -295,7 +312,7 @@ def _stimuli(ledger: Ledger, surface: str, kinds: tuple[str, ...], since: float)
 
 def _payload(row: sqlite3.Row) -> Json:
     try:
-        value = json.loads(row["payload"] or "{}")
+        value = _loads(row["payload"] or "{}")
     except (ValueError, RecursionError):
         return {}
     return value if isinstance(value, dict) else {}
@@ -346,7 +363,7 @@ def health_now() -> list[Json]:
     """An outage still going on, from state/health.json."""
     path = hand.state_dir() / "health.json"
     try:
-        health = json.loads(path.read_text(encoding="utf-8"))
+        health = _loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise Missing("no state/health.json") from exc
     except (ValueError, RecursionError) as exc:
