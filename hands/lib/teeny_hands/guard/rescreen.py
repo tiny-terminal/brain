@@ -67,6 +67,24 @@ from .screen import INBOUND
 
 log = logging.getLogger(__name__)
 
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A held draft naming `title` or `body` twice would be re-judged and re-sent on its last text, not the draft that was held."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 #: Holds looked at per run, at most.
 LIMIT = 10
 #: A hold younger than this is left alone.
@@ -142,7 +160,7 @@ def _fields(held: dict[str, Any]) -> dict[str, str] | None:
     """The stored draft's fields ({"title", "body"}), or None when the hold
     is not a draft of several fields."""
     try:
-        fields = json.loads(held["text"])
+        fields = _loads(held["text"])
     except (TypeError, ValueError):
         return None
     if not isinstance(fields, dict) or not fields or not all(isinstance(v, str) for v in fields.values()):
