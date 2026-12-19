@@ -1,6 +1,7 @@
 """hands/brief: the team's told-to post. A brief is posted once, only when X
 took the post; a dry run, a refusal or an error leaves it open."""
 
+import argparse
 import json
 import os
 import subprocess
@@ -249,6 +250,17 @@ class BriefTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         done = subprocess.run([str(HAND), "leads"], capture_output=True, text=True, env=env)
         self.assertEqual([lead["text"] for lead in json.loads(done.stdout)["leads"]], ["a thread"])
+
+    def test_a_numeric_argument_is_plain_digits_only(self):
+        parse = briefs._bounded(1, 100, "--max")
+        self.assertEqual(parse("7"), 7)
+        self.assertEqual(parse("07"), 7)
+        self.assertEqual(parse("100"), 100)
+        for bad in ("1_0", "+7", " 7", "\u0667", "9" * 5000, "0", "101", "", "-7", "7.0"):
+            with self.assertRaises(argparse.ArgumentTypeError, msg=bad[:20]):
+                parse(bad)
+        # The cancel id's bound is wider; its largest plain value still reads.
+        self.assertEqual(briefs._bounded(1, 2**62, "ID")(str(2**62)), 2**62)
 
 
 if __name__ == "__main__":
