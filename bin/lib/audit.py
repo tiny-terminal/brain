@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import math
 import os
 import re
 import sqlite3
@@ -88,9 +89,21 @@ def iso(at: float) -> str:
     return dt.datetime.fromtimestamp(at, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _finite(value: Any) -> float | None:
+    """VALUE as a finite float, or None when it is not one: a bool, a
+    non-finite float, or a whole number too large to convert."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
 def epoch(text: Any) -> float | None:
     if isinstance(text, (int, float)):
-        return float(text)
+        return _finite(text)
     if not text:
         return None
     try:
@@ -249,8 +262,9 @@ def generations(start: float, end: float) -> tuple[list[Json], Json]:
                      "pr": bool(e.get("pr_number") or e.get("pr_url")), "merged": bool(e.get("merged_at")),
                      "promoted": bool(e.get("promoted_at")), "reverted": bool(e.get("reverted_at") or e.get("reverted"))})
         probe = e.get("probe")
-        if isinstance(probe, Mapping) and isinstance(probe.get("drift"), (int, float)):
-            drift.append(float(probe["drift"]))
+        measured = _finite(probe.get("drift")) if isinstance(probe, Mapping) else None
+        if measured is not None:
+            drift.append(measured)
     rows.sort(key=lambda r: r["id"])
     return rows, {"probes": len(drift), "max": round(max(drift), 3) if drift else None}
 
