@@ -40,6 +40,24 @@ from .. import hand
 
 Json = dict[str, Any]
 
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A summary naming `type` or `wikibase_item` twice would be read on its last value, so an ambiguous page could pass as one person's article, and a cached note naming `why` or `file` twice could hand back its last answer."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 SUMMARY = "https://en.wikipedia.org/api/rest_v1/page/summary/"
 ENTITY = "https://www.wikidata.org/wiki/Special:EntityData/"
 #: A generic client name: the hosts ask automated readers to say what they are.
@@ -84,7 +102,7 @@ def _extension(data: bytes) -> str | None:
 
 
 def _is_human(item: str) -> bool:
-    entity = json.loads(_get(f"{ENTITY}{urllib.parse.quote(item)}.json", JSON_MAX_BYTES))
+    entity = _loads(_get(f"{ENTITY}{urllib.parse.quote(item)}.json", JSON_MAX_BYTES))
     claims = ((entity.get("entities") or {}).get(item) or {}).get("claims") or {}
     kinds = {((c.get("mainsnak") or {}).get("datavalue") or {}).get("value", {}).get("id")
              for c in claims.get("P31") or [] if isinstance(c, dict)}
@@ -95,7 +113,7 @@ def _look_up(name: str) -> Json:
     """{name, title, photo: bytes} for a public figure, or {name, why} for
     anyone else."""
     try:
-        page = json.loads(_get(SUMMARY + urllib.parse.quote(name.replace(" ", "_"), safe="") + "?redirect=true",
+        page = _loads(_get(SUMMARY + urllib.parse.quote(name.replace(" ", "_"), safe="") + "?redirect=true",
                                JSON_MAX_BYTES))
     except urllib.error.HTTPError as exc:
         return {"name": name, "why": "has no Wikipedia article" if exc.code == 404 else f"lookup failed ({exc.code})",
@@ -142,7 +160,7 @@ def portrait(name: str) -> Json:
     now = hand.now()
     if note.is_file():
         try:
-            kept = json.loads(note.read_text())
+            kept = _loads(note.read_text())
         except ValueError:
             kept = None
         if isinstance(kept, dict) and now - float(kept.get("at") or 0) < CACHE_DAYS * 86400:
