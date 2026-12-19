@@ -120,10 +120,18 @@ def claim(study_id: str, model: str, limit: int, kind: str = "study") -> int | N
             conn.close()
 
 
+#: The columns `finish` may set: its callers' fields, never a column name
+#: built out of whatever a field happened to be called.
+_FINISH_FIELDS = frozenset({"stage", "ok", "usable", "reason", "asks", "tokens_in", "tokens_out", "cost_micro"})
+
+
 def finish(row_id: int, **fields: Any) -> None:
     """The claimed row updated with what happened (stage, ok, usable, reason,
     asks, tokens_in, tokens_out, cost_micro). A ledger that cannot be written
     loses the record, never the study."""
+    fields = {k: v for k, v in fields.items() if k in _FINISH_FIELDS}
+    if not fields:
+        return
     try:
         conn = _db()
         try:

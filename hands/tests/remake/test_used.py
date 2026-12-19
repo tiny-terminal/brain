@@ -71,3 +71,23 @@ class UsedTest(Scratch):
             self.assertEqual(conn.execute("SELECT title FROM remake_sources WHERE video_id = '7302'").fetchone()[0], "title")
         finally:
             conn.close()
+
+
+class FinishTest(Scratch):
+    def test_a_field_that_is_not_a_column_sets_nothing(self):
+        first = ledger.claim("tt-1", "model", 10)
+        second = ledger.claim("tt-2", "model", 10)
+        ledger.finish(first, **{"ok=? WHERE ? OR 1=1 --": 1})
+        conn = hand.db()
+        try:
+            rows = conn.execute("SELECT stage, ok FROM remake_studies ORDER BY id").fetchall()
+        finally:
+            conn.close()
+        self.assertEqual([tuple(r) for r in rows], [("pending", 0), ("pending", 0)])
+        ledger.finish(second, stage="done", ok=1)
+        conn = hand.db()
+        try:
+            row = conn.execute("SELECT stage, ok FROM remake_studies WHERE id = ?", (second,)).fetchone()
+        finally:
+            conn.close()
+        self.assertEqual(tuple(row), ("done", 1))
