@@ -73,7 +73,15 @@ def fence_table() -> dict[str, str]:
         text = (hand.root() / "docs" / "governance.md").read_text(encoding="utf-8")
     except OSError:
         return {}
-    section = text.split("\n## The fences\n", 1)[-1].split("\n## ", 1)[0]
+    # Only the fences section names fences: with no such heading (renamed,
+    # or the file is some other page) a four-cell table elsewhere in the
+    # charter is not a fence a proposal may name.
+    _before, found, rest = text.partition("\n## The fences\n")
+    if not found and text.startswith("## The fences\n"):
+        found, rest = "\n## The fences\n", text[len("## The fences\n"):]
+    if not found:
+        return {}
+    section = rest.split("\n## ", 1)[0]
     out: dict[str, str] = {}
     for line in section.splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")]

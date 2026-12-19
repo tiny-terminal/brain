@@ -82,6 +82,19 @@ class LadderTest(unittest.TestCase):
         self.assertTrue({"guard", "wallet-caps", "browser-deny", "ladder", "reviewer"} <= ids)
         self.assertIn("ladder:merge", out["capabilities"])
 
+    def test_no_fences_section_names_no_fences(self):
+        # A four-cell table elsewhere in the charter is not a fence: with
+        # the fences heading gone, nothing in the file names one, so a
+        # proposal for a row of some other table is refused.
+        (self.root / "docs" / "governance.md").write_text(
+            "# Charter\n\n| fake-fence | not a fence | x | y |\n")
+        self.assertEqual(cli.fence_table(), {})
+        with self.assertRaises(hand.Refused):
+            cli.propose(None, {**PROPOSAL, "fence": "fake-fence"})
+        (self.root / "docs" / "governance.md").write_text(
+            "## The fences\n\n| real-fence | the fence | x | y |\n")
+        self.assertEqual(cli.fence_table(), {"real-fence": "the fence"})
+
     def test_a_dry_run_names_the_fence_the_evidence_and_the_risk(self):
         out = cli.propose(None, dict(PROPOSAL))
         self.assertTrue(out["dry_run"])
