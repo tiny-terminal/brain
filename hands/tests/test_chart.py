@@ -227,6 +227,14 @@ class ChartTest(unittest.TestCase):
             render.render([(int(T0 * 1000), 0.0, 1.0, 0.0, 1.0)], path)
         self.assertFalse(path.exists())
 
+    def test_render_refuses_a_negative_price(self) -> None:
+        # fetch never stores one, and drawn anyway a rise from -10 to -5
+        # would quote change_pct as -50.0: the move's sign flipped.
+        path = render.path_for("tiny", 7)
+        with self.assertRaises(hand.Refused):
+            render.render([(int(T0 * 1000), -10.0, -5.0, -10.0, -5.0)], path)
+        self.assertFalse(path.exists())
+
     def test_i_never_quote_negative_zero_as_a_chart_number(self) -> None:
         # -0.0 == 0.0, so equality alone would let the sign through: I
         # check the quoted form itself.

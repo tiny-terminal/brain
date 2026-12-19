@@ -135,7 +135,10 @@ def render(candles: list[tuple], path: Path) -> dict[str, Any]:
             o, h, l, c = float(raw_o), float(raw_h), float(raw_l), float(raw_c)
         except OverflowError:
             raise hand.Refused("chart: bad candle range") from None
-        if not all(math.isfinite(v) for v in (o, h, l, c)) or not (
+        # A price is never negative (fetch refuses one before storing):
+        # drawn anyway, a rise from -10 to -5 would quote as -50%, the
+        # sign of the move flipped by the negative first open.
+        if not all(math.isfinite(v) for v in (o, h, l, c)) or min(o, h, l, c) < 0 or not (
             l <= h and l <= min(o, c) <= max(o, c) <= h
         ):
             raise hand.Refused("chart: bad candle range")
