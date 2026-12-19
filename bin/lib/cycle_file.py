@@ -46,6 +46,24 @@ from typing import Any, Callable, Iterable
 Json = dict[str, Any]
 Gh = Callable[[list[str]], str]
 
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _unique_object(pairs):
+    """A JSON object that names a key twice has no one meaning: keeping
+    the last would silently drop the first value with no sign it was
+    there. A guard verdict naming `text` twice would publish its last text, and a GitHub answer naming an issue `title` twice could hide the duplicate the filing check exists to drop."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise _DuplicateKey("a key appears twice")
+    return out
+
+
+def _loads(text):
+    return json.loads(text, object_pairs_hook=_unique_object)
+
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "hands" / "lib"))
 
@@ -514,7 +532,7 @@ def ensure_labels(gh: Gh, repo: str, extra: Iterable[str]) -> None:
 
 
 def ensure_milestone(gh: Gh, repo: str, title: str) -> str:
-    existing = json.loads(gh(["api", f"repos/{repo}/milestones?state=all&per_page=100"]) or "[]")
+    existing = _loads(gh(["api", f"repos/{repo}/milestones?state=all&per_page=100"]) or "[]")
     if not any(m.get("title") == title for m in existing):
         gh(["api", f"repos/{repo}/milestones", "-f", f"title={title}",
             "-f", "description=One day of my evolve cycle (docs/evolve.md, \"The cycle\")"])
@@ -553,7 +571,7 @@ def file_plan(plan: Any, cycle: str, repo: str, root: Path, hands_db: Path, prev
         names, quotes, unavailable = [], [], True  # a dry run writes nothing, so it may go on and say so
     # A dry run still reads (it only never writes), so it shows the same
     # duplicates a real run would drop.
-    open_issues = json.loads(gh([
+    open_issues = _loads(gh([
         "issue", "list", "--repo", repo, "--state", "open", "--label", "evolve:cycle", "--limit", "100",
         "--json", "number,title,body"]) or "[]")
     out: Json = {"cycle": cycle, "dry_run": dry_run, "problems": problems, "issues": [], "refused": [],
@@ -790,7 +808,7 @@ class Layers:
             return None, f"the guard could not run: {type(exc).__name__}"
         lines = done.stdout.strip().splitlines()
         try:
-            verdict = json.loads(lines[-1]) if lines else {}
+            verdict = _loads(lines[-1]) if lines else {}
         except ValueError:
             verdict = {}
         if done.returncode != 0 or not isinstance(verdict, dict) or not isinstance(verdict.get("text"), str):
