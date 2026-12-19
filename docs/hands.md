@@ -1770,6 +1770,8 @@ it, so the site shows none of those) to `stats/latest.json` and
 
 ## `world`: the world score W
 
+--days is plain ASCII digits only: `1_0`, `+5` and other scripts' digits are refused, and an over-long digit string is out of range without being converted.
+
 `hands/world` is the scorer (docs/research/teeny-application.md, §2). It
 computes W, a vector of what Teeny controls, and J, the growth score built
 from it. It is frozen (`evals/frozen.txt`), so Teeny can change how it grows

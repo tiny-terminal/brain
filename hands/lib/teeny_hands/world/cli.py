@@ -18,7 +18,16 @@ from . import collect
 
 
 def _days(value: str) -> int:
-    number = int(value)
+    # Plain digits only: int() also reads "1_0", "+5", " 5" and other
+    # scripts' digits, and past Python's digit limit it raises a
+    # ValueError argparse echoes whole. A value wider than 365
+    # is out of range without ever being converted.
+    if not value.isascii() or not value.isdigit():
+        raise argparse.ArgumentTypeError("--days is 1..365")
+    stripped = value.lstrip("0") or "0"
+    if len(stripped) > 3:
+        raise argparse.ArgumentTypeError("--days is 1..365")
+    number = int(stripped)
     if not 1 <= number <= 365:
         raise argparse.ArgumentTypeError("--days is 1..365")
     return number
