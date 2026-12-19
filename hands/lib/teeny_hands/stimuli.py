@@ -121,8 +121,12 @@ def _row(row) -> Json:
 
 
 def add(surface: str, kind: str, ref: str, text: str, who: str | None = None,
-        payload: Mapping[str, Any] | None = None, at: float | None = None) -> bool:
-    """Adds one event; False when it was already there."""
+        payload: Mapping[str, Any] | None = None, at: float | None = None,
+        conn=None) -> bool:
+    """Adds one event; False when it was already there. With `conn`, the
+    insert joins the caller's transaction on that connection (the caller
+    owns commit/rollback and the schema), so a surface can publish the
+    stimulus atomically with its own registration rows."""
     if surface not in SURFACES:
         raise hand.HandError(f"surface is one of {', '.join(SURFACES)}")
     for name, value in (("kind", kind), ("ref", ref)):
@@ -147,9 +151,8 @@ def add(surface: str, kind: str, ref: str, text: str, who: str | None = None,
             stamp = math.nan
         if math.isfinite(stamp):
             when = stamp
-    conn = db()
-    with hand.transaction(conn):
-        cur = conn.execute(
+    def insert(on) -> bool:
+        cur = on.execute(
             "INSERT OR IGNORE INTO stimuli (id, surface, kind, ref, who, text, payload, at, status, updated_at)"
             " VALUES (?,?,?,?,?,?,?,?,?, ?)",
             (f"{surface}:{kind}:{ref}", surface, kind, ref, who,
@@ -157,7 +160,13 @@ def add(surface: str, kind: str, ref: str, text: str, who: str | None = None,
              json.dumps(dict(payload or {}), ensure_ascii=False), when,
              "filed" if surface in FILED_SURFACES else "pending", now),
         )
-    return cur.rowcount == 1
+        return cur.rowcount == 1
+
+    if conn is not None:
+        return insert(conn)
+    conn = db()
+    with hand.transaction(conn):
+        return insert(conn)
 
 
 def has(surface: str, kind: str, ref: str) -> bool:
