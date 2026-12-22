@@ -85,10 +85,9 @@ Every run:
    the playbook's error (bin/act's own words up to the first colon,
    scrubbed): never the stderr or an answer, which can carry what a
    stranger wrote.
-6c. Watches Teeny's memory: one search of its Letta (LETTA_API_URL and
-   LETTA_API_KEY in secrets/spine.env), which has to embed the query to
-   answer; Letta itself reports nothing of its embedding provider.
-   No embedding for MEMORY_OUTAGE_SECS (or Letta not answering) on
+6c. Watches Teeny's memory: CortexDB's `/v1/admin/ready` (CORTEX_API_URL
+   in secrets/spine.env) says when its embedding provider last answered.
+   No embedding for MEMORY_OUTAGE_SECS (or CortexDB not answering) on
    MEMORY_FAILURES_TO_ALARM checks in a row raises a fifth alarm of the
    same kind (`memory_alarm`: a `health · alarm` stimulus and one issue);
    the first success clears both. From 2026-11-20 to -23 the embedding
@@ -141,7 +140,6 @@ anything that looks like a key or a URL first.
 from __future__ import annotations
 
 import datetime as dt
-import http.client
 import json
 import os
 import re
@@ -166,6 +164,10 @@ import model_window  # noqa: E402  (bin/lib: the core's model windows, merged)
 
 #: Failed probes in a row that raise the alarm.
 FAILURES_TO_ALARM = 2
+#: A separate judge on its own provider needs its own alarm. Holds are the
+#: second signal: six in one hour on two consecutive beats means the guard is
+#: failing even if a direct probe happens to pass.
+JUDGE_HOLDS_TO_ALARM = 6
 #: How long the model may take to say one word.
 PROBE_TIMEOUT = 60.0
 PROBE = "Health check: reply with the one word ok."
@@ -222,8 +224,6 @@ PLAYBOOK_LOOKBACK_SECS = 7 * 86400
 MEMORY_OUTAGE_SECS = 900
 MEMORY_FAILURES_TO_ALARM = 2
 MEMORY_TIMEOUT = 10.0
-# Letta retries a failing embedding for about 16 s before it answers 500.
-MEMORY_EMBED_TIMEOUT = 25.0
 
 Json = dict[str, Any]
 
@@ -259,12 +259,72 @@ def probe(model: str | None = None, timeout: float = PROBE_TIMEOUT) -> str | Non
     return None if _words(reply).strip() else "the model answered with nothing"
 
 
+def _watch_judge(state: Json, now: float, holds: int) -> Json:
+    """Watch the guard's configured model, not just the core's default.
+
+    A direct failure and repeated judge-unreachable holds converge on one
+    state machine, so a flaky beat cannot file duplicate issues. The issue
+    title deliberately names the failing component rather than claiming the
+    default model is down.
+    """
+    configured = hand.setting("SAFETY_JUDGE_MODEL")
+    out: Json = {"judge": {"same_as_default": not bool(configured), "alarm": None, "issue": None}}
+    if not configured:
+        state.pop("judge_alarm", None)
+        return out
+    out["judge"]["model"] = configured
+    error, attempts, failed = probe_until_answered(configured)
+    out["judge"].update(healthy=error is None, probe_attempts=attempts)
+    if failed:
+        out["judge"]["probe_retried"] = failed
+    hold_alarm = holds >= JUDGE_HOLDS_TO_ALARM
+    out["judge"]["hold_alarm"] = hold_alarm
+    failing = error is not None or hold_alarm
+    alarm = state.get("judge_alarm")
+    if failing:
+        if alarm is None:
+            alarm = {"ref": f"judge:{int(now)}", "first_failed_at": now,
+                     "failures": 0, "issue": None}
+            state["judge_alarm"] = alarm
+        alarm["failures"] = int(alarm.get("failures") or 0) + 1
+        alarm["last_error"] = error
+        alarm["last_holds"] = holds
+        if alarm["failures"] >= FAILURES_TO_ALARM:
+            reason = error or f"{holds} judge-unreachable holds in the last hour"
+            if not alarm.get("raised") or not (alarm.get("issue") or alarm.get("issue_dry_run")):
+                first_raise = not alarm.get("raised")
+                alarm["raised"] = True
+                issue = {"repo": _repo(), "title": f"Judge unreachable: {configured}",
+                         "body": (f"The guard's judge model `{configured}` has failed two consecutive health beats. "
+                                  f"Latest signal: {reason}. The default-model probe may still pass; held drafts are not verdicts.\n\n"
+                                  "This issue closes after one healthy beat with fewer than six judge-unreachable holds.")}
+                _open_issue(alarm, issue)
+                if first_raise:
+                    stimuli.add("health", "alarm", alarm["ref"],
+                                (f"health: Judge unreachable: {configured}. {reason}. "
+                                 + (f"Issue {_repo()}#{alarm['issue']}." if alarm.get("issue") else
+                                    f"The issue could not be opened: {alarm.get('issue_error')}.")),
+                                payload={"judge": configured, "issue": alarm.get("issue")})
+            out["judge"].update(alarm="raised" if alarm["failures"] == FAILURES_TO_ALARM else "open",
+                                issue=alarm.get("issue"), issue_error=alarm.get("issue_error"))
+        return out
+    if alarm is not None:
+        if alarm.get("raised"):
+            closed = _close_issue(alarm, "The judge answers and judge-unreachable holds are below the alarm threshold. Closing.")
+            stimuli.add("health", "recovered", alarm["ref"],
+                        f"health: the guard's judge `{configured}` is healthy again." +
+                        (f" Closed {_repo()}#{alarm['issue']}." if alarm.get("issue") and not closed else ""))
+            out["judge"].update(alarm="cleared", issue=alarm.get("issue"))
+        state.pop("judge_alarm", None)
+    return out
+
+
 def _sleep(secs: float) -> None:
     time.sleep(secs)
 
 
-def probe_until_answered() -> tuple[str | None, int, list[str]]:
-    """The probe of the model the core is on, asked again after a failure
+def probe_until_answered(model: str | None = None) -> tuple[str | None, int, list[str]]:
+    """The default model, or `model` when the guard has its own, asked again after a failure
     that may pass (PROBE_ATTEMPTS, PROBE_BACKOFFS, PROBE_BUDGET): (None when
     an attempt answered, else the last attempt's error; how many attempts
     were made; the errors of the attempts that failed)."""
@@ -277,7 +337,7 @@ def probe_until_answered() -> tuple[str | None, int, list[str]]:
                 break
             _sleep(wait)
         left = PROBE_BUDGET - (time.monotonic() - started)
-        error = probe(timeout=min(PROBE_TIMEOUT, left))
+        error = probe(model, timeout=min(PROBE_TIMEOUT, left))
         if error is None:
             return None, attempt + 1, errors
         errors.append(error)
@@ -765,69 +825,52 @@ def _watch_act(state: Json, now: float) -> tuple[Json, Json]:
     return out, outage
 
 
-# --- memory: Letta's embeddings ------------------------------------------------------------------
+# --- memory: CortexDB's embeddings ---------------------------------------------------------------
 
 
-def _letta() -> tuple[str, str, str] | None:
-    """Letta's URL, its key, and the name of the agent that holds the learnings."""
+def _cortex_url() -> str | None:
     try:
         env = hand._parse_env_file((hand.secrets_dir() / "spine.env").read_text(encoding="utf-8"))
     except OSError:
         return None
-    url = (env.get("LETTA_API_URL") or "").strip().rstrip("/")
-    if not url:
-        return None
-    # The agent the core serves is the scope it wrote down (memory_engine_set); before that, letta.ts's default.
-    try:
-        scope = json.loads((hand.state_dir() / "memory-engine.json").read_text(encoding="utf-8")).get("scope")
-    except (OSError, ValueError, AttributeError):
-        scope = None
-    return url, (env.get("LETTA_API_KEY") or "").strip(), scope if isinstance(scope, str) and scope else "teeny-learnings"
+    return (env.get("CORTEX_API_URL") or "").strip().rstrip("/") or None
 
 
-def memory_status(now: float, last_ok: float | None = None) -> Json | None:
-    """Whether Teeny's memory embeds, by one search of it: `ok`, `degraded`
-    (it failed, but worked within MEMORY_OUTAGE_SECS: `last_ok` is when a
-    check last saw it work), `down` (no success in that long) or
-    `unreachable` (Letta does not answer, refuses the key, or has no memory
-    agent). None without Letta configured."""
+def memory_status(now: float) -> Json | None:
+    """What CortexDB says of its embedding provider (`/v1/admin/ready`):
+    `ok`, `degraded` (a failure, but a success within MEMORY_OUTAGE_SECS),
+    `down` (no success in that long) or `unreachable`. None without
+    CortexDB configured."""
     import urllib.error
-    import urllib.parse
     import urllib.request
 
-    letta = _letta()
-    if not letta:
+    url = _cortex_url()
+    if not url:
         return None
-    url, key, agent = letta
-
-    class NoRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, *args: Any, **kwargs: Any) -> None:
-            return None  # urllib would send the key on to wherever it points
-
-    opener = urllib.request.build_opener(NoRedirect)
-
-    def get(route: str, timeout: float, **query: str) -> Any:
-        req = urllib.request.Request(f"{url}{route}?{urllib.parse.urlencode(query)}",
-                                     headers={"authorization": f"Bearer {key}"} if key else {})
-        with opener.open(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-
-    out: Json = {"last_embed_ok": _iso(int(last_ok * 1000)) if last_ok else None}
     try:
-        found = get("/v1/agents/", MEMORY_TIMEOUT, name=agent, order="asc", limit="1")
-        if not (isinstance(found, list) and found and isinstance(found[0], dict) and isinstance(found[0].get("id"), str)):
-            raise ValueError(f"Letta has no agent named {agent}")
-        agent_id = urllib.parse.quote(found[0]["id"], safe="")
-    except (OSError, ValueError, http.client.HTTPException) as exc:
-        return {**out, "embeddings": "unreachable", "error": scrub(str(exc))}
-    try:
-        got = get(f"/v1/agents/{agent_id}/archival-memory/search", MEMORY_EMBED_TIMEOUT, query="health", top_k="1")
-        if not (isinstance(got, dict) and isinstance(got.get("results"), list)):
-            raise ValueError("the search answered without results")
-    except (OSError, ValueError, http.client.HTTPException) as exc:
-        recent = last_ok is not None and now - last_ok < MEMORY_OUTAGE_SECS
-        return {**out, "embeddings": "degraded" if recent else "down", "error": scrub(str(exc))}
-    return {"embeddings": "ok", "last_embed_ok": _iso(int(now * 1000))}
+        with urllib.request.urlopen(f"{url}/v1/admin/ready", timeout=MEMORY_TIMEOUT) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        # Anything but the expected objects is a malformed answer, read here, not after the handler.
+        if not isinstance(body, dict):
+            raise ValueError("the readiness answer is not an object")
+        checks = body.get("checks")
+        embeddings = (checks.get("embeddings") if isinstance(checks, dict) else None) or {}
+        if not isinstance(embeddings, dict):
+            raise ValueError("checks.embeddings is not an object")
+    except (OSError, ValueError, urllib.error.URLError, AttributeError) as exc:
+        return {"embeddings": "unreachable", "error": scrub(str(exc))}
+    last_ok_ms = embeddings.get("last_success_ms")
+    last_ok = last_ok_ms / 1000 if isinstance(last_ok_ms, (int, float)) and last_ok_ms > 0 else None
+    out: Json = {"fail_count": embeddings.get("fail_count"),
+                 "last_embed_ok": _iso(int(last_ok * 1000)) if last_ok else None}
+    if embeddings.get("ok") is True:
+        out["embeddings"] = "ok"
+    elif last_ok is not None and now - last_ok < MEMORY_OUTAGE_SECS:
+        out["embeddings"] = "degraded"
+    else:
+        out["embeddings"] = "down"
+        out["error"] = scrub(str(embeddings.get("last_error") or ""))
+    return out
 
 
 def _memory_issue(alarm: Mapping[str, Any], status: Mapping[str, Any]) -> Json:
@@ -835,15 +878,15 @@ def _memory_issue(alarm: Mapping[str, Any], status: Mapping[str, Any]) -> Json:
         "repo": _repo(),
         "title": f"Teeny's memory has no embeddings (since {_when(alarm['since'])})",
         "body": (
-            "The pinned health check (bin/health) searches Teeny's Letta every 15 minutes, which embeds the query."
-            f" That has not worked for {MEMORY_OUTAGE_SECS // 60} minutes or more,"
+            "The pinned health check (bin/health) reads CortexDB's /v1/admin/ready every 15 minutes. Its"
+            f" embedding provider has not answered for {MEMORY_OUTAGE_SECS // 60} minutes or more,"
             f" {alarm['checks']} checks in a row.\n\n"
             f"- failing since: {_when(alarm['since'])}\n"
             f"- state: {status.get('embeddings')}\n"
             f"- last embedding that worked: {status.get('last_embed_ok') or 'unknown'}\n"
             f"- last error: {status.get('error') or 'none given'}\n\n"
             "Until it answers, what Teeny learns is not indexed and recall before each turn comes back late"
-            " or empty. The embedding model is pinned on the memory agent (core/src/memory/letta.ts), so the fix is"
+            " or empty. The embedding model is pinned on the first memory (deploy/compose.yaml), so the fix is"
             " the provider: its balance, or another seller of the same model. Changing the model means"
             " re-embedding everything stored.\n\n"
             "This issue is closed by the same check when an embedding works again."
@@ -852,16 +895,19 @@ def _memory_issue(alarm: Mapping[str, Any], status: Mapping[str, Any]) -> Json:
 
 
 def _watch_memory(state: Json, now: float) -> Json:
-    """Raises, keeps or clears the alarm on Letta's embeddings."""
-    status = memory_status(now, state.get("memory_ok_at"))
+    """Raises, keeps or clears the alarm on CortexDB's embeddings."""
+    status = memory_status(now)
     alarm = state.get("memory_alarm")
     out: Json = {"memory": None, "memory_alarm": None}
     if status is None:
         if alarm:
             state["memory_alarm"] = None
         return out
-    if status["embeddings"] == "ok":
-        state["memory_ok_at"] = now
+    fails = status.pop("fail_count", None)
+    before = state.get("memory_fail_count")
+    if isinstance(fails, int):
+        status["embed_failures"] = max(0, fails - before) if isinstance(before, int) and fails >= before else None
+        state["memory_fail_count"] = fails
     out["memory"] = status
     bad = status["embeddings"] in ("down", "unreachable")
     if not bad:
@@ -900,7 +946,7 @@ def _watch_memory(state: Json, now: float) -> Json:
         stimuli.add(
             "health", "alarm", alarm["ref"],
             f"health alarm: your memory has had no embeddings since {_when(since)} ({state['memory_down']} checks"
-            f" in a row; letta says {status['embeddings']}). what you learn is not indexed and recall before"
+            f" in a row; cortexdb says {status['embeddings']}). what you learn is not indexed and recall before"
             f" each turn comes back late or empty, so lean on MEMORY.md and say so rather than guess."
             f" {_issue_line(alarm)}",
             payload={"since": since, "embeddings": status["embeddings"], "issue": alarm["issue"]},
@@ -1073,7 +1119,7 @@ def _lines(path: Path) -> list[Json]:
     for line in raw:
         try:
             value = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(value, dict):
             out.append(value)
@@ -1102,7 +1148,7 @@ def doctor_checks() -> dict[str, list[str]]:
     `warn`): their names only, never their detail."""
     try:
         report = json.loads((hand.state_dir() / "doctor.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     out: dict[str, list[str]] = {}
     for c in report.get("checks", []) if isinstance(report, dict) else []:
@@ -1304,6 +1350,7 @@ def check() -> Json:
         out: Json = {"ok": True, "healthy": error is None, "judge_holds": holds, "cron_errors": errors,
                      "alarm": None, "issue": None, "rescreen": None, "probe_attempts": attempts,
                      "moltbook_unverified": moltbook_unverified(now - MOLTBOOK_WINDOW_SECS)}
+        out.update(_watch_judge(state, now, holds))
         state["probe_attempts"] = attempts
         if error is None and failed:
             out["probe_retried"] = failed[0]

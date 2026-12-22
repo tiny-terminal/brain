@@ -321,6 +321,103 @@ class HealthTest(unittest.TestCase):
         self.assertIn("teeny.operator (2)", body)
         self.assertIn("teeny.operator (2)", self.inbox()[0]["text"])
 
+    # --- the guard's own model (cycle #1963) ---------------------------------------------
+
+    def judge_outage(self, replies=(DEAD,), beats=2, hold_count=0):
+        self.configure(SAFETY_JUDGE_MODEL="judge/provider")
+        outs = []
+        for beat in range(beats):
+            self.model(ALIVE)
+            self.core.replies.extend(replies if beat == 0 else [replies[-1]])
+            self.at(beat * QUARTER)
+            with mock.patch.object(health, "judge_holds", return_value=hold_count):
+                outs.append(health.check())
+        return outs
+
+    def test_separate_judge_refused_key_alarms_while_default_model_passes(self):
+        outs = self.judge_outage()
+        self.assertTrue(all(out["healthy"] for out in outs))
+        self.assertEqual(outs[0]["judge"]["alarm"], None)
+        self.assertEqual(outs[1]["judge"]["alarm"], "raised")
+        self.assertEqual(outs[1]["judge"]["issue"], 41)
+        self.assertEqual(outs[1]["judge"]["probe_attempts"], 1)
+        opened = self.gh.requests("POST", ISSUES)
+        self.assertEqual(len(opened), 1)
+        self.assertIn("Judge unreachable: judge/provider", opened[0].json()["title"])
+        probes = [call for call in self.core.calls if call["method"] == "inference_agent_chat_simple"]
+        self.assertTrue(all(call["params"].get("model_override") == "judge/provider"
+                            for call in probes[1:]))
+
+    def test_six_unreachable_holds_on_two_beats_alarm_even_when_probe_passes(self):
+        outs = self.judge_outage(replies=(ALIVE,), hold_count=6)
+        self.assertEqual(outs[1]["judge"]["alarm"], "raised")
+        self.assertTrue(outs[1]["judge"]["healthy"])
+        self.assertIn("6 judge-unreachable holds", self.gh.requests("POST", ISSUES)[0].json()["body"])
+
+    def test_no_separate_judge_means_no_extra_probe(self):
+        self.model(ALIVE)
+        out = health.check()
+        self.assertEqual(len(self.core.calls), 1)
+        self.assertEqual(out["judge"], {"same_as_default": True, "alarm": None, "issue": None})
+
+    def test_healthy_beat_after_judge_alarm_closes_issue(self):
+        self.judge_outage()
+        self.model(ALIVE)
+        self.at(2 * QUARTER)
+        out = health.check()
+        self.assertEqual(out["judge"]["alarm"], "cleared")
+        self.assertEqual(self.gh.requests("PATCH", f"{ISSUES}/41")[0].json()["state"], "closed")
+        self.assertNotIn("judge_alarm", self.state())
+
+    def test_hung_judge_probe_is_bounded_and_alarms(self):
+        with mock.patch.object(health, "probe_until_answered",
+                               side_effect=[(None, 1, []), ("timed out", 3, ["timed out"]),
+                                            (None, 1, []), ("timed out", 3, ["timed out"])]):
+            self.configure(SAFETY_JUDGE_MODEL="judge/provider")
+            self.at(0)
+            first = health.check()
+            self.at(QUARTER)
+            second = health.check()
+        self.assertEqual(first["judge"]["probe_attempts"], 3)
+        self.assertEqual(second["judge"]["alarm"], "raised")
+
+    def test_judge_github_failure_is_kept_and_retried_without_duplicate_stimulus(self):
+        original_open = health._open_issue
+        calls = []
+        def flaky_open(alarm, issue):
+            calls.append(1)
+            if len(calls) == 1:
+                alarm["issue_error"] = "GitHub unavailable"
+            else:
+                original_open(alarm, issue)
+        with mock.patch.object(health, "_open_issue", side_effect=flaky_open):
+            outs = self.judge_outage(beats=3)
+        self.assertIsNone(outs[1]["judge"]["issue"])
+        self.assertIn("GitHub unavailable", outs[1]["judge"]["issue_error"])
+        self.assertEqual(outs[2]["judge"]["issue"], 41)
+        self.assertEqual(len([s for s in self.inbox() if s["kind"] == "alarm"]), 1)
+
+    def test_judge_flap_resets_before_threshold_and_recovers_after_alarm(self):
+        self.configure(SAFETY_JUDGE_MODEL="judge/provider")
+        for beat, reply in enumerate((DEAD, ALIVE, DEAD, DEAD, ALIVE)):
+            self.model(reply)
+            self.core.replies.insert(0, ALIVE)
+            self.at(beat * QUARTER)
+            out = health.check()
+        self.assertEqual(out["judge"]["alarm"], "cleared")
+        self.assertEqual(len(self.gh.requests("POST", ISSUES)), 1)
+        self.assertEqual(len([s for s in self.inbox() if s["kind"] == "alarm"]), 1)
+
+    def test_judge_provider_error_is_scrubbed_before_public_issue(self):
+        secret = "https://user:SECRET-PASSWORD@provider.example/v1?api_key=SECRET-KEY"
+        dead = error(f"provider failed {secret}")
+        outs = self.judge_outage(replies=(dead,))
+        body = self.gh.requests("POST", ISSUES)[0].json()["body"]
+        self.assertNotIn("SECRET-PASSWORD", body)
+        self.assertNotIn("SECRET-KEY", body)
+        self.assertNotIn(secret, self.inbox()[0]["text"])
+        self.assertEqual(outs[-1]["judge"]["alarm"], "raised")
+
     # --- yesterday as one stimulus (docs/roadmap.md, A4) ---------------------------------
     # T0 is 12:00 UTC on 2026-11-11, so "yesterday" is 2026-11-10.
 
@@ -419,6 +516,24 @@ class HealthTest(unittest.TestCase):
         for secret in ("HELD-TEXT-NEVER-SHOWN", "REASON-NEVER-SHOWN", "DETAIL-NEVER-SHOWN", "secret detail",
                        "what the core said", "newline"):
             self.assertNotIn(secret, dumped)
+
+    def test_a_line_nested_too_deeply_is_skipped_not_a_crash(self):
+        # A runs.jsonl line or a doctor report nested deeper than the
+        # interpreter can parse raises RecursionError, not ValueError:
+        # the daily report must skip it, not traceback. The same gap
+        # as #1028 (diary-days), in the health report's own readers.
+        deep = "[" * 20000 + "]" * 20000
+        self.yesterday(acts=[("morning", False, 20)], beats=[("failed", 22)],
+                       doctor={"ok": False, "checks": [{"check": "cron rules", "status": "fail", "detail": "x"}]})
+        folder = self.root / "state" / "act" / "morning"
+        with open(folder / "runs.jsonl", "a") as fh:
+            fh.write(deep + "\n")
+        (self.root / "state" / "doctor.json").write_text(deep)
+        self.costs()
+        out = health.daily()
+        self.assertEqual(out["act_failures"], {"morning": 1})
+        self.assertEqual(out["failed_beats"], 1)
+        self.assertEqual(out["doctor"], {})
 
     def test_a_quiet_day_still_says_what_it_cost(self):
         self.costs(usd=1.5, calls=40)
