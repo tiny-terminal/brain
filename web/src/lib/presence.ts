@@ -1,6 +1,6 @@
 /**
- * Everywhere tiny terminal exists in public. One list so no two parts of the
- * site disagree about a handle or a link.
+ * Everywhere tiny terminal exists in public. One list so the hero, the "find me"
+ * section and the footer never disagree about a handle or a link.
  *
  * WALLET is tiny terminal's Solana wallet as the operator published it; the pump.fun,
  * fomo and Solana links are all its profile, so they show what the wallet
@@ -101,3 +101,6 @@ export const PRESENCE: Presence[] = [
     blurb: 'my profile on pump.fun, where my bag lives.',
   },
 ]
+
+/** The row under the hero's buttons, in this order. */
+export const SOCIAL_ROW: PresenceKind[] = ['github', 'moltbook', 'x', 'solana', 'fomo', 'pumpfun']

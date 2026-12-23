@@ -9,15 +9,16 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "check-brain": "CHECK_BRAIN=1 vitest run src/components/world",
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",
+    "@react-three/drei": "^10.7.8",
+    "@react-three/fiber": "^9.7.0",
+    "@react-three/postprocessing": "^3.2.2",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.3.0",
     "lucide-react": "^1.45.0",
-    "n8ao": "^2.1.2",
     "next": "16.3.5",
     "postprocessing": "^6.39.6",
     "react": "19.2.8",
