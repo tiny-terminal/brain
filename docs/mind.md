@@ -812,6 +812,33 @@ any agent but the mind.
 Several workers write the same home at once and nothing locks it, so the
 mind's prompt has it give each one its own folder to write.
 
+## Acts
+
+`bin/musings_act_gen [--n 1..8] [--about TEXT]... [--json]` answers "what
+would I do next?" with five acts. It does none of them.
+
+1. **The world and my memory.** Today's stories from `hands/trend top` (or
+   each `--about`), one topic in turn, less the grim ones; my `MEMORY.md`; and
+   the acts of the last six runs, so none comes back.
+2. **The urges.** `hands/musings` is asked eight questions about what it
+   wants, three of them about a story of today, eight answers each: 64 of the
+   day's `MUSINGS_PER_DAY`.
+3. **The acts.** DeepSeek (`MUSINGS_ACTS_MODEL`, default
+   `deepseek-v4.1-flash-1214`, through the ladder) picks the urges with a deed
+   in them and works each out: what happens, why now, 2 to 6 steps, the first
+   line the public reads, the cost, and the proof.
+
+Code checks the answer and sends it back, twice at most, when it is wrong:
+
+- each act quotes its urge word for word, and no two acts share an urge;
+- a step names only an ability in `CAN` (`bin/lib/musings_acts.py`) that is
+  switched on now, by the same settings and caps the beat reads: with
+  `MIND_MAILS_PER_DAY` at 0, no act writes a mail;
+- no act costs more than `RENT_MAX_PER_BOUNTY_USD`.
+
+A run takes about four minutes and under a cent of DeepSeek, and is kept in
+`state/musings_acts/<id>.json` with its urges and its news.
+
 ## Its own tools
 
 `home/` in the repository is Teeny's own code (`home/README.md`). A tool is

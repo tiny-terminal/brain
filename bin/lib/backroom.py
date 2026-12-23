@@ -389,8 +389,10 @@ def _post(url: str, headers: dict[str, str], body: Json, timeout: int = 300) -> 
         return json.load(r)
 
 
-def provider(environ: dict[str, str], secrets_file: Path) -> Ask:
-    """The ask for whichever key there is. A turn is tried three times."""
+def provider(environ: dict[str, str], secrets_file: Path, max_tokens: int = 8000, timeout: int = 300) -> Ask:
+    """The ask for whichever key there is. A turn is tried three times. A model
+    that thinks first needs MAX_TOKENS for its thinking too, or it answers
+    nothing at all."""
     spine_file = secrets_file.with_name("spine.env")
     ladder = setting("LADDER_URL", environ, spine_file)
     ladder_key = setting("LADDER_API_KEY", environ, spine_file)
@@ -404,17 +406,17 @@ def provider(environ: dict[str, str], secrets_file: Path) -> Ask:
         if ladder:
             headers = {"Authorization": f"Bearer {ladder_key}"} if ladder_key else {}
             got = _post(f"{ladder.rstrip('/')}/chat/completions", headers,
-                        {"model": model, "max_tokens": 8000, "temperature": 1.0,
-                         "messages": [{"role": "system", "content": system}, *messages]})
+                        {"model": model, "max_tokens": max_tokens, "temperature": 1.0,
+                         "messages": [{"role": "system", "content": system}, *messages]}, timeout)
             return got["choices"][0]["message"].get("content") or ""
         if router:
             got = _post("https://openrouter.ai/api/v1/chat/completions", {"Authorization": f"Bearer {router}"},
-                        {"model": model if "/" in model else f"anthropic/{model}", "max_tokens": 8000,
-                         "temperature": 1.0, "messages": [{"role": "system", "content": system}, *messages]})
+                        {"model": model if "/" in model else f"anthropic/{model}", "max_tokens": max_tokens,
+                         "temperature": 1.0, "messages": [{"role": "system", "content": system}, *messages]}, timeout)
             return got["choices"][0]["message"].get("content") or ""
         got = _post("https://api.anthropic.com/v1/messages",
                     {"x-api-key": anthropic, "anthropic-version": "2023-06-01"},
-                    {"model": model.replace(".", "-"), "max_tokens": 8000, "system": system, "messages": messages})
+                    {"model": model.replace(".", "-"), "max_tokens": max_tokens, "system": system, "messages": messages}, timeout)
         return "".join(b.get("text", "") for b in got.get("content", []) if b.get("type") == "text")
 
     def ask(model: str, system: str, messages: list[Json]) -> str:

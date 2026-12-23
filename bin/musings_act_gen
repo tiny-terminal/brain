@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# What I would do next: my own model (hands/musings) says what it wants, told
+# today's news, and DeepSeek works the best of it into acts I can really do,
+# from my memory and the abilities that are switched on.
+#
+#   bin/musings_act_gen [--n 1..8] [--about TEXT]... [--json]
+#
+# It does none of them. Each run is kept in state/musings_acts/<id>.json. The
+# logic is bin/lib/musings_acts.py (docs/mind.md, "Acts").
+set -euo pipefail
+# shellcheck source=bin/lib/teeny.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/teeny.sh"
+need python3
+exec python3 "$TEENY_ROOT/bin/lib/musings_acts.py" "$@"

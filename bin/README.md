@@ -47,6 +47,7 @@ This folder is frozen to Teeny's own pull requests (`evals/frozen.txt`).
 | `inbound-consume` | Sends the replies the core drafted for queued inbound events. |
 | `x-webhook` | The server for X's webhook; queues mentions, replies and quotes into `state/hands.db`. |
 | `studio`, `backroom` | The studio (feed, one writer turn, one editor ranking, then hands/x down the ranking) and the two-minds-riffing room. Logic in `lib/studio*.py` and `lib/formats/`. |
+| `musings_act_gen` | Five things Teeny could go and do: its raw voice wants them, DeepSeek works them out from its memory, the news and what is switched on. Does none of them (docs/mind.md, "Acts"). |
 | `health` | Asks the model one question and alarms when it stops answering. |
 
 ## Money and the world
