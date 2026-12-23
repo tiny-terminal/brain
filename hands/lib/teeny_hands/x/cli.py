@@ -119,6 +119,10 @@ def _links(args: argparse.Namespace, _: Any) -> Mapping[str, Any]:
     return publish.link_budget()
 
 
+def _reply_cap(args: argparse.Namespace, _: Any) -> Mapping[str, Any]:
+    return publish.reply_cap()
+
+
 def _slot(args: argparse.Namespace, _: Any) -> Mapping[str, Any]:
     return publish.slot(quote=args.quote)
 
@@ -306,6 +310,7 @@ def parser() -> argparse.ArgumentParser:
     search.add_argument("--max", type=_max, default=None)
     verb("whoami", _whoami, "the account's own id and username")
     verb("links", _links, "today's link posts against the daily cap (reads the ledger only)")
+    verb("reply-cap", _reply_cap, "the reply cap and cold reserve as they stand now (reads the ledger only)")
     verb("slot", _slot, "whether an original post (or a quote) would pass its lane's gap and cap now (reads the ledger only)"
          ).add_argument("--quote", action="store_true", help="the quote lane, not the original posts'")
     reading = verb("peers", _peers, "the newest posts of the accounts in brain/x-peers.txt")
