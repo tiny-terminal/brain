@@ -198,7 +198,40 @@ body {
   background-attachment: fixed;
 }
 
+/* CRT scanlines and a vignette over everything, never in the way of a click. */
+.crt {
+  position: relative;
+}
+.crt::before,
+.crt::after {
+  content: "";
+  inset: 0;
+  pointer-events: none;
+  z-index: 60;
+}
+.crt::before {
+  /*
+   * The lines scroll with the page. Fixed lines over the moving WebGL blob make
+   * its bright edges cross them on every scroll step, which strobes. No blend
+   * mode either: blending over the canvas flickers too.
+   */
+  position: absolute;
+  background: repeating-linear-gradient(to bottom, transparent 0 2px, oklch(0 0 0 / 18%) 2px 3px);
+}
+.crt::after {
+  position: fixed;
+}
+.crt::after {
+  background: radial-gradient(ellipse at center, transparent 55%, oklch(0 0 0 / 45%) 100%);
+}
+
 @layer components {
+  /* A dot grid, the engineer's pad the panels sit on. */
+  .dot-grid {
+    background-image: radial-gradient(oklch(0.8 0.05 220 / 16%) 1px, transparent 1.2px);
+    background-size: 22px 22px;
+  }
+
   /* A panel with its corners cut, the hard-edged frame of a HUD. */
   .cut {
     clip-path: polygon(0 0, calc(100% - var(--cut, 14px)) 0, 100% var(--cut, 14px), 100% 100%, var(--cut, 14px) 100%, 0 calc(100% - var(--cut, 14px)));
@@ -206,76 +239,99 @@ body {
   .cut-sm {
     --cut: 8px;
   }
+
+  /* Corner brackets drawn with gradients, so any box can wear them. */
+  .brackets {
+    --b: var(--neon-cyan);
+    background:
+      linear-gradient(var(--b), var(--b)) top left / 14px 1px no-repeat,
+      linear-gradient(var(--b), var(--b)) top left / 1px 14px no-repeat,
+      linear-gradient(var(--b), var(--b)) top right / 14px 1px no-repeat,
+      linear-gradient(var(--b), var(--b)) top right / 1px 14px no-repeat,
+      linear-gradient(var(--b), var(--b)) bottom left / 14px 1px no-repeat,
+      linear-gradient(var(--b), var(--b)) bottom left / 1px 14px no-repeat,
+      linear-gradient(var(--b), var(--b)) bottom right / 14px 1px no-repeat,
+      linear-gradient(var(--b), var(--b)) bottom right / 1px 14px no-repeat;
+  }
+
+  .neon-text {
+    text-shadow: 0 0 6px color-mix(in oklch, currentColor 70%, transparent), 0 0 22px color-mix(in oklch, currentColor 35%, transparent);
+  }
+
+  /* Hazard tape: a thin yellow-and-void stripe. */
+  .hazard {
+    background: repeating-linear-gradient(-45deg, var(--neon-yellow) 0 10px, transparent 10px 20px);
+  }
+
+  /* The eyebrow over each section: "// the numbers". */
+  .eyebrow {
+    @apply mb-3 flex items-center gap-3 font-mono text-xs uppercase tracking-[0.3em] text-neon-cyan;
+  }
+  .eyebrow::before {
+    content: "//";
+    @apply text-neon-magenta;
+  }
+  .eyebrow::after {
+    content: "";
+    @apply h-px max-w-24 flex-1 bg-linear-to-r from-neon-cyan/60 to-transparent;
+  }
+
+  /* A glitch on the big headings: two colour-split copies that tear now and then. */
+  .glitch {
+    position: relative;
+  }
+  .glitch::before,
+  .glitch::after {
+    content: attr(data-text);
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.8;
+  }
+  .glitch::before {
+    color: var(--neon-cyan);
+    transform: translate(-2px, 0);
+    clip-path: inset(0 0 100% 0);
+    animation: glitch-a 3s infinite steps(1);
+  }
+  .glitch::after {
+    color: var(--neon-magenta);
+    transform: translate(2px, 0);
+    clip-path: inset(100% 0 0 0);
+    animation: glitch-b 3s infinite steps(1);
+  }
 }
 
-/* ---- the world ------------------------------------------------------------ */
-
-@keyframes world-flash {
-  from { opacity: 0.9; }
-  to { opacity: 0; }
+@keyframes glitch-a {
+  0%, 91%, 100% { clip-path: inset(0 0 100% 0); }
+  92% { clip-path: inset(12% 0 64% 0); transform: translate(-4px, 0); }
+  94% { clip-path: inset(58% 0 22% 0); transform: translate(3px, 0); }
+  96% { clip-path: inset(30% 0 48% 0); transform: translate(-2px, 0); }
 }
-.world-flash {
-  animation: world-flash 0.9s ease-out both;
-}
-@keyframes world-rise {
-  from { opacity: 0; }
-}
-.world-rise {
-  animation: world-rise 1.4s ease-out both;
+@keyframes glitch-b {
+  0%, 91%, 100% { clip-path: inset(100% 0 0 0); }
+  93% { clip-path: inset(70% 0 8% 0); transform: translate(4px, 0); }
+  95% { clip-path: inset(20% 0 66% 0); transform: translate(-3px, 0); }
+  97% { clip-path: inset(44% 0 36% 0); transform: translate(2px, 0); }
 }
 
-/* A thought: a cloud with two smaller ones trailing down to the head. Its own
-   origin is the top of that head; game code moves it. */
-.world-thought {
-  position: absolute;
-  top: 0;
-  left: 0;
-  will-change: transform;
+@keyframes hotspot-ping {
+  0% { transform: scale(1); opacity: 0.7; }
+  100% { transform: scale(1.8); opacity: 0; }
 }
-.world-thought > * {
-  position: absolute;
-  background: #fbfaf5;
-  opacity: 0;
-  scale: 0.4;
-  transition: opacity 0.16s ease-out, scale 0.28s cubic-bezier(0.3, 1.5, 0.5, 1);
+.hotspot-ping {
+  animation: hotspot-ping 2.4s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
 }
-.world-thought[data-on="true"] > * {
-  opacity: 1;
-  scale: 1;
+
+@keyframes blink {
+  50% { opacity: 0; }
 }
-.world-thought > span {
-  bottom: 20px;
-  left: 14px;
-  width: max-content;
-  max-width: 190px;
-  padding: 7px 15px;
-  border-radius: 20px;
-  color: #17151f;
-  font-size: 15px;
-  line-height: 1.25;
-  transform-origin: 0 100%;
+.caret {
+  animation: blink 1s steps(1) infinite;
 }
-.world-thought > i {
-  border-radius: 50%;
-}
-.world-thought > i:nth-of-type(1) {
-  bottom: 11px;
-  left: 11px;
-  width: 11px;
-  height: 11px;
-}
-.world-thought > i:nth-of-type(2) {
-  bottom: 2px;
-  left: 4px;
-  width: 6px;
-  height: 6px;
-}
-.world-thought[data-who="teeny"] > * {
-  background: #ffd84a;
-}
+
 @media (prefers-reduced-motion: reduce) {
-  .world-thought > * {
-    scale: 1;
-    transition: none;
+  .glitch::before, .glitch::after, .hotspot-ping, .caret {
+    animation: none;
   }
 }

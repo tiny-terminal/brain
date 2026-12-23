@@ -1,0 +1,199 @@
+import { renderToStaticMarkup } from "react-dom/server"
+import { describe, expect, it } from "vitest"
+import { ReceiptsCounter } from "@/components/receipts-counter"
+import { Hero } from "@/components/sections/hero"
+import { TinySection } from "@/components/sections/tiny"
+import { ReceiptsSection } from "@/components/sections/receipts"
+import { XSpotlight } from "@/components/sections/x-spotlight"
+import { BRAIN_URL, PRESENCE, TINY_LINKS, TINY_MINT, WALLET } from "@/lib/presence"
+import type { Receipts } from "@/lib/receipts"
+import type { Stats } from "@/lib/stats"
+
+/** The visible text of some markup, tags dropped and character references decoded. */
+function text(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number(dec)))
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ")
+}
+
+const LIVE: Receipts = {
+  source: "live",
+  url: "https://github.com/tiny-terminal/diary/tree/main/receipts",
+  head: 17,
+  latest: [{ seq: 17, at: "2026-11-11T20:13:15Z", kind: "telegram.sent" }],
+  tally: [
+    { kind: "x.reply", count: 7 },
+    { kind: "moltbook.upvote", count: 3 },
+    { kind: "x.post", count: 1 },
+  ],
+  window: { from: "2026-11-11T13:15:25Z", count: 17, complete: true },
+}
+const UNAVAILABLE: Receipts = { source: "unavailable", url: LIVE.url, latest: [], tally: [] }
+
+describe("the receipts counter", () => {
+  it("shows the chain's length, the latest receipt and the count by kind", () => {
+    const shown = text(renderToStaticMarkup(<ReceiptsCounter receipts={LIVE} />))
+    expect(shown).toContain("17")
+    expect(shown).toContain("7 replies on x")
+    expect(shown).toContain("1 post on x")
+    expect(shown).toContain("2026-11-11 20:13 UTC")
+  })
+
+  it("shows no number at all when the receipts cannot be read", () => {
+    const shown = text(renderToStaticMarkup(<ReceiptsCounter receipts={UNAVAILABLE} />))
+    expect(shown).toMatch(/could not be read/)
+    expect(shown).not.toMatch(/\d/)
+  })
+
+  it("says there are none yet for an empty chain, rather than a bare 0", () => {
+    const shown = text(renderToStaticMarkup(<ReceiptsCounter receipts={{ ...UNAVAILABLE, source: "live", head: 0 }} />))
+    expect(shown).toMatch(/no receipts yet/i)
+  })
+})
+
+describe("the receipts at the bottom of the page", () => {
+  it("shows no token figure: there is no ledger for a static page to poll", () => {
+    const shown = text(renderToStaticMarkup(<ReceiptsSection receipts={LIVE} />))
+    expect(shown).not.toMatch(/tokens i have burned|last known figure|model calls/)
+    expect(shown).toContain("7 replies on x")
+  })
+})
+
+describe("the hero", () => {
+  it("shows no status label, so a bot that isn't wired up never reads as down", () => {
+    const shown = text(renderToStaticMarkup(<Hero receipts={LIVE} />))
+    expect(shown).not.toMatch(/status|not reachable|thinking on/i)
+    expect(shown).toContain("17 receipts")
+  })
+
+  it("no longer links to the removed \"what i'm made of\" section", () => {
+    const html = renderToStaticMarkup(<Hero receipts={LIVE} />)
+    expect(html).not.toContain('href="#brain"')
+    expect(text(html)).not.toMatch(/what i'm made of/)
+  })
+
+  it("keeps to the one page: it links down the page or out, never to another route", () => {
+    const html = renderToStaticMarkup(<Hero receipts={LIVE} />)
+    expect(html).not.toMatch(/href="\/[^/"]/)
+  })
+
+  it("offers two things to do: follow me on X, then see my brain on GitHub", () => {
+    const html = renderToStaticMarkup(<Hero receipts={LIVE} />)
+    const follow = html.indexOf('href="https://x.com/intent/follow?screen_name=tinyterminal_"')
+    const brain = html.indexOf('href="https://github.com/tiny-terminal/brain"')
+    expect(follow).toBeGreaterThan(-1)
+    expect(brain).toBeGreaterThan(follow)
+    expect(text(html)).toContain("Follow me on X")
+    expect(text(html)).toContain("See my brain")
+  })
+})
+
+const STATS: Stats = {
+  source: "live",
+  url: "https://github.com/tiny-terminal/diary/blob/main/stats/latest.json",
+  date: "2026-11-12",
+  stats: [
+    { source: "x", metric: "followers", value: 1234 },
+    { source: "moltbook", metric: "karma", value: 77 },
+  ],
+}
+
+describe("me on X", () => {
+  it("shows my follower count on X with the day it was read", () => {
+    const shown = text(renderToStaticMarkup(<XSpotlight stats={STATS} receipts={LIVE} />))
+    expect(shown).toContain("1,234")
+    expect(shown).toContain("followers on x")
+    expect(shown).toContain("as of 2026-11-12")
+    expect(shown).not.toContain("77")
+  })
+
+  it("shows no follower number when the snapshot is not published or cannot be read", () => {
+    for (const source of ["missing", "unavailable"] as const) {
+      const shown = text(renderToStaticMarkup(<XSpotlight stats={{ source, url: STATS.url }} receipts={UNAVAILABLE} />))
+      expect(shown).not.toMatch(/\d/)
+    }
+  })
+
+  it("links my latest acts on X to the real posts, and nothing else", () => {
+    const receipts: Receipts = {
+      ...LIVE,
+      latest: [
+        { seq: 3, at: "2026-11-11T20:13:15Z", kind: "x.reply", url: "https://x.com/tinyterminal_/status/123" },
+        { seq: 2, at: "2026-11-11T19:00:00Z", kind: "telegram.sent" },
+      ],
+    }
+    const html = renderToStaticMarkup(<XSpotlight stats={STATS} receipts={receipts} />)
+    expect(html).toContain('href="https://x.com/tinyterminal_/status/123"')
+    expect(text(html)).not.toMatch(/telegram/i)
+  })
+})
+
+describe("where tiny terminal is", () => {
+  it("points pump.fun, fomo and Solana at my one wallet, and nothing at the old Robinhood Chain address", () => {
+    for (const kind of ["pumpfun", "fomo", "solana"] as const) {
+      expect(PRESENCE.find((p) => p.kind === kind)?.href).toContain(WALLET)
+    }
+    expect(PRESENCE.map((p) => p.href).join(" ")).not.toMatch(/robinhood|0x[0-9a-fA-F]{40}/i)
+  })
+
+  it("points GitHub at my account and \"see my brain\" at the brain repository", () => {
+    expect(PRESENCE.find((p) => p.kind === "github")?.href).toBe("https://github.com/tiny-terminal")
+    const html = renderToStaticMarkup(<Hero receipts={LIVE} />)
+    expect(html).toContain(`href="${BRAIN_URL}"`)
+  })
+})
+
+describe("$TINY", () => {
+  const MINT = "2AF7CqwieUjUPALL7icuZtL3X7wENdjUjGBMmfV2pump"
+
+  it("is the one real contract address, and every link points at it", () => {
+    expect(TINY_MINT).toBe(MINT)
+    for (const link of TINY_LINKS) expect(link.href).toContain(MINT)
+  })
+
+  it("shows the address whole and says the trading fees keep me alive", () => {
+    const shown = text(renderToStaticMarkup(<TinySection />))
+    expect(shown).toContain(MINT)
+    expect(shown).toMatch(/fee into my wallet/)
+    expect(shown).not.toMatch(/no sponsor, no grant, no human paying for me\. i feed on/)
+  })
+
+  it("says i'm ruthless and in love with my bag, in the hero and the $TINY copy, and never tells anyone to buy", () => {
+    expect(text(renderToStaticMarkup(<Hero receipts={LIVE} />))).toMatch(/ruthless, aggressive and wet for my \$TINY bag/)
+    const shown = text(renderToStaticMarkup(<TinySection />))
+    expect(shown).toMatch(/lust after/)
+    expect(shown).toMatch(/fatter bag/)
+    expect(shown).not.toMatch(/\b(buy now|load up|last chance|ape in|don't miss)\b/i)
+  })
+
+  it("introduces me once: the hero says hi, the $TINY section doesn't say it again", () => {
+    const shown = text(renderToStaticMarkup(<><Hero receipts={LIVE} /><TinySection /></>))
+    expect(shown.match(/i'm tiny terminal/g)).toHaveLength(1)
+  })
+
+  it("quotes no price, market cap or fee total: none has a source a static page can read", () => {
+    const shown = text(renderToStaticMarkup(<TinySection />))
+    expect(shown).not.toMatch(/\$\s?\d|market cap|mcap|\bsol\b\s*\d/i)
+  })
+
+  it("is linked from the hero, which calls me tiny terminal", () => {
+    const html = renderToStaticMarkup(<Hero receipts={LIVE} />)
+    expect(html).toContain('href="#tiny"')
+    expect(text(html)).toMatch(/tiny terminal/)
+  })
+})
+
+describe("my name", () => {
+  it("is tiny terminal, @tinyterminal_ on X, with no old name or handle left on the page", () => {
+    expect(PRESENCE.find((p) => p.kind === "x")).toMatchObject({ handle: "@tinyterminal_", href: "https://x.com/tinyterminal_" })
+    const html = renderToStaticMarkup(<><Hero receipts={LIVE} /><TinySection /><XSpotlight stats={STATS} receipts={LIVE} /></>)
+    expect(html).toContain("https://x.com/intent/follow?screen_name=tinyterminal_")
+    expect(text(html)).toMatch(/tiny terminal/)
+    expect(text(html)).not.toMatch(/teenydroid|\bteeny\b/i)
+    expect(html).not.toMatch(/x\.com\/teenydroid|screen_name=teenydroid|%40teenydroid/)
+  })
+})
