@@ -67,13 +67,14 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import os
 import re
 import subprocess
 import sys
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from .. import hand
 from . import ledger, policy
@@ -170,19 +171,57 @@ def _path() -> Path:
     return hand.state_dir() / PENDING
 
 
+def _valid_pr_int(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _valid_since(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return float(value) if -10**15 <= value <= 10**15 else None
+    if isinstance(value, float):
+        return value if math.isfinite(value) and -1e15 <= value <= 1e15 else None
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw or len(raw) > 64:
+            return None
+        try:
+            parsed = float(raw)
+        except ValueError:
+            return None
+        return parsed if math.isfinite(parsed) and -1e15 <= parsed <= 1e15 else None
+    return None
+
+
+def _atomic_json(path: Path, value: Json, *, indent: int | None = None) -> None:
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps(value, indent=indent, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def _read() -> Json | None:
     try:
         value = json.loads(_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return value if isinstance(value, dict) and isinstance(value.get("sha"), str) else None
+    if not isinstance(value, dict):
+        return None
+    if not isinstance(value.get("sha"), str) or not value["sha"]:
+        return None
+    if not isinstance(value.get("repo"), str) or not value["repo"]:
+        return None
+    if _valid_pr_int(value.get("number")) is None:
+        return None
+    return value
 
 
 def _write(value: Json) -> None:
-    path = _path()
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    _atomic_json(_path(), value, indent=2)
 
 
 def _clear() -> None:
@@ -198,8 +237,13 @@ def request(repo: str, number: int, sha: str, numbers: list[int] | None = None, 
     pending: fast-forwarding to it brings both. VIA is MAIN for a merge
     `follow` found on main rather than one the babysitter made."""
     old = _read() or {}
+    old_nums = old.get("numbers") if isinstance(old.get("numbers"), (list, tuple)) else []
+    clean_nums = {
+        n for n in (*old_nums, old.get("number"), *(numbers or ()), number)
+        if isinstance(n, int) and not isinstance(n, bool) and n > 0
+    }
     value = {"repo": repo, "number": number, "sha": sha, "since": old.get("since", hand.now()),
-             "numbers": sorted({*old.get("numbers", []), *(numbers or []), number} - {0})}
+             "numbers": sorted(clean_nums)}
     via = via or old.get("via")
     if via:
         value["via"] = via
@@ -276,11 +320,17 @@ def green(api: Any, repo: str, sha: str) -> tuple[int | None, str | None]:
         pulls = api.commit_pulls(owner, name, sha)
     except Exception as exc:  # noqa: BLE001 - an unreadable answer holds the deploy, never runs it
         return None, f"the pull request of {sha[:12]} could not be read: {type(exc).__name__}"
-    made = [p for p in pulls if p.get("merge_commit_sha") == sha and p.get("merged_at")]
+    made = [
+        p for p in (pulls if isinstance(pulls, list) else [])
+        if isinstance(p, Mapping) and p.get("merge_commit_sha") == sha and p.get("merged_at")
+    ]
     if not made:
         return None, "no merged pull request made this commit"
     pr = made[0]
-    number = int(pr["number"]) if isinstance(pr.get("number"), int) else None
+    raw_num = pr.get("number")
+    number = raw_num if isinstance(raw_num, int) and not isinstance(raw_num, bool) and raw_num > 0 else None
+    if number is None:
+        return None, "its pull request has no valid number"
     head = pr.get("head_sha")
     if not isinstance(head, str) or not head:
         return number, "its pull request names no head"
@@ -288,9 +338,10 @@ def green(api: Any, repo: str, sha: str) -> tuple[int | None, str | None]:
         runs = api.check_runs(owner, name, head)
     except Exception as exc:  # noqa: BLE001
         return number, f"the checks could not be read: {type(exc).__name__}"
+    run_items = [r for r in (runs if isinstance(runs, list) else []) if isinstance(r, Mapping)]
     missing, running, red = [], [], []
     for check in policy.REQUIRED_CHECKS:
-        found = [r for r in runs if r.get("name") == check]
+        found = [r for r in run_items if r.get("name") == check]
         allowed = ("success", "skipped") if check in SKIPPABLE else ("success",)
         if not found:
             missing.append(check)
@@ -452,16 +503,23 @@ def lag(held: str | None = None) -> Json | None:
         seen = {}
     if not isinstance(seen, dict):
         seen = {}
-    if seen.get("main") != main:
+    prev_since = _valid_since(seen.get("since"))
+    if seen.get("main") != main or prev_since is None:
         # The clock runs on only while the commit it started on is still missing.
-        old = str(seen.get("main", ""))
-        kept = bool(old) and live.git(checkout, "merge-base", "--is-ancestor", old, head).returncode != 0
-        seen = {"main": main, "since": seen["since"] if kept else hand.now()}
-    waited = hand.now() - float(seen["since"])
+        old = seen.get("main") if isinstance(seen.get("main"), str) else ""
+        kept = bool(old) and prev_since is not None and live.git(
+            checkout, "merge-base", "--is-ancestor", old, head
+        ).returncode != 0
+        since_ts = prev_since if kept and prev_since is not None else hand.now()
+        seen = {"main": main, "since": since_ts}
+    else:
+        since_ts = prev_since
+    waited = max(0.0, hand.now() - since_ts)
     if waited < hand.number("BABYSIT_LAG_GRACE_MINUTES", DEFAULT_LAG_GRACE_MINUTES, 1, 24 * 60) * 60:
         _put(marker, seen)
         return None
-    out: Json = {"main": main, "live": head, "behind": int(behind or 0), "diverged": not ff,
+    behind_count = int(behind) if behind.isdigit() else 0
+    out: Json = {"main": main, "live": head, "behind": behind_count, "diverged": not ff,
                  "minutes": int(waited // 60), "why": _why(held)}
     if not ledger.acted("deploy_behind", "tiny-terminal/brain", 0, main):
         ledger.record_action("deploy_behind", "tiny-terminal/brain", 0, main, live=head, behind=out["behind"],
@@ -487,9 +545,7 @@ def _why(held: str | None) -> str:
 
 
 def _put(path: Path, value: Json) -> None:
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(value, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    _atomic_json(path, value)
 
 
 def min_gap_minutes() -> int:
