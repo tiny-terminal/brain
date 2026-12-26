@@ -27,11 +27,31 @@ from .. import hand
 
 QUOTE_URL = "https://api.jup.ag/swap/v1/quote"
 TIMEOUT_SECONDS = 20.0
+MAX_RESPONSE_BYTES = 1_048_576
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect())
 
 
 def quote_url() -> str:
-    url = hand.setting("JUPITER_QUOTE_URL") or QUOTE_URL
-    if not (url.startswith("https://") or url.startswith("http://127.0.0.1:")):
+    url = (hand.setting("JUPITER_QUOTE_URL") or QUOTE_URL).strip()
+    if "?" in url or "#" in url:
+        raise hand.HandError("JUPITER_QUOTE_URL must be an https URL")
+    try:
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port
+    except ValueError:
+        raise hand.HandError("JUPITER_QUOTE_URL must be an https URL") from None
+    if parts.username is not None or parts.password is not None or parts.query or parts.fragment:
+        raise hand.HandError("JUPITER_QUOTE_URL must be an https URL")
+    is_https = parts.scheme == "https" and bool(parts.hostname)
+    is_loopback = parts.scheme == "http" and parts.hostname == "127.0.0.1" and port is not None
+    if not (is_https or is_loopback):
         raise hand.HandError("JUPITER_QUOTE_URL must be an https URL")
     return url
 
@@ -57,11 +77,15 @@ def quote(input_mint: str, output_mint: str, amount_raw: int, slippage_bps: int)
     failure: str | None = None
     payload: Any = None
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-            payload = json.loads(response.read() or b"{}")
+        with _OPENER.open(request, timeout=TIMEOUT_SECONDS) as response:
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_RESPONSE_BYTES:
+                failure = "Jupiter's quote sent a reply too large to read"
+            else:
+                payload = json.loads(raw or b"{}")
     except urllib.error.HTTPError as exc:
         failure = f"Jupiter's quote answered HTTP {exc.code}"
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+    except (urllib.error.URLError, OSError, ValueError, RecursionError) as exc:
         failure = f"could not reach Jupiter's quote ({type(getattr(exc, 'reason', exc)).__name__})"
     if failure is not None:
         raise hand.HandError(failure)
