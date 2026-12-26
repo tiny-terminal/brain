@@ -124,7 +124,8 @@ def _post(conn: sqlite3.Connection, post_id: str, cached: bool = True) -> tuple[
 
 def answering(mention_id: str, who: str | None, payload: Mapping[str, Any]) -> str | None:
     """The line saying what a mention answers: its parent, or the thread's
-    first post when the parent is unknown. None when the ledgers know neither."""
+    first post when the parent is unknown. When neither is in the ledgers it
+    says the post is not one of mine. None when the mention names no parent."""
     conn = _connect()
     if conn is None:
         return None
@@ -139,6 +140,11 @@ def answering(mention_id: str, who: str | None, payload: Mapping[str, Any]) -> s
             found = _post(conn, root)
             if found:
                 return f'{them} is writing in a thread started by {found[0]}: "{_clip(found[1])}"'
+        # A post my ledgers don't hold is not one of mine (my own posts are in them):
+        # say so, so a tag under someone else's post can't pass for a standalone mention.
+        other = parent if parent and parent != str(mention_id) else root if root and root != str(mention_id) else ""
+        if other and _one(conn, "SELECT 1 FROM sqlite_master WHERE name = 'x_posts'", ()) is not None:
+            return f"{them} is replying under post {other}, which is not one of your posts"
     finally:
         conn.close()
     return None
