@@ -112,19 +112,24 @@ def to_atomic(value: object, what: str) -> int:
 
 def display(atomic: int) -> str:
     """Atomic units as whole $TINY, the contract's decimal string: 1234500000 -> "1234.5"."""
-    whole, frac = divmod(int(atomic), ATOMIC)
+    if isinstance(atomic, bool) or not isinstance(atomic, int):
+        raise ValueError("atomic $TINY amount must be an exact integer")
+    sign = "-" if atomic < 0 else ""
+    whole, frac = divmod(abs(atomic), ATOMIC)
     tail = str(frac).rjust(TINY_DECIMALS, "0").rstrip("0")
-    return f"{whole}.{tail}" if tail else str(whole)
+    return f"{sign}{whole}.{tail}" if tail else f"{sign}{whole}"
 
 
 def _whole(env: Mapping[str, str], key: str, ceiling: int) -> int:
     raw = str(env.get(key) or "").strip()
     if not raw:
         raise CapsError(f"{key} is not set")
+    if not (raw.isascii() and raw.isdigit()):
+        raise CapsError(f"{key} is not a whole number")
     try:
         value = int(raw)
     except ValueError:
-        raise CapsError(f"{key} is not a whole number") from None
+        raise CapsError(f"{key} is above its ceiling of {ceiling}") from None
     if value <= 0:
         raise CapsError(f"{key} must be above zero")
     if value > ceiling:
