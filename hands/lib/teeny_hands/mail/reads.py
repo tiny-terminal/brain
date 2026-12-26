@@ -35,7 +35,8 @@ def iso(at: float) -> str:
 def whoami(api: RestApi | None = None) -> Json:
     me = CACHE.cached("whoami", (), lambda: _api(api).call("GET", "/auth/me"))
     inbox = client.inbox()
-    scoped = me.get("inbox_id") if isinstance(me, Mapping) else None
+    raw_scoped = me.get("inbox_id") if isinstance(me, Mapping) else None
+    scoped = raw_scoped.strip() if isinstance(raw_scoped, str) else ""
     return {
         "auth": me,
         "inbox": inbox,
@@ -93,7 +94,22 @@ def thread(thread_id: str, api: RestApi | None = None) -> Json:
 def recent_codes(since_minutes: int, from_domain: str | None, api: RestApi | None = None) -> Json:
     """Codes and allowlisted verification links from mail received in the
     last `since_minutes`, newest first."""
-    domain = from_domain.strip().lower().lstrip("@") if from_domain else None
+    if isinstance(since_minutes, bool) or not isinstance(since_minutes, int) or since_minutes < 1 or since_minutes > 365 * 24 * 60:
+        raise hand.HandError('"since_minutes" must be between 1 and 525600')
+    domain: str | None = None
+    if from_domain is not None:
+        if not isinstance(from_domain, str):
+            raise hand.HandError('"from_domain" must be a domain name')
+        raw_domain = from_domain.strip()
+        if raw_domain:
+            cleaned = raw_domain.lower().lstrip("@").strip(".")
+            if (
+                not cleaned
+                or any(ch.isspace() or ch in "@/" or ord(ch) < 32 or ord(ch) == 127 for ch in cleaned)
+                or ".." in cleaned
+            ):
+                raise hand.HandError('"from_domain" must be a domain name')
+            domain = cleaned
     since = iso(hand.now() - timedelta(minutes=since_minutes).total_seconds())
     api = _api(api)
     found: list[Json] = []
@@ -102,9 +118,13 @@ def recent_codes(since_minutes: int, from_domain: str | None, api: RestApi | Non
         if client.is_own(item):
             continue
         sender = client.address_of(item.get("from")) or ""
-        if domain and not (sender.endswith("@" + domain) or sender.endswith("." + domain)):
+        _, sep, sender_domain = sender.rpartition("@")
+        if domain and (not sep or not (sender_domain == domain or sender_domain.endswith("." + domain))):
             continue
-        message = fetch(str(item.get("message_id")), api)
+        mid = item.get("message_id")
+        if not isinstance(mid, str) or not mid.strip():
+            continue
+        message = fetch(mid, api)
         text = f"{message.get('subject') or ''}\n{client.body_text(message)}"
         got = codes.extract(text)
         withheld += got["withheld_links"]
