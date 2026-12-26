@@ -21,6 +21,7 @@ what is legible is a share of the width, not a count of pixels.
 from __future__ import annotations
 
 import functools
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -110,8 +111,11 @@ def missing_glyphs(text: str, font_name: str) -> list[str]:
     for char in dict.fromkeys(text):
         if char.isspace():
             continue
+        if 0xD800 <= ord(char) <= 0xDFFF or not char.isprintable():
+            missing.append(char)
+            continue
         mask = font.getmask(char)
-        if (mask.size, bytes(mask)) == notdef or not char.isprintable() or mask.size[0] == 0:
+        if (mask.size, bytes(mask)) == notdef or mask.size[0] == 0:
             missing.append(char)
     return missing
 
@@ -175,6 +179,8 @@ def _set_at(text: str, spec: Spec, size: int, width: float) -> Block | None:
 
 
 def floor_px(spec: Spec, reference_width: int) -> int:
+    if isinstance(reference_width, bool) or not isinstance(reference_width, (int, float)) or not math.isfinite(reference_width) or reference_width <= 0:
+        raise Unfit("reference_width must be a positive finite number")
     return max(spec.min_px, round(spec.min_size * reference_width))
 
 
@@ -184,6 +190,13 @@ def fit_block(text: str, spec: Spec, width: float, max_height: float, reference_
     own largest) whose lines fit `width`, number at most the style's lines
     and stand at most `max_height` tall; Unfit when only a size under the
     floor would."""
+    if not isinstance(text, str) or not text.strip():
+        raise Unfit("there are no words to set")
+    for label, val in (("width", width), ("max_height", max_height)):
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val) or val <= 0:
+            raise Unfit(f"{label} must be a positive finite number")
+    if largest is not None and (isinstance(largest, bool) or not isinstance(largest, int)):
+        raise Unfit("largest font size must be an integer")
     floor = floor_px(spec, reference_width)
     top = largest if largest is not None else max(floor, round(spec.max_size * reference_width))
     if top < floor:
@@ -240,8 +253,19 @@ def prepare(image: Any) -> Any:
     elif width < MIN_WIDTH:
         scale = min(MIN_WIDTH / width, MAX_SIDE / max(width, height))
     if scale != 1.0:
-        image = image.resize((round(width * scale), round(height * scale)), Image.Resampling.LANCZOS)
+        new_w, new_h = round(width * scale), round(height * scale)
+        if min(new_w, new_h) < MIN_INPUT_SIDE:
+            raise Unfit(f"the picture ({width}x{height}) is too narrow once scaled to {MAX_SIDE} px")
+        image = image.resize((new_w, new_h), Image.Resampling.LANCZOS)
     return image
+
+
+def _slot_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise Unfit("caption text must be a string")
+    return value if value.strip() else None
 
 
 def caption(image: Any, top: str | None, bottom: str | None, style: str) -> tuple[Any, list[dict[str, Any]]]:
@@ -249,6 +273,9 @@ def caption(image: Any, top: str | None, bottom: str | None, style: str) -> tupl
     ({where, lines, size}). `impact` and `subtitle` draw over the picture
     with an outline; `label` adds a white band above (top) or below (bottom)
     and leaves the picture whole."""
+    if not isinstance(style, str) or style not in SPECS:
+        raise Unfit(f"style must be one of {', '.join(STYLES)}")
+    top, bottom = _slot_text(top), _slot_text(bottom)
     Image, ImageDraw = _pil()[:2]
     spec = SPECS[style]
     for text in (top, bottom):
@@ -310,9 +337,18 @@ def comic(images: list[Any], captions: list[str | None], layout: str, position: 
     caption lettered on a white band under (or over) it, all at one size,
     on a near-black ground. How it was set: {layout, cell, font_size, panels}."""
     Image, ImageDraw, _, ImageOps = _pil()
+    if not isinstance(layout, str) or layout not in LAYOUTS:
+        raise Unfit(f"layout must be one of {', '.join(LAYOUTS)}")
+    if not isinstance(position, str) or position not in POSITIONS:
+        raise Unfit(f"position must be one of {', '.join(POSITIONS)}")
     count = len(images)
+    if not 2 <= count <= 4:
+        raise Unfit("a comic takes 2 to 4 pictures")
     if layout == "grid" and count != 4:
         raise Unfit("a grid takes exactly 4 pictures")
+    if len(captions) != count:
+        raise Unfit("each panel needs one caption slot")
+    captions = [_slot_text(c) for c in captions]
     columns, rows, cell_w, cell_h = _cells(layout, count)
     frame_w = columns * cell_w + (columns + 1) * GUTTER
     margin = round(cell_w * 0.05)
