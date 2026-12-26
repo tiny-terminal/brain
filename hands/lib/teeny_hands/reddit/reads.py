@@ -24,6 +24,7 @@ honours DRY_RUN (`would_queue`).
 
 from __future__ import annotations
 
+import math
 import sqlite3
 from typing import Any
 
@@ -36,8 +37,21 @@ SORTS = ("hot", "new", "rising")
 BROWSE_ITEMS = 10
 #: The reddit-browse rotation: a subreddit or the inbox is due again after this.
 DUE_SECONDS = 6 * 3600
+_MAX_QUERY_LIMIT = 10_000
 
 Json = dict[str, Any]
+
+
+def _scrub(value: Any) -> Any:
+    if isinstance(value, str):
+        return value.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
+    return value
+
+
+def _check_limit(limit: Any) -> int:
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+        raise hand.HandError('"limit" must be a non-negative integer')
+    return min(limit, _MAX_QUERY_LIMIT)
 
 
 def _gap(verb: str, target: str) -> None:
@@ -51,10 +65,16 @@ def _gap(verb: str, target: str) -> None:
 
 def browse(body: Any) -> Json:
     body = body_of(body if body is not None else {}, (), ("subreddit", "sort", "inbox"))
-    if body.get("inbox") is True:
-        return inbox()
+    inbox_flag = body.get("inbox")
+    if inbox_flag is not None:
+        if not isinstance(inbox_flag, bool):
+            raise hand.HandError('"inbox" must be true or false')
+        if inbox_flag:
+            if body.get("subreddit") not in (None, "") or body.get("sort") not in (None, ""):
+                raise hand.HandError('"inbox" takes no "subreddit" or "sort"')
+            return inbox()
     sort = body.get("sort") or "hot"
-    if sort not in SORTS:
+    if not isinstance(sort, str) or sort not in SORTS:
         raise hand.HandError(f'"sort" is one of {", ".join(SORTS)}')
     sub = rules.subreddit(body["subreddit"]) if body.get("subreddit") not in (None, "") else None
     target = f"r/{sub.lower()}" if sub else "front"
@@ -100,31 +120,41 @@ def stats() -> Json:
                       done_when, checks=lambda conn: rules.check_browse_gap(conn, "stats", "stats"))
 
 
-def _seen_rows(conn: sqlite3.Connection, sub: str | None, limit: int) -> list[Json]:
-    query = "SELECT target, permalink, subreddit, title, author, task_id, seen_at FROM reddit_seen"
-    params: tuple[Any, ...] = ()
+def _seen_rows(conn: sqlite3.Connection, sub: str | None, limit: int, threads_only: bool = False) -> list[Json]:
+    if limit == 0:
+        return []
+    clauses: list[str] = []
+    params: list[Any] = []
     if sub:
-        query += " WHERE subreddit = ?"
-        params = (sub,)
+        clauses.append("subreddit = ?")
+        params.append(sub)
+    if threads_only:
+        clauses.append("target GLOB 't3_*'")
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    query = "SELECT target, permalink, subreddit, title, author, task_id, seen_at FROM reddit_seen" + where
     rows = conn.execute(query + " ORDER BY seen_at DESC, rowid DESC LIMIT ?", (*params, limit)).fetchall()
-    return [{k: r[k] for k in r.keys() if r[k] is not None} for r in rows]
+    return [{k: _scrub(r[k]) for k in r.keys() if r[k] is not None} for r in rows]
 
 
 def feed(sub: str | None = None, limit: int = 25) -> Json:
     """The threads the last browses brought back, newest first, and when."""
+    if sub is not None and not isinstance(sub, str):
+        raise hand.HandError("a subreddit is a name like AI_Agents")
     name = rules.subreddit(sub) if sub else None
+    capped = _check_limit(limit)
     conn = rules.db()
     try:
-        items = [r for r in _seen_rows(conn, name, limit * 4) if r["target"].startswith("t3_")][:limit]
+        items = _seen_rows(conn, name, capped, threads_only=True)
     finally:
         conn.close()
     return {"subreddit": name, "items": items}
 
 
 def seen(limit: int = 50) -> Json:
+    capped = _check_limit(limit)
     conn = rules.db()
     try:
-        return {"seen": _seen_rows(conn, None, limit)}
+        return {"seen": _seen_rows(conn, None, capped)}
     finally:
         conn.close()
 
@@ -147,7 +177,11 @@ def due() -> Json:
             at = conn.execute(
                 "SELECT max(created_at) FROM reddit_actions WHERE verb = ? AND target = ? AND status != 'failed'",
                 (verb, target)).fetchone()[0]
-            last[target] = float(at) if at is not None else 0.0
+            try:
+                ts = float(at) if at is not None else 0.0
+            except (TypeError, ValueError, OverflowError):
+                ts = 0.0
+            last[target] = ts if math.isfinite(ts) else 0.0
     finally:
         conn.close()
     target, what = min(rotation, key=lambda item: (last[item[0]], rotation.index(item)))
@@ -169,9 +203,11 @@ def status() -> Json:
                 f"SELECT count(*) FROM reddit_actions WHERE verb IN ({','.join('?' for _ in verbs)})"
                 " AND status IN ('queued', 'done') AND created_at > ?", (*verbs, since)).fetchone()[0]
             left[group] = max(0, rules.cap(group) - int(used))
-        waiting = [dict(r) for r in conn.execute(
-            "SELECT verb, target, task_id, created_at FROM reddit_actions WHERE status = 'queued' ORDER BY id")]
-        read = [r["subreddit"] for r in conn.execute("SELECT subreddit FROM reddit_rules ORDER BY subreddit")]
+        waiting = [
+            {k: _scrub(v) for k, v in dict(r).items()}
+            for r in conn.execute("SELECT verb, target, task_id, created_at FROM reddit_actions WHERE status = 'queued' ORDER BY id")
+        ]
+        read = [_scrub(r["subreddit"]) for r in conn.execute("SELECT subreddit FROM reddit_rules ORDER BY subreddit")]
     finally:
         conn.close()
     return {"account": found, "caps": rules.caps(), "left": left, "allowlist": rules.allowlist(),
