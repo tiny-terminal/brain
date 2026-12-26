@@ -36,7 +36,19 @@ def _put(target: Json, key: str, value: Any) -> None:
 
 
 def _int(value: Any) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _str(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _id(value: Any) -> str | None:
+    if isinstance(value, str) and value:
+        return value
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    return None
 
 
 def _metrics(post_id: str, raw: Mapping[str, Any]) -> Json:
@@ -78,15 +90,17 @@ def to_posts(data: Any, includes: Mapping[str, Any] | None) -> list[Json]:
     """Posts X returned, with authors and attachments joined in from
     `includes`. A post without an id or text is dropped."""
     includes = includes if isinstance(includes, Mapping) else {}
+    raw_users = includes.get("users")
     usernames = {
-        user.get("id"): user.get("username")
-        for user in includes.get("users") or []
-        if isinstance(user, Mapping) and user.get("id") and user.get("username")
+        user["id"]: user["username"]
+        for user in (raw_users if isinstance(raw_users, list) else [])
+        if isinstance(user, Mapping) and _str(user.get("id")) and _str(user.get("username"))
     }
+    raw_media = includes.get("media")
     attachments = {
-        item.get("media_key"): item
-        for item in includes.get("media") or []
-        if isinstance(item, Mapping) and item.get("media_key")
+        item["media_key"]: item
+        for item in (raw_media if isinstance(raw_media, list) else [])
+        if isinstance(item, Mapping) and _str(item.get("media_key"))
     }
     posts: list[Json] = []
     for raw in data if isinstance(data, list) else []:
@@ -96,23 +110,27 @@ def to_posts(data: Any, includes: Mapping[str, Any] | None) -> list[Json]:
         if not isinstance(post_id, str) or not isinstance(text, str) or not post_id or not text:
             continue
         post: Json = {"id": post_id, "text": text}
-        author = raw.get("author_id")
+        author = _str(raw.get("author_id"))
         _put(post, "authorId", author)
-        _put(post, "authorUsername", usernames.get(author))
-        _put(post, "conversationId", raw.get("conversation_id"))
-        _put(post, "createdAt", raw.get("created_at"))
-        _put(post, "inReplyToUserId", raw.get("in_reply_to_user_id"))
+        _put(post, "authorUsername", usernames.get(author) if author is not None else None)
+        _put(post, "conversationId", _str(raw.get("conversation_id")))
+        _put(post, "createdAt", _str(raw.get("created_at")))
+        _put(post, "inReplyToUserId", _str(raw.get("in_reply_to_user_id")))
         _put(post, "inReplyToId", _replied_to_id(raw.get("referenced_tweets")))
         _put(post, "quotedId", _quoted_id(raw.get("referenced_tweets")))
+        raw_attachments = raw.get("attachments")
+        media_keys = raw_attachments.get("media_keys") if isinstance(raw_attachments, Mapping) else None
         media = []
-        for key in (raw.get("attachments") or {}).get("media_keys") or []:
+        for key in media_keys if isinstance(media_keys, list) else []:
+            if not isinstance(key, str):
+                continue
             item = attachments.get(key)
-            if not item or not item.get("type"):
+            if not item or not _str(item.get("type")):
                 continue
             attached: Json = {"type": item["type"]}
-            _put(attached, "url", item.get("url"))
-            _put(attached, "previewUrl", item.get("preview_image_url"))
-            _put(attached, "altText", item.get("alt_text"))
+            _put(attached, "url", _str(item.get("url")))
+            _put(attached, "previewUrl", _str(item.get("preview_image_url")))
+            _put(attached, "altText", item.get("alt_text") if isinstance(item.get("alt_text"), str) else None)
             media.append(attached)
         if media:
             post["media"] = media
@@ -125,13 +143,16 @@ def to_posts(data: Any, includes: Mapping[str, Any] | None) -> list[Json]:
 def to_user(raw: Any, handle: str) -> Json | None:
     """An account looked up by its handle; None when X has no such account
     (suspended, deactivated, never existed)."""
-    if not isinstance(raw, Mapping) or not raw.get("id"):
+    if not isinstance(raw, Mapping):
+        return None
+    uid = _id(raw.get("id"))
+    if not uid:
         return None
     metrics = raw.get("public_metrics") if isinstance(raw.get("public_metrics"), Mapping) else {}
-    user: Json = {"id": raw["id"], "username": raw.get("username") or handle}
-    _put(user, "name", raw.get("name"))
-    _put(user, "description", raw.get("description"))
-    _put(user, "createdAt", raw.get("created_at"))
+    user: Json = {"id": uid, "username": _str(raw.get("username")) or handle}
+    _put(user, "name", raw.get("name") if isinstance(raw.get("name"), str) else None)
+    _put(user, "description", raw.get("description") if isinstance(raw.get("description"), str) else None)
+    _put(user, "createdAt", _str(raw.get("created_at")))
     _put(user, "verified", raw.get("verified") if isinstance(raw.get("verified"), bool) else None)
     _put(user, "followers", _int(metrics.get("followers_count")))
     _put(user, "following", _int(metrics.get("following_count")))
@@ -143,13 +164,16 @@ def to_looked_up_user(raw: Any) -> Json | None:
     """An account from a lookup by ids (`GET /2/users`): its age, followers,
     and whether it follows the account the lookup signed as
     (`connection_status` holds `followed_by`)."""
-    if not isinstance(raw, Mapping) or not raw.get("id"):
+    if not isinstance(raw, Mapping):
+        return None
+    uid = _id(raw.get("id"))
+    if not uid:
         return None
     metrics = raw.get("public_metrics") if isinstance(raw.get("public_metrics"), Mapping) else {}
     status = raw.get("connection_status") if isinstance(raw.get("connection_status"), list) else []
-    user: Json = {"id": str(raw["id"])}
-    _put(user, "username", raw.get("username"))
-    _put(user, "createdAt", raw.get("created_at"))
+    user: Json = {"id": uid}
+    _put(user, "username", _str(raw.get("username")))
+    _put(user, "createdAt", _str(raw.get("created_at")))
     _put(user, "followers", _int(metrics.get("followers_count")))
     user["followsMe"] = "followed_by" in status
     return user
@@ -157,10 +181,13 @@ def to_looked_up_user(raw: Any) -> Json | None:
 
 def to_identity(raw: Any, fallback_username: str) -> Json | None:
     """The account the credentials act as, read from the token."""
-    if not isinstance(raw, Mapping) or not raw.get("id"):
+    if not isinstance(raw, Mapping):
+        return None
+    uid = _id(raw.get("id"))
+    if not uid:
         return None
     metrics = raw.get("public_metrics") if isinstance(raw.get("public_metrics"), Mapping) else {}
-    identity: Json = {"id": raw["id"], "username": raw.get("username") or fallback_username}
+    identity: Json = {"id": uid, "username": _str(raw.get("username")) or fallback_username}
     _put(identity, "followers", _int(metrics.get("followers_count")))
     return identity
 
@@ -168,4 +195,4 @@ def to_identity(raw: Any, fallback_username: str) -> Json | None:
 def utf16_length(text: str) -> int:
     """A post's length as the legacy service measured it: UTF-16 code units
     (JavaScript's `.length`), so an emoji counts two, as X counts it."""
-    return len(text.encode("utf-16-le")) // 2
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
