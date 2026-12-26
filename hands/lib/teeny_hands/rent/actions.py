@@ -36,8 +36,10 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import http.client
 import json
 import ipaddress
+import math
 import os
 import re
 import socket
@@ -82,6 +84,9 @@ HIRE_ENDED = ("ended", "cancelled", "canceled", "expired")
 BOUNTY_OVER = ("cancelled", "canceled", "closed", "expired", "completed")
 #: An application key that may carry the applicant's own price.
 _PRICE_KEY = re.compile(r"propos|offer|counter|price|rate|pay|amount|ask", re.I)
+#: An amount written as text ("400", "$400.00", "1,200 USD"), and the keys whose text is an id, never one.
+_MONEY_TEXT = re.compile(r"\s*(?P<prefix>US\$|\$|US)?\s*(?P<num>\d[\d,]*(?:\.\d+)?)\s*(?P<suffix>USD)?\s*", re.I)
+_ID_KEY = re.compile(r"(?:Id|ID|_id)$")
 
 # What a brief never asks for, whatever the guard thinks (RentAHuman's rules,
 # and Teeny's): secrets and credentials, identity papers, money details, and
@@ -235,6 +240,8 @@ def _amount(value: Any) -> int | None:
         value = value.get("amount")
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None  # JSON's 1e999 reads as infinity, and int() of it would raise after a write went through
     return int(value)
 
 
@@ -392,7 +399,8 @@ def post(body: Any) -> Json:
         raise hand.Refused("this month's rent budget is spent (RENT_MAX_PER_MONTH_USD, the last 30 days);"
                            " nothing more is posted until older jobs age out")
     preview = api.tool("create_bounty", {**args, "dryRun": True})
-    total = _cost(preview)
+    # All in is the pay plus a fee: a price below the pay (dollars for cents, say) never slips under a cap.
+    total = max(_cost(preview), pay)
     if total > rules.per_bounty_cents:
         raise hand.Refused(f"it would cost ${total / 100:.2f} all in, over RENT_MAX_PER_BOUNTY_USD"
                            f" (${rules.per_bounty_cents / 100:.2f}); offer less", total_cents=total)
@@ -455,6 +463,20 @@ def accept(body: Any) -> Json:
     return _accept(conn, job["id"], application.strip())
 
 
+def _named_amount(value: Any, key: str) -> tuple[float, bool] | None:
+    """The amount a price key's VALUE names and whether it explicitly carries a dollar unit."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return (float(value), False)
+    if isinstance(value, str) and not _ID_KEY.search(key):
+        found = _MONEY_TEXT.fullmatch(value)
+        if not found:
+            return None
+        num_text = found.group("num")
+        explicit_dollars = bool(found.group("prefix") or found.group("suffix") or "." in num_text)
+        return (float(num_text.replace(",", "")), explicit_dollars)
+    return None
+
+
 def _own_price(application: Any, pay_cents: int, any_amount: bool = False) -> list[str]:
     """Where an application names an amount other than the posted pay
     (outside its copy of the bounty): RentAHuman would charge it on accept.
@@ -465,16 +487,24 @@ def _own_price(application: Any, pay_cents: int, any_amount: bool = False) -> li
     def walk(value: Any, path: str) -> None:
         if isinstance(value, Mapping):
             if "amount" in value and _amount(value) is not None and _PRICE_KEY.search(path or "amount"):
-                if any_amount or _amount(value) != pay_cents:
+                if any_amount or value["amount"] != pay_cents:
                     found.append(path or "amount")
                 return
             for key, inner in value.items():
                 if path == "" and key in ("bounty", "applicant"):
                     continue
                 walk(inner, f"{path}.{key}" if path else str(key))
-        elif isinstance(value, (int, float)) and not isinstance(value, bool) and _PRICE_KEY.search(path.rsplit(".", 1)[-1]):
-            if any_amount or int(value) not in (pay_cents, round(pay_cents / 100)):
-                found.append(path)
+        elif isinstance(value, list):
+            for inner in value:
+                walk(inner, path)
+        elif _PRICE_KEY.search(key := path.rsplit(".", 1)[-1]):
+            named = _named_amount(value, key)
+            if named is not None:
+                amount, explicit_dollars = named
+                # Explicit dollar strings (e.g. "$1,800.00") only match dollars, never cents.
+                allowed = (pay_cents / 100,) if explicit_dollars else (pay_cents, pay_cents / 100)
+                if any_amount or amount not in allowed:
+                    found.append(path)
 
     walk(application, "")
     return found
@@ -489,10 +519,24 @@ def _application_bounty(details: Any) -> str | None:
     return str(found) if found else None
 
 
+def _live_hires(job: Mapping[str, Any], *, strict: bool = False) -> list[Mapping[str, Any]]:
+    """The hires RentAHuman has on this job's bounty that are not over.
+    With STRICT, a missing or non-list payload refuses instead of looking empty."""
+    reply = api.tool("list_hires", {"bountyId": job["bounty_id"], "limit": 5})
+    if strict:
+        data = reply.get("data") if isinstance(reply, Mapping) else None
+        if not isinstance(data, list) or any(not isinstance(r, Mapping) for r in data):
+            raise hand.Refused(f"rent job #{job['id']}: could not verify whether an earlier accept hired someone;"
+                               " wait for the next poll")
+    return [h for h in _rows(reply) if h.get("status") not in HIRE_ENDED]
+
+
 def _accept(conn, job_id: int, application: str, auto: bool = False) -> Json:
     """Hires APPLICATION for the job, holding the `rent` lock. Refused when
     the application is not to this job's bounty or names a price of its own
-    (AUTO: names any price at all), and while renting is off."""
+    (AUTO: names any price at all), and while renting is off. Each accept is
+    recorded before it is sent: once one was, someone else is hired only
+    after RentAHuman says nobody is, since its answer may have been lost."""
     with _money():
         job = _fresh(conn, job_id)
         if job["status"] != "posted":
@@ -510,6 +554,13 @@ def _accept(conn, job_id: int, application: str, auto: bool = False) -> Json:
         rules = _settings()
         if not rules.on:
             raise hand.Refused(f"renting is off ({settings.off_switch(rules)}=0); nobody is hired")
+        earlier = conn.execute("SELECT 1 FROM rent_events WHERE job_id = ? AND kind = 'accept' AND ref != ?",
+                               (job["id"], application)).fetchone()
+        if earlier and _live_hires(job, strict=True):
+            raise hand.Refused(f"rent job #{job['id']}: an earlier accept went through, so someone is hired already;"
+                               " the next poll records them")
+        with hand.transaction(conn):
+            store.seen(conn, job["id"], "accept", application)
         try:
             reply = api.tool("accept_application",
                              {"applicationId": application, "idempotencyKey": _idem(job["id"], "accept", application)},
@@ -561,7 +612,10 @@ def review(body: Any) -> Json:
         submission = hire.get("submission") if isinstance(hire, Mapping) else None
         if not isinstance(submission, Mapping) or submission.get("status") != "pending_review":
             raise hand.Refused(f"rent job #{job['id']} has no work waiting for review")
-        submission_id = str(submission.get("id"))
+        raw_submission_id = submission.get("id")
+        if raw_submission_id is None or isinstance(raw_submission_id, (bool, Mapping, list)) or not str(raw_submission_id).strip():
+            raise hand.Refused(f"rent job #{job['id']}: RentAHuman did not say which submission waits; nothing is judged")
+        submission_id = str(raw_submission_id).strip()
         seen_ref = body.get("submission")
         if seen_ref not in (None, "") and str(seen_ref) != _submission_ref(submission):
             raise hand.Refused(f"rent job #{job['id']}: the work changed since you saw it (now"
@@ -788,7 +842,8 @@ def _evidence(job: Mapping[str, Any], submission: Mapping[str, Any]) -> list[Jso
               / f"attempt-{re.sub(r'[^0-9]', '', str(attempt.get('used', 0))) or 0}")
     folder.mkdir(parents=True, exist_ok=True)
     saved: list[Json] = []
-    for index, file in enumerate((submission.get("files") or [])[:MAX_FILES], start=1):
+    files = submission.get("files")
+    for index, file in enumerate(files[:MAX_FILES] if isinstance(files, list) else (), start=1):
         if not isinstance(file, Mapping):
             continue
         kind = str(file.get("contentType") or "")
@@ -797,6 +852,10 @@ def _evidence(job: Mapping[str, Any], submission: Mapping[str, Any]) -> list[Jso
             size = dest.stat().st_size if dest.exists() else _download(file.get("url"), dest)
         except (hand.HandError, OSError, ValueError) as exc:
             saved.append({"type": file.get("type"), "error": str(exc)[:200]})
+            continue
+        except http.client.HTTPException as exc:
+            # Not an OSError. Its message quotes the link, a stranger's words, so only its name is kept.
+            saved.append({"type": file.get("type"), "error": f"the download failed ({type(exc).__name__})"})
             continue
         saved.append({"type": file.get("type"), "path": str(dest.relative_to(hand.root())), "bytes": size,
                       "live_capture": bool(file.get("isLiveCapture")), "captured_at": file.get("capturedAt")})
@@ -892,9 +951,12 @@ def _hire(conn, job: Mapping[str, Any]) -> Json:
             files = _evidence(job, submission)
             words = _inbound(str(submission.get("text") or ""), {"hand": "rent", "job": job["id"]})
             request = json.loads(job["request"])
+            kept = sum(1 for f in files if "path" in f)
             text = (f"Work came in for rent job #{job['id']} ({job['title']}). The bounty asked for: "
-                    f"{request.get('proof', {}).get('criteria')}. {len(files)} file(s) saved under"
+                    f"{request.get('proof', {}).get('criteria')}. {kept} file(s) saved under"
                     f" state/rent/{job['id']}/.")
+            if len(files) > kept:
+                text += f" {len(files) - kept} more could not be saved, so they show nothing yet."
             if words is None:
                 text += " Their note was held by the guard."
             elif words:
@@ -954,8 +1016,7 @@ def _follow(conn, job: Mapping[str, Any], rules: settings.Rent) -> Json:
             return {"closed": found["status"]}
         return {}
     if status == "posted":
-        live = [h for h in _rows(api.tool("list_hires", {"bountyId": job["bounty_id"], "limit": 5}))
-                if h.get("status") not in HIRE_ENDED]
+        live = _live_hires(job)
         if live:  # hired on the website, or an accept whose answer was lost
             # An accept whose answer was lost may have cost more than posted: count what the hire says.
             cost = _amount(live[0].get("cost"))
