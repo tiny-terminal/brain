@@ -17,8 +17,16 @@ from .. import hand
 from . import candles, render
 
 
+_MAX_COIN_LEN = 64
+
+
 def _coin(value: str) -> str:
-    if not value or not all(ch.isascii() and (ch.isalnum() or ch in "-_") for ch in value):
+    if (
+        not isinstance(value, str)
+        or not 1 <= len(value) <= _MAX_COIN_LEN
+        or not (value[0].isascii() and value[0].isalnum())
+        or not all(ch.isascii() and (ch.isalnum() or ch in "-_") for ch in value)
+    ):
         raise argparse.ArgumentTypeError("--coin is a bare name: ASCII letters, digits, - and _")
     return value
 
@@ -27,7 +35,14 @@ DAYS = (1, 7, 14, 30, 90, 180, 365)
 
 
 def _days(value: str) -> int:
-    if not value or not value.isascii() or not value.isdigit():
+    if (
+        not isinstance(value, str)
+        or not value
+        or len(value) > 3
+        or value.startswith("0")
+        or not value.isascii()
+        or not value.isdigit()
+    ):
         raise argparse.ArgumentTypeError(f"--days is one of {', '.join(map(str, DAYS))}")
     number = int(value)
     if number not in DAYS:
@@ -36,8 +51,15 @@ def _days(value: str) -> int:
 
 
 def _read(args: argparse.Namespace, _body: Any) -> dict[str, Any]:
-    fetched = candles.fetch(args.coin, args.days)
-    out = render.render(candles.rows(args.coin, args.days), render.path_for(args.coin, args.days))
+    try:
+        coin = _coin(args.coin)
+    except argparse.ArgumentTypeError as exc:
+        raise hand.Refused(f"chart: {exc}") from None
+    if isinstance(args.days, bool) or not isinstance(args.days, int) or args.days not in DAYS:
+        raise hand.Refused(f"chart: --days is one of {', '.join(map(str, DAYS))}")
+    target = render.path_for(coin, args.days)
+    fetched = candles.fetch(coin, args.days)
+    out = render.render(candles.rows(coin, args.days), target)
     return {**out, "coin": fetched["coin"], "days": fetched["days"]}
 
 
