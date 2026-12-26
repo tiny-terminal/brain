@@ -19,6 +19,8 @@ The rules:
 
 from __future__ import annotations
 
+import math
+import re
 import sqlite3
 import sys
 from typing import Any, Mapping
@@ -56,13 +58,20 @@ def db() -> sqlite3.Connection:
     return hand.open_db(SCHEMA)
 
 
+_ASCII_INT = re.compile(r"\A-?[0-9]{1,19}\Z")
+_I64_MIN, _I64_MAX = -(1 << 63), (1 << 63) - 1
+
+
 def _int(body: Mapping[str, Any], key: str, required: bool = True) -> int | None:
     value = body.get(key)
     if value in (None, "") and not required:
         return None
-    if isinstance(value, str) and value.lstrip("-").isdigit():
-        value = int(value)
-    if not isinstance(value, int) or isinstance(value, bool):
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not _ASCII_INT.fullmatch(stripped):
+            raise hand.HandError(f'"{key}" must be a number')
+        value = int(stripped)
+    if not isinstance(value, int) or isinstance(value, bool) or not (_I64_MIN <= value <= _I64_MAX):
         raise hand.HandError(f'"{key}" must be a number')
     return value
 
@@ -89,6 +98,27 @@ def send(body: Any, bot: client.Bot | None = None) -> Json:
     if not isinstance(raw, str) or not raw.strip():
         raise hand.HandError('"text" must be a non-empty string')
     conn = db()
+    try:
+        return _send_with_conn(conn, chat_id, reply_to, raw, bot)
+    finally:
+        conn.close()
+
+
+def _retry_wait(retry_after: Any, body: Any = None) -> dict[str, int]:
+    params = body.get("parameters") if isinstance(body, Mapping) else None
+    if isinstance(params, Mapping) and isinstance(params.get("retry_after"), bool):
+        return {}
+    if isinstance(retry_after, bool) or not isinstance(retry_after, (int, float)):
+        return {}
+    if isinstance(retry_after, float) and not math.isfinite(retry_after):
+        return {}
+    if retry_after < 0 or retry_after > 86400 * 30:
+        return {}
+    return {"wait_seconds": max(1, int(retry_after) + 1)}
+
+
+def _send_with_conn(conn: sqlite3.Connection, chat_id: int | None, reply_to: int | None, raw: str,
+                    bot: client.Bot | None) -> Json:
     chat = conn.execute("SELECT * FROM telegram_chats WHERE chat_id = ?", (chat_id,)).fetchone()
     if chat is None:
         raise hand.Refused("Teeny only writes in chats it is in or was written to from; never cold", rule="unknown_chat")
@@ -130,10 +160,11 @@ def send(body: Any, bot: client.Bot | None = None) -> Json:
             got = bot.call("sendMessage", **params)
         except RestError as error:
             if error.status == 429:
-                detail = {"wait_seconds": int(error.retry_after) + 1} if error.retry_after is not None else {}
+                detail = _retry_wait(error.retry_after, error.body)
                 raise hand.Refused("Telegram says slow down (429); nothing was retried", rule="rate_limit", **detail) from None
             raise
-        sent_id = got.get("message_id") if isinstance(got, Mapping) else None
+        raw_mid = got.get("message_id") if isinstance(got, Mapping) else None
+        sent_id = raw_mid if isinstance(raw_mid, int) and not isinstance(raw_mid, bool) and _I64_MIN <= raw_mid <= _I64_MAX else None
         try:
             with hand.transaction(conn):
                 conn.execute("INSERT INTO telegram_sent (at, chat_id, message_id, reply_to) VALUES (?,?,?,?)",
