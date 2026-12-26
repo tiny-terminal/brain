@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -181,13 +182,18 @@ def pick(log: Path, last_sampler: str | None, last_state: str | None) -> dict:
         except FileNotFoundError:
             return []
 
+    def finite_loss(value: object) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
     metrics = lines("metrics.jsonl")
-    loss = {m["step"]: m["test/nll"] for m in metrics if "test/nll" in m and "step" in m}
+    # A run that diverged logs NaN or +/-Infinity, which min() or final <= best_loss could keep.
+    loss = {m["step"]: m["test/nll"] for m in metrics if "step" in m and finite_loss(m.get("test/nll"))}
     saved = [c for c in lines("checkpoints.jsonl") if c.get("sampler_path")]
     scored = [(loss[step_of(c)], c) for c in saved if step_of(c) in loss]
     best_loss, best = min(scored, key=lambda s: s[0]) if scored else (None, None)
     final = {k: v for k, v in metrics[-1].items() if k.startswith("test/") or k == "step"} if metrics and loss else {}
-    if best is None or (final.get("test/nll") is not None and final["test/nll"] <= best_loss):
+    final_nll = final.get("test/nll")
+    if best is None or (finite_loss(final_nll) and final_nll <= best_loss):
         return {"sampler_path": last_sampler, "state_path": last_state, "steps": max((m.get("step", 0) for m in metrics), default=0),
                 "holdout": {k: v for k, v in ([m for m in metrics if "test/nll" in m] or [{}])[-1].items()
                             if k.startswith("test/") or k == "step"}, "picked": "final"}
