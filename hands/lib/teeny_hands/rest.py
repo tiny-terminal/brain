@@ -20,7 +20,9 @@ What it promises, as hands/gh's client does:
 
 from __future__ import annotations
 
+import http.client
 import json
+import math
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -59,7 +61,7 @@ _OPENER = urllib.request.build_opener(_NoRedirect)
 def _parse(body: bytes) -> Any:
     try:
         return json.loads(body)
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
         return None
 
 
@@ -82,14 +84,21 @@ def _retry_after(headers: Any, parsed: Any) -> float | None:
     raw = headers.get("Retry-After") if headers is not None else None
     if raw:
         try:
-            return max(0.0, float(raw))
+            wait = float(raw)
         except ValueError:
-            pass
+            wait = math.nan
+        if math.isfinite(wait):
+            return max(0.0, wait)
     if isinstance(parsed, Mapping):
         for key, scale in (("retry_after_seconds", 1.0), ("retry_after_minutes", 60.0)):
             value = parsed.get(key)
             if isinstance(value, (int, float)) and not isinstance(value, bool):
-                return max(0.0, float(value) * scale)
+                try:
+                    wait = float(value) * scale
+                except OverflowError:
+                    continue
+                if math.isfinite(wait):
+                    return max(0.0, wait)
     return None
 
 
@@ -155,12 +164,16 @@ class RestApi:
         if body is not None:
             data = json.dumps(body).encode()
             sent["content-type"] = "application/json"
-        request = urllib.request.Request(url, data=data, headers=sent, method=method)
         failure: RestError | None = None
         text = b""
         received: Any = None
         status = 0
         try:
+            parts = urllib.parse.urlsplit(url)
+            if parts.scheme not in ("http", "https") or not parts.hostname:
+                raise ValueError("invalid URL")
+            _ = parts.port
+            request = urllib.request.Request(url, data=data, headers=sent, method=method)
             with _OPENER.open(request, timeout=TIMEOUT_SECONDS) as response:
                 # With a LIMIT, one byte more than it at most is ever read.
                 text = response.read() if limit is None else response.read(limit + 1)
@@ -172,7 +185,7 @@ class RestApi:
             try:
                 # With a LIMIT, an error's body is held to it as well.
                 error_body = exc.read() if limit is None else exc.read(limit + 1)
-            except OSError:
+            except (OSError, http.client.HTTPException):
                 error_body = b""
             finally:
                 exc.close()
@@ -189,7 +202,7 @@ class RestApi:
                     _retry_after(exc.headers, parsed) if exc.code == 429 else None,
                     parsed,
                 )
-        except (urllib.error.URLError, OSError, ValueError) as exc:
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
             failure = RestError(f"could not reach {self.name} ({type(getattr(exc, 'reason', exc)).__name__})")
         if failure is not None:
             raise failure
