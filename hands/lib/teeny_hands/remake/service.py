@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 import urllib.error
 import urllib.request
 from typing import Any
@@ -34,6 +35,7 @@ DEFAULT_URL = "http://ingest:8090"
 _FETCH_ID = re.compile(r"[0-9a-f]{32}")
 _FILE = re.compile(r"source\.mp4|audio\.m4a|shot-[1-9]\.jpg")
 _MESSAGE_CHARS = 300
+_ERROR_READ_BYTES = 65536
 _BAD_URL = re.compile(r"[\s\x00-\x1f\x7f\\<>\"'`^{}|]")
 
 HOSTS = {
@@ -73,9 +75,37 @@ def clean_text(value: Any, limit: int) -> str:
     video) as one plain line: whitespace collapsed, everything that is not
     printable text (controls, escapes, bidirectional and zero-width marks)
     removed, at most `limit` characters. Anything but a string is empty."""
-    if not isinstance(value, str):
+    if not isinstance(value, str) or isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
         return ""
-    return "".join(ch for ch in " ".join(value.split()) if ch.isprintable())[:limit].strip()
+    scrubbed = value.encode("utf-8", "ignore").decode("utf-8")
+    chars = [ch for ch in " ".join(scrubbed.split()) if ch.isprintable() and unicodedata.category(ch) != "Cf"]
+    return "".join(chars)[:limit].strip()
+
+
+def _scrub(value: Any) -> Any:
+    if isinstance(value, str):
+        return value.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
+    if isinstance(value, list):
+        return [_scrub(item) for item in value]
+    if isinstance(value, dict):
+        return {_scrub(k): _scrub(v) for k, v in value.items()}
+    return value
+
+
+def _format_size(limit: int) -> str:
+    if limit >= 1 << 20:
+        return f"{limit // (1024 * 1024)} MB"
+    if limit >= 1024:
+        return f"{limit // 1024} KB"
+    return f"{limit} B"
+
+
+def _check_base(url: str) -> str:
+    cleaned = url.strip().rstrip("/")
+    parts = urlsplit(cleaned)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise IngestError("INGEST_URL must be an http(s) URL")
+    return cleaned
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -94,29 +124,52 @@ def _fetch_id(value: Any) -> str:
 
 class Ingest:
     def __init__(self, base: str | None = None) -> None:
-        self._base = (base or hand.setting("INGEST_URL") or DEFAULT_URL).rstrip("/")
+        if base is not None:
+            if not isinstance(base, str) or not base.strip():
+                raise IngestError("INGEST_URL must be an http(s) URL")
+            self._base: str | None = _check_base(base)
+            self._raw_base: Any = base
+        else:
+            self._raw_base = hand.setting("INGEST_URL") or DEFAULT_URL
+            self._base = None
+
+    def _base_url(self) -> str:
+        if self._base is None:
+            if not isinstance(self._raw_base, str) or not self._raw_base.strip():
+                raise IngestError("INGEST_URL must be an http(s) URL")
+            self._base = _check_base(self._raw_base)
+        return self._base
 
     def _open(self, method: str, path: str, body: Any = None, timeout: float = 30.0, limit: int = 1 << 20) -> bytes:
-        data = json.dumps(body).encode() if body is not None else None
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise IngestError("download limit must be a positive integer")
+        data = None
+        if body is not None:
+            try:
+                encoded_json = json.dumps(body, allow_nan=False, ensure_ascii=False)
+                data = encoded_json.encode("utf-8")
+            except (TypeError, ValueError, UnicodeEncodeError) as exc:
+                raise IngestError(f"invalid ingest request payload ({type(exc).__name__})") from None
         headers = {"accept": "application/json", "user-agent": "teeny-hands-remake"}
         if data is not None:
             headers["content-type"] = "application/json"
-        request = urllib.request.Request(self._base + path, data=data, headers=headers, method=method)
+        request = urllib.request.Request(self._base_url() + path, data=data, headers=headers, method=method)
         try:
             with _OPENER.open(request, timeout=timeout) as response:
                 raw = response.read(limit + 1)
         except urllib.error.HTTPError as exc:
             try:
-                parsed = json.loads(exc.read() or b"{}")
-                message = parsed.get("message") if isinstance(parsed, dict) else None
+                parsed = json.loads(exc.read(_ERROR_READ_BYTES) or b"{}")
+                raw_msg = parsed.get("message") if isinstance(parsed, dict) else None
+                message = _scrub(str(raw_msg))[:_MESSAGE_CHARS] if raw_msg not in (None, "") else ""
             except (ValueError, OSError):
-                message = None
+                message = ""
             text = f"the ingest service answered {exc.code}"
-            raise IngestError(f"{text}: {str(message)[:_MESSAGE_CHARS]}" if message else text, exc.code) from None
+            raise IngestError(f"{text}: {message}" if message else text, exc.code) from None
         except (urllib.error.URLError, OSError, ValueError) as exc:
             raise IngestError(f"could not reach the ingest service ({type(getattr(exc, 'reason', exc)).__name__})") from None
         if len(raw) > limit:
-            size = f"{limit // (1024 * 1024)} MB" if limit >= 1 << 20 else f"{limit // 1024} KB"
+            size = _format_size(limit)
             # 413 is not a status it answered: it marks "too big", a refusal of
             # the file, not a service that is down.
             raise IngestError(f"the ingest service sent more than {size}", 413)
@@ -131,7 +184,7 @@ class Ingest:
         data = parsed.get("data") if isinstance(parsed, dict) else None
         if not isinstance(data, dict):
             raise IngestError("the ingest service sent something unreadable")
-        return data
+        return _scrub(data)
 
     def ping(self) -> None:
         """Nothing when the service answers; IngestError when it does not."""
@@ -143,6 +196,8 @@ class Ingest:
 
     def listing(self, url: str, max: int = 10) -> list[dict]:
         """An account or playlist page's recent videos."""
+        if isinstance(max, bool) or not isinstance(max, int) or max <= 0:
+            raise IngestError("listing max must be a positive integer")
         entries = self._data("POST", "/teeny/v1/listings", {"url": url, "max": max}, timeout=120.0).get("entries")
         if not isinstance(entries, list):
             raise IngestError("the ingest service sent a listing with no entries")
@@ -156,7 +211,7 @@ class Ingest:
         return data
 
     def file(self, fetch_id: str, name: str, limit: int) -> bytes:
-        if not _FILE.fullmatch(name or ""):
+        if not isinstance(name, str) or not _FILE.fullmatch(name):
             raise IngestError("the ingest service named a file a fetch does not have")
         return self._open("GET", f"/teeny/v1/fetches/{_fetch_id(fetch_id)}/{name}", timeout=120.0, limit=limit)
 
