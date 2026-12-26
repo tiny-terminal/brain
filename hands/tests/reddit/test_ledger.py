@@ -4,10 +4,10 @@ breaking the desk."""
 
 from __future__ import annotations
 
-from teeny_hands.reddit import actions, ledger
+from teeny_hands.reddit import actions, ledger, rules
 from teeny_hands.tasks import queue
 
-from .support import COMMENT, THREAD, Scratch
+from .support import COMMENT, DAY, T0, THREAD, Scratch
 
 
 class SettleTest(Scratch):
@@ -29,6 +29,53 @@ class SettleTest(Scratch):
         settled = self.finish(out["task_id"], reddit={"permalink": "https://example.com/x"})
         self.assertEqual(settled["reddit"]["permalink_refused"], "https://example.com/x")
         self.assertEqual(self.rows()[0]["status"], "done")
+
+    def test_a_number_it_cannot_hold_never_loses_the_permalink(self):
+        own = "https://old.reddit.com/r/AI_Agents/comments/abc123/_/def456/"
+        cases = (
+            (float("inf"), None, None),
+            (float("nan"), None, None),
+            (10**400, None, None),
+            (2**63, None, float(2**63)),
+            (-(2**63) - 1, None, None),
+            (-(2**63), -(2**63), None),
+            ("--5", None, None),
+            ("\u00b2", None, None),
+        )
+        for bad, expected_karma, expected_age in cases:
+            with self.subTest(bad=str(bad)[:20]):
+                conn = rules.db()
+                try:
+                    conn.execute("DELETE FROM reddit_actions")
+                    conn.execute("DELETE FROM reddit_account")
+                    conn.commit()
+                finally:
+                    conn.close()
+                out = actions.comment({"thread": THREAD, "body": "a comment"})
+                settled = self.finish(out["task_id"], reddit={
+                    "permalink": COMMENT, "handle": "teeny_test", "karma": {"post": bad, "comment": "-12"}, "age_days": bad})
+                self.assertEqual(settled.get("reddit", {}).get("permalink"), own)
+                self.assertEqual(self.rows()[0]["own"], "t1_def456")
+                conn = rules.db()
+                try:
+                    kept = conn.execute("SELECT karma_post, karma_comment, age_days FROM reddit_account"
+                                        " WHERE handle = 'teeny_test'").fetchone()
+                finally:
+                    conn.close()
+                self.assertEqual((kept[0], kept[1]), (expected_karma, -12))
+                self.assertEqual(kept[2], expected_age)
+
+    def test_an_age_it_keeps_still_grows_with_the_clock(self):
+        def report(day: float, **said) -> float:
+            self.at(T0 + day * DAY)
+            ledger.settle(0, "ok", {"handle": "teenydroid", "karma": {"comment": 1}, **said})
+            return rules.account()["age_days"]
+
+        self.assertEqual(report(0, age_days=100), 100.0)
+        self.assertEqual(report(3, age_days=10**400), 103.0)
+        self.assertEqual(report(5), 105.0)
+        # A usable age is a new reading, taken as it is.
+        self.assertEqual(report(6, age_days=90), 90.0)
 
     def test_a_failed_task_marks_its_rows_failed(self):
         self.seen(THREAD)
