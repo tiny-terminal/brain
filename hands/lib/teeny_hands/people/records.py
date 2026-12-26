@@ -18,6 +18,7 @@ and Teeny's promises.
 
 from __future__ import annotations
 
+import math
 import re
 import sqlite3
 from datetime import datetime, timezone
@@ -57,11 +58,20 @@ WHAT_CHARS = 300
 #: The most records one beat's prompt carries.
 MAX_IN_PROMPT = 8
 MAX_PROMISE_DAYS = 90
+_MAX_SQLITE_INT = 2**63 - 1
+
+
+def _has_surrogate(text: str) -> bool:
+    return any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
 
 
 def db() -> sqlite3.Connection:
     conn = hand.open_db(SCHEMA)
-    stimuli.db().close()  # the stimuli tables exist, so a read never fails on a fresh box
+    try:
+        stimuli.db().close()  # the stimuli tables exist, so a read never fails on a fresh box
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
@@ -103,7 +113,7 @@ def _surface(surface: Any) -> str:
 
 
 def _who(who: Any) -> str:
-    if not isinstance(who, str) or not key(who) or len(who) > 200:
+    if not isinstance(who, str) or _has_surrogate(who) or not key(who) or len(who) > 200:
         raise hand.HandError("who is the handle or address they wrote from")
     return key(who)
 
@@ -267,22 +277,37 @@ def promise(body: Any) -> Json:
         raise hand.HandError("a promise is {surface, who, what, due_in_hours}")
     surface, who = _surface(body.get("surface")), _who(body.get("who"))
     what = body.get("what")
-    if not isinstance(what, str) or not what.strip():
+    if not isinstance(what, str) or _has_surrogate(what) or not what.strip():
         raise hand.HandError("a promise needs `what`: what Teeny said it would do")
     what = _clip(what, WHAT_CHARS)
     now = hand.now()
     if body.get("due_at") is not None:
-        due_at = body["due_at"]
+        due_raw = body["due_at"]
     elif body.get("due_in_hours") is not None:
         hours = body["due_in_hours"]
         if isinstance(hours, bool) or not isinstance(hours, (int, float)):
             raise hand.HandError("due_in_hours is a number")
-        due_at = now + float(hours) * 3600
+        try:
+            hours_f = float(hours)
+        except OverflowError:
+            raise hand.HandError(f"a promise comes due within {MAX_PROMISE_DAYS} days") from None
+        if not math.isfinite(hours_f):
+            raise hand.HandError("due_in_hours is a number")
+        due_raw = now + hours_f * 3600
     else:
         raise hand.HandError("a promise needs due_in_hours or due_at")
-    if isinstance(due_at, bool) or not isinstance(due_at, (int, float)) or not now < due_at <= now + MAX_PROMISE_DAYS * 86400:
+    if isinstance(due_raw, bool) or not isinstance(due_raw, (int, float)):
         raise hand.HandError(f"a promise comes due within {MAX_PROMISE_DAYS} days")
-    ref = body.get("ref") if isinstance(body.get("ref"), str) and body["ref"].strip() else None
+    try:
+        due_at = float(due_raw)
+    except OverflowError:
+        raise hand.HandError(f"a promise comes due within {MAX_PROMISE_DAYS} days") from None
+    if not math.isfinite(due_at) or not now < due_at <= now + MAX_PROMISE_DAYS * 86400:
+        raise hand.HandError(f"a promise comes due within {MAX_PROMISE_DAYS} days")
+    raw_ref = body.get("ref")
+    if raw_ref is not None and (not isinstance(raw_ref, str) or _has_surrogate(raw_ref)):
+        raise hand.HandError("ref must be a valid UTF-8 string")
+    ref = raw_ref.strip() if isinstance(raw_ref, str) and raw_ref.strip() else None
     conn = db()
     try:
         if not _messages(conn, surface, who):
@@ -290,7 +315,7 @@ def promise(body: Any) -> Json:
         with hand.transaction(conn):
             cur = conn.execute(
                 "INSERT INTO people_promises (surface, who, what, ref, made_at, due_at, status) VALUES (?,?,?,?,?,?, 'open')",
-                (surface, who, what, ref, now, float(due_at)),
+                (surface, who, what, ref, now, due_at),
             )
             pid = cur.lastrowid
     finally:
@@ -298,27 +323,35 @@ def promise(body: Any) -> Json:
     # The follow-up names no one: the waiting list rides in every beat, and a
     # person's promise belongs only in a beat about them. When it is raised,
     # the beat's people block (prompt_block) brings the record by its ref.
-    follow = stimuli.follow_up(float(due_at), f"a promise you made comes due (promise #{pid})", ref=f"promise:{pid}")
+    follow = stimuli.follow_up(due_at, f"a promise you made comes due (promise #{pid})", ref=f"promise:{pid}")
     conn = db()
     try:
         with hand.transaction(conn):
             conn.execute("UPDATE people_promises SET follow_up_id = ? WHERE id = ?", (follow["id"], pid))
     finally:
         conn.close()
-    return {"promise": pid, "who": who, "surface": surface, "due": _day(float(due_at)), "follow_up": follow["id"]}
+    return {"promise": pid, "who": who, "surface": surface, "due": _day(due_at), "follow_up": follow["id"]}
 
 
 def close(body: Any, status: str) -> Json:
     """{id, note?}: a promise kept or dropped; its follow-up is cleared if it
     is still waiting."""
+    if status not in ("kept", "dropped"):
+        raise hand.HandError("status must be kept or dropped")
     if not isinstance(body, Mapping) or isinstance(body.get("id"), bool) or not isinstance(body.get("id"), int):
         raise hand.HandError("needs {id}")
-    note = body.get("note") if isinstance(body.get("note"), str) else None
+    pid = body["id"]
+    raw_note = body.get("note")
+    if raw_note is not None and (not isinstance(raw_note, str) or _has_surrogate(raw_note)):
+        raise hand.HandError("note must be a valid UTF-8 string")
+    note = raw_note if isinstance(raw_note, str) else None
+    if not 1 <= pid <= _MAX_SQLITE_INT:
+        raise hand.Refused(f"no promise #{pid}", rule="unknown")
     conn = db()
     try:
-        row = conn.execute("SELECT * FROM people_promises WHERE id = ?", (body["id"],)).fetchone()
+        row = conn.execute("SELECT * FROM people_promises WHERE id = ?", (pid,)).fetchone()
         if row is None:
-            raise hand.Refused(f"no promise #{body['id']}", rule="unknown")
+            raise hand.Refused(f"no promise #{pid}", rule="unknown")
         if row["status"] != "open":
             raise hand.Refused(f"promise #{row['id']} is already {row['status']}", rule="status")
         with hand.transaction(conn):
@@ -357,16 +390,24 @@ def people_in(batch: Iterable[Mapping[str, Any]]) -> list[tuple[str, str]]:
     conn = None
     try:
         for s in batch:
+            if not isinstance(s, Mapping):
+                continue
             pair = None
-            if s.get("surface") in SURFACES and isinstance(s.get("who"), str) and key(s["who"]):
-                pair = (s["surface"], key(s["who"]))
+            raw_who = s.get("who")
+            if s.get("surface") in SURFACES and isinstance(raw_who, str) and not _has_surrogate(raw_who) and key(raw_who):
+                pair = (s["surface"], key(raw_who))
             elif (s.get("surface"), s.get("kind")) == ("self", "follow_up"):
-                ref = str((s.get("payload") or {}).get("ref") or "")
-                if ref.startswith("promise:") and ref[8:].isdigit():
-                    conn = conn or db()
-                    row = conn.execute("SELECT surface, who FROM people_promises WHERE id = ?", (int(ref[8:]),)).fetchone()
-                    if row:
-                        pair = (row["surface"], row["who"])
+                payload = s.get("payload")
+                raw_ref = payload.get("ref") if isinstance(payload, Mapping) else None
+                ref = str(raw_ref or "")
+                tail = ref[8:] if ref.startswith("promise:") else ""
+                if tail and tail.isascii() and tail.isdigit() and len(tail) <= 19:
+                    pid = int(tail)
+                    if 1 <= pid <= _MAX_SQLITE_INT:
+                        conn = conn or db()
+                        row = conn.execute("SELECT surface, who FROM people_promises WHERE id = ?", (pid,)).fetchone()
+                        if row:
+                            pair = (row["surface"], row["who"])
             if pair and pair not in found:
                 found.append(pair)
     finally:
