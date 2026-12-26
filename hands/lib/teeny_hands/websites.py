@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 from . import hand
 
-_HOST = re.compile(r"^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$")
+_HOST = re.compile(r"\A(?=.{1,253}\Z)(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+\Z")
 
 
 class BadList(ValueError):
@@ -55,14 +55,25 @@ def load(root: Path | None = None) -> list[str]:
     return parse(path(root).read_text())
 
 
+def _valid_url_str(url: object) -> bool:
+    return isinstance(url, str) and bool(url) and not any(ord(c) <= 0x20 or ord(c) == 0x7F for c in url)
+
+
+def _has_credentials(parts) -> bool:
+    return "@" in parts.netloc or parts.username is not None or parts.password is not None
+
+
 def allowed(url: str, hosts: list[str]) -> bool:
     """An https (or http) URL whose host is on the list or under one of its
     hosts. No credentials in the URL, no other scheme."""
+    if not _valid_url_str(url):
+        return False
     try:
         parts = urlsplit(url)
+        _ = parts.port
     except ValueError:
         return False
-    if parts.scheme not in ("https", "http") or parts.username or parts.password:
+    if parts.scheme not in ("https", "http") or _has_credentials(parts):
         return False
     host = (parts.hostname or "").lower().rstrip(".")
     return any(host == h or host.endswith("." + h) for h in hosts)
@@ -81,8 +92,12 @@ def load_deny(root: Path | None = None) -> list[str]:
 
 
 def host_of(url: str) -> str:
+    if not _valid_url_str(url):
+        return ""
     try:
-        return (urlsplit(url).hostname or "").lower().rstrip(".")
+        parts = urlsplit(url)
+        _ = parts.port
+        return (parts.hostname or "").lower().rstrip(".")
     except ValueError:
         return ""
 
@@ -114,13 +129,16 @@ def _not_a_public_name(host: str) -> bool:
 def open_web(url: str) -> str | None:
     """Why a URL is no page the browser may start on, or None when it may:
     https only, no credentials in it, a public host name."""
+    if not _valid_url_str(url):
+        return "it is not a URL"
     try:
         parts = urlsplit(url)
+        _ = parts.port
     except ValueError:
         return "it is not a URL"
     if parts.scheme != "https":
         return "only https pages"
-    if parts.username or parts.password:
+    if _has_credentials(parts):
         return "no credentials in the URL"
     if _not_a_public_name(host_of(url)):
         return "not a public host"
