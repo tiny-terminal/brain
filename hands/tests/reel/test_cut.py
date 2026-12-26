@@ -266,6 +266,12 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(len(times), 8)
         self.assertEqual((times[0], times[-1]), (0.4, 11.3))
 
+    def test_frame_times_handles_most_of_one_or_zero_without_dividing_by_zero(self):
+        self.assertEqual(skitcut.frame_times([10.0], most=1), [0.4])
+        self.assertEqual(skitcut.frame_times([5.0, 5.0], most=1), [0.4])
+        self.assertEqual(skitcut.frame_times([10.0], most=0), [])
+        self.assertEqual(skitcut.frame_times([5.0, 5.0], most=0), [])
+
     def test_a_clip_short_of_its_trim_by_over_half_a_second_is_refused(self):
         short = [{"path": "/s/1.mp4", "audio": True, "seconds": 3.4}]
         with self.assertRaises(skitcut.CutError):

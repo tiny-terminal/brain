@@ -163,10 +163,12 @@ def frame_times(durations: list[float], most: int = MAX_FRAMES) -> list[float]:
     evenly from just after its start to just before its end, `most` of
     them, so the viewer sees every shot of it."""
     total = sum(durations)
-    if total <= 0:
+    if total <= 0 or most <= 0:
         return []
     if len(durations) == 1:
         first, last = min(0.4, total / 4), max(0.0, total - 0.4)
+        if most == 1:
+            return [round(first, 2)]
         step = (last - first) / (most - 1)
         if step < 0.2:
             return [round(first, 2)]
@@ -182,6 +184,8 @@ def frame_times(durations: list[float], most: int = MAX_FRAMES) -> list[float]:
         if not out or t - out[-1] >= 0.2:
             out.append(round(t, 2))
     if len(out) > most:
+        if most == 1:
+            return [out[0]]
         step = (len(out) - 1) / (most - 1)
         out = [out[round(i * step)] for i in range(most)]
     return out
