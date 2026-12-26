@@ -18,9 +18,27 @@ from .. import hand
 from . import sweep
 
 
+def _valid_utf8(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _bounded(low: int, high: int, what: str):
     def parse(value: str) -> int:
-        number = int(value)
+        if not isinstance(value, str):
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        digits = value[1:] if low < 0 and value.startswith("-") and value != "-0" else value
+        if not digits or not digits.isascii() or not digits.isdigit() or (len(digits) > 1 and digits.startswith("0")):
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        try:
+            number = int(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}") from None
         if not low <= number <= high:
             raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
         return number
@@ -45,4 +63,7 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str]) -> int:
-    return hand.run("surplus", parser(), argv)
+    if not isinstance(argv, (list, tuple)) or not all(_valid_utf8(arg) for arg in argv):
+        hand.emit({"ok": False, "error": "bad arguments to hands/surplus"})
+        return 1
+    return hand.run("surplus", parser(), list(argv))
