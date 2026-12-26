@@ -513,3 +513,8 @@ catch_up = true
 schedule = "30 9 * * *"
 tz = "UTC"
 command = "bin/box originals-count days=7 until=yesterday log"
+
+[jobs.x-silence]
+schedule = "20 * * * *"
+tz = "UTC"
+command = "bin/box originals-count silence-hours=26"
