@@ -21,15 +21,30 @@ API_BASE = "https://hacker-news.firebaseio.com/v0"
 SEARCH_BASE = "https://hn.algolia.com/api/v1"
 _LOCAL = ("127.0.0.1", "localhost", "::1")
 
-_USER = re.compile(r"^[A-Za-z0-9_-]{2,15}$")
+_USER = re.compile(r"\A[A-Za-z0-9_-]{2,15}\Z")
+_DIGITS = re.compile(r"\A[0-9]{1,10}\Z")
 #: HN's ids are positive and, for now, eight digits.
 _MAX_ID = 10**10
 
 
 def _base(name: str, default: str) -> str:
-    value = hand.setting(name, default) or default
-    parts = urllib.parse.urlsplit(value)
-    if parts.scheme != "https" and (parts.hostname or "").lower() not in _LOCAL:
+    value = (hand.setting(name, default) or default).strip().rstrip("/")
+    try:
+        parts = urllib.parse.urlsplit(value)
+        _ = parts.port
+    except ValueError:
+        raise hand.HandError(f"{name} must be https") from None
+    host = (parts.hostname or "").lower()
+    ok_scheme = parts.scheme == "https" or (parts.scheme == "http" and host in _LOCAL)
+    if (
+        not ok_scheme
+        or not host
+        or parts.username is not None
+        or parts.password is not None
+        or "?" in value
+        or "#" in value
+        or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+    ):
         raise hand.HandError(f"{name} must be https")
     return value
 
@@ -47,10 +62,15 @@ def search_api() -> RestApi:
 def item_id(value: object, what: str = "ID") -> int:
     if isinstance(value, bool):
         raise hand.HandError(f'"{what}" must be a Hacker News item id')
-    try:
-        number = int(str(value).strip())
-    except ValueError:
-        raise hand.HandError(f'"{what}" must be a Hacker News item id') from None
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, str):
+        raw = value.strip()
+        if not _DIGITS.match(raw):
+            raise hand.HandError(f'"{what}" must be a Hacker News item id')
+        number = int(raw)
+    else:
+        raise hand.HandError(f'"{what}" must be a Hacker News item id')
     if not 0 < number < _MAX_ID:
         raise hand.HandError(f'"{what}" must be a Hacker News item id')
     return number
