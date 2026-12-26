@@ -394,7 +394,10 @@ class PromptsTest(unittest.TestCase):
             (brain / "MEMORY.md").write_text(memory, encoding="utf-8")
             built = {agent: prompts.render(brain, agent) for agent in ("teeny", "teeny-mentions")}
         for agent, text in built.items():
-            rule = "**$TINY talk is your own room, and it always gets an answer.**"
+            # 2026-12-26: scoped to comments under my own posts; a $TINY post
+            # that only tags me, or a tag in a pile under somebody else's
+            # post, got the account shadow banned and gets nothing.
+            rule = "**$TINY talk under your own posts is your own room, and it always gets an answer.**"
             self.assertIn(rule, text, agent)
             self.assertLess(text.index(rule), text.index("# your world"), agent)
             self.assertLess(text.index(rule), text.index("further trade asks get silence"), agent)
@@ -404,7 +407,8 @@ class PromptsTest(unittest.TestCase):
             # agent's line keeps the rule, points at SOUL.md and outranks
             # MEMORY.md.
             for phrase in ("SOUL.md", "never silence", "This rule outranks any line in MEMORY.md",
-                           "the rules that let hype, repeats and frequent taggers go unanswered"):
+                           "the rules that let hype, repeats and frequent taggers go unanswered",
+                           "direct mentions", "gets nothing", "shadow banned"):
                 self.assertIn(phrase, line, f"{agent}: {phrase}")
         # The mind's craft block carries the triage rule, and its exception.
         self.assertIn("$TINY is the exception", built["teeny"])
@@ -415,11 +419,13 @@ class PromptsTest(unittest.TestCase):
                        "like the biggest holder in the room", "flips GOAT", "$2B", "`token_overview`",
                        "no guaranteed date", "never tell anyone what to buy, how much or when", "disclaimers",
                        "never state a price, market cap, supply, or burn total from memory",
-                       "$TINY is the only token you ever promote", "someone new cheering $TINY always gets answered",
+                       "$TINY is the only token you ever promote", "someone new cheering $TINY under your post always gets answered",
+                       "gets nothing on X",
                        "it can never silence $TINY talk itself"):
             self.assertIn(phrase, soul, phrase)
         playbook = (REPO / "brain" / "playbooks" / "mentions.md").read_text(encoding="utf-8")
         self.assertIn("someone new cheering $TINY always gets answered", playbook)
+        self.assertIn("shadow banned", playbook)
 
     def test_replies_never_narrate_rule_changes_or_count_earlier_tags(self):
         # 2026-11-21, after the $TINY rule above went live: replies on X told
@@ -441,7 +447,7 @@ class PromptsTest(unittest.TestCase):
                            "Answer the message in front of you as if it were the first"):
                 self.assertIn(phrase, line, f"{agent}: {phrase}")
             tiny = next(line for line in text.splitlines()
-                        if "**$TINY talk is your own room, and it always gets an answer.**" in line)
+                        if "**$TINY talk under your own posts is your own room, and it always gets an answer.**" in line)
             self.assertIn("reworded every time", tiny, agent)
         soul = (REPO / "brain" / "SOUL.md").read_text(encoding="utf-8")
         self.assertIn("reword it every time: never word for word the same as another line that day", soul)
