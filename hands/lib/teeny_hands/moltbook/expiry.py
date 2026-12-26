@@ -32,6 +32,7 @@ Under DRY_RUN nothing is marked or told: no challenge was recorded.
 
 from __future__ import annotations
 
+import math
 import sqlite3
 from datetime import datetime, timezone
 from typing import Any
@@ -47,6 +48,11 @@ CHALLENGE_SECS = 5 * rules.MINUTE
 TELL_HOURS = 24
 #: How much of Teeny's own words the stimulus carries.
 WORDS_CHARS = 600
+_MAX_EPOCH = 253402300799.0  # 9999-12-31T23:59:59Z
+
+
+def _scrub(value: Any) -> str:
+    return "".join("\ufffd" if 0xD800 <= ord(c) <= 0xDFFF else c for c in str(value))
 
 
 def when(value: Any) -> float | None:
@@ -55,20 +61,24 @@ def when(value: Any) -> float | None:
     names no zone. None when it cannot be read."""
     if not isinstance(value, str) or not value.strip():
         return None
-    text = value.strip().replace("Z", "+00:00")
+    text = value.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
     if len(text) >= 3 and text[-3] in "+-" and text[-3:].lstrip("+-").isdigit():
         text += ":00"  # "+00": Python before 3.11 reads only "+00:00"
     try:
         moment = datetime.fromisoformat(text)
-    except ValueError:
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        ts = moment.timestamp()
+    except (ValueError, OverflowError, OSError):
         return None
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return moment.timestamp()
+    return ts if math.isfinite(ts) else None
 
 
 def _iso(at: float) -> str:
-    return datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    clamped = min(max(float(at), 0.0), _MAX_EPOCH)
+    return datetime.fromtimestamp(clamped, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _content(conn: sqlite3.Connection, kind: str, content_id: str | None) -> Json:
@@ -87,33 +97,42 @@ def _content(conn: sqlite3.Connection, kind: str, content_id: str | None) -> Jso
 def _clip(text: Any) -> str | None:
     if not isinstance(text, str) or not text.strip():
         return None
-    text = text.strip()
+    text = _scrub(text.strip())
     return text if len(text) <= WORDS_CHARS else text[: WORDS_CHARS - 1].rstrip() + "…"
 
 
 def tell(pending_id: int, kind: str, content_id: str | None, expired_at: float, row: Json) -> bool:
     """One `hand / outcome` stimulus for the beat: this write's challenge
     expired, and the write stands. False when it was told already."""
+    if isinstance(pending_id, bool) or not isinstance(pending_id, int):
+        raise hand.HandError("pending_id must be an integer")
+    if isinstance(expired_at, bool) or not isinstance(expired_at, (int, float)) or not math.isfinite(expired_at):
+        raise hand.HandError("expired_at must be a finite timestamp")
+    row = row if isinstance(row, dict) else {}
     words = _clip(row.get("body"))
-    when_text = _iso(expired_at)
+    when_text = _iso(float(expired_at))
+    clean_cid = _scrub(content_id) if isinstance(content_id, str) and content_id else None
     if kind == "post":
-        where = f' "{row["title"]}" in m/{row["submolt"]}' if row.get("title") and row.get("submolt") else ""
+        title = _scrub(row["title"]) if row.get("title") else ""
+        submolt = _scrub(row["submolt"]) if row.get("submolt") else ""
+        where = f' "{title}" in m/{submolt}' if title and submolt else ""
         text = (f"post_moltbook{where}: Moltbook set a verification challenge on it that this hand could not read"
                 f" with confidence, nobody answered it, and it expired at {when_text}. The post may still show (6 of"
                 " 34 such posts drew comments) or may not; the same post again could say it twice, so if it still"
                 " matters, say something new.")
         payload: Json = {"do": "post_moltbook", "status": "expired", "pending_id": pending_id}
-        if content_id:
-            payload["post_id"] = content_id
+        if clean_cid:
+            payload["post_id"] = clean_cid
     else:
-        post_id, parent_id = row.get("post_id"), row.get("parent_id")
+        post_id = _scrub(row["post_id"]) if row.get("post_id") else None
+        parent_id = _scrub(row["parent_id"]) if row.get("parent_id") else None
         where = (f" under comment {parent_id} on post {post_id}" if parent_id else f" on post {post_id}") if post_id else ""
         text = (f"comment_moltbook{where}: Moltbook set a verification challenge on it that this hand could not read"
                 f" with confidence, nobody answered it, and it expired at {when_text}. The comment still shows (half"
                 " of such comments drew replies), so it stands as Teeny's answer there: do not write it again.")
         payload = {"do": "comment_moltbook", "status": "expired", "pending_id": pending_id}
-        if content_id:
-            payload["comment_id"] = content_id
+        if clean_cid:
+            payload["comment_id"] = clean_cid
         if post_id:
             payload["post_id"] = post_id
         if parent_id:
@@ -143,18 +162,30 @@ def sweep(conn: sqlite3.Connection | None = None) -> Json:
                 " WHERE status = 'needs_verification' ORDER BY id")):
             ends = when(row["expires_at"])
             if ends is None:
-                ends = float(row["at"]) + CHALLENGE_SECS
+                try:
+                    raw_at = float(row["at"])
+                except (TypeError, ValueError, OverflowError) as exc:
+                    out.setdefault("errors", []).append(f"{row['id']}: {type(exc).__name__}")
+                    continue
+                if not math.isfinite(raw_at):
+                    out.setdefault("errors", []).append(f"{row['id']}: ValueError")
+                    continue
+                ends = raw_at + CHALLENGE_SECS
             if ends <= now:
                 due.append((row, ends))
         if not due:
             return out
+        marked: list[tuple[Json, float]] = []
         with hand.transaction(conn):
             for row, ends in due:
-                out["expired"] += conn.execute(
+                updated = conn.execute(
                     "UPDATE moltbook_pending SET status = 'expired',"
                     " note = coalesce(note || '; ', '') || ? WHERE id = ? AND status = 'needs_verification'",
                     (f"expired unanswered at {_iso(ends)}", row["id"])).rowcount
-        for row, ends in due:
+                if updated:
+                    out["expired"] += updated
+                    marked.append((row, ends))
+        for row, ends in marked:
             if now - ends > TELL_HOURS * rules.HOUR:
                 continue
             try:
