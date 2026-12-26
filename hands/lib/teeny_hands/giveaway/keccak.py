@@ -32,11 +32,17 @@ _ROTATIONS = (
 
 
 def _rotl(value: int, shift: int) -> int:
+    value &= _MASK
+    shift &= 63
     return ((value << shift) | (value >> (64 - shift))) & _MASK if shift else value
 
 
 def _permute(state: list[int]) -> None:
     """Keccak-f[1600] on 25 lanes, in place (lane (x, y) at x + 5 * y)."""
+    if len(state) != 25:
+        raise ValueError(f"Keccak-f[1600] requires 25 lanes, got {len(state)}")
+    for i in range(25):
+        state[i] &= _MASK
     for constant in _ROUND_CONSTANTS:
         # theta
         c = [state[x] ^ state[x + 5] ^ state[x + 10] ^ state[x + 15] ^ state[x + 20] for x in range(5)]
@@ -59,7 +65,12 @@ def _permute(state: list[int]) -> None:
 
 def keccak256(data: bytes) -> bytes:
     """The 32-byte Keccak-256 digest of `data`."""
-    padded = bytearray(data)
+    if isinstance(data, memoryview):
+        padded = bytearray(data.tobytes())
+    elif isinstance(data, (bytes, bytearray)):
+        padded = bytearray(data)
+    else:
+        raise TypeError(f"keccak256 expects a bytes-like object, got {type(data).__name__}")
     padded.append(0x01)
     while len(padded) % _RATE:
         padded.append(0)
