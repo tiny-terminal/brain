@@ -82,6 +82,23 @@ class MerkleTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 merkle.leaf_hash(bytes(32), amount)
 
+    def test_non_32_byte_hashes_and_wrong_types_are_rejected(self):
+        good = bytes([1]) * 32
+        with self.assertRaises(ValueError):
+            merkle.leaf_hash([1] * 32, 10)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            merkle.leaf_hash(bytearray(32), 10)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            merkle.node_hash(b"short", good)
+        with self.assertRaises(ValueError):
+            merkle.build([b"short"])
+        with self.assertRaises(ValueError):
+            merkle.build(good)  # type: ignore[arg-type]
+        self.assertFalse(merkle.verify([], b"", b""))
+        self.assertFalse(merkle.verify([], b"short", b"short"))
+        self.assertFalse(merkle.verify([b"short"], good, good))
+        self.assertFalse(merkle.verify(good, good, good))  # type: ignore[arg-type]
+
 
 class DrawOrderTest(unittest.TestCase):
     BLOCKHASH = "4sGjMW1sUnHzSxGspuhpqLDx6wiyjNtZAMdL4VZHirAn"
