@@ -40,6 +40,7 @@ from typing import Any
 
 from .. import git, hand
 from ..gh import secretscan
+from ..gh.client import split_repo
 from . import mindclone
 
 Json = dict[str, Any]
@@ -57,7 +58,11 @@ FRESH_COPY = "copy what you want to keep into work/, then rm -rf diary and run b
 
 
 def repo() -> str:
-    return hand.setting("RECEIPTS_REPO") or hand.setting("DIARY_REPO") or DEFAULT_REPO
+    raw = hand.setting("RECEIPTS_REPO") or hand.setting("DIARY_REPO")
+    if raw is None or not raw.strip():
+        return DEFAULT_REPO
+    owner, name = split_repo(raw.strip())
+    return f"{owner}/{name}"
 
 
 def _url() -> str:
@@ -109,15 +114,26 @@ def prepare() -> Json:
         return _settle(_fetch_origin())
 
 
+def _has_bad_char(text: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 or 0xD800 <= ord(ch) <= 0xDFFF for ch in text)
+
+
 def _message(value: Any) -> str:
     text = value.strip() if isinstance(value, str) else ""
-    if not 1 <= len(text) <= MAX_MESSAGE or "\n" in text:
+    if not 1 <= len(text) <= MAX_MESSAGE or _has_bad_char(text):
         raise hand.Refused(f"the message is one line of 1 to {MAX_MESSAGE} characters", rule="message")
     return text
 
 
+def _valid_mind_path(path: str) -> bool:
+    if not path.startswith(MIND_DIR) or _has_bad_char(path):
+        return False
+    rest = path[len(MIND_DIR):].split("/")
+    return bool(rest) and all(part and part not in (".", "..") for part in rest)
+
+
 def _outside(paths: list[str]) -> list[str]:
-    return [p for p in paths if not p.startswith(MIND_DIR) or ".." in p.split("/")]
+    return [p for p in paths if not _valid_mind_path(p)]
 
 
 def _texts(base: str, head: str) -> dict[str, str]:
@@ -176,7 +192,7 @@ def _blob(text: str) -> str:
 def _onto(origin: str, base: str, head: str, texts: dict[str, str]) -> str:
     """The tree of ORIGIN with the mind/ changes HEAD makes against BASE
     laid on it (the guard's text for each file), in a throwaway index."""
-    index = mindclone.scratch() / "onto-index"
+    index = mindclone.scratch() / f"onto-index-{secrets.token_hex(6)}"
     where = ("--git-dir", str(mindclone.gitdir()))
     try:
         git.run(mindclone.scratch(), *where, "read-tree", origin, index_file=index)
