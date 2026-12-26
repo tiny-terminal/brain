@@ -26,10 +26,36 @@ or `eqvps` (default `VPS_PROVIDER`, else vultr).
 from __future__ import annotations
 
 import argparse
+import math
+import re
 from typing import Any
 
 from .. import hand
 from . import actions, bills, client
+
+_DECIMAL_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)?$")
+
+
+def _bounded_int(low: int, high: int, what: str):
+    def parse(value: str) -> int:
+        digits = value[1:] if low < 0 and value.startswith("-") else value
+        if not digits or not digits.isascii() or not digits.isdigit():
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        number = int(value)
+        if not low <= number <= high:
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        return number
+
+    return parse
+
+
+def _max_usd(value: str) -> float:
+    if not _DECIMAL_RE.match(value):
+        raise argparse.ArgumentTypeError("--max-usd must be a non-negative dollar amount")
+    number = float(value)
+    if not math.isfinite(number) or not 0.0 <= number <= 100_000.0:
+        raise argparse.ArgumentTypeError("--max-usd must be 0..100000")
+    return number
 
 
 def parser() -> argparse.ArgumentParser:
@@ -44,7 +70,7 @@ def parser() -> argparse.ArgumentParser:
         return sub
 
     listing = verb("plans", lambda a, _: actions.plans(a.provider, a.max_usd, a.region), "plans and the caps", True)
-    listing.add_argument("--max-usd", type=float, default=None)
+    listing.add_argument("--max-usd", type=_max_usd, default=None)
     listing.add_argument("--region", default=None)
     verb("account", lambda a, _: actions.account(), "Vultr's credit and charges")
     verb("servers", lambda a, _: actions.servers(), "this hand's orders")
@@ -55,13 +81,13 @@ def parser() -> argparse.ArgumentParser:
     buy.add_argument("--region", default=None)
     buy.add_argument("--os", default=None)
     top = verb("topup", lambda a, _: actions.topup(a.usd, a.reason), "an EQVPS balance checkout")
-    top.add_argument("--usd", type=int, required=True)
+    top.add_argument("--usd", type=_bounded_int(-(1 << 62), 1 << 62, "--usd"), required=True)
     top.add_argument("--reason", required=True)
     gone = verb("destroy", lambda a, _: actions.destroy(a.provider, a.id, a.note), "destroy a server (operator)", True)
     gone.add_argument("id", metavar="ID")
     gone.add_argument("--note", required=True)
     rel = verb("release", lambda a, _: actions.release(a.id, a.note), "an order stops holding a slot (operator)")
-    rel.add_argument("id", type=int, metavar="ID")
+    rel.add_argument("id", type=_bounded_int(1, (1 << 63) - 1, "ID"), metavar="ID")
     rel.add_argument("--note", required=True)
     inv = verbs.add_parser("invoice", help="record a server invoice to pay (operator)").add_subparsers(dest="invoice_verb")
     rec = inv.add_parser("add", help="record one invoice; its address must be an allowlisted vendor")
