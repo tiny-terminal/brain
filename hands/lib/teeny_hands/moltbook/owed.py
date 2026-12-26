@@ -35,7 +35,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import statistics
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from .. import hand, stimuli
@@ -58,8 +58,11 @@ def epoch(value: Any) -> float | None:
     if not isinstance(value, str) or not value.strip():
         return None
     try:
-        return datetime.fromisoformat(value.strip().replace("Z", "+00:00")).timestamp()
-    except ValueError:
+        moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        return moment.timestamp()
+    except (ValueError, OSError, OverflowError):
         return None
 
 
@@ -161,7 +164,11 @@ def offer_again(conn: sqlite3.Connection, inbox: sqlite3.Connection, cid: str) -
     found = inbox.execute("SELECT status, payload FROM stimuli WHERE id = ?", (sid,)).fetchone()
     if found is None or found["status"] != "done":
         return False  # not in the inbox yet, or still waiting there
-    payload = json.loads(found["payload"] or "{}")
+    try:
+        raw_payload = json.loads(found["payload"] or "{}")
+    except (TypeError, ValueError):
+        raw_payload = {}
+    payload = dict(raw_payload) if isinstance(raw_payload, Mapping) else {}
     payload.update(again=int(row["offered"]), waiting_minutes=int((now - float(row["said_at"])) // 60))
     if not stimuli.again("moltbook", "comment", cid, payload):
         return False
@@ -177,7 +184,7 @@ def payload_of(conn: sqlite3.Connection, cid: str) -> Json | None:
         return None
     try:
         got = json.loads(row[0])
-    except ValueError:
+    except (TypeError, ValueError):
         return None
     return got if isinstance(got, dict) else None
 
@@ -201,18 +208,21 @@ def decline(body: Any) -> Json:
         raise hand.HandError("a decline's note is text")
     cid = cid.strip()
     conn = rules.db()
-    now = status(conn, cid)
-    if now is None:
-        raise hand.Refused("no comment on Teeny's own posts by that id waits for an answer", rule="not_owed")
-    if now not in OPEN:
-        raise hand.Refused(f"that comment is already {now}", rule="settled", status=now)
-    if hand.dry_run():
-        return {"dry_run": True, "would_decline": cid, "reason": reason}
-    with hand.transaction(conn):
-        conn.execute(
-            "UPDATE moltbook_owed SET status = 'declined', reason = ?, note = ?, settled_at = ? WHERE comment_id = ?",
-            (reason, (note or "").strip()[:300] or None, hand.now(), cid),
-        )
+    try:
+        now = status(conn, cid)
+        if now is None:
+            raise hand.Refused("no comment on Teeny's own posts by that id waits for an answer", rule="not_owed")
+        if now not in OPEN:
+            raise hand.Refused(f"that comment is already {now}", rule="settled", status=now)
+        if hand.dry_run():
+            return {"dry_run": True, "would_decline": cid, "reason": reason}
+        with hand.transaction(conn):
+            conn.execute(
+                "UPDATE moltbook_owed SET status = 'declined', reason = ?, note = ?, settled_at = ? WHERE comment_id = ?",
+                (reason, (note or "").strip()[:300] or None, hand.now(), cid),
+            )
+    finally:
+        conn.close()
     return {"declined": cid, "reason": reason}
 
 
@@ -228,26 +238,31 @@ def unanswered(max_items: int = LISTED) -> Json:
                          status, minutes, offered}], oldest first
       last_24h         {answered, declined, expired, median_answer_minutes}
     """
+    if isinstance(max_items, bool) or not isinstance(max_items, int) or max_items < 0:
+        raise hand.HandError("max_items must be a non-negative integer")
     conn = rules.db()
-    expire(conn)
-    now = hand.now()
-    rows = conn.execute(
-        f"SELECT * FROM moltbook_owed WHERE status IN ({','.join('?' * len(OPEN))}) ORDER BY said_at, comment_id",
-        OPEN,
-    ).fetchall()
-    comments = [
-        {
-            "comment_id": r["comment_id"], "post_id": r["post_id"], "parent_id": r["parent_id"], "author": r["author"],
-            "depth": r["depth"], "status": r["status"], "minutes": int((now - float(r["said_at"])) // 60),
-            "offered": r["offered"],
-        }
-        for r in rows
-    ]
-    settled = conn.execute(
-        "SELECT status, said_at, settled_at FROM moltbook_owed WHERE settled_at >= ? AND status IN"
-        " ('answered', 'declined', 'expired')",
-        (now - rules.DAY,),
-    ).fetchall()
+    try:
+        expire(conn)
+        now = hand.now()
+        rows = conn.execute(
+            f"SELECT * FROM moltbook_owed WHERE status IN ({','.join('?' * len(OPEN))}) ORDER BY said_at, comment_id",
+            OPEN,
+        ).fetchall()
+        comments = [
+            {
+                "comment_id": r["comment_id"], "post_id": r["post_id"], "parent_id": r["parent_id"], "author": r["author"],
+                "depth": r["depth"], "status": r["status"], "minutes": int((now - float(r["said_at"])) // 60),
+                "offered": r["offered"],
+            }
+            for r in rows
+        ]
+        settled = conn.execute(
+            "SELECT status, said_at, settled_at FROM moltbook_owed WHERE settled_at >= ? AND status IN"
+            " ('answered', 'declined', 'expired')",
+            (now - rules.DAY,),
+        ).fetchall()
+    finally:
+        conn.close()
     waits = [max(0.0, float(r["settled_at"]) - float(r["said_at"])) / 60 for r in settled if r["status"] == "answered"]
     return {
         "unanswered": sum(1 for c in comments if c["status"] == "waiting"),
