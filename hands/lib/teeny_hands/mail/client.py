@@ -16,16 +16,26 @@ _LOCAL = ("127.0.0.1", "localhost", "::1")
 _TEXT_CHARS = 8000
 
 _ADDRESS = re.compile(r"<([^<>@\s]+@[^<>@\s]+)>")
-_BARE = re.compile(r"^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$")
-_LABEL = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,40}$")
+_BARE = re.compile(r"\A[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+\Z")
+_LABEL = re.compile(r"\A[a-z0-9][a-z0-9_.-]{0,40}\Z")
 
 Json = dict[str, Any]
 
 
 def base() -> str:
     value = hand.setting("AGENTMAIL_API_BASE", API_BASE) or API_BASE
-    parts = urllib.parse.urlsplit(value)
-    if parts.scheme != "https" and (parts.hostname or "") not in _LOCAL:
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value) or "?" in value or "#" in value:
+        raise hand.HandError("AGENTMAIL_API_BASE must be https")
+    try:
+        parts = urllib.parse.urlsplit(value)
+        _ = parts.port
+    except ValueError:
+        raise hand.HandError("AGENTMAIL_API_BASE must be https") from None
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    if parts.username is not None or parts.password is not None:
+        raise hand.HandError("AGENTMAIL_API_BASE must be https")
+    if not ((scheme == "https" and host) or (scheme == "http" and host in _LOCAL)):
         raise hand.HandError("AGENTMAIL_API_BASE must be https")
     return value
 
@@ -47,7 +57,7 @@ def message_id(value: Any, what: str = "message_id") -> str:
     """A message or thread id as AgentMail gives them (an RFC Message-ID such
     as <abc@host> for messages): any printable text without whitespace,
     quoted as one path segment, never more."""
-    if not isinstance(value, str) or not value.strip() or len(value) > 500 or any(c.isspace() or ord(c) < 32 for c in value.strip()):
+    if not isinstance(value, str) or not value.strip() or len(value) > 500 or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value.strip()):
         raise hand.HandError(f'"{what}" must be an AgentMail id')
     return value.strip()
 
@@ -58,7 +68,7 @@ def address(value: Any, what: str = "to") -> str:
         raise hand.HandError(f'"{what}" must be an e-mail address')
     found = _ADDRESS.search(value)
     candidate = (found.group(1) if found else value).strip().lower()
-    if not _BARE.match(candidate) or len(candidate) > 254:
+    if not _BARE.fullmatch(candidate) or len(candidate) > 254:
         raise hand.HandError(f'"{what}" must be an e-mail address')
     return candidate
 
@@ -71,7 +81,7 @@ def address_of(value: Any) -> str | None:
 
 
 def label(value: Any) -> str:
-    if not isinstance(value, str) or not _LABEL.match(value):
+    if not isinstance(value, str) or not _LABEL.fullmatch(value):
         raise hand.HandError("a label is 1-41 lowercase letters, digits, _ . and -")
     return value
 
