@@ -49,8 +49,15 @@ class ScreenMatch:
 # only one, because it turns "1488" and "ak47" into letters the digit-bearing
 # terms then cannot see; each term is tried against both readings.
 _UNLEET = str.maketrans({"0": "o", "1": "i", "!": "i", "3": "e", "4": "a", "@": "a", "5": "s", "$": "s", "7": "t"})
+_LOOKALIKE = str.maketrans("АВЕМКНОРСТУХІЈЅавемкнорстухіјѕԁΑΒΕΖΗΙΚΜΝΟΡΤΥΧαβεζηικμνορτυχ", "ABEMKHOPCTYXIJSabemkhopctyxijsdABEZHIKMNOPTYXabezhikmnoptyx")
 
-_ZERO_WIDTH = dict.fromkeys(map(ord, "​‌‍⁠﻿"))
+_ZERO_WIDTH = dict.fromkeys([
+    *map(ord, "\u00ad\u034f\u061c\u180e\u200b\u200c\u200d\u200e\u200f\u2060\ufeff"),
+    *range(0x202A, 0x202F),
+    *range(0x2061, 0x2065),
+    *range(0x2066, 0x206A),
+    *range(0xFE00, 0xFE10),
+])
 
 # A term stands on its own: no ASCII letter or digit right before or after it.
 _NOT_AFTER_ALNUM = r"(?<![a-zA-Z0-9])"
@@ -68,7 +75,10 @@ def term_pattern(term: str, loose_gaps: bool) -> re.Pattern[str]:
     """One term as a pattern: each letter may repeat ("fuuuck"), a space or
     hyphen matches any run of spacing or punctuation, and the whole must stand
     on its own rather than sit inside a longer word."""
-    letters = [c for c in term.lower() if c not in " -"]
+    cleaned = term.lower().strip(" -")
+    if not cleaned:
+        raise ValueError("lexicon term must contain at least one non-separator character")
+    letters = [c for c in cleaned if c not in " -"]
     # A term that is one letter repeated ("xxx", "kkk") keeps its count. Read as
     # `x+` it would hold a lone "x", and on X that is "x.com" and "on X".
     if len(letters) > 1 and len(set(letters)) == 1 and _is_ascii_lower(letters[0]):
@@ -76,7 +86,7 @@ def term_pattern(term: str, loose_gaps: bool) -> re.Pattern[str]:
         return re.compile(f"{_NOT_AFTER_ALNUM}(?:{body}){_NOT_BEFORE_ALNUM}", re.IGNORECASE)
     body = ""
     previous: str | None = None
-    for c in term.lower():
+    for c in cleaned:
         if c in " -":
             # An idiom survives one stray word ("got absolutely murdered"); a
             # term does not, because a term with a gap in it is another term.
@@ -114,7 +124,7 @@ _SHAPES = [(category, re.compile(pattern, re.IGNORECASE)) for category, pattern 
 def normalise_for_screen(text: str, idioms: bool) -> tuple[str, str]:
     """The text as the screen reads it: folded, unspaced, idioms removed.
     Returns the plain reading and the leetspeak one."""
-    plain = unicodedata.normalize("NFKC", text).lower().translate(_ZERO_WIDTH)
+    plain = unicodedata.normalize("NFKC", text).translate(_ZERO_WIDTH).translate(_LOOKALIKE).lower()
     if idioms:
         for idiom in _IDIOM_PATTERNS:
             plain = idiom.sub(" ", plain)
