@@ -16,9 +16,12 @@ the operator destroys a server.
 
 from __future__ import annotations
 
+import ipaddress
 import json
+import math
 import os
 import re
+import urllib.parse
 from typing import Any, Mapping
 
 from .. import hand
@@ -58,10 +61,12 @@ CREATE TABLE IF NOT EXISTS vps_topups (
 #: Orders that hold a slot under VPS_MAX_SERVERS.
 HOLDING = ("ordering", "ordered", "unfunded", "in_doubt")
 MONTH = 30 * 86400.0
-_PLAN = re.compile(r"^[a-z0-9][a-z0-9-]{0,60}$")
-_REGION = re.compile(r"^[a-z]{3}$")
-_SERVER = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-_PUBKEY = re.compile(r"^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|ssh-rsa) [A-Za-z0-9+/=]{40,}( [^\s]{1,100})?$")
+_PLAN = re.compile(r"^[a-z0-9][a-z0-9-]{0,60}\Z")
+_REGION = re.compile(r"^[a-z]{3}\Z")
+_SERVER = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
+_PUBKEY = re.compile(r"^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|ssh-rsa) [A-Za-z0-9+/=]{40,}( [^\s]{1,100})?\Z")
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+\Z")
+_HOST_LABEL = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\Z")
 _DEFAULT_OS = {"vultr": "Ubuntu 24.04 LTS x64", "eqvps": "Ubuntu 24.04"}
 _DEFAULT_REGION = "bom"
 _LABEL = "teeny"
@@ -73,26 +78,58 @@ def _db():
     return hand.open_db(SCHEMA)
 
 
+def _has_control(text: str) -> bool:
+    return any(ord(c) < 32 or 0x7F <= ord(c) <= 0x9F for c in text)
+
+
+def _valid_https_url(url: Any) -> bool:
+    if not isinstance(url, str) or not url or any(c.isspace() for c in url) or _has_control(url):
+        return False
+    try:
+        parts = urllib.parse.urlsplit(url)
+        _ = parts.port
+    except ValueError:
+        return False
+    host = parts.hostname or ""
+    if parts.scheme != "https" or not host or parts.username is not None or parts.password is not None:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    if len(host) > 253 or host.startswith(".") or host.endswith("."):
+        return False
+    return all(_HOST_LABEL.match(label) for label in host.split("."))
+
+
 def _reason(value: str | None) -> str:
-    text = (value or "").strip()
+    if not isinstance(value, str) or _has_control(value):
+        raise hand.HandError("--reason is 3-300 single-line characters: why Teeny needs this")
+    text = value.strip()
     if not 3 <= len(text) <= 300:
         raise hand.HandError("--reason is 3-300 characters: why Teeny needs this")
     return text
 
 
 def _region(name: str, value: str | None) -> str:
+    if value is not None and (not isinstance(value, str) or _has_control(value)):
+        raise hand.HandError("a region must be a single-line string")
     if name == "eqvps":
         if value:
             raise hand.HandError("EQVPS places a server itself: --region is for Vultr")
         return ""
-    region = (value or hand.setting("VPS_REGION", _DEFAULT_REGION) or _DEFAULT_REGION).strip()
+    raw = value or hand.setting("VPS_REGION", _DEFAULT_REGION) or _DEFAULT_REGION
+    if _has_control(raw):
+        raise hand.HandError("a region is Vultr's three-letter id (bom, fra, ewr, ...)")
+    region = raw.strip()
     if not _REGION.match(region):
         raise hand.HandError("a region is Vultr's three-letter id (bom, fra, ewr, ...)")
     return region
 
 
 def _server_id(value: str) -> str:
-    if not _SERVER.match(value or ""):
+    if not isinstance(value, str) or not _SERVER.match(value):
         raise hand.HandError("a server id is letters, digits, - and _")
     return value
 
@@ -112,6 +149,14 @@ def caps() -> Json:
 
 def plans(provider: str | None, max_usd: float | None = None, region: str | None = None, api: RestApi | None = None) -> Json:
     """One provider's plans (in `region`, for Vultr), cheapest first."""
+    if max_usd is not None:
+        if isinstance(max_usd, bool) or not isinstance(max_usd, (int, float)):
+            raise hand.HandError("--max-usd must be a non-negative finite number")
+        try:
+            if not math.isfinite(max_usd) or max_usd < 0:
+                raise ValueError("invalid")
+        except (OverflowError, ValueError):
+            raise hand.HandError("--max-usd must be a non-negative finite number") from None
     name = client.provider(provider)
     where = _region(name, region)
     rows = client.plans(name, api or client.api(name, auth=False))
@@ -193,7 +238,7 @@ def topup(usd: int, reason: str, api: RestApi | None = None) -> Json:
     Vultr has no top-up over its API; the operator funds it in its console."""
     reason = _reason(reason)
     cap = hand.number("VPS_TOPUP_MAX_USD", 0, 0, 200)
-    if not 1 <= usd <= 200:
+    if isinstance(usd, bool) or not isinstance(usd, int) or not 1 <= usd <= 200:
         raise hand.HandError("--usd is 1..200 whole dollars")
     if usd > cap:
         raise hand.Refused(f"a top-up of ${usd} is over VPS_TOPUP_MAX_USD (${cap})", rule="topup_cap", cap_usd=cap)
@@ -210,7 +255,7 @@ def topup(usd: int, reason: str, api: RestApi | None = None) -> Json:
                 return {"dry_run": True, "would_topup_usd": usd, "reason": reason}
             answer = client._unwrap((api or client.api("eqvps")).call("POST", "/balance/topup", body={"amount": usd}))
             url = answer.get("checkout_url") if isinstance(answer, Mapping) else None
-            if not isinstance(url, str) or not url.startswith("https://"):
+            if not _valid_https_url(url):
                 raise hand.HandError("EQVPS sent no checkout URL")
             conn.execute(
                 "INSERT INTO vps_topups (at, provider, usd, reason, checkout_url) VALUES (?, 'eqvps', ?, ?, ?)",
@@ -233,7 +278,7 @@ def order(provider: str | None, plan_id: str, reason: str, region: str | None = 
     name = client.provider(provider)
     reason = _reason(reason)
     where = _region(name, region)
-    if not _PLAN.match(plan_id or ""):
+    if not isinstance(plan_id, str) or not _PLAN.match(plan_id):
         raise hand.HandError("--plan is a plan id (see `plans`)")
     if not hand.flag("VPS_ORDERS", False):
         raise hand.Refused("VPS_ORDERS is off: the operator has not opened ordering", rule="orders_off")
@@ -248,6 +293,8 @@ def order(provider: str | None, plan_id: str, reason: str, region: str | None = 
         raise hand.Refused(f"{name} has no plan {plan_id!r}", rule="unknown")
     if where not in plan.regions:
         raise hand.Refused(f"{plan_id} is not sold in {where}", rule="region")
+    if isinstance(plan.monthly_usd, bool) or not isinstance(plan.monthly_usd, (int, float)) or not math.isfinite(plan.monthly_usd) or plan.monthly_usd < 0:
+        raise hand.HandError(f"{name} sent an invalid monthly price for {plan_id}")
     if plan.monthly_usd > ceiling:
         raise hand.Refused(
             f"{plan_id} is ${plan.monthly_usd:g}/month, over VPS_MAX_MONTHLY_USD (${ceiling})",
@@ -333,6 +380,8 @@ def _drop_bill(provider: str, server_id: str) -> None:
 def release(order_id: int, note: str) -> Json:
     """The operator: an order no longer holds a slot (an in_doubt a person
     has read, a server cancelled in a provider's console). Its bill goes."""
+    if isinstance(order_id, bool) or not isinstance(order_id, int) or order_id <= 0:
+        raise hand.HandError("order_id must be a positive integer")
     note = _reason(note)
     conn = _db()
     try:
@@ -375,9 +424,9 @@ def register(first: str, last: str, email: str, api: RestApi | None = None) -> J
     secrets/teeny.env; this hand never writes it anywhere. (A Vultr account
     and key are made by a person in Vultr's console.)"""
     for value, what in ((first, "--first"), (last, "--last")):
-        if not 1 <= len((value or "").strip()) <= 40:
-            raise hand.HandError(f"{what} is 1-40 characters")
-    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email or ""):
+        if not isinstance(value, str) or _has_control(value) or not 1 <= len(value.strip()) <= 40:
+            raise hand.HandError(f"{what} is 1-40 single-line characters")
+    if not isinstance(email, str) or _has_control(email) or not _EMAIL.match(email):
         raise hand.HandError("--email must be an e-mail address")
     if hand.dry_run():
         return {"dry_run": True, "would_register": email}
