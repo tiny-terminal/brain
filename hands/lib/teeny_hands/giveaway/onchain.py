@@ -52,7 +52,9 @@ index 1.
 from __future__ import annotations
 
 import base64
+import binascii
 import json
+import math
 import os
 import shutil
 import struct
@@ -80,6 +82,9 @@ IX_CLOSE = 8
 #: Account discriminators (distributor.ts): a live distribution, a closed one.
 ACCOUNT_DISTRIBUTION = 2
 ACCOUNT_DISTRIBUTION_CLOSED = 6
+MAX_U64 = (1 << 64) - 1
+MIN_I64 = -(1 << 63)
+MAX_I64 = (1 << 63) - 1
 GENESIS = {
     "devnet": "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
     "mainnet": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
@@ -89,6 +94,35 @@ CONFIRM_SECONDS = 60.0
 CONFIRM_POLL = 2.0
 FINALIZED = {"commitment": "finalized"}
 SIGNATURE_PAGE = 1000
+
+
+def _strict_int(value: Any, *, lo: int, hi: int, name: str) -> int:
+    if isinstance(value, bool):
+        raise hand.HandError(f"{name} must be an integer, not bool")
+    if isinstance(value, int):
+        num = value
+    elif isinstance(value, str):
+        raw = value.strip()
+        sign = ""
+        if raw.startswith("-"):
+            sign, digits = "-", raw[1:]
+        else:
+            digits = raw
+        if not digits or not digits.isascii() or not digits.isdigit():
+            raise hand.HandError(f"{name} must be an integer")
+        trimmed = digits.lstrip("0") or "0"
+        if len(trimmed) > 20:
+            raise hand.HandError(f"{name} must be an integer")
+        num = int(sign + trimmed)
+    else:
+        raise hand.HandError(f"{name} must be an integer")
+    if num < lo or num > hi:
+        raise hand.HandError(f"{name} is out of range")
+    return num
+
+
+def _is_plain_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 # --- reading the program's bytes ------------------------------------------------------------
@@ -169,9 +203,12 @@ def spine_build(op: str, request: Mapping[str, Any]) -> Mapping[str, Any]:
     if done.returncode != 0:
         raise hand.HandError(f"the spine refused to build the {op} transaction: {done.stderr.strip()[:300]}")
     try:
-        return json.loads(done.stdout)
+        parsed = json.loads(done.stdout)
     except ValueError:
         raise hand.HandError(f"the spine answered the {op} build with something unreadable") from None
+    if not isinstance(parsed, Mapping):
+        raise hand.HandError(f"the spine answered the {op} build with something unreadable")
+    return parsed
 
 
 def _core(method: str, params: Mapping[str, Any], timeout: float = 120.0) -> Any:
@@ -201,81 +238,107 @@ class CoreChain:
     # --- public ------------------------------------------------------------------------------
 
     def create_distribution(self, plan: Mapping[str, Any]) -> Mapping[str, Any]:
+        if not isinstance(plan, Mapping):
+            raise hand.HandError("distribution plan must be a mapping")
         self._check_cluster(plan)
-        round_id = int(plan["round_id"])
-        conn = store.db()
-        try:
-            for attempt in _attempts(conn, round_id, "create"):
-                if attempt["state"] == "done":
-                    return _created(attempt)
-                if attempt["state"] in ("sent", "in_doubt"):
-                    settled = self._settle_create(conn, attempt, plan)
-                    if settled is not None:
-                        return settled
-            self._check_authority(plan)
-            blockhash, last_valid = self._blockhash()
-            built = self.build("create", {
-                "program_id": plan["program_id"], "mint": plan["mint"], "token_program": plan["token_program"],
-                "authority": plan["authority"], "merkle_root": plan["merkle_root"],
-                "total_amount": int(plan["total_amount"]), "clawback_ts": int(plan["clawback_ts"]),
-                "recent_blockhash": blockhash,
-            })
-            if any(not solana.is_address(built.get(k)) for k in ("distribution", "vault", "seed_pubkey")):
-                raise hand.HandError("the spine built a create without the accounts it owes")
-            attempt_id = _record(conn, round_id, "create", blockhash, last_valid, seed=built["seed_pubkey"],
-                                 distributor=built["distribution"], vault=built["vault"])
-            total = str(int(plan["total_amount"]))
-            debits = [{"mint": plan["mint"], "amountRaw": total}]
-            quote = self._prepare(conn, attempt_id, built, debits)
-            self._check_create(conn, attempt_id, quote, plan, built)
-            self._check_simulation(conn, attempt_id, quote, debits)
-            self._execute(conn, attempt_id, quote, f"round {round_id}'s distribution")
-            return _created(_attempt(conn, attempt_id))
-        finally:
-            conn.close()
+        round_id = _strict_int(plan.get("round_id"), lo=1, hi=MAX_I64, name="round_id")
+        total_amount = _strict_int(plan.get("total_amount"), lo=1, hi=MAX_U64, name="total_amount")
+        clawback_ts = _strict_int(plan.get("clawback_ts"), lo=MIN_I64, hi=MAX_I64, name="clawback_ts")
+        with hand.lock("giveaway-chain"):
+            conn = store.db()
+            try:
+                for attempt in _attempts(conn, round_id, "create"):
+                    if attempt["state"] == "done":
+                        return _created(attempt)
+                    if attempt["state"] in ("sent", "in_doubt"):
+                        settled = self._settle_create(conn, attempt, plan)
+                        if settled is not None:
+                            return settled
+                self._check_authority(plan)
+                blockhash, last_valid = self._blockhash()
+                built = self.build("create", {
+                    "program_id": plan["program_id"], "mint": plan["mint"], "token_program": plan["token_program"],
+                    "authority": plan["authority"], "merkle_root": plan["merkle_root"],
+                    "total_amount": total_amount, "clawback_ts": clawback_ts,
+                    "recent_blockhash": blockhash,
+                })
+                if (
+                    not isinstance(built, Mapping)
+                    or any(not solana.is_address(built.get(k)) for k in (
+                        "distribution", "vault", "seed_pubkey", "authority_token_account", "event_authority",
+                    ))
+                    or not isinstance(built.get("transaction_b64"), str) or not built["transaction_b64"].strip()
+                    or not _is_plain_int(built.get("distribution_bump"))
+                    or not (0 <= built["distribution_bump"] <= 255)
+                ):
+                    raise hand.HandError("the spine built a create without the accounts it owes")
+                attempt_id = _record(conn, round_id, "create", blockhash, last_valid, seed=built["seed_pubkey"],
+                                     distributor=built["distribution"], vault=built["vault"])
+                total = str(total_amount)
+                debits = [{"mint": plan["mint"], "amountRaw": total}]
+                quote = self._prepare(conn, attempt_id, built, debits)
+                self._check_create(conn, attempt_id, quote, plan, built)
+                self._check_simulation(conn, attempt_id, quote, debits)
+                self._execute(conn, attempt_id, quote, f"round {round_id}'s distribution")
+                return _created(_attempt(conn, attempt_id))
+            finally:
+                conn.close()
 
     def close_distribution(self, plan: Mapping[str, Any]) -> Mapping[str, Any]:
+        if not isinstance(plan, Mapping):
+            raise hand.HandError("close plan must be a mapping")
         self._check_cluster(plan)
-        round_id = int(plan["round_id"])
-        conn = store.db()
-        try:
-            for attempt in _attempts(conn, round_id, "close"):
-                if attempt["state"] == "done":
-                    return {"tx": attempt["tx"]}
-                if attempt["state"] in ("sent", "in_doubt"):
-                    settled = self._settle_close(conn, attempt, plan)
-                    if settled is not None:
-                        return settled
-            self._check_authority(plan)
-            state = self._distribution(plan["distributor"])
-            if state is None or state.get("closed"):
-                raise hand.HandError(f"round {round_id}'s distribution {plan['distributor']} is not open on chain; a person has to look")
-            mismatch = _mismatch(state, plan, ("authority", "mint", ("seed", "distribution_seed")))
-            if mismatch:
-                raise hand.HandError(f"round {round_id}'s distribution on chain does not match the round ({', '.join(mismatch)})")
-            blockhash, last_valid = self._blockhash()
-            built = self.build("close", {
-                "program_id": plan["program_id"], "mint": plan["mint"], "token_program": plan["token_program"],
-                "authority": plan["authority"], "distribution_seed": plan["distribution_seed"],
-                "distributor": plan["distributor"], "recent_blockhash": blockhash,
-            })
-            if built.get("distribution") != plan["distributor"] or built.get("vault") != plan["vault"]:
-                raise hand.Refused("the close the spine built is not for the round's distributor and vault; nothing was signed",
-                                   rule="quote")
-            attempt_id = _record(conn, round_id, "close", blockhash, last_valid, seed=plan["distribution_seed"],
-                                 distributor=plan["distributor"], vault=plan["vault"])
-            quote = self._prepare(conn, attempt_id, built, [])
-            self._check_close(conn, attempt_id, quote, plan, built)
-            self._check_simulation(conn, attempt_id, quote, [])
-            tx = self._execute(conn, attempt_id, quote, f"round {round_id}'s clawback")
-            return {"tx": tx}
-        finally:
-            conn.close()
+        round_id = _strict_int(plan.get("round_id"), lo=1, hi=MAX_I64, name="round_id")
+        with hand.lock("giveaway-chain"):
+            conn = store.db()
+            try:
+                for attempt in _attempts(conn, round_id, "close"):
+                    if attempt["state"] == "done":
+                        return {"tx": attempt["tx"]}
+                    if attempt["state"] in ("sent", "in_doubt"):
+                        settled = self._settle_close(conn, attempt, plan)
+                        if settled is not None:
+                            return settled
+                self._check_authority(plan)
+                state = self._distribution(plan["distributor"])
+                if state is None or state.get("closed"):
+                    raise hand.HandError(f"round {round_id}'s distribution {plan['distributor']} is not open on chain; a person has to look")
+                mismatch = _mismatch(state, plan, ("authority", "mint", ("seed", "distribution_seed")))
+                if mismatch:
+                    raise hand.HandError(f"round {round_id}'s distribution on chain does not match the round ({', '.join(mismatch)})")
+                blockhash, last_valid = self._blockhash()
+                built = self.build("close", {
+                    "program_id": plan["program_id"], "mint": plan["mint"], "token_program": plan["token_program"],
+                    "authority": plan["authority"], "distribution_seed": plan["distribution_seed"],
+                    "distributor": plan["distributor"], "recent_blockhash": blockhash,
+                })
+                if not isinstance(built, Mapping):
+                    raise hand.HandError("the spine built a close without the accounts it owes")
+                if built.get("distribution") != plan["distributor"] or built.get("vault") != plan["vault"]:
+                    raise hand.Refused("the close the spine built is not for the round's distributor and vault; nothing was signed",
+                                       rule="quote")
+                if (
+                    any(not solana.is_address(built.get(k)) for k in ("authority_token_account", "event_authority"))
+                    or not isinstance(built.get("transaction_b64"), str) or not built["transaction_b64"].strip()
+                ):
+                    raise hand.HandError("the spine built a close without the accounts it owes")
+                attempt_id = _record(conn, round_id, "close", blockhash, last_valid, seed=plan["distribution_seed"],
+                                     distributor=plan["distributor"], vault=plan["vault"])
+                quote = self._prepare(conn, attempt_id, built, [])
+                self._check_close(conn, attempt_id, quote, plan, built)
+                self._check_simulation(conn, attempt_id, quote, [])
+                tx = self._execute(conn, attempt_id, quote, f"round {round_id}'s clawback")
+                return {"tx": tx}
+            finally:
+                conn.close()
 
     # --- before anything is built -----------------------------------------------------------
 
     def _check_cluster(self, plan: Mapping[str, Any]) -> None:
         cluster = plan.get("cluster")
+        expected_genesis = GENESIS.get(cluster) if isinstance(cluster, str) else None
+        if not expected_genesis:
+            raise hand.Refused(f"the round's cluster {cluster!r} is not known; nothing was signed", rule="cluster")
         try:
             core_cluster = wallet_caps.cluster(hand.secrets())
         except wallet_caps.CapsError as exc:
@@ -284,7 +347,7 @@ class CoreChain:
             raise hand.Refused(f"the round is on {cluster} but the core signs on {core_cluster} (WALLET_CLUSTER); nothing was signed",
                                rule="cluster")
         genesis = self.rpc("getGenesisHash", [])
-        if genesis != GENESIS.get(str(cluster)):
+        if not isinstance(genesis, str) or genesis != expected_genesis:
             raise hand.Refused(f"GIVEAWAY_RPC_URL is not a {cluster} RPC (its genesis hash is {genesis}); nothing was signed",
                                rule="cluster")
 
@@ -303,7 +366,7 @@ class CoreChain:
         value = answer.get("value") if isinstance(answer, Mapping) else None
         blockhash = value.get("blockhash") if isinstance(value, Mapping) else None
         last_valid = value.get("lastValidBlockHeight") if isinstance(value, Mapping) else None
-        if not solana.is_address(blockhash) or not isinstance(last_valid, int):
+        if not solana.is_address(blockhash) or not _is_plain_int(last_valid) or last_valid <= 0:
             raise hand.HandError("the giveaway RPC did not give a recent blockhash")
         return blockhash, last_valid
 
@@ -335,31 +398,36 @@ class CoreChain:
         summary = quote.get("summary") if isinstance(quote.get("summary"), Mapping) else {}
         instructions = summary.get("instructions") if isinstance(summary.get("instructions"), list) else []
         ix = instructions[0] if len(instructions) == 1 and isinstance(instructions[0], Mapping) else {}
+        raw_hex = ix.get("dataHex")
+        acct_index = quote.get("accountIndex")
+        acct_index_ok = acct_index is None or (_is_plain_int(acct_index) and acct_index == caps.ACCOUNT_INDEX)
         return [name for name, ok in (
-            ("accountIndex", quote.get("accountIndex") in (None, caps.ACCOUNT_INDEX)),
+            ("accountIndex", acct_index_ok),
             ("address", quote.get("address") in (None, plan["authority"])),
             ("feePayer", summary.get("feePayer") == plan["authority"]),
             ("programs", summary.get("programs") == [plan["program_id"]]),
             ("instructions", len(instructions) == 1),
             ("programId", ix.get("programId") == plan["program_id"]),
             ("accounts", ix.get("accounts") == accounts),
-            ("data", data_ok(str(ix.get("dataHex", "")))),
+            ("data", isinstance(raw_hex, str) and data_ok(raw_hex)),
             ("movements", not summary.get("movements")),
         ) if not ok]
 
     def _check_create(self, conn: Any, attempt_id: int, quote: Mapping[str, Any], plan: Mapping[str, Any],
                       built: Mapping[str, Any]) -> None:
-        total = int(plan["total_amount"])
+        total = _strict_int(plan["total_amount"], lo=1, hi=MAX_U64, name="total_amount")
+        clawback = _strict_int(plan["clawback_ts"], lo=MIN_I64, hi=MAX_I64, name="clawback_ts")
+        bump = built.get("distribution_bump")
         accounts = [plan["authority"], plan["authority"], built["seed_pubkey"], built["distribution"], plan["mint"],
-                    built["vault"], built.get("authority_token_account"), SYSTEM_PROGRAM, plan["token_program"],
-                    ATA_PROGRAM, built.get("event_authority"), plan["program_id"]]
+                    built["vault"], built["authority_token_account"], SYSTEM_PROGRAM, plan["token_program"],
+                    ATA_PROGRAM, built["event_authority"], plan["program_id"]]
 
         def data_ok(data_hex: str) -> bool:
             fields = parse_create_data(data_hex)
             return fields is not None and fields["revocable"] == 0 and fields["amount"] == total \
                 and fields["total_amount"] == total and fields["root"] == str(plan["merkle_root"]).lower() \
-                and fields["clawback_ts"] == int(plan["clawback_ts"]) \
-                and fields["bump"] == built.get("distribution_bump")
+                and fields["clawback_ts"] == clawback \
+                and _is_plain_int(bump) and fields["bump"] == bump
 
         mismatch = self._check_common(quote, plan, accounts, data_ok)
         if mismatch:
@@ -367,19 +435,20 @@ class CoreChain:
 
     def _check_close(self, conn: Any, attempt_id: int, quote: Mapping[str, Any], plan: Mapping[str, Any],
                      built: Mapping[str, Any]) -> None:
-        accounts = [plan["authority"], plan["distributor"], plan["mint"], plan["vault"], built.get("authority_token_account"),
-                    plan["token_program"], built.get("event_authority"), plan["program_id"]]
-        mismatch = self._check_common(quote, plan, accounts, lambda data_hex: data_hex == f"{IX_CLOSE:02x}")
+        accounts = [plan["authority"], plan["distributor"], plan["mint"], plan["vault"], built["authority_token_account"],
+                    plan["token_program"], built["event_authority"], plan["program_id"]]
+        mismatch = self._check_common(quote, plan, accounts, lambda data_hex: data_hex.lower() == f"{IX_CLOSE:02x}")
         if mismatch:
             self._refuse(conn, attempt_id, "quote", mismatch)
 
     def _check_simulation(self, conn: Any, attempt_id: int, quote: Mapping[str, Any], debits: list[Json]) -> None:
         simulation = quote.get("simulation") if isinstance(quote.get("simulation"), Mapping) else None
+        expected = _debits(debits)
         mismatch = [name for name, ok in (
             ("simulation", simulation is not None),
             ("err", simulation is not None and simulation.get("err") is None),
-            ("debits", simulation is not None and _debits(simulation.get("debits")) == _debits(debits)),
-            ("declaredDebits", _debits(quote.get("declaredDebits", debits)) == _debits(debits)),
+            ("debits", simulation is not None and expected is not None and _debits(simulation.get("debits")) == expected),
+            ("declaredDebits", expected is not None and _debits(quote.get("declaredDebits", debits)) == expected),
         ) if not ok]
         if mismatch:
             self._refuse(conn, attempt_id, "simulation", mismatch)
@@ -413,7 +482,8 @@ class CoreChain:
 
     def _confirm(self, tx: str) -> str:
         """confirmed, failed, or unknown after CONFIRM_SECONDS."""
-        deadline = self.clock() + CONFIRM_SECONDS
+        start = self.clock()
+        deadline = start + CONFIRM_SECONDS if isinstance(start, (int, float)) and not isinstance(start, bool) and math.isfinite(start) else 0.0
         while True:
             try:
                 answer = self.rpc("getSignatureStatuses", [[tx], {"searchTransactionHistory": True}])
@@ -426,7 +496,8 @@ class CoreChain:
                     return "failed"
                 if status.get("confirmationStatus") in ("confirmed", "finalized"):
                     return "confirmed"
-            if self.clock() >= deadline:
+            now = self.clock()
+            if not isinstance(now, (int, float)) or isinstance(now, bool) or not math.isfinite(now) or now >= deadline:
                 return "unknown"
             self.sleep(CONFIRM_POLL)
 
@@ -442,21 +513,38 @@ class CoreChain:
         data = value.get("data") if isinstance(value, Mapping) else None
         if not isinstance(data, list) or not data or not isinstance(data[0], str):
             raise hand.HandError(f"the giveaway RPC answered unreadably for {address}")
-        parsed = parse_distribution(base64.b64decode(data[0]))
+        try:
+            raw = base64.b64decode(data[0], validate=True)
+        except (ValueError, binascii.Error):
+            raise hand.HandError(f"the giveaway RPC answered with invalid base64 for {address}") from None
+        parsed = parse_distribution(raw)
         if parsed is None:
             raise hand.HandError(f"{address} is not a merkle distribution; a person has to look")
         return parsed
 
     def _expired(self, attempt: Mapping[str, Any]) -> bool:
         height = self.rpc("getBlockHeight", [FINALIZED])
-        return isinstance(height, int) and attempt["last_valid"] is not None and height > int(attempt["last_valid"])
+        last_valid = attempt["last_valid"]
+        return (
+            _is_plain_int(height)
+            and height >= 0
+            and _is_plain_int(last_valid)
+            and last_valid > 0
+            and height > last_valid
+        )
 
     def _first_signature(self, address: str, newest: bool) -> str | None:
         try:
-            rows = self.rpc("getSignaturesForAddress", [address, {"limit": SIGNATURE_PAGE, **FINALIZED}]) or []
+            rows = self.rpc("getSignaturesForAddress", [address, {"limit": SIGNATURE_PAGE, **FINALIZED}])
         except hand.HandError:
             return None
-        ok = [r["signature"] for r in rows if isinstance(r, Mapping) and r.get("err") is None and r.get("signature")]
+        if not isinstance(rows, list):
+            return None
+        ok = [
+            r["signature"] for r in rows
+            if isinstance(r, Mapping) and r.get("err") is None
+            and isinstance(r.get("signature"), str) and r["signature"]
+        ]
         if not ok:
             return None
         return ok[0] if newest else ok[-1]
@@ -537,7 +625,26 @@ def _debits(value: Any) -> list[tuple[str, str]] | None:
     for item in value:
         if not isinstance(item, Mapping):
             return None
-        out.append((str(item.get("mint")), str(item.get("amountRaw"))))
+        mint = item.get("mint")
+        raw_amount = item.get("amountRaw")
+        if not isinstance(mint, str) or not solana.is_address(mint):
+            return None
+        if isinstance(raw_amount, bool):
+            return None
+        if isinstance(raw_amount, int):
+            if raw_amount < 0 or raw_amount > MAX_U64:
+                return None
+            amt = str(raw_amount)
+        elif isinstance(raw_amount, str):
+            if not raw_amount or not raw_amount.isascii() or not raw_amount.isdigit():
+                return None
+            trimmed = raw_amount.lstrip("0") or "0"
+            if len(trimmed) > 20 or int(trimmed) > MAX_U64:
+                return None
+            amt = trimmed
+        else:
+            return None
+        out.append((mint, amt))
     return sorted(out)
 
 
@@ -549,8 +656,15 @@ def _mismatch(state: Mapping[str, Any], plan: Mapping[str, Any], keys: tuple[Any
         have = state.get(ours)
         if isinstance(have, str) and isinstance(want, str):
             same = have.lower() == want.lower() if ours == "root" else have == want
+        elif isinstance(have, bool) or isinstance(want, bool) or have is None or want is None:
+            same = False
         else:
-            same = have is not None and want is not None and int(have) == int(want)
+            try:
+                have_i = _strict_int(have, lo=MIN_I64, hi=MAX_U64, name=ours)
+                want_i = _strict_int(want, lo=MIN_I64, hi=MAX_U64, name=theirs)
+                same = have_i == want_i
+            except hand.HandError:
+                same = False
         if not same:
             out.append(ours)
     return out
