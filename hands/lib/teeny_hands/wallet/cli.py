@@ -48,16 +48,50 @@ from . import accounts, buy, convert, pay, reads, sales, senses, x402
 
 #: Teeny's own wallet (index 0), or the Tiny Drops pool (Solana index 1).
 ACCOUNTS = ("main", "giveaway")
+_SQLITE_MAX_INT = (1 << 63) - 1
+
+
+def _has_surrogate(text: str) -> bool:
+    return any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
+
+
+def _clean_text(value: str | None, what: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or "\x00" in value or _has_surrogate(value):
+        raise hand.HandError(f"invalid text in {what}")
+    return value
 
 
 def _bounded(low: int, high: int, what: str):
     def parse(value: str) -> int:
-        number = int(value)
+        if isinstance(value, bool) or not isinstance(value, str):
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        stripped = value.strip()
+        digits = stripped[1:] if stripped[:1] in "+-" else stripped
+        if not digits or not digits.isascii() or not digits.isdigit():
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        number = int(stripped)
         if not low <= number <= high:
             raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
         return number
 
     return parse
+
+
+def _receipt(ref: str) -> dict[str, Any]:
+    text = str(_clean_text(ref, "ID") or "").strip()
+    if text.startswith("buy-") and text[4:].isascii() and text[4:].isdigit():
+        num = int(text[4:])
+        if num < 1 or num > _SQLITE_MAX_INT:
+            raise hand.Refused(f"there is no $TINY buy buy-{num} that went out", rule="unknown")
+        return reads.receipt_for(text)
+    if text.isascii() and text.isdigit():
+        num = int(text)
+        if num < 1 or num > _SQLITE_MAX_INT:
+            raise hand.Refused(f"there is no payment {num}", rule="unknown")
+        return reads.receipt_for(text)
+    return reads.receipt_for(text)
 
 
 def parser() -> argparse.ArgumentParser:
@@ -76,7 +110,7 @@ def parser() -> argparse.ArgumentParser:
     verb("tiny", lambda a, _: reads.tiny(), "Teeny's $TINY balance, in tokens")
     verb("ledger", lambda a, _: reads.ledger(a.max), "payments, newest first").add_argument("--max", type=_bounded(1, 500, "--max"), default=50)
     verb("costs", lambda a, _: reads.costs(a.days), "what keeping Teeny running cost").add_argument("--days", type=_bounded(1, 366, "--days"), default=30)
-    verb("receipt", lambda a, _: reads.receipt_for(a.id), "one payment's receipt, or buy-N").add_argument("id", metavar="ID")
+    verb("receipt", lambda a, _: _receipt(a.id), "one payment's receipt, or buy-N").add_argument("id", metavar="ID")
     verb("receipts", lambda a, _: reads.receipts_due(a.max), "paid payments still owed a receipt post").add_argument("--max", type=_bounded(1, 50, "--max"), default=5)
     verb("caps", lambda a, _: reads.caps_status(), "the caps it pays under")
     verb("pay", lambda a, body: pay.pay(body), "pay a bounty winner or an allowlisted vendor", body=True)
@@ -88,7 +122,17 @@ def parser() -> argparse.ArgumentParser:
     flows = verbs.add_parser("inflows", help="the inflow ledger: deposits to Teeny's wallet").add_subparsers(dest="inflows_verb")
     verb("scan", lambda a, _: accounts.scan(), "record new deposits (read only; the pinned job)", under=flows)
     verb("list", lambda a, _: accounts.inflows(a.max), "the ledger, newest first", under=flows).add_argument("--max", type=_bounded(1, 500, "--max"), default=50)
-    tagged = verb("tag", lambda a, _: accounts.tag(a.signature, a.category, a.note, a.ref), "say what one deposit was (operator)", under=flows)
+    tagged = verb(
+        "tag",
+        lambda a, _: accounts.tag(
+            _clean_text(a.signature, "SIGNATURE") or "",
+            a.category,
+            _clean_text(a.note, "--note"),
+            _clean_text(a.ref, "--ref"),
+        ),
+        "say what one deposit was (operator)",
+        under=flows,
+    )
     tagged.add_argument("signature", metavar="SIGNATURE")
     tagged.add_argument("--category", required=True, choices=accounts.TAGS)
     tagged.add_argument("--note")
@@ -105,29 +149,39 @@ def parser() -> argparse.ArgumentParser:
     verb("fetch", lambda a, body: x402.fetch(body), "one request that may pay, under the caps", body=True, under=paid)
     verb("log", lambda a, _: x402.log(a.max), "paid requests, newest first", under=paid).add_argument("--max", type=_bounded(1, 500, "--max"), default=50)
     hosts = paid.add_parser("hosts", help="the x402 host allowlist (operator)").add_subparsers(dest="hosts_verb")
-    add = verb("add", lambda a, _: x402.hosts_add(a.host, a.note), "allow a host to be paid", under=hosts)
+    add = verb("add", lambda a, _: x402.hosts_add(_clean_text(a.host, "HOST") or "", _clean_text(a.note, "--note")), "allow a host to be paid", under=hosts)
     add.add_argument("host", metavar="HOST")
     add.add_argument("--note")
     verb("list", lambda a, _: x402.hosts_list(), "the allowlist", under=hosts)
-    verb("remove", lambda a, _: x402.hosts_remove(a.host), "remove a host", under=hosts).add_argument("host", metavar="HOST")
+    verb("remove", lambda a, _: x402.hosts_remove(_clean_text(a.host, "HOST") or ""), "remove a host", under=hosts).add_argument("host", metavar="HOST")
 
     bills = verbs.add_parser("bills", help="fixed bills (operator)").add_subparsers(dest="bills_verb")
-    add = verb("add", lambda a, _: reads.bills_add(a.name, a.usd, a.period, a.note), "add or replace a bill", under=bills)
+    add = verb(
+        "add",
+        lambda a, _: reads.bills_add(_clean_text(a.name, "NAME") or "", _clean_text(a.usd, "--usd") or "", a.period, _clean_text(a.note, "--note")),
+        "add or replace a bill",
+        under=bills,
+    )
     add.add_argument("name", metavar="NAME")
     add.add_argument("--usd", required=True)
     add.add_argument("--period", choices=("month", "year"), default="month")
     add.add_argument("--note")
     verb("list", lambda a, _: reads.bills_list(), "the bills", under=bills)
-    verb("remove", lambda a, _: reads.bills_remove(a.name), "remove a bill", under=bills).add_argument("name", metavar="NAME")
+    verb("remove", lambda a, _: reads.bills_remove(_clean_text(a.name, "NAME") or ""), "remove a bill", under=bills).add_argument("name", metavar="NAME")
 
     vendors = verbs.add_parser("vendors", help="the vendor allowlist (operator)").add_subparsers(dest="vendors_verb")
-    add = verb("add", lambda a, _: reads.vendors_add(a.name, a.address, a.note, a.chain), "allow a vendor's address", under=vendors)
+    add = verb(
+        "add",
+        lambda a, _: reads.vendors_add(_clean_text(a.name, "NAME") or "", _clean_text(a.address, "ADDRESS") or "", _clean_text(a.note, "--note"), _clean_text(a.chain, "--chain") or ""),
+        "allow a vendor's address",
+        under=vendors,
+    )
     add.add_argument("name", metavar="NAME")
     add.add_argument("address", metavar="ADDRESS")
     add.add_argument("--chain", default="solana")
     add.add_argument("--note")
     verb("list", lambda a, _: reads.vendors_list(), "the allowlist", under=vendors)
-    verb("remove", lambda a, _: reads.vendors_remove(a.name), "remove a vendor", under=vendors).add_argument("name", metavar="NAME")
+    verb("remove", lambda a, _: reads.vendors_remove(_clean_text(a.name, "NAME") or ""), "remove a vendor", under=vendors).add_argument("name", metavar="NAME")
     return root
 
 
