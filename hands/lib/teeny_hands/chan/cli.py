@@ -19,17 +19,48 @@ from .. import hand
 from . import reads
 
 
+_MAX_SEED_LEN = 128
+
+
+def _has_control_or_surrogate(value: str) -> bool:
+    return any(
+        ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F or 0xD800 <= ord(ch) <= 0xDFFF
+        for ch in value
+    )
+
+
 def _bounded(low: int, high: int, what: str):
     def parse(value: str) -> int:
-        digits = value[1:] if low < 0 and value.startswith("-") else value
+        neg = low < 0 and value.startswith("-")
+        digits = value[1:] if neg else value
         if not digits or not digits.isascii() or not digits.isdigit():
             raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
-        number = int(value)
+        if neg and all(ch == "0" for ch in digits):
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        try:
+            number = int(value)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}") from exc
         if not low <= number <= high:
             raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
         return number
 
     return parse
+
+
+def _boards(value: str) -> str:
+    if not value.strip() or _has_control_or_surrogate(value):
+        raise argparse.ArgumentTypeError("--boards must name one or more comma-separated boards")
+    parts = [part.strip() for part in value.split(",")]
+    if any(not part for part in parts):
+        raise argparse.ArgumentTypeError("--boards must not contain empty board entries")
+    return ",".join(parts)
+
+
+def _seed(value: str) -> str:
+    if not value or not value.strip() or len(value) > _MAX_SEED_LEN or _has_control_or_surrogate(value) or not value.isprintable():
+        raise argparse.ArgumentTypeError(f"--seed is 1..{_MAX_SEED_LEN} printable characters")
+    return value
 
 
 def parser() -> argparse.ArgumentParser:
@@ -50,9 +81,9 @@ def parser() -> argparse.ArgumentParser:
     one.add_argument("no", metavar="NO")
     one.add_argument("--max", type=_bounded(1, 100, "--max"), default=20)
     drawn = verb("sparks", lambda a, _: reads.sparks(a.boards, a.max, a.seed), "random premises across the boards")
-    drawn.add_argument("--boards", default=None, help="comma-separated; default CHAN_BOARDS")
+    drawn.add_argument("--boards", type=_boards, default=None, help="comma-separated; default CHAN_BOARDS")
     drawn.add_argument("--max", type=_bounded(1, 20, "--max"), default=3)
-    drawn.add_argument("--seed", default=None)
+    drawn.add_argument("--seed", type=_seed, default=None)
     return root
 
 
