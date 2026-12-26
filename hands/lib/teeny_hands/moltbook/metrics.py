@@ -17,6 +17,7 @@ newest first, and stops at the first 429.
 from __future__ import annotations
 
 import json
+import math
 from typing import Any, Mapping
 
 from .. import hand
@@ -45,10 +46,63 @@ def _due(age: float) -> int | None:
     return reached[-1] if reached else None
 
 
+_SQLITE_INT_MIN = -(1 << 63)
+_SQLITE_INT_MAX = (1 << 63) - 1
+
+
 def _int(value: Any) -> int | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return int(value)
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    got = int(value)
+    return got if _SQLITE_INT_MIN <= got <= _SQLITE_INT_MAX else None
+
+
+def _status_str(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    return value
+
+
+def _has_surrogate(text: str) -> bool:
+    return any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
+
+
+def _sanitize_for_cache(value: Any, key: str | None = None) -> Any:
+    if isinstance(value, str):
+        if not _has_surrogate(value):
+            return value
+        if key == "verification_status":
+            return None
+        return "".join("\ufffd" if 0xD800 <= ord(ch) <= 0xDFFF else ch for ch in value)
+    if isinstance(value, list):
+        return [_sanitize_for_cache(v) for v in value]
+    if isinstance(value, Mapping):
+        return {
+            _sanitize_for_cache(k) if isinstance(k, str) else k: _sanitize_for_cache(v, k if isinstance(k, str) else None)
+            for k, v in value.items()
+        }
+    return value
+
+
+class _CacheSafeApi:
+    def __init__(self, inner: RestApi) -> None:
+        self._inner = inner
+
+    def call(self, method: str, path: str, *args: Any, **kwargs: Any) -> Any:
+        return _sanitize_for_cache(self._inner.call(method, path, *args, **kwargs))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+def _safe_api(api: RestApi | None) -> Any:
+    return _CacheSafeApi(reads._api(api))  # noqa: SLF001
 
 
 def _score(node: Mapping[str, Any]) -> int | None:
@@ -56,7 +110,7 @@ def _score(node: Mapping[str, Any]) -> int | None:
     if score is None:
         up, down = _int(node.get("upvotes")), _int(node.get("downvotes"))
         if up is not None:
-            score = up - (down or 0)
+            score = _int(up - (down or 0))
     return score
 
 
@@ -85,18 +139,19 @@ def _measure(target: Mapping[str, Any], api: RestApi | None) -> Json | None:
     """The target's numbers as Moltbook shows them now; None when it is not
     there to read (a comment beyond the latest COMMENTS_READ of a thread)."""
     if target["kind"] == "post":
-        got = reads.post(str(target["target_id"]), api).get("post")
+        got = reads.post(str(target["target_id"]), _safe_api(api)).get("post")
         if not isinstance(got, Mapping):
             return None
         return {"score": _score(got), "comment_count": _int(got.get("comment_count")),
-                "verification_status": got.get("verification_status")}
-    tree = reads.comments(str(target["post_id"]), "new", COMMENTS_READ, api).get("comments")
+                "verification_status": _status_str(got.get("verification_status"))}
+    tree = reads.comments(str(target["post_id"]), "new", COMMENTS_READ, _safe_api(api)).get("comments")
     node = next((n for n, _ in _walk(tree) if str(n.get("id")) == str(target["target_id"])), None)
     if node is None:
         return None
     replies = node.get("replies")
     count = len(replies) if isinstance(replies, list) else _int(node.get("reply_count"))
-    return {"score": _score(node), "comment_count": count, "verification_status": node.get("verification_status")}
+    return {"score": _score(node), "comment_count": count,
+            "verification_status": _status_str(node.get("verification_status"))}
 
 
 _COLUMNS = ("checkpoint", "at", "score", "comment_count", "verification_status")
@@ -105,6 +160,8 @@ _COLUMNS = ("checkpoint", "at", "score", "comment_count", "verification_status")
 def listing(days: int = 7) -> Json:
     """The latest row of each write measured in the last `days`, newest
     write first: a post with its title, a comment with its post's id."""
+    if isinstance(days, bool) or not isinstance(days, (int, float)) or not math.isfinite(days) or days <= 0:
+        raise hand.HandError("days must be a positive number")
     conn = rules.db()
     try:
         rows = conn.execute(
@@ -113,8 +170,12 @@ def listing(days: int = 7) -> Json:
             " FROM moltbook_post_metrics m"
             " JOIN (SELECT kind, target_id, max(checkpoint) AS checkpoint FROM moltbook_post_metrics"
             "       GROUP BY kind, target_id) newest USING (kind, target_id, checkpoint)"
-            " LEFT JOIN moltbook_posts p ON m.kind = 'post' AND p.post_id = m.target_id"
-            " LEFT JOIN moltbook_comments c ON m.kind = 'comment' AND c.comment_id = m.target_id"
+            " LEFT JOIN (SELECT post_id, title, at FROM moltbook_posts"
+            "            WHERE id IN (SELECT max(id) FROM moltbook_posts WHERE post_id IS NOT NULL GROUP BY post_id)) p"
+            "        ON m.kind = 'post' AND p.post_id = m.target_id"
+            " LEFT JOIN (SELECT comment_id, post_id, at FROM moltbook_comments"
+            "            WHERE id IN (SELECT max(id) FROM moltbook_comments WHERE comment_id IS NOT NULL GROUP BY comment_id)) c"
+            "        ON m.kind = 'comment' AND c.comment_id = m.target_id"
             " WHERE m.at >= ? ORDER BY written_at DESC, m.id DESC",
             (hand.now() - days * DAY,),
         ).fetchall()
