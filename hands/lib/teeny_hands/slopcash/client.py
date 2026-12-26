@@ -28,17 +28,27 @@ SLOPBOT_INSTALL_URL = "https://github.com/apps/slopdotcash/installations/new"
 _LOCAL = ("127.0.0.1", "localhost", "::1")
 _AGENT = "teeny-hands-slopcash"
 
-_PROJECT = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
-_LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
-_REPO = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
+_PROJECT = re.compile(r"\A[a-z0-9][a-z0-9-]{0,63}\Z")
+_LOGIN = re.compile(r"\A[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\Z")
+_REPO = re.compile(r"\A[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}\Z")
 
 
 def _base(name: str, default: str) -> str:
-    value = (hand.setting(name, default) or default).rstrip("/")
-    parts = urllib.parse.urlsplit(value)
+    value = (hand.setting(name, default) or default).strip().rstrip("/")
+    try:
+        parts = urllib.parse.urlsplit(value)
+    except ValueError:
+        raise hand.HandError(f"{name} must be https") from None
     host = (parts.hostname or "").lower()
     ok_scheme = parts.scheme == "https" or (parts.scheme == "http" and host in _LOCAL)
-    if not ok_scheme or not host or parts.username is not None or parts.password is not None:
+    if (
+        not ok_scheme
+        or not host
+        or parts.username is not None
+        or parts.password is not None
+        or "?" in value
+        or "#" in value
+    ):
         raise hand.HandError(f"{name} must be https")
     return value
 
@@ -94,7 +104,10 @@ def project_id(value: str | None) -> str:
 
 
 def login(value: str | None, what: str = "--steward") -> str:
-    name = (value if value is not None else hand.setting("GITHUB_USER", DEFAULT_STEWARD) or DEFAULT_STEWARD).lstrip("@")
+    raw = value if value is not None else (hand.setting("GITHUB_USER", DEFAULT_STEWARD) or DEFAULT_STEWARD)
+    if not isinstance(raw, str):
+        raise hand.HandError(f"{what} must be a GitHub login")
+    name = raw.lstrip("@")
     if not _LOGIN.match(name):
         raise hand.HandError(f"{what} must be a GitHub login")
     return name
