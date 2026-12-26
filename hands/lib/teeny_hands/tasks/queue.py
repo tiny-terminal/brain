@@ -82,6 +82,7 @@ still image). The rest of that folder is emptied.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shutil
@@ -665,21 +666,24 @@ def done(body: Any) -> Json:
         if not changed:
             raise hand.Refused(f"task {task_id} is no longer claimed", task_id=task_id)
         return {"task_id": task_id, "status": "pending", "waiting_for_code_from": code_from, "screenshots": shots}
-    conn = db()
-    try:
-        with hand.transaction(conn):
-            changed = conn.execute(
-                "UPDATE browser_tasks SET status = ?, notes = ?, screenshots = ?, finished_at = ?"
-                " WHERE id = ? AND status = 'claimed'",
-                (outcome, notes, json.dumps(shots), hand.now(), task_id),
-            ).rowcount
-    finally:
-        conn.close()
-    if not changed:
-        raise hand.Refused(f"task {task_id} is no longer claimed", task_id=task_id)
     out: Json = {"task_id": task_id, "status": outcome, "screenshots": shots}
-    if handle is not None:
-        out["account"] = _record_account(task_id, row["start_url"], handle)
+    # Hold reddit-write across the status flip and the account insert, so a
+    # signup never sees neither the finished task nor the new account.
+    with hand.lock("reddit-write") if handle is not None else contextlib.nullcontext():
+        conn = db()
+        try:
+            with hand.transaction(conn):
+                changed = conn.execute(
+                    "UPDATE browser_tasks SET status = ?, notes = ?, screenshots = ?, finished_at = ?"
+                    " WHERE id = ? AND status = 'claimed'",
+                    (outcome, notes, json.dumps(shots), hand.now(), task_id),
+                ).rowcount
+        finally:
+            conn.close()
+        if not changed:
+            raise hand.Refused(f"task {task_id} is no longer claimed", task_id=task_id)
+        if handle is not None:
+            out["account"] = _record_account(task_id, row["start_url"], handle)
     if row["kind"].startswith(REDDIT_PREFIX):
         settled = _settle_reddit(task_id, outcome, notes, reddit)
         if settled is not None:
