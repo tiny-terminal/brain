@@ -123,12 +123,14 @@ class FakeRpc:
         self.genesis = onchain.GENESIS[cluster]
         self.accounts: dict[str, bytes] = {}
         self.height = 100
+        self.slot: int | None = None
         self.status: dict | None = {"err": None, "confirmationStatus": "confirmed"}
         self.signatures: list[dict] = []
         self.calls: list[str] = []
 
     def __call__(self, method: str, params: list) -> Any:
         self.calls.append(method)
+        slot = self.slot if self.slot is not None else self.height
         if method == "getGenesisHash":
             return self.genesis
         if method == "getLatestBlockhash":
@@ -137,9 +139,11 @@ class FakeRpc:
             return {"value": [self.status]}
         if method == "getAccountInfo":
             data = self.accounts.get(params[0])
-            return {"value": None if data is None else {"data": [base64.b64encode(data).decode(), "base64"]}}
+            return {"context": {"slot": slot}, "value": None if data is None else {"data": [base64.b64encode(data).decode(), "base64"]}}
         if method == "getBlockHeight":
             return self.height
+        if method == "getEpochInfo":
+            return {"blockHeight": self.height, "absoluteSlot": slot}
         if method == "getSignaturesForAddress":
             return self.signatures
         raise AssertionError(f"unexpected RPC {method}")

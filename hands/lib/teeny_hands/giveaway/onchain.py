@@ -169,9 +169,12 @@ def spine_build(op: str, request: Mapping[str, Any]) -> Mapping[str, Any]:
     if done.returncode != 0:
         raise hand.HandError(f"the spine refused to build the {op} transaction: {done.stderr.strip()[:300]}")
     try:
-        return json.loads(done.stdout)
+        built = json.loads(done.stdout)
     except ValueError:
-        raise hand.HandError(f"the spine answered the {op} build with something unreadable") from None
+        built = None
+    if not isinstance(built, Mapping):
+        raise hand.HandError(f"the spine answered the {op} build with something unreadable")
+    return built
 
 
 def _core(method: str, params: Mapping[str, Any], timeout: float = 120.0) -> Any:
@@ -303,7 +306,8 @@ class CoreChain:
         value = answer.get("value") if isinstance(answer, Mapping) else None
         blockhash = value.get("blockhash") if isinstance(value, Mapping) else None
         last_valid = value.get("lastValidBlockHeight") if isinstance(value, Mapping) else None
-        if not solana.is_address(blockhash) or not isinstance(last_valid, int):
+        # A height that is not a real one would read as already expired, and an expired attempt is sent afresh.
+        if not solana.is_address(blockhash) or type(last_valid) is not int or last_valid <= 0:
             raise hand.HandError("the giveaway RPC did not give a recent blockhash")
         return blockhash, last_valid
 
@@ -412,7 +416,9 @@ class CoreChain:
         return tx
 
     def _confirm(self, tx: str) -> str:
-        """confirmed, failed, or unknown after CONFIRM_SECONDS."""
+        """confirmed, failed, or unknown after CONFIRM_SECONDS. An error counts
+        only once the cluster confirmed it: at `processed` it may be on a fork
+        that is dropped, and the same transaction can still land."""
         deadline = self.clock() + CONFIRM_SECONDS
         while True:
             try:
@@ -421,35 +427,60 @@ class CoreChain:
                 status = value[0] if isinstance(value, list) and value else None
             except hand.HandError:
                 status = None
-            if isinstance(status, Mapping):
-                if status.get("err") is not None:
-                    return "failed"
-                if status.get("confirmationStatus") in ("confirmed", "finalized"):
-                    return "confirmed"
+            if isinstance(status, Mapping) and status.get("confirmationStatus") in ("confirmed", "finalized"):
+                return "confirmed" if status.get("err") is None else "failed"
             if self.clock() >= deadline:
                 return "unknown"
             self.sleep(CONFIRM_POLL)
 
     # --- settling an attempt from the chain -------------------------------------------------
 
-    def _distribution(self, address: str) -> Json | None:
+    def _distribution(self, address: str, *, min_slot: int | None = None) -> Json | None:
         """The distribution account at finalized commitment: parsed, or None
-        when there is no account."""
-        answer = self.rpc("getAccountInfo", [address, {"encoding": "base64", **FINALIZED}])
-        value = answer.get("value") if isinstance(answer, Mapping) else None
+        when the RPC says there is no account. An answer that does not say (or
+        comes from a lagging node below `min_slot`) is an error, never an
+        absence: an absent create may be sent afresh."""
+        cfg: dict[str, Any] = {"encoding": "base64", **FINALIZED}
+        if min_slot is not None:
+            cfg["minContextSlot"] = min_slot
+        answer = self.rpc("getAccountInfo", [address, cfg])
+        if not isinstance(answer, Mapping) or "value" not in answer:
+            raise hand.HandError(f"the giveaway RPC answered unreadably for {address}")
+        if min_slot is not None:
+            context = answer.get("context")
+            slot = context.get("slot") if isinstance(context, Mapping) else None
+            if type(slot) is not int or slot < min_slot:
+                raise hand.HandError(f"the giveaway RPC returned stale context slot {slot!r} < {min_slot} for {address}")
+        value = answer["value"]
         if value is None:
             return None
         data = value.get("data") if isinstance(value, Mapping) else None
         if not isinstance(data, list) or not data or not isinstance(data[0], str):
             raise hand.HandError(f"the giveaway RPC answered unreadably for {address}")
-        parsed = parse_distribution(base64.b64decode(data[0]))
+        try:
+            raw = base64.b64decode(data[0], validate=True)
+        except ValueError:
+            raise hand.HandError(f"the giveaway RPC answered unreadably for {address}") from None
+        parsed = parse_distribution(raw)
         if parsed is None:
             raise hand.HandError(f"{address} is not a merkle distribution; a person has to look")
         return parsed
 
-    def _expired(self, attempt: Mapping[str, Any]) -> bool:
-        height = self.rpc("getBlockHeight", [FINALIZED])
-        return isinstance(height, int) and attempt["last_valid"] is not None and height > int(attempt["last_valid"])
+    def _expired_slot(self, attempt: Mapping[str, Any]) -> int | None:
+        """The finalized absoluteSlot once finalized blockHeight is strictly past
+        the attempt's lastValidBlockHeight, else None. Using getEpochInfo pairs
+        blockHeight and absoluteSlot from the same finalized state so the second
+        read's minContextSlot accounts for skipped slots between them."""
+        if attempt["last_valid"] is None:
+            return None
+        info = self.rpc("getEpochInfo", [FINALIZED])
+        if not isinstance(info, Mapping):
+            raise hand.HandError("the giveaway RPC answered unreadably for epoch info")
+        height = info.get("blockHeight")
+        slot = info.get("absoluteSlot")
+        if type(height) is not int or type(slot) is not int or slot < height:
+            raise hand.HandError("the giveaway RPC answered unreadably for epoch info")
+        return slot if height > int(attempt["last_valid"]) else None
 
     def _first_signature(self, address: str, newest: bool) -> str | None:
         try:
@@ -469,6 +500,11 @@ class CoreChain:
     def _settle_create(self, conn: Any, attempt: Mapping[str, Any], plan: Mapping[str, Any]) -> Mapping[str, Any] | None:
         what = f"round {plan['round_id']}'s distribution"
         state = self._distribution(attempt["distributor"])
+        expired_slot = self._expired_slot(attempt) if state is None else None
+        expired = expired_slot is not None
+        if expired:
+            # It may have landed between the two reads; pin minContextSlot to the finalized absoluteSlot past expiry.
+            state = self._distribution(attempt["distributor"], min_slot=expired_slot)
         if state is not None:
             mismatch = _mismatch(state, plan, ("authority", "mint", "total_amount", "clawback_ts",
                                                ("root", "merkle_root")))
@@ -477,7 +513,7 @@ class CoreChain:
             tx = attempt["tx"] or self._first_signature(attempt["distributor"], newest=False)
             _update(conn, attempt["id"], state="done", tx=tx)
             return _created(_attempt(conn, attempt["id"]))
-        if self._expired(attempt):
+        if expired:
             _update(conn, attempt["id"], state="dead", error="never landed: its blockhash expired")
             return None
         self._in_doubt(conn, attempt, what)
@@ -486,13 +522,18 @@ class CoreChain:
     def _settle_close(self, conn: Any, attempt: Mapping[str, Any], plan: Mapping[str, Any]) -> Mapping[str, Any] | None:
         what = f"round {plan['round_id']}'s clawback"
         state = self._distribution(attempt["distributor"])
+        expired_slot = self._expired_slot(attempt) if state is not None and not state.get("closed") else None
+        expired = expired_slot is not None
+        if expired:
+            # As for a create: pin minContextSlot to the finalized absoluteSlot past expiry.
+            state = self._distribution(attempt["distributor"], min_slot=expired_slot)
         if state is None or state.get("closed"):
             tx = attempt["tx"] or self._first_signature(attempt["distributor"], newest=True)
             if not tx:
                 self._in_doubt(conn, attempt, what)
             _update(conn, attempt["id"], state="done", tx=tx)
             return {"tx": tx}
-        if self._expired(attempt):
+        if expired:
             _update(conn, attempt["id"], state="dead", error="never landed: its blockhash expired")
             return None
         self._in_doubt(conn, attempt, what)
