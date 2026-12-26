@@ -73,6 +73,34 @@ LISTED_PATHS = 30
 #: A doctor check's name as the issue may say it (they are bin/doctor's own
 #: words; anything else is "a check").
 _CHECK_NAME = re.compile(r"[A-Za-z0-9 ._/:()+-]{1,80}")
+_PLACE_ID = re.compile(r"\Apath#[0-9a-f]{16}\Z")
+
+
+def _place_id(path: str) -> str:
+    return path if _PLACE_ID.fullmatch(path) else injection.place(path)
+
+
+def _valid_at(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return float(value) if -10**15 <= value <= 10**15 else None
+    if isinstance(value, float):
+        return value if math.isfinite(value) and -1e15 <= value <= 1e15 else None
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw or len(raw) > 64:
+            return None
+        try:
+            parsed = float(raw)
+        except ValueError:
+            return None
+        return parsed if math.isfinite(parsed) and -1e15 <= parsed <= 1e15 else None
+    return None
+
+
+def _safe_check_name(value: Any) -> str:
+    return value if isinstance(value, str) and value.strip() and _CHECK_NAME.fullmatch(value) else "a check"
 
 
 def check(api: PullsApi | None = None) -> Json | None:
@@ -108,7 +136,10 @@ def blocked_places() -> set[str]:
         return set()
     out: set[str] = set()
     for row in ledger.actions_since("deploy_bad", hand.now() - ROLLBACK_BLOCK_HOURS * 3600):
-        out.update(str(p) for p in row["detail"].get("paths") or [])
+        detail = row.get("detail") if isinstance(row.get("detail"), dict) else {}
+        paths = detail.get("paths")
+        if isinstance(paths, (list, tuple)):
+            out.update(_place_id(p) for p in paths if isinstance(p, str) and p)
     return out
 
 
@@ -119,7 +150,8 @@ def holds_everything() -> bool:
     if not policy.self_merge_all_on() or hand.dry_run():
         return False
     for row in ledger.actions_since("deploy_bad", hand.now() - ROLLBACK_BLOCK_HOURS * 3600):
-        if row["detail"].get("paths_cut"):
+        detail = row.get("detail") if isinstance(row.get("detail"), dict) else {}
+        if detail.get("paths_cut"):
             return True
     # The look-back is the hold's own (ROLLBACK_BLOCK_HOURS), not `check`'s two
     # windows: a judgement that kept failing past those still holds, until the
@@ -127,7 +159,9 @@ def holds_everything() -> bool:
     newest = ledger.actions_since("deploy_ff", hand.now() - ROLLBACK_BLOCK_HOURS * 3600)
     if not newest or _judged(newest[0]):
         return False
-    at = float(newest[0]["at"])
+    at = _valid_at(newest[0].get("at"))
+    if at is None:
+        return False
     start, end = math.floor(at), at + ROLLBACK_WINDOW_MINUTES * 60
     return bool(_doctor_failures(start, end)) or _fell_back(start, end)
 
@@ -141,7 +175,10 @@ def _judged(row: Json) -> bool:
 
 
 def _judge(row: Json, gh: Callable[[], PullsApi]) -> Json:
-    at, repo, number, sha = float(row["at"]), str(row["repo"]), int(row["number"]), row["head_sha"]
+    at = _valid_at(row.get("at"))
+    if at is None:
+        return {}
+    repo, number, sha = str(row["repo"]), int(row["number"]), row["head_sha"]
     start, end = math.floor(at), at + ROLLBACK_WINDOW_MINUTES * 60
     doctor = _doctor_failures(start, end)
     fell = _fell_back(start, end)
@@ -150,8 +187,11 @@ def _judge(row: Json, gh: Callable[[], PullsApi]) -> Json:
     if not bad and hand.now() < end:
         return {**base, "watching": number}
     verdict = "deploy_bad" if bad else "deploy_ok"
-    numbers = [int(n) for n in row["detail"].get("numbers") or [number]]
-    detail: Json = {"deploy_id": row["id"], "numbers": numbers, "base": row["detail"].get("from")}
+    raw_detail = row.get("detail") if isinstance(row.get("detail"), dict) else {}
+    raw_nums = raw_detail.get("numbers")
+    clean_nums = [n for n in raw_nums if isinstance(n, int) and not isinstance(n, bool) and n > 0] if isinstance(raw_nums, (list, tuple)) else []
+    numbers = clean_nums or [number]
+    detail: Json = {"deploy_id": row["id"], "numbers": numbers, "base": raw_detail.get("from")}
     if bad:
         # Raises when GitHub cannot be read: nothing is recorded, and
         # `holds_everything` keeps every self-merge waiting until a later run
@@ -194,7 +234,9 @@ def _doctor_failures(start: float, end: float) -> list[str]:
     names: list[str] = []
     report = _read(DOCTOR)
     if _inside(report, start, end):
-        names += [str(c.get("check")) for c in report.get("checks") or []
+        raw_checks = report.get("checks")
+        checks = raw_checks if isinstance(raw_checks, list) else []
+        names += [_safe_check_name(c.get("check")) for c in checks
                   if isinstance(c, dict) and c.get("status") == "fail"]
         if not names and report.get("ok") is False:
             names = ["doctor"]
@@ -208,10 +250,11 @@ def _doctor_failures(start: float, end: float) -> list[str]:
         except ValueError:
             continue
         if isinstance(kept, dict) and _inside(kept, start, end):
-            found = [str(c.get("check")) for c in kept.get("checks") or [] if isinstance(c, dict)]
+            raw_checks = kept.get("checks")
+            checks = raw_checks if isinstance(raw_checks, list) else []
+            found = [_safe_check_name(c.get("check")) for c in checks if isinstance(c, dict)]
             names += found or ["doctor"]
-    names = list(dict.fromkeys(names))
-    return [name if _CHECK_NAME.fullmatch(name) else "a check" for name in names]
+    return list(dict.fromkeys(names))
 
 
 def _fell_back(start: float, end: float) -> bool:
@@ -375,16 +418,21 @@ def title(number: int) -> str:
 def body(bad: Json) -> str:
     """The babysitter's own words, the doctor's check names and the paths as
     the audit names them; never a word of the pull request."""
-    detail, sha = bad["detail"], str(bad["head_sha"] or "")
-    numbers = ", ".join(f"#{n}" for n in detail.get("numbers") or [bad["number"]])
+    detail = bad.get("detail") if isinstance(bad.get("detail"), dict) else {}
+    sha = str(bad.get("head_sha") or "")
+    raw_nums = detail.get("numbers")
+    clean_nums = [n for n in raw_nums if isinstance(n, int) and not isinstance(n, bool) and n > 0] if isinstance(raw_nums, (list, tuple)) else []
+    numbers = ", ".join(f"#{n}" for n in (clean_nums or [bad["number"]]))
     lines = [f"The babysitter self-merged {numbers} and deployed it to the live checkout at `{sha[:12]}`; "
              f"within {ROLLBACK_WINDOW_MINUTES} minutes the box was unhealthy.", "", "## What it saw", ""]
-    doctor = detail.get("doctor") or []
+    raw_doctor = detail.get("doctor")
+    doctor = [_safe_check_name(c) for c in raw_doctor] if isinstance(raw_doctor, (list, tuple)) else []
     if doctor:
         lines.append("- the doctor (state/doctor.json) failed after the deploy: " + ", ".join(f"`{c}`" for c in doctor))
     if detail.get("fallback"):
         lines.append("- bin/spine could not boot it and fell back to last-good (state/spine-fallback.json)")
-    paths = detail.get("paths") or []
+    raw_paths = detail.get("paths")
+    paths = [_place_id(p) for p in raw_paths if isinstance(p, str) and p] if isinstance(raw_paths, (list, tuple)) else []
     if detail.get("paths_cut"):
         lines.append("- the list of changed files was cut short, so the hold is on every self-merge, not on paths")
     listed = ", ".join(f"`{p}`" for p in paths[:LISTED_PATHS]) or "none read"
