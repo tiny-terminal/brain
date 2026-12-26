@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import re
 import sqlite3
 from collections import Counter
@@ -58,8 +59,20 @@ def _clip(text: Any, limit: int = CLIP) -> str:
     return text if len(text) <= limit else text[: limit - 3].rstrip() + "..."
 
 
-def _ago(at: float) -> str:
-    secs = max(0, int(hand.now() - at))
+def _safe_ts(value: Any, fallback: float | None = None) -> float:
+    default = hand.now() if fallback is None else fallback
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        out = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return out if math.isfinite(out) and -62135596800.0 <= out <= 253402300799.0 else default
+
+
+def _ago(at: Any) -> str:
+    now = hand.now()
+    secs = max(0, int(now - _safe_ts(at, now)))
     if secs < 90:
         return "just now"
     if secs < 5400:
@@ -114,7 +127,7 @@ def _post(conn: sqlite3.Connection, post_id: str, cached: bool = True) -> tuple[
     if stored:
         try:
             post = json.loads(stored["value"])
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
             return None
         if isinstance(post, dict) and post.get("text"):
             author = post.get("authorUsername")
@@ -147,9 +160,12 @@ def answering(mention_id: str, who: str | None, payload: Mapping[str, Any]) -> s
 def _at(row: Mapping[str, Any]) -> float:
     """When a mention was written: X's created_at, else when it was seen."""
     try:
-        return dt.datetime.fromisoformat(str(row["created_at"]).replace("Z", "+00:00")).timestamp()
-    except (TypeError, ValueError):
-        return float(row["seen_at"])
+        parsed = dt.datetime.fromisoformat(str(row["created_at"]).replace("Z", "+00:00")).timestamp()
+        if math.isfinite(parsed):
+            return _safe_ts(parsed, 0.0)
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return _safe_ts(row["seen_at"], 0.0)
 
 
 def _times(n: int, word: str) -> str:
@@ -304,6 +320,8 @@ def thread_authors(conversation_id: str, most: int = 3, first: Collection[str] =
     """The handles that wrote in a conversation, at most `most`: those in
     `first` (who still wait for an answer) ahead of the rest, each group newest
     writer first, so a turn there can be told who each of them is to Teeny."""
+    if isinstance(most, bool) or not isinstance(most, int) or most <= 0:
+        return []
     conn = _connect()
     if conn is None:
         return []
@@ -313,8 +331,13 @@ def thread_authors(conversation_id: str, most: int = 3, first: Collection[str] =
                      (conversation_id,))
     finally:
         conn.close()
+    first_lower = {str(h).lower() for h in first if isinstance(h, str)}
+    seen_lower: set[str] = set()
     out: list[str] = []
     for r in sorted(rows, key=_at, reverse=True):
-        if r["author_username"] not in out:
-            out.append(r["author_username"])
-    return sorted(out, key=lambda who: who not in first)[:most]
+        handle = str(r["author_username"])
+        low = handle.lower()
+        if low not in seen_lower:
+            seen_lower.add(low)
+            out.append(handle)
+    return sorted(out, key=lambda who: who.lower() not in first_lower)[:most]
