@@ -53,7 +53,11 @@ def duration(value):
 
 
 def state_dir(flags):
-    configured = flags.get("state-dir") or os.environ.get("CHANGED_SINCE_DIR")
+    if "state-dir" in flags:
+        if not flags["state-dir"]:
+            raise ValueError("--state-dir needs a non-empty value")
+        return Path(flags["state-dir"])
+    configured = os.environ.get("CHANGED_SINCE_DIR")
     if configured:
         return Path(configured)
     if os.environ.get("TEENY_CLI"):
@@ -67,12 +71,18 @@ def valid_name(value):
     return value
 
 
+def _reject_constant(token):
+    raise ValueError(f"non-JSON constant {token}")
+
+
 def load_state(path):
     try:
-        raw = path.read_text(encoding="utf-8")
-        if len(raw) > 65536:
+        with path.open("rb") as handle:
+            raw_bytes = handle.read(65537)
+        if len(raw_bytes) > 65536:
             raise ValueError("oversize state")
-        value = json.loads(raw)
+        raw = raw_bytes.decode("utf-8-sig")
+        value = json.loads(raw, parse_constant=_reject_constant)
         if not isinstance(value, dict):
             raise ValueError("state is not an object")
         if not isinstance(value.get("hash"), str) or parse_time(value.get("next_at")) is None:
@@ -89,8 +99,19 @@ def load_state(path):
 
 
 def append_log(directory, entry):
-    with (directory / "log.jsonl").open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(entry, sort_keys=True) + "\n")
+    log_path = directory / "log.jsonl"
+    prefix = ""
+    try:
+        with log_path.open("rb") as existing:
+            existing.seek(0, os.SEEK_END)
+            if existing.tell() > 0:
+                existing.seek(-1, os.SEEK_END)
+                if existing.read(1) != b"\n":
+                    prefix = "\n"
+    except OSError:
+        pass
+    with log_path.open("a", encoding="utf-8") as handle:
+        handle.write(prefix + json.dumps(entry, sort_keys=True) + "\n")
 
 
 def save_state(directory, name, value):
@@ -161,7 +182,10 @@ def command_read(directory, name, flags, at):
 
 
 def command_stats(directory, flags, at):
-    hours = int(flags.get("hours", "48"))
+    raw_hours = flags.get("hours", "48")
+    if not isinstance(raw_hours, str) or not raw_hours.isascii() or not raw_hours.isdigit():
+        raise ValueError("hours must be between 1 and 8784")
+    hours = int(raw_hours)
     if not 1 <= hours <= 24 * 366:
         raise ValueError("hours must be between 1 and 8784")
     # A corrupt log is data to ignore, never a reason to hide a due check.
@@ -173,12 +197,17 @@ def command_stats(directory, flags, at):
     append_log(directory, {"at": fmt_time(at), "name": "stats", "kind": "stats", "hours": hours})
     counts = {"checks_made": 0, "skipped": 0, "changed": 0, "unchanged": 0, "due_calls": 0}
     try:
-        lines = (directory / "log.jsonl").read_bytes().splitlines()
+        raw_log = (directory / "log.jsonl").read_bytes()
+        if raw_log.startswith(b"\xef\xbb\xbf"):
+            raw_log = raw_log[3:]
+        lines = raw_log.splitlines()
     except OSError:
         lines = []
     for raw_line in lines[-100000:]:
         try:
-            entry = json.loads(raw_line.decode("utf-8"))
+            entry = json.loads(raw_line.decode("utf-8"), parse_constant=_reject_constant)
+            if not isinstance(entry, dict):
+                continue
             timestamp = parse_time(entry["at"])
             if timestamp is None or timestamp < since or timestamp > at:
                 continue
@@ -200,6 +229,10 @@ def command_stats(directory, flags, at):
     return 0
 
 
+_VALUE_FLAGS = ("--min-gap", "--hours", "--state-dir", "--now")
+_KNOWN_FLAGS = ("--due",) + _VALUE_FLAGS
+
+
 def split_flags(argv):
     flags, positional = {}, []
     i = 0
@@ -207,8 +240,8 @@ def split_flags(argv):
         if argv[i] in ("--due",):
             flags[argv[i][2:]] = True
             i += 1
-        elif argv[i] in ("--min-gap", "--hours", "--state-dir", "--now"):
-            if i + 1 >= len(argv):
+        elif argv[i] in _VALUE_FLAGS:
+            if i + 1 >= len(argv) or not argv[i + 1] or argv[i + 1] in _KNOWN_FLAGS:
                 raise ValueError(f"{argv[i]} needs a value")
             flags[argv[i][2:]] = argv[i + 1]
             i += 2
