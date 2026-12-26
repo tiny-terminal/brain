@@ -21,13 +21,19 @@ so DRY_RUN does not apply.
 from __future__ import annotations
 
 import argparse
+import math
+import re
 from typing import Any, Mapping
 
 from . import hand, stimuli
 
+_ASCII_INT = re.compile(r"\A-?[0-9]+\Z")
+
 
 def _bounded(low: int, high: int, what: str):
     def parse(value: str) -> int:
+        if not _ASCII_INT.fullmatch(value):
+            raise argparse.ArgumentTypeError(f"{what} must be an ASCII integer")
         number = int(value)
         if not low <= number <= high:
             raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
@@ -42,34 +48,65 @@ def _body(body: Any) -> Mapping[str, Any]:
     return body
 
 
+def _req_str(b: Mapping[str, Any], key: str) -> str:
+    val = b.get(key)
+    if not isinstance(val, str) or not val.strip():
+        raise hand.HandError(f"{key} must be a non-empty string")
+    return val
+
+
+def _opt_str(b: Mapping[str, Any], key: str, *, default: str | None = None) -> str | None:
+    val = b.get(key)
+    if val is None:
+        return default
+    if not isinstance(val, str):
+        raise hand.HandError(f"{key} must be a string")
+    return val
+
+
 def _add(_: argparse.Namespace, body: Any) -> Mapping[str, Any]:
     b = _body(body)
+    surface = _req_str(b, "surface")
+    kind = _req_str(b, "kind")
+    ref = _req_str(b, "ref")
+    text = _opt_str(b, "text", default="") or ""
+    who = _opt_str(b, "who")
     payload = b.get("payload")
     if payload is not None and not isinstance(payload, Mapping):
         raise hand.HandError("payload is an object")
-    added = stimuli.add(str(b.get("surface", "")), str(b.get("kind", "")), str(b.get("ref", "")),
-                        b.get("text") if isinstance(b.get("text"), str) else "",
-                        who=b.get("who") if isinstance(b.get("who"), str) else None, payload=payload)
+    added = stimuli.add(surface, kind, ref, text, who=who, payload=payload)
     return {"added": added}
+
+
+def _finite_number(value: Any, what: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+        raise hand.HandError(f"{what} must be a finite number")
+    return float(value)
 
 
 def _follow_up(_: argparse.Namespace, body: Any) -> Mapping[str, Any]:
     b = _body(body)
-    if "due_at" in b:
-        due = b["due_at"]
-    elif isinstance(b.get("in_hours"), (int, float)):
-        due = hand.now() + float(b["in_hours"]) * 3600
+    if "due_at" in b and b["due_at"] is not None:
+        due = _finite_number(b["due_at"], "due_at")
+    elif "in_hours" in b and b["in_hours"] is not None:
+        hours = _finite_number(b["in_hours"], "in_hours")
+        due = hand.now() + hours * 3600.0
+        if not math.isfinite(due):
+            raise hand.HandError("in_hours overflows due timestamp")
     else:
         raise hand.HandError("a follow-up needs in_hours or due_at")
-    ref = b.get("ref") if isinstance(b.get("ref"), str) else None
-    return stimuli.follow_up(due, str(b.get("about", "")), ref=ref)
+    about = _req_str(b, "about")
+    ref = _opt_str(b, "ref")
+    return stimuli.follow_up(due, about, ref=ref)
 
 
 def _close(_: argparse.Namespace, body: Any) -> Mapping[str, Any]:
     b = _body(body)
-    if not isinstance(b.get("surface"), str) or not isinstance(b.get("ref"), str) or not b["ref"]:
+    surface = b.get("surface")
+    ref = b.get("ref")
+    if not isinstance(surface, str) or not surface.strip() or not isinstance(ref, str) or not ref.strip():
         raise hand.HandError("close needs a surface and a ref")
-    return {"closed": stimuli.close(b["surface"], b["ref"])}
+    return {"closed": stimuli.close(surface, ref)}
 
 
 def _drop_follow_up(_: argparse.Namespace, body: Any) -> Mapping[str, Any]:
@@ -77,7 +114,9 @@ def _drop_follow_up(_: argparse.Namespace, body: Any) -> Mapping[str, Any]:
     fid = b.get("id")
     if fid is not None and (isinstance(fid, bool) or not isinstance(fid, int)):
         raise hand.HandError("id is a follow-up's number")
-    ref = b.get("ref") if isinstance(b.get("ref"), str) else None
+    ref = _opt_str(b, "ref")
+    if fid is None and (ref is None or not ref.strip()):
+        raise hand.HandError("drop-follow-up needs an id or a non-empty ref")
     return {"dropped": stimuli.drop_follow_up(id=fid, ref=ref)}
 
 
