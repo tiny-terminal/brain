@@ -75,6 +75,8 @@ the box.
 from __future__ import annotations
 
 import argparse
+import math
+import re
 from typing import Any, Mapping
 
 from .. import hand
@@ -83,6 +85,9 @@ from . import actions, bridge, client, dispatch, exchanges, inbox, material, met
 
 def _bounded(low: int, high: int, what: str):
     def parse(value: str) -> int:
+        digits = value[1:] if low < 0 and value.startswith("-") else value
+        if not digits or not digits.isascii() or not digits.isdigit():
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
         number = int(value)
         if not low <= number <= high:
             raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
@@ -99,9 +104,14 @@ def _post(args: argparse.Namespace, _: Any) -> Mapping[str, Any]:
     return actions.post(hand.read_body())
 
 
+_HOURS_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)?$")
+
+
 def _hours(value: str) -> float:
+    if not _HOURS_RE.match(value):
+        raise argparse.ArgumentTypeError("--max-age-hours is 0.1..168")
     number = float(value)
-    if not 0.1 <= number <= 168:
+    if not math.isfinite(number) or not 0.1 <= number <= 168:
         raise argparse.ArgumentTypeError("--max-age-hours is 0.1..168")
     return number
 
@@ -226,7 +236,7 @@ def parser() -> argparse.ArgumentParser:
         "--status", default=None
     )
     check = verb("verify", lambda a, _: actions.verify(a.id, a.answer), "answer a pending challenge (operator)")
-    check.add_argument("id", type=int, metavar="ID")
+    check.add_argument("id", type=_bounded(1, (1 << 63) - 1, "ID"), metavar="ID")
     check.add_argument("--answer", required=True)
     follows = verb("follows", lambda a, _: actions.stale_follows(a.days, a.max), "follows due for the weekly prune check")
     follows.add_argument("--days", type=_bounded(0, 365, "--days"), default=7)
