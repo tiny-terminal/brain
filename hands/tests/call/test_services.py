@@ -70,9 +70,13 @@ class LoadTest(unittest.TestCase):
             self.refused(GOOD.replace("https://api.example.com/v1", base), why)
 
     def test_a_bare_ip_or_localhost_is_refused(self):
-        for base in ("https://127.0.0.1/v1", "https://10.0.0.1", "https://[::1]/v1", "https://localhost/v1",
-                     "https://api.localhost/v1", "https://intranet/v1"):
+        for base in ("https://127.0.0.1/v1", "https://127.1/v1", "https://0177.0.0.1/v1", "https://0x7f.0.0.1/v1",
+                     "https://10.0.0.1", "https://[::1]/v1", "https://localhost/v1",
+                     "https://api.localhost/v1", "https://intranet/v1", "https://api..example.com/v1"):
             self.refused(GOOD.replace("https://api.example.com/v1", base), "host")
+
+    def test_a_malformed_bracketed_base_url_is_refused(self):
+        self.refused(GOOD.replace("https://api.example.com/v1", "https://[bad/v1"), "valid URL")
 
     def test_loopback_only_through_the_tests_own_argument(self):
         text = GOOD.replace("https://api.example.com/v1", "http://127.0.0.1:8080/v1")

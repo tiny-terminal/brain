@@ -105,19 +105,24 @@ def _query(value: Any) -> tuple[tuple[tuple[str, str], ...], list[str]]:
     return tuple(pairs), said
 
 
-def _leaves(value: Any) -> Iterator[str]:
+MAX_DEPTH = 32
+
+
+def _leaves(value: Any, depth: int = 0) -> Iterator[str]:
     """Every string value in VALUE, depth-first in order; names are checked
     to be plain, never read as speech."""
+    if depth > MAX_DEPTH:
+        raise _shape(f"the body is nested more than {MAX_DEPTH} levels deep")
     if isinstance(value, str):
         yield value
     elif isinstance(value, dict):
         for name, item in value.items():
-            if not NAME.fullmatch(name):
+            if not isinstance(name, str) or not NAME.fullmatch(name):
                 raise _shape(f"a body key is {NAME.pattern}: a field name, not words")
-            yield from _leaves(item)
+            yield from _leaves(item, depth + 1)
     elif isinstance(value, list):
         for item in value:
-            yield from _leaves(item)
+            yield from _leaves(item, depth + 1)
     elif isinstance(value, float) and not math.isfinite(value):
         raise _shape("the body holds a number that is not finite")
 
@@ -132,7 +137,10 @@ def _body(value: Any, method: str, present: bool) -> tuple[Json | None, list[str
     said = list(_leaves(value))
     if any(len(s) > MAX_STRING for s in said):
         raise hand.Refused(f"a string in the body is over {MAX_STRING} characters", rule="size")
-    size = len(json.dumps(value).encode())
+    try:
+        size = len(json.dumps(value).encode())
+    except (TypeError, ValueError):
+        raise _shape("the body is not valid JSON") from None
     if size > MAX_BODY:
         raise hand.Refused(f"the body is {size} bytes as sent; at most {MAX_BODY} (32 KiB)", rule="size")
     return value, said
