@@ -110,9 +110,11 @@ DEFAULT_POST_MIN_GAP_HOURS = 5.0
 DEFAULT_QUOTES_MAX_PER_DAY = 2
 DEFAULT_REPLIES_MAX_PER_DAY = 50
 #: Slots at the end of the reply cap kept for conversations with the account.
-#: A cold mention in somebody else's thread cannot spend them (#880): 20 of
-#: the default 50 leaves cold traffic at most 60% of the daily cap.
-DEFAULT_REPLY_RESERVE = 20
+#: A cold mention in somebody else's thread cannot spend them (#880): 35 of
+#: the default 50 leaves cold traffic at most 30% of the daily cap (raised
+#: from 20 by #1081: cold replies in strangers' threads almost never get an
+#: answer back, so the warm conversations keep more of the day).
+DEFAULT_REPLY_RESERVE = 35
 DEFAULT_QUOTE_MIN_GAP_HOURS = 3.0
 DEFAULT_QUOTE_AFTER_POST_MINUTES = 45.0
 #: The ledger kinds of each lane: a thread's head is kind `post`; its
@@ -398,6 +400,43 @@ def _has_column(conn: sqlite3.Connection, table: str, column: str) -> bool:
     return any(row[1] == column for row in conn.execute(f"PRAGMA table_info({table})"))
 
 
+def reply_cap_status(conn: sqlite3.Connection) -> dict[str, Any]:
+    """The reply cap and cold reserve as `check_reply_cap` applies them now:
+    {cap, reserve, reserve_source, env_raw, clamped, cold_ceiling,
+    replies_today, cold_open}. A read of the ledger and the env: it writes
+    nothing and calls no one. `hands/x reply-cap` prints it so a person or a
+    playbook can see the cold ceiling before a cold reply is refused.
+
+    The cold ceiling counts total replies sent today (UTC), cold and warm
+    alike: once `replies_today` reaches `cap - reserve`, only a warm reply
+    (a direct mention, a reply in my own thread, an author who answered one
+    of my posts before) may still send, up to the full cap.
+    """
+    cap = reply_cap()
+    raw = hand.setting("X_REPLY_RESERVE")
+    reserve = reply_reserve()
+    source = "default" if raw is None else "env"
+    try:
+        value = float(raw) if raw is not None else float(DEFAULT_REPLY_RESERVE)
+        clamped = value != value or value < 0 or value > cap  # NaN or out of range
+    except ValueError:
+        clamped = False  # an unparseable value falls back to the default
+    sent = replies_today(conn)
+    cold_ceiling = cap - reserve
+    now = hand.now()
+    return {
+        "day": iso(now - (now % 86400.0))[:10],
+        "cap": cap,
+        "reserve": reserve,
+        "reserve_source": source,
+        "env_raw": raw,
+        "clamped": clamped,
+        "cold_ceiling": cold_ceiling,
+        "replies_today": sent,
+        "cold_open": sent < cold_ceiling,
+    }
+
+
 def link_budget(conn: sqlite3.Connection) -> dict[str, Any]:
     """Today's link posts (UTC day) against the cap: {cap, sent_today, left,
     resets_at}. What `check_link_budget` refuses on, and what `hands/x links`
@@ -537,7 +576,7 @@ def reply_cap() -> int:
 def reply_reserve() -> int:
     """How many of today's reply slots a cold reply cannot spend.
 
-    `X_REPLY_RESERVE`, default 20, clamped to the total cap. 0 turns the
+    `X_REPLY_RESERVE`, default 35, clamped to the total cap. 0 turns the
     reserve off. This is a ceiling on cold replies, not a second reply cap:
     people already talking to the account can still use all `reply_cap()`.
     """

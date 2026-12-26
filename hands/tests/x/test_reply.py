@@ -304,11 +304,163 @@ class ColdReplyReserveTest(Replying):
         self.assertEqual(publish.reply("34", {"text": "the old behaviour"})["id"], "99")
         self.assertEqual(len(self.posted()), 1)
 
-    def test_default_reserve_is_twenty_and_never_exceeds_the_total_cap(self):
+    def test_default_reserve_is_thirty_five_and_never_exceeds_the_total_cap(self):
         self.configure(X_REPLIES_MAX_PER_DAY=None, X_REPLY_RESERVE=None)
-        self.assertEqual((posting_rules.reply_cap(), posting_rules.reply_reserve()), (50, 20))
+        self.assertEqual((posting_rules.reply_cap(), posting_rules.reply_reserve()), (50, 35))
         self.configure(X_REPLIES_MAX_PER_DAY="4", X_REPLY_RESERVE="99")
         self.assertEqual(posting_rules.reply_reserve(), 4)
+
+
+class DefaultColdCeilingTest(Replying):
+    """#1081: with no env set, the cold ceiling is 15 of the default 50."""
+
+    settings = {"REPLY_MIN_INTERVAL_MS": "0", "REPLY_MAX_INTERVAL_MS": "0"}
+
+    def setUp(self):
+        super().setUp()
+        from teeny_hands.x import mentions
+
+        self.conn = hand.db()
+        self.conn.executescript(posting_rules.SCHEMA + mentions.SCHEMA)
+        self.conn.commit()
+
+    def sent(self, n: int) -> None:
+        for i in range(n):
+            posting_rules.record_post(self.conn, f"old-{i}", "reply", "earlier", in_reply_to=f"target-{i}", created_at=T0)
+        self.conn.commit()
+
+    def cold(self, post_id: str, author_id: str = "42", username: str = "someone") -> None:
+        self.x.route("GET", f"/2/tweets/{post_id}", {
+            "data": {"id": post_id, "text": "@tinyterminal_ what do you think?", "author_id": author_id,
+                     "conversation_id": "900", "referenced_tweets": [{"type": "replied_to", "id": "900"}]},
+            "includes": {"users": [{"id": author_id, "username": username}]},
+        })
+
+    def test_cold_reply_allowed_below_the_default_cold_ceiling(self):
+        self.sent(14)
+        self.cold("40")
+        self.assertEqual(publish.reply("40", {"text": "still room"})["id"], "99")
+        self.assertEqual(len(self.posted()), 1)
+
+    def test_cold_reply_refused_at_the_default_cold_ceiling(self):
+        self.sent(15)
+        self.cold("41")
+        with self.assertRaises(hand.Refused) as caught:
+            publish.reply("41", {"text": "one too many"})
+        detail = caught.exception.detail
+        self.assertEqual(detail["rule"], "cold_reply_share")
+        self.assertEqual((detail["cap"], detail["reply_cap"], detail["reserve"]), (15, 50, 35))
+        self.assertEqual(self.posted(), [])
+
+    def test_warm_reply_still_allowed_up_to_the_total_cap(self):
+        self.sent(15)
+        self.cold("42")
+        posting_rules.record_post(self.conn, "900", "post", "my original", created_at=T0 - HOUR)
+        self.conn.commit()
+        self.assertEqual(publish.reply("42", {"text": "continuing our thread"})["id"], "99")
+        self.assertEqual(len(self.posted()), 1)
+
+    def test_warm_reply_refused_at_the_total_cap(self):
+        self.sent(50)
+        self.cold("43")
+        posting_rules.record_post(self.conn, "900", "post", "my original", created_at=T0 - HOUR)
+        self.conn.commit()
+        with self.assertRaises(hand.Refused) as caught:
+            publish.reply("43", {"text": "the day is spent"})
+        self.assertEqual(caught.exception.detail["rule"], "reply_cap")
+        self.assertEqual(self.posted(), [])
+
+
+class ReplyCapProbeTest(Replying):
+    """#1081: hands/x reply-cap reads the cap and reserve, never writes."""
+
+    settings = {"REPLY_MIN_INTERVAL_MS": "0", "REPLY_MAX_INTERVAL_MS": "0"}
+
+    def setUp(self):
+        super().setUp()
+        from teeny_hands.x import mentions
+
+        self.conn = hand.db()
+        self.conn.executescript(posting_rules.SCHEMA + mentions.SCHEMA)
+        self.conn.commit()
+
+    def sent(self, n: int) -> None:
+        for i in range(n):
+            posting_rules.record_post(self.conn, f"old-{i}", "reply", "earlier", in_reply_to=f"target-{i}", created_at=T0)
+        self.conn.commit()
+
+    def test_default_probe(self):
+        self.sent(9)
+        got = publish.reply_cap()
+        self.assertEqual(got["cap"], 50)
+        self.assertEqual(got["reserve"], 35)
+        self.assertEqual(got["reserve_source"], "default")
+        self.assertIsNone(got["env_raw"])
+        self.assertFalse(got["clamped"])
+        self.assertEqual(got["cold_ceiling"], 15)
+        self.assertEqual(got["replies_today"], 9)
+        self.assertTrue(got["cold_open"])
+        self.assertEqual(got["day"], "2026-09-14")
+
+    def test_probe_with_env_above_the_cap_is_clamped(self):
+        self.configure(X_REPLY_RESERVE="80")
+        got = publish.reply_cap()
+        self.assertEqual(got["reserve"], 50)
+        self.assertEqual(got["reserve_source"], "env")
+        self.assertEqual(got["env_raw"], "80")
+        self.assertTrue(got["clamped"])
+        self.assertEqual(got["cold_ceiling"], 0)
+        self.assertFalse(got["cold_open"])
+
+    def test_probe_with_env_below_zero_is_clamped(self):
+        self.configure(X_REPLY_RESERVE="-5")
+        got = publish.reply_cap()
+        self.assertEqual(got["reserve"], 0)
+        self.assertEqual(got["reserve_source"], "env")
+        self.assertTrue(got["clamped"])
+        self.assertEqual(got["cold_ceiling"], 50)
+        self.assertTrue(got["cold_open"])
+
+    def test_probe_with_a_non_integer_env_falls_back_to_the_default(self):
+        self.configure(X_REPLY_RESERVE="not-a-number")
+        got = publish.reply_cap()
+        self.assertEqual(got["reserve"], 35)
+        self.assertEqual(got["reserve_source"], "env")
+        self.assertEqual(got["env_raw"], "not-a-number")
+        self.assertFalse(got["clamped"])
+        self.assertEqual(got["cold_ceiling"], 15)
+
+    def test_probe_cold_open_flips_at_the_ceiling(self):
+        self.sent(15)
+        got = publish.reply_cap()
+        self.assertEqual(got["replies_today"], 15)
+        self.assertFalse(got["cold_open"])
+
+    def test_probe_counts_only_todays_replies(self):
+        # A reply from yesterday does not count against today's ceiling.
+        posting_rules.record_post(self.conn, "today", "reply", "new", in_reply_to="t", created_at=T0)
+        posting_rules.record_post(self.conn, "yesterday", "reply", "old", in_reply_to="t", created_at=T0 - 86400)
+        self.conn.commit()
+        got = publish.reply_cap()
+        self.assertEqual(got["replies_today"], 1)
+        self.assertTrue(got["cold_open"])
+        # The UTC day rolls over: both replies are older than the next read's day.
+        self.at(T0 + 86400)
+        got = publish.reply_cap()
+        self.assertEqual(got["replies_today"], 0)
+        self.assertEqual(got["day"], "2026-09-15")
+
+    def test_probe_writes_nothing(self):
+        publish.reply_cap()
+        self.assertEqual(self.table("x_posts"), [])
+        self.assertEqual(self.x.writes(), [])
+
+    def test_locked_ledger_fails_closed_without_a_network_read(self):
+        self.configure(X_REPLY_RESERVE=None)
+        with mock.patch.object(posting_rules, "replies_today", side_effect=sqlite3.OperationalError("database is locked")):
+            with self.assertRaisesRegex(sqlite3.OperationalError, "database is locked"):
+                publish.reply_cap()
+        self.assertEqual(self.x.writes(), [])
 
 
 class DryRunReplyTest(Replying):
