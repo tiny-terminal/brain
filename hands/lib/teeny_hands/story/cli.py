@@ -23,10 +23,15 @@ from . import audit, desk, runs, store
 
 def _bounded(low: int, high: int, name: str):
     def parse(value: str) -> int:
-        digits = value[1:] if low < 0 and value.startswith("-") else value
+        if not isinstance(value, str):
+            raise argparse.ArgumentTypeError(f"{name} is {low}..{high}")
+        digits = value[1:] if low < 0 and value.startswith("-") and value != "-0" else value
         if not digits or not digits.isascii() or not digits.isdigit():
             raise argparse.ArgumentTypeError(f"{name} is {low}..{high}")
-        number = int(value)
+        try:
+            number = int(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{name} is {low}..{high}") from None
         if not low <= number <= high:
             raise argparse.ArgumentTypeError(f"{name} is {low}..{high}")
         return number
@@ -64,4 +69,11 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str]) -> int:
-    return hand.run("story", parser(), argv)
+    if not isinstance(argv, (list, tuple)) or not all(isinstance(arg, str) for arg in argv):
+        hand.emit({"ok": False, "error": "bad arguments to hands/story"})
+        return 1
+    try:
+        return hand.run("story", parser(), list(argv))
+    except UnicodeEncodeError:
+        hand.emit({"ok": False, "error": "bad arguments to hands/story"})
+        return 1
