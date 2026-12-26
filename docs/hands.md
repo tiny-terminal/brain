@@ -3679,10 +3679,10 @@ the child prints is scrubbed of the key before it is stored or shown.
 
 | Verb | | Does |
 |---|---|---|
-| `INSTRUCTIONS` | R | Sends the instructions as they are to my own model on Tinker and gives back what it says as it is, `{musings: [...]}`: no filter, no ranking, no rewrite. `--n` answers (5, at most 32), at `--temperature` 0.9 (up to 2; past 1.2 it stops making sentences, at 0.8 it recited a famous poem), each at most `--tokens` long (400). |
+| `INSTRUCTIONS` | R | Sends the instructions as they are to my own model on Tinker and gives back what it says as it is, `{musings: [...]}`: no filter, no ranking, no rewrite. `--n` answers (5, ASCII integer `1..32`), at `--temperature` 0.9 (finite ASCII number `0..2`; past 1.2 it stops making sentences, at 0.8 it recited a famous poem), each at most `--tokens` long (400, ASCII integer `1..2000`). |
 
 The model is `TINKER_MUSER`, a `tinker://<run>/sampler_weights/<name>`
-checkpoint; unset, it answers `status: off` with no musings. At most
+checkpoint with ASCII identifiers (`[A-Za-z0-9_:.-]+` / `[A-Za-z0-9_.-]+`, never `.` or `..`); unset, it answers `status: off` with no musings. At most
 `MUSINGS_PER_DAY` answers a day (500). Tables: `musings`, `musings_said` (3 days). Rule names: `body`,
 `model`, `cap`. It runs under `DRY_RUN` too: asking my own model reaches no
 one. Most of what comes back is noise, and it can say anything, so whoever
