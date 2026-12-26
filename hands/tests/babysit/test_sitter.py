@@ -34,9 +34,10 @@ def thread(tid="T1", login="coderabbitai", kind="Bot", body="this leaks", resolv
         return {"id": cid, "author": {"__typename": what, "login": who}, "body": text}
 
     first = comment(f"{tid}-c0", login, kind, body)
+    latest_nodes = [first, *(comment(f"{tid}-c{n + 1}", *m) for n, m in enumerate(more))]
     return {"id": tid, "isResolved": resolved, "isOutdated": False, "path": "brain/SOUL.md", "line": 2,
             "opening": {"nodes": [first]},
-            "latest": {"nodes": [first, *(comment(f"{tid}-c{n + 1}", *m) for n, m in enumerate(more))]}}
+            "latest": {"totalCount": len(latest_nodes), "nodes": latest_nodes}}
 
 
 class SitterScratch(SelfMergeScratch):
