@@ -100,6 +100,16 @@ class ScanTest(Scratch):
             ("tool", "x-wrap", "x:post:spacing"),
         ])
 
+    def test_one_unreadable_tool_config_never_hides_the_other_stand_ins(self):
+        merged, mine = self.root / "home" / "tools", self.home / "repo" / "home" / "tools"
+        for base in (merged, mine):
+            for name, raw in (("a-latin", b'{"note": "caf\xe9"'), ("b-deep", b"[" * 60_000)):
+                (base / name).mkdir(parents=True)
+                (base / name / "config.json").write_bytes(raw)
+        self.tool(merged, "wrap-x", {"stands_in_for": "x post length"})
+        self.tool(mine, "wrap-gh", {"stands_in_for": "gh comment owner"})
+        self.assertEqual(self.found(), [("tool", "wrap-gh", "gh:comment:owner"), ("tool", "wrap-x", "x:post:length")])
+
     def test_it_never_follows_a_link_and_never_makes_a_folder(self):
         outside = self.root / "outside"
         outside.mkdir()
