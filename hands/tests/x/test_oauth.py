@@ -80,5 +80,30 @@ class OAuthTest(unittest.TestCase):
         self.assertIn("oauth_callback%3Doob", base)
 
 
+    def test_base_string_normalizes_uri_per_rfc5849(self):
+        signer = twitter_example()
+        canonical = signer.base_string("GET", "https://api.x.com/2/users/me", [], NONCE, TIMESTAMP)
+        self.assertEqual(
+            signer.base_string("GET", "HTTPS://API.X.COM:443/2/users/me", [], NONCE, TIMESTAMP),
+            canonical,
+        )
+        self.assertEqual(
+            signer.base_string("GET", "https://user:pass@API.X.COM:443/2/users/me#frag", [], NONCE, TIMESTAMP),
+            canonical,
+        )
+        # Non-default port must remain; http default port 80 must be stripped.
+        self.assertEqual(
+            signer.base_string("GET", "HTTP://EXAMPLE.COM:80/v1", [], NONCE, TIMESTAMP),
+            signer.base_string("GET", "http://example.com/v1", [], NONCE, TIMESTAMP),
+        )
+        custom = signer.base_string("GET", "https://EXAMPLE.COM:8443/v1", [], NONCE, TIMESTAMP)
+        self.assertIn("https%3A%2F%2Fexample.com%3A8443%2Fv1", custom)
+        # Empty path normalizes to "/" and IPv6 brackets are preserved.
+        root = signer.base_string("GET", "https://api.x.com", [], NONCE, TIMESTAMP)
+        self.assertEqual(root, signer.base_string("GET", "https://api.x.com/", [], NONCE, TIMESTAMP))
+        ipv6 = signer.base_string("GET", "http://[::1]:8080/2/tweets", [], NONCE, TIMESTAMP)
+        self.assertIn("http%3A%2F%2F%5B%3A%3A1%5D%3A8080%2F2%2Ftweets", ipv6)
+
+
 if __name__ == "__main__":
     unittest.main()
