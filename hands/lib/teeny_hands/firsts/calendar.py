@@ -17,7 +17,7 @@ run) is recorded, so a rehearsal can run any number of times.
 from __future__ import annotations
 
 import importlib.util
-import json
+import math
 import re
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
@@ -43,9 +43,16 @@ ROUND_METRICS = (("x", "followers"), ("moltbook", "karma"), ("github", "stars"),
 #: Round numbers: 100, 250, 500, then 1, 2.5, 5 times each power of ten.
 ROUNDS = tuple(sorted({m * 10**e for e in range(2, 8) for m in (1, 2.5, 5) if (m * 10**e) >= 100}))
 ROUND_WINDOW_DAYS = 7
-_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
-_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}\Z")
+_NUMBER = re.compile(
+    r"(?<![A-Za-z0-9])-(?=\d|\.\d)(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?"
+    r"|(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?"
+)
 TEXT_MAX = 1000
+
+
+def _has_surrogate(text: str) -> bool:
+    return any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
 
 
 def db() -> sqlite3.Connection:
@@ -82,12 +89,18 @@ def parse(text: str) -> list[Json]:
         found = re.match(r"\s*-\s*(first|proof|verify):\s*(.*)", line)
         if current is not None and found:
             current[found.group(1)] = found.group(2).strip()
+    seen_ids: set[str] = set()
     for item in firsts:
         missing = [k for k in ("first", "proof", "verify") if not item.get(k)]
-        if not _ID.match(item["id"]):
+        valid_id = bool(_ID.match(item["id"]))
+        if not valid_id:
             item["problem"] = "the id is not lowercase letters, digits and dashes"
+        elif item["id"] in seen_ids:
+            item["problem"] = f"duplicate id {item['id']}"
         elif missing:
             item["problem"] = "missing " + ", ".join(missing)
+        if valid_id:
+            seen_ids.add(item["id"])
     return firsts
 
 
@@ -99,6 +112,8 @@ def listing() -> Json:
     """Every first in the calendar, with what bin/proofs says of its proof."""
     try:
         text = calendar_path().read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise hand.HandError("brain/narrative/FIRSTS.md is not valid UTF-8") from exc
     except OSError:
         return {"firsts": [], "note": "no brain/narrative/FIRSTS.md"}
     firsts = parse(text)
@@ -141,8 +156,19 @@ def _stat_rows(conn: sqlite3.Connection) -> dict[str, list[tuple[str, float]]]:
     wanted = {f"{s}.{m}" for s, m in ROUND_METRICS}
     for r in rows:
         name = f"{r['source']}.{r['metric']}"
-        if name in wanted:
-            out.setdefault(name, []).append((r["date"], float(r["value"])))
+        if name not in wanted:
+            continue
+        raw_date, raw_val = r["date"], r["value"]
+        if not isinstance(raw_date, str) or len(raw_date) != 10 or isinstance(raw_val, bool):
+            continue
+        try:
+            date.fromisoformat(raw_date)
+            val = float(raw_val)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(val):
+            continue
+        out.setdefault(name, []).append((raw_date, val))
     return out
 
 
@@ -174,7 +200,8 @@ def rounds_due(conn: sqlite3.Connection, announced: Mapping[str, Any]) -> list[J
 
 
 def _plain(value: float) -> int | float:
-    return int(value) if float(value).is_integer() else value
+    f = float(value)
+    return int(f) if math.isfinite(f) and f.is_integer() else f
 
 
 def due() -> Json:
@@ -207,15 +234,24 @@ def announce(body: Any) -> Json:
     (`number`) when the text quotes a number the ledger doesn't hold."""
     if not isinstance(body, Mapping):
         raise hand.HandError('announce needs {"text": ..., "first": ID} or {"text": ..., "round": "metric:N"}')
+    unknown = sorted(set(body) - {"text", "first", "round"})
+    if unknown:
+        raise hand.HandError(f"unknown field(s): {', '.join(unknown)}")
     text = body.get("text")
-    if not isinstance(text, str) or not text.strip() or len(text) > TEXT_MAX:
+    if not isinstance(text, str) or _has_surrogate(text) or not text.strip() or len(text) > TEXT_MAX:
         raise hand.HandError(f"announce needs a text of 1 to {TEXT_MAX} characters")
-    first, round_ = body.get("first"), body.get("round")
-    if bool(first) == bool(round_):
+    has_first = "first" in body and body["first"] is not None
+    has_round = "round" in body and body["round"] is not None
+    if has_first == has_round:
         raise hand.HandError("name exactly one of first or round")
+    first, round_ = body.get("first"), body.get("round")
+    if has_first and (not isinstance(first, str) or not first.strip() or _has_surrogate(first)):
+        raise hand.HandError("first must be a non-empty string id")
+    if has_round and (not isinstance(round_, str) or not round_.strip() or _has_surrogate(round_)):
+        raise hand.HandError("round must be a non-empty metric:N string")
     with hand.lock("firsts", timeout=60):
         now_due = due()
-        if first:
+        if has_first:
             item = next((f for f in now_due["firsts"] if f["first"] == first), None)
             if item is None:
                 raise hand.Refused(f"the first {first} is not due: its proof is not met in bin/proofs, "
