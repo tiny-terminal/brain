@@ -16,6 +16,7 @@ recorded twice.
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 from .. import hand
@@ -66,7 +67,40 @@ OUTCOMES = ("published", "picked", "empty", "vetoed", "skipped", "failed")
 COLUMNS = {"kind": "TEXT", "post_id": "TEXT"}
 #: The most a record may hold, as compact JSON.
 MAX_RECORD_BYTES = 512 * 1024
+MAX_INTENT_BYTES = 256 * 1024
 LIMIT_DEFAULT = 10
+LIMIT_MAX = 1000
+MIN_I64 = -(1 << 63)
+MAX_I64 = (1 << 63) - 1
+
+
+def _utf8(value: str) -> str:
+    return value.encode("utf-8", "replace").decode("utf-8")
+
+
+def _finite_float(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        out = float(value)
+    except OverflowError:
+        return None
+    return out if math.isfinite(out) else None
+
+
+def _i64(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if MIN_I64 <= value <= MAX_I64 else None
+
+
+def _safe_json(raw: Any) -> Any:
+    if not raw or not isinstance(raw, str):
+        return None
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return None
 
 
 def db():
@@ -87,31 +121,35 @@ def record(body: Any) -> Json:
     run_id = body.get("id")
     if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 80:
         raise hand.HandError("id is a string of at most 80 characters")
-    at = body.get("at_unix")
-    if not isinstance(at, (int, float)) or isinstance(at, bool):
-        raise hand.HandError("at_unix is a number (unix seconds)")
+    run_id = _utf8(run_id.strip())
+    at = _finite_float(body.get("at_unix"))
+    if at is None:
+        raise hand.HandError("at_unix is a finite number (unix seconds)")
     outcome = body.get("outcome")
     if outcome not in OUTCOMES:
         raise hand.HandError(f"outcome is one of {', '.join(OUTCOMES)}")
-    text = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
-    if len(text.encode()) > MAX_RECORD_BYTES:
+    text = _utf8(json.dumps(body, ensure_ascii=False, separators=(",", ":")))
+    if len(text.encode("utf-8")) > MAX_RECORD_BYTES:
         raise hand.HandError(f"the record is over {MAX_RECORD_BYTES} bytes")
     models = body.get("models") if isinstance(body.get("models"), dict) else {}
     calls = body.get("calls") if isinstance(body.get("calls"), dict) else {}
     pick = body.get("pick")
     kind = body.get("kind") if body.get("kind") in ("run", "veto") else "run"
     published = body.get("published") if isinstance(body.get("published"), dict) else {}
-    post_id = published.get("post_id") if isinstance(published.get("post_id"), str) else None
-    row = (run_id, float(at), body.get("slot") if isinstance(body.get("slot"), str) else None,
+    post_id = _utf8(published["post_id"]) if isinstance(published.get("post_id"), str) else None
+    raw_total = _i64(calls.get("total"))
+    secs = _finite_float(body.get("secs"))
+    secs = secs if secs is not None and secs >= 0 else None
+    row = (run_id, at, _utf8(body["slot"]) if isinstance(body.get("slot"), str) else None,
            0 if body.get("dry") is False else 1,
-           body.get("seed") if isinstance(body.get("seed"), int) else None,
+           _i64(body.get("seed")),
            1 if body.get("explore") else 0, outcome,
-           str(body["reason"])[:500] if body.get("reason") is not None else None,
-           str(models.get("writer") or "")[:100] or None, str(models.get("editor") or "")[:100] or None,
+           _utf8(str(body["reason"]))[:500] if body.get("reason") is not None else None,
+           _utf8(str(models.get("writer") or ""))[:100] or None, _utf8(str(models.get("editor") or ""))[:100] or None,
            _count(body.get("pitches")), _count(body.get("drafts")),
-           int(calls.get("total") or 0) if isinstance(calls.get("total"), int) else 0,
-           float(body["secs"]) if isinstance(body.get("secs"), (int, float)) else None,
-           json.dumps(pick, ensure_ascii=False) if pick is not None else None, text, kind, post_id)
+           raw_total if raw_total is not None and raw_total >= 0 else 0,
+           secs,
+           _utf8(json.dumps(pick, ensure_ascii=False)) if pick is not None else None, text, kind, post_id)
     conn = db()
     try:
         with hand.transaction(conn):
@@ -127,6 +165,8 @@ def record(body: Any) -> Json:
 def runs(limit: int = LIMIT_DEFAULT, full: bool = False) -> Json:
     """The newest runs, newest first: the columns, and with `full` the whole
     record of each."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= LIMIT_MAX:
+        raise hand.HandError(f"limit must be an integer from 1 to {LIMIT_MAX}")
     conn = db()
     try:
         rows = conn.execute("SELECT * FROM studio_runs ORDER BY at DESC, id DESC LIMIT ?", (limit,)).fetchall()
@@ -138,10 +178,10 @@ def runs(limit: int = LIMIT_DEFAULT, full: bool = False) -> Json:
                 "seed": r["seed"], "explore": bool(r["explore"]), "outcome": r["outcome"], "reason": r["reason"],
                 "models": {"writer": r["writer_model"], "editor": r["editor_model"]},
                 "pitches": r["pitches"], "drafts": r["drafts"], "calls": r["calls"], "secs": r["secs"],
-                "pick": json.loads(r["pick"]) if r["pick"] else None, "kind": r["kind"] or "run",
+                "pick": _safe_json(r["pick"]), "kind": r["kind"] or "run",
                 "post_id": r["post_id"]}
         if full:
-            item["record"] = json.loads(r["record"])
+            item["record"] = _safe_json(r["record"])
         out.append(item)
     return {"runs": out}
 
@@ -162,7 +202,7 @@ SLOT_STATUSES = ("claimed", "posting", "posted", "empty", "skipped", "failed", "
 
 def _slot_row(row) -> Json:
     out = {k: row[k] for k in ("slot_id", "run_id", "status", "post_id")}
-    out["intent"] = json.loads(row["intent"]) if row["intent"] else None
+    out["intent"] = _safe_json(row["intent"])
     out["at"], out["updated_at"] = store.iso(row["at"]), store.iso(row["updated_at"])
     return out
 
@@ -170,11 +210,13 @@ def _slot_row(row) -> Json:
 def _slot_body(body: Any, *required: str) -> Json:
     if not isinstance(body, dict):
         raise hand.HandError("a JSON object on stdin")
+    out = dict(body)
     for name in required:
         value = body.get(name)
         if not isinstance(value, str) or not value.strip() or len(value) > 120:
             raise hand.HandError(f"{name} is a string of at most 120 characters")
-    return body
+        out[name] = _utf8(value)
+    return out
 
 
 def claim_slot(body: Any) -> Json:
@@ -203,7 +245,7 @@ def claim_slot(body: Any) -> Json:
                 if row is not None:
                     out["replaced"] = _slot_row(row)
         out["in_doubt"] = [{"slot_id": r["slot_id"], "run_id": r["run_id"],
-                            "intent": json.loads(r["intent"]) if r["intent"] else None} for r in doubt]
+                            "intent": _safe_json(r["intent"])} for r in doubt]
         return out
     finally:
         conn.close()
@@ -216,14 +258,19 @@ def mark_slot(body: Any) -> Json:
     if body["status"] not in SLOT_STATUSES:
         raise hand.HandError(f"status is one of {', '.join(SLOT_STATUSES)}")
     intent = body.get("intent")
-    text = json.dumps(intent, ensure_ascii=False)[:8000] if intent is not None else None
+    text = None
+    if intent is not None:
+        text = _utf8(json.dumps(intent, ensure_ascii=False, separators=(",", ":")))
+        if len(text.encode("utf-8")) > MAX_INTENT_BYTES:
+            raise hand.HandError(f"intent is over {MAX_INTENT_BYTES} bytes")
+    post_id = _utf8(body["post_id"]) if isinstance(body.get("post_id"), str) else None
     conn = db()
     try:
         with hand.transaction(conn):
             done = conn.execute(
                 "UPDATE studio_slots SET status = ?, intent = coalesce(?, intent), post_id = coalesce(?, post_id),"
                 " updated_at = ? WHERE slot_id = ? AND run_id = ?",
-                (body["status"], text, body.get("post_id") if isinstance(body.get("post_id"), str) else None,
+                (body["status"], text, post_id,
                  hand.now(), body["slot_id"], body["run_id"]))
         return {"marked": bool(done.rowcount)}
     finally:
