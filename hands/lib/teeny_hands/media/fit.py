@@ -22,6 +22,7 @@ picture is over the limit, so a hand that never meets one runs without it.
 from __future__ import annotations
 
 import io
+import warnings
 from typing import Any
 
 from .. import hand
@@ -54,18 +55,33 @@ def pillow() -> Any:
     return Image, ImageDraw, ImageFont, ImageOps
 
 
+def _check_limit(limit: Any) -> int:
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise hand.Refused("the size limit must be a positive whole number of bytes", rule="size")
+    return limit
+
+
 def open_checked(source: Any) -> Any:
     """A picture opened from `source` (a path or a file object) and decoded,
     after its header's size is checked against MAX_PIXELS: refused (`pixels`)
     over it, never decoded."""
     Image = pillow()[0]
-    image = Image.open(source)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+        try:
+            image = Image.open(source)
+        except Image.DecompressionBombError:
+            raise hand.Refused(f"the picture is over {MAX_PIXELS:,} pixels", rule="pixels") from None
     width, height = image.size
     if width * height > MAX_PIXELS:
         image.close()
         raise hand.Refused(f"the picture is {width}x{height}, over {MAX_PIXELS:,} pixels", rule="pixels",
                            size=[width, height])
-    image.load()
+    try:
+        image.load()
+    except BaseException:
+        image.close()
+        raise
     return image
 
 
@@ -108,10 +124,12 @@ def encode(image: Any, ext: str, limit: int = X_IMAGE_MAX_BYTES) -> tuple[bytes,
     """`image` (a Pillow image) as bytes under `limit`, and the extension
     they are: PNG kept when it fits, else JPEG (no transparency), else scaled
     down. Deterministic: the same picture gives the same bytes."""
+    limit = _check_limit(limit)
+    clean_ext = ext.lstrip(".").lower() if isinstance(ext, str) else ""
     Image = pillow()[0]
     image = normalise(image)
     alpha = _has_alpha(image)
-    if ext == "png" or alpha:
+    if clean_ext == "png" or alpha:
         data = _png(image)
         if len(data) < limit:
             return data, "png"
@@ -142,6 +160,7 @@ def under_limit(data: bytes, ext: str, limit: int = X_IMAGE_MAX_BYTES) -> tuple[
     """The picture's bytes under `limit`, its extension, and what was done
     ({from_bytes, to_bytes, from_ext, to_ext, size}) or None when it already
     fit and is kept as it is."""
+    limit = _check_limit(limit)
     if len(data) < limit:
         return data, ext, None
     Image = pillow()[0]
