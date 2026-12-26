@@ -30,6 +30,7 @@ finds no tests is a failure: "tested" must mean a test ran.
 from __future__ import annotations
 
 import ctypes
+import math
 import os
 import re
 import subprocess
@@ -201,6 +202,29 @@ def _tail(text: str) -> str:
     return text if len(text) <= OUTPUT_CHARS else "...\n" + text[-OUTPUT_CHARS:]
 
 
+def _decode_stream(stream: Any) -> str:
+    if isinstance(stream, str):
+        return stream
+    if isinstance(stream, (bytes, bytearray, memoryview)):
+        return bytes(stream).decode("utf-8", "replace")
+    return ""
+
+
+def _valid_rel_subpath(value: str | None) -> bool:
+    if value is None:
+        return True
+    if not isinstance(value, str) or not value.strip() or "\x00" in value or value.startswith(("/", "-")):
+        return False
+    parts = Path(value).parts
+    return not any(p == ".." for p in parts)
+
+
+def _valid_pattern(value: str | None) -> bool:
+    if value is None:
+        return True
+    return isinstance(value, str) and bool(value.strip()) and "\x00" not in value and not value.startswith("-") and "/" not in value
+
+
 def run(workdir: Path, timeout: float = TIMEOUT_SECS, *, start: str | None = None, top: str | None = None,
         pattern: str | None = None) -> dict[str, Any]:
     """The job's tests, jailed: `{ok, jailed, ran, command, output}`. `ok`
@@ -210,10 +234,14 @@ def run(workdir: Path, timeout: float = TIMEOUT_SECS, *, start: str | None = Non
     they name, as `unittest discover -s -t -p` does (the feature rubric runs
     one hand's test file, build/feature.py); the jail still holds only the
     folder."""
+    out: dict[str, Any] = {"ok": False, "jailed": False, "ran": 0, "command": "python3 -m unittest discover"}
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
+        return {**out, "output": "timeout must be a positive finite number"}
+    if not _valid_rel_subpath(start) or not _valid_rel_subpath(top) or not _valid_pattern(pattern):
+        return {**out, "output": "start, top and pattern must stay inside the job's folder"}
     command = [sys.executable, "-I", "-B", "-m", "unittest", "discover", "-s", start or ".", "-t", top or "."]
     if pattern:
         command += ["-p", pattern]
-    out: dict[str, Any] = {"ok": False, "jailed": False, "ran": 0, "command": "python3 -m unittest discover"}
     folder = Path(workdir).resolve()
     if not folder.is_dir():
         return {**out, "output": "the job's folder is missing"}
@@ -228,7 +256,7 @@ def run(workdir: Path, timeout: float = TIMEOUT_SECS, *, start: str | None = Non
         proc = subprocess.run(command, cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                               timeout=timeout, preexec_fn=lambda: _jail(str(folder), abi), start_new_session=True)
     except subprocess.TimeoutExpired as exc:
-        text = (exc.stdout or "") + (exc.stderr or "") if isinstance(exc.stdout, str) else ""
+        text = _decode_stream(exc.stdout) + _decode_stream(exc.stderr)
         return {**out, "jailed": True, "output": _tail(f"{text}\nstopped after {int(timeout)} s")}
     finally:
         try:
