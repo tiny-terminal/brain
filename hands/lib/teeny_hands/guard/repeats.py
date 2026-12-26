@@ -17,6 +17,7 @@ and the id of the earlier post), never the draft's text.
 
 from __future__ import annotations
 
+import math
 import re
 import sqlite3
 from typing import Any, Iterable, Mapping
@@ -56,13 +57,37 @@ def similarity(a: str, b: str) -> float:
     return len(wa & wb) / len(wa | wb)
 
 
+def _unit_score(value: Any, name: str, *, clamp: bool = False) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a finite number")
+    if isinstance(value, int):
+        if clamp:
+            return 0.0 if value <= 0 else 1.0
+        if not 0 <= value <= 1:
+            raise ValueError(f"{name} must be between 0 and 1")
+        return float(value)
+    if not math.isfinite(value):
+        raise ValueError(f"{name} must be a finite number")
+    if clamp:
+        return min(1.0, max(0.0, value))
+    if not 0.0 <= value <= 1.0:
+        raise ValueError(f"{name} must be between 0 and 1")
+    return value
+
+
 def closest(text: str, earlier: Iterable[tuple[Any, str]], threshold: float = NEAR_DUPLICATE) -> tuple[Any, float] | None:
     """The first earlier `(id, text)` at least `threshold` alike to `text`,
     with its score; None when there is none."""
-    for ref, old in earlier:
+    limit = _unit_score(threshold, "threshold", clamp=False)
+    if not isinstance(text, str):
+        return None
+    for item in earlier:
+        if not isinstance(item, (tuple, list)) or len(item) != 2:
+            continue
+        ref, old = item
         if isinstance(old, str):
             score = similarity(old, text)
-            if score >= threshold:
+            if score >= limit:
                 return ref, round(score, 3)
     return None
 
@@ -74,24 +99,35 @@ def window_days() -> int:
 def record(surface: str, score: float, similar_to: Any) -> None:
     """One refused repeat. Best-effort: a count that cannot be written never
     turns a refusal into a publish."""
+    if not isinstance(surface, str) or not surface.strip():
+        return
+    try:
+        clean_score = _unit_score(score, "score", clamp=True)
+    except ValueError:
+        return
     try:
         conn = hand.open_db(SCHEMA)
         try:
             with hand.transaction(conn):
                 conn.execute("INSERT INTO guard_repeats (at, surface, score, similar_to) VALUES (?, ?, ?, ?)",
-                             (hand.now(), surface, float(score), None if similar_to is None else str(similar_to)))
+                             (hand.now(), surface, clean_score, None if similar_to is None else str(similar_to)))
         finally:
             conn.close()
-    except sqlite3.Error:
+    except (sqlite3.Error, OSError, hand.HandError):
         pass
 
 
 def count(days: int = 30) -> Mapping[str, Any]:
     """Repeats refused over the last `days`, in all and by surface."""
+    if isinstance(days, bool) or not isinstance(days, int) or days < 1:
+        raise ValueError("days must be a positive integer")
+    now = hand.now()
+    span = days * 86400
+    cutoff = 0.0 if now <= 0 or span >= math.ceil(now) else now - span
     conn = hand.open_db(SCHEMA)
     try:
         rows = conn.execute("SELECT surface, count(*) AS n FROM guard_repeats WHERE at >= ? GROUP BY surface ORDER BY surface",
-                            (hand.now() - days * 86400,)).fetchall()
+                            (cutoff,)).fetchall()
     finally:
         conn.close()
     by_surface = {r["surface"]: int(r["n"]) for r in rows}
