@@ -3771,7 +3771,7 @@ When Teeny has something made for a person (a cake, through `rent`), it
 needs their address, and no model may ever read it: not the mind, not a DM
 thread, not the guard's judge, not memory, the diary or a log.
 `hands/deliveries` (frozen to Teeny) keeps each address in
-`state/deliveries.db` (mode 600), sealed with AES-256-GCM
+`state/deliveries.db` (mode 600, set again at every open), sealed with AES-256-GCM
 (`python3-cryptography`) under `DELIVERIES_KEY` from
 `secrets/deliveries.env` (32 random bytes, base64), with the delivery's
 number as associated data. Without the key no delivery opens.
@@ -3788,6 +3788,14 @@ How an address travels:
    can say thanks. The mind gets an `x · dm-delivery` stimulus saying it
    arrived and how many lines it has. "cancel" closes the delivery instead.
    An answer that cannot be sealed (no key) is `held` and kept nowhere.
+   So is one that is blank (`empty_address`) or over 1000 characters
+   (`too_long`). An ask is over after 72 hours, whether or not `purge` has
+   run: the vault seals nothing for it, and a DM after that is an ordinary
+   one. Once an event is recorded, it is used once: a replay of an answer the
+   vault recorded is never kept as a message, and the vault refuses an event it
+   already has (`duplicate_event`), so it can never answer a later delivery (an
+   event whose seal and `x_dm_messages` insert both fail is recorded nowhere,
+   stays in the inbox, and may still be sealed on a later retry).
 3. The mind ties it to the rent job with `link_delivery` `{delivery, job}`.
    The brief itself names a city only, as `rent` requires.
 4. Once someone is hired, the mind writes `{{delivery:N}}` in its
@@ -3800,8 +3808,11 @@ How an address travels:
    records the address: the answer, the ledger and the stimuli name the
    delivery's number only.
 5. `purge` wipes an address once its job is `paid`, `rejected` or
-   `cancelled`, or `DELIVERY_KEEP_DAYS` after it came, and lets an ask
-   nobody answered in 72 hours go.
+   `cancelled` (or is not in the rent ledger), or `DELIVERY_KEEP_DAYS` after
+   it came (at once when no date was kept), and lets an ask nobody answered
+   in 72 hours go. It reads the jobs, wipes and vacuums the file under the
+   one `deliveries` lock that `open`, `link`, `cancel` and sealing take, so
+   none of them can change a delivery halfway through.
 
 | Verb | | Does |
 |---|---|---|
@@ -3810,6 +3821,11 @@ How an address travels:
 | `cancel` | A | `{delivery}`: lets it go and wipes any address. |
 | `list [--status S]` | R | Each delivery's number, handle, what it is for, status, linked job and whether an address is on file. Never the address. |
 | `purge` | J | `bin/deliveries-purge`, the pinned `deliveries-purge` job (daily). |
+
+`open`, `link` and `cancel` refuse any field not listed here.
+`conversation_id` and `for` must be strings (`for` at most 200 characters),
+and a delivery's number a whole number from 1 up to SQLite's largest, or its
+digits as a string: never `true`, a fraction or anything longer.
 
 No verb prints an address. The one place one is opened is `rent`'s
 `message` (`deliveries/vault.py` `address_for`).
