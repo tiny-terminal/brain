@@ -43,8 +43,9 @@ _MISS = object()
 
 def _key(kind: str, parts: tuple[Any, ...]) -> str:
     # Keyed on a digest of the token too: another token can see other things.
-    raw = json.dumps([kind, hashlib.sha256((hand.setting("GITHUB_TOKEN") or "").encode()).hexdigest()[:16], *parts])
-    return f"{kind}:{hashlib.sha256(raw.encode()).hexdigest()[:32]}"
+    token_hash = hashlib.sha256((hand.setting("GITHUB_TOKEN") or "").encode("utf-8", errors="replace")).hexdigest()[:16]
+    raw = json.dumps([kind, token_hash, *parts], sort_keys=True, default=repr)
+    return f"{kind}:{hashlib.sha256(raw.encode('utf-8', errors='replace')).hexdigest()[:32]}"
 
 
 def _read(key: str) -> Any:
@@ -55,24 +56,29 @@ def _read(key: str) -> Any:
         finally:
             conn.close()
         return _MISS if row is None else json.loads(row[0])
-    except (sqlite3.Error, ValueError) as exc:
+    except (sqlite3.Error, OSError, ValueError, TypeError, RecursionError) as exc:
         print(f"hands/gh: cache unreadable ({type(exc).__name__}); asking GitHub", file=sys.stderr)
         return _MISS
 
 
 def _write(key: str, kind: str, value: Any) -> None:
+    ttl = TTL.get(kind)
+    if ttl is None or ttl <= 0:
+        return
     try:
+        encoded = json.dumps(value, ensure_ascii=False)
+        encoded.encode("utf-8")
         conn = open_db(_SCHEMA)
         try:
             at = hand.now()
             conn.execute(
                 "INSERT OR REPLACE INTO gh_cache (key, kind, value, expires_at) VALUES (?, ?, ?, ?)",
-                (key, kind, json.dumps(value, ensure_ascii=False), at + TTL[kind]),
+                (key, kind, encoded, at + ttl),
             )
             conn.execute("DELETE FROM gh_cache WHERE expires_at <= ?", (at,))
         finally:
             conn.close()
-    except sqlite3.Error as exc:
+    except (sqlite3.Error, OSError, ValueError, TypeError) as exc:
         print(f"hands/gh: could not cache ({type(exc).__name__})", file=sys.stderr)
 
 
