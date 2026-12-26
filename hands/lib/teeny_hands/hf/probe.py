@@ -15,19 +15,81 @@ from __future__ import annotations
 import json
 import os
 import sys
+from typing import Any
+
+
+def _fail(message: str) -> int:
+    sys.stderr.write(f"probe: {message}\n")
+    sys.stderr.flush()
+    return 2
+
+
+def _has_nul_or_surrogate(value: str) -> bool:
+    return any(ch == "\x00" or 0xD800 <= ord(ch) <= 0xDFFF for ch in value)
+
+
+def _whole_param(ask: dict[str, Any], key: str, default: int, low: int, high: int) -> int:
+    raw = ask.get(key)
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        raise ValueError(f"{key} must be an integer")
+    if isinstance(raw, int):
+        value = raw
+    elif isinstance(raw, str):
+        text = raw.strip()
+        digits = text[1:] if text.startswith("-") else text
+        if not digits or not digits.isascii() or not digits.isdigit():
+            raise ValueError(f"{key} must be an integer")
+        value = int(text)
+    else:
+        raise ValueError(f"{key} must be an integer")
+    return max(low, min(value, high))
+
+
+def _probe_threads() -> int:
+    raw = (os.environ.get("PROBE_THREADS") or "").strip()
+    if not raw or not raw.isascii():
+        return 8
+    digits = raw[1:] if raw.startswith("-") else raw
+    if not digits or not digits.isdigit():
+        return 8
+    try:
+        value = int(raw)
+    except ValueError:
+        return 8
+    return max(1, min(value, 32))
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) != 2 or not isinstance(argv[1], str) or not argv[1].strip() or _has_nul_or_surrogate(argv[1]):
+        return _fail("usage: probe.py STAGED_DIR")
     staged = argv[1]
-    ask = json.load(sys.stdin)
-    prompts = [str(p) for p in ask["prompts"]][:100]
-    samples = max(0, min(int(ask.get("samples", 3)), 10))
-    new_tokens = max(1, min(int(ask.get("max_new_tokens", 64)), 256))
+    if not os.path.isdir(staged):
+        return _fail("staged model path is not a directory")
+    try:
+        ask = json.load(sys.stdin)
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+        return _fail("stdin is not valid JSON")
+    if not isinstance(ask, dict):
+        return _fail("stdin must be a JSON object")
+    raw_prompts = ask.get("prompts")
+    if not isinstance(raw_prompts, list):
+        return _fail("prompts must be a list of strings")
+    picked = raw_prompts[:100]
+    if any(not isinstance(p, str) or _has_nul_or_surrogate(p) for p in picked):
+        return _fail("each prompt must be a valid UTF-8 string")
+    prompts = list(picked)
+    try:
+        samples = _whole_param(ask, "samples", 3, 0, 10)
+        new_tokens = _whole_param(ask, "max_new_tokens", 64, 1, 256)
+    except ValueError as exc:
+        return _fail(str(exc))
 
     import torch  # noqa: PLC0415
     from transformers import AutoModelForCausalLM, AutoTokenizer  # noqa: PLC0415
 
-    torch.set_num_threads(max(1, min(int(os.environ.get("PROBE_THREADS", "8")), 32)))
+    torch.set_num_threads(_probe_threads())
     torch.manual_seed(0)
     tokenizer = AutoTokenizer.from_pretrained(staged, trust_remote_code=False, local_files_only=True)
     model = AutoModelForCausalLM.from_pretrained(staged, trust_remote_code=False, use_safetensors=True,
@@ -40,12 +102,15 @@ def main(argv: list[str]) -> int:
             ids = tokenizer(prompt, return_tensors="pt").input_ids
             if ids.shape[1] == 0:
                 continue
-            runs = [dict(do_sample=False)] + [dict(do_sample=True, temperature=1.0, top_k=50)] * samples
+            runs = [{"do_sample": False}] + [
+                {"do_sample": True, "temperature": 1.0, "top_k": 50} for _ in range(samples)
+            ]
             for kwargs in runs:
                 out = model.generate(ids, max_new_tokens=new_tokens, pad_token_id=pad, **kwargs)
                 text = tokenizer.decode(out[0][ids.shape[1]:], skip_special_tokens=True)
                 outputs.append({"prompt": prompt, "text": text})
     json.dump({"outputs": outputs}, sys.stdout)
+    sys.stdout.flush()
     return 0
 
 
