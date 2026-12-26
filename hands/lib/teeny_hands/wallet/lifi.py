@@ -98,6 +98,9 @@ def _int(value: Any, what: str) -> int:
     return number
 
 
+_MAX_USD = Decimal("1e18")
+
+
 def _decimal(value: Any, what: str) -> Decimal:
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         raise bad(f"it gives no {what}")
@@ -105,7 +108,7 @@ def _decimal(value: Any, what: str) -> Decimal:
         number = Decimal(str(value))
     except InvalidOperation:
         raise bad(f"its {what} is not a number") from None
-    if not number.is_finite() or number < 0:
+    if not number.is_finite() or number < 0 or number > _MAX_USD:
         raise bad(f"its {what} is not a number")
     return number
 
@@ -119,13 +122,22 @@ def _mapping(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
+def _list_field(estimate: Mapping[str, Any], name: str) -> list[Any]:
+    raw = estimate.get(name)
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise bad(f"its {name} is not a list")
+    return raw
+
+
 def _costs(estimate: Mapping[str, Any]) -> int:
     """Fees LI.FI charges on top of the input, plus its gas, in micro-dollars."""
     total = 0
-    for fee in estimate.get("feeCosts") or []:
+    for fee in _list_field(estimate, "feeCosts"):
         if _mapping(fee).get("included") is not True:
             total += _usd(_mapping(fee).get("amountUSD"), "a fee")
-    for gas in estimate.get("gasCosts") or []:
+    for gas in _list_field(estimate, "gasCosts"):
         total += _usd(_mapping(gas).get("amountUSD"), "the gas")
     return total
 
@@ -136,7 +148,7 @@ def _native_price(q: Mapping[str, Any], chain: str, the_caps: caps.Caps) -> int:
     action, estimate = _mapping(q.get("action")), _mapping(q.get("estimate"))
     native = chains.SOL_NATIVE if chain == chains.SOLANA else chains.EVM_NATIVE
     tokens = [action.get("fromToken"), action.get("toToken")]
-    tokens += [_mapping(cost).get("token") for cost in [*(estimate.get("gasCosts") or []), *(estimate.get("feeCosts") or [])]]
+    tokens += [_mapping(cost).get("token") for cost in [*_list_field(estimate, "gasCosts"), *_list_field(estimate, "feeCosts")]]
     for token in map(_mapping, tokens):
         if token.get("chainId") == chain_id(chain) and chains.same_address(chain, token.get("address"), native) and token.get("priceUSD"):
             return int(_decimal(token["priceUSD"], "native price") * caps.MICRO)
@@ -149,8 +161,13 @@ def _native_price(q: Mapping[str, Any], chain: str, the_caps: caps.Caps) -> int:
 
 def _recipient_bytes(chain: str, address: str) -> bytes:
     if chains.is_evm(chain):
+        if not chains.is_evm_address(address):
+            raise bad("the destination address is not valid")
         return bytes.fromhex(address[2:])
-    return solana.b58decode(address) or b"\x00"
+    decoded = solana.b58decode(address)
+    if not decoded or len(decoded) != 32:
+        raise bad("the destination address is not valid")
+    return decoded
 
 
 def check(c: Any, q: Any, cluster: str, the_caps: caps.Caps, src_own: str, dst_own: str) -> Terms:
@@ -179,6 +196,8 @@ def check(c: Any, q: Any, cluster: str, the_caps: caps.Caps, src_own: str, dst_o
         raise bad("its minimum output is zero or above its estimate")
 
     in_market = c.raw if c.from_asset == "USDC" else _usd(estimate.get("fromAmountUSD"), "the input")
+    if in_market <= 0:
+        raise bad("its USD estimate for the input is zero")
     if c.to_asset == "USDC":
         out_micro = min_raw
     else:
@@ -240,6 +259,8 @@ def _check_solana(c: Any, tx: Mapping[str, Any], cluster: str, own: str, dst_own
         signers = solana.tx_signers(wire)
     except ValueError:
         raise bad("its Solana transaction does not decode") from None
+    if not signers:
+        raise bad("its Solana transaction has no signers")
     payer, payer_signed = signers[0]
     if payer != own or payer_signed:
         raise bad("its Solana transaction is not paid for and signed by Teeny")
@@ -266,10 +287,15 @@ def _check_solana(c: Any, tx: Mapping[str, Any], cluster: str, own: str, dst_own
     if not isinstance(after, list) or len(after) != len(addresses) or not all(isinstance(a, Mapping) for a in after):
         raise bad("the simulation did not report Teeny's accounts")
     if usdc:
-        try:
-            left = sum(int(a["data"]["parsed"]["info"]["tokenAmount"]["amount"]) for a in after[1:])
-        except (KeyError, TypeError, ValueError):
-            raise bad("the simulation sent a token account it could not read") from None
+        left = 0
+        for a in after[1:]:
+            try:
+                raw_amt = a["data"]["parsed"]["info"]["tokenAmount"]["amount"]
+            except (KeyError, TypeError):
+                raise bad("the simulation sent a token account it could not read") from None
+            if isinstance(raw_amt, bool):
+                raise bad("the simulation sent a token account it could not read")
+            left += _int(raw_amt, "the simulated token balance")
         if sum(usdc.values()) - left > c.raw:
             raise bad("its simulation takes more USDC than the amount")
     debit = lamports_before - _int(after[0].get("lamports"), "the simulated SOL balance")
