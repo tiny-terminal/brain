@@ -135,7 +135,7 @@ def _send(url: str, body: bytes | None, what: str) -> bytes:
         if body is not None:
             try:
                 rpc = json.loads(strip_sse(said.encode()))
-            except ValueError:
+            except (ValueError, RecursionError):
                 rpc = None
             if isinstance(rpc, dict) and rpc.get("error"):
                 try:
@@ -170,7 +170,7 @@ def unwrap(what: str, raw: bytes) -> Any:
     payload = strip_sse(raw)
     try:
         env = json.loads(payload)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise DiggError("bad_json", f"{what} did not answer JSON: {_said(payload)!r}") from None
     if not isinstance(env, dict):
         raise DiggError("bad_json", f"{what} did not answer a JSON-RPC response: {_said(payload)!r}")
@@ -193,7 +193,7 @@ def unwrap(what: str, raw: bytes) -> Any:
         return result["structuredContent"]
     try:
         return json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise DiggError("bad_json", f"{what}: the MCP result has no structured content") from None
 
 
@@ -211,7 +211,7 @@ def _feed(topic: str, cursor: str | None) -> dict:
     raw = _send(f"{base()}{FEED_PATH}?{urllib.parse.urlencode(query)}", None, f"feed {topic}")
     try:
         got = json.loads(raw.decode("utf-8", "replace"))
-    except ValueError:
+    except (ValueError, RecursionError):
         raise DiggError("bad_json", f"feed {topic} did not answer JSON: {_said(raw.decode('utf-8', 'replace'))!r}") from None
     if not isinstance(got, dict) or not isinstance(got.get("posts"), list):
         raise DiggError("bad_json", f"feed {topic} answered with no list of posts")
@@ -240,8 +240,10 @@ def _row(topic: str, story: dict) -> dict:
 
 def top(topic: str, limit: int) -> list[dict]:
     """One topic's leaderboard, live, in Digg's rank order, at most LIMIT."""
-    if not _TOPIC.match(topic):
+    if not isinstance(topic, str) or not _TOPIC.fullmatch(topic):
         raise hand.HandError("a topic is one of Digg's slugs, such as ai")
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > 500:
+        raise hand.HandError("limit must be an integer between 1 and 500")
     found: list[dict] = []
     cursor: str | None = None
     for _ in range(FEED_PAGES):
@@ -289,7 +291,7 @@ def _post_row(source: dict) -> dict:
 
 def posts(cluster: str) -> tuple[dict, list[dict]]:
     """One story's sources, live: (its meta, its rows in Digg's order)."""
-    if not CLUSTER.match(cluster):
+    if not isinstance(cluster, str) or not CLUSTER.fullmatch(cluster):
         raise hand.HandError("a story is named by its clusterId, a UUID")
     story: dict = {}
     sources: list[dict] = []
