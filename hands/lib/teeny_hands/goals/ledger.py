@@ -47,7 +47,7 @@ INCOME_KIND = "wallet_inflow"
 #: many days back, whatever became of it.
 RECENT_DAYS = 30
 MIN_DEADLINE_DAYS, MAX_DEADLINE_DAYS = 1, 30
-_FAMILY = re.compile(r"^[a-z][a-z0-9-]{1,39}$")
+_FAMILY = re.compile(r"^[a-z][a-z0-9-]{1,39}\Z")
 FIELDS = ("instruction", "component", "channel", "family", "deadline_days", "check")
 OPTIONAL = ("step", "first", "why")
 
@@ -83,13 +83,27 @@ def db() -> sqlite3.Connection:
     return hand.open_db(SCHEMA)
 
 
+def _has_surrogate(text: str) -> bool:
+    return any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
+
+
+def _load_json_dict(raw: Any) -> Json:
+    if not isinstance(raw, str):
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
 def _goal(row: sqlite3.Row) -> Json:
     out = {k: row[k] for k in row.keys() if row[k] is not None}
-    out["params"] = json.loads(out.pop("check_params"))
+    out["params"] = _load_json_dict(out.pop("check_params", None))
     out["first"] = bool(row["first"])
     out["novel"] = bool(row["novel"])
     if "evidence" in out:
-        out["evidence"] = json.loads(out["evidence"])
+        out["evidence"] = _load_json_dict(out["evidence"])
     return out
 
 
@@ -109,7 +123,7 @@ def _refuse(reason: str, rule: str, **detail: Any) -> None:
 
 def _text(body: Mapping[str, Any], key: str, low: int, high: int) -> str:
     value = body.get(key)
-    if not isinstance(value, str) or not low <= len(value.strip()) <= high:
+    if not isinstance(value, str) or _has_surrogate(value) or not low <= len(value.strip()) <= high:
         _refuse(f'"{key}" must be text of {low} to {high} characters', "invalid", field=key)
     return " ".join(value.split())
 
@@ -168,6 +182,8 @@ def propose(body: Any, source: str | None = None) -> Json:
     failed (however long ago), a goal not on income that would bring the
     open goals to TARGET_OPEN with none on income, or MAX_OPEN goals already
     open."""
+    if source is not None and (not isinstance(source, str) or _has_surrogate(source)):
+        raise hand.HandError("source must be a valid UTF-8 string")
     goal = _validate(body)
     now = hand.now()
     goal.update(proposed_at=now, deadline_at=now + goal["deadline_days"] * DAY, status="open")
@@ -222,6 +238,8 @@ def _try_baseline(goal_id: int) -> float | None:
     conn = db()
     try:
         row = conn.execute("SELECT * FROM goals WHERE id = ?", (goal_id,)).fetchone()
+        if row is None:
+            return None
         goal = _goal(row)
         if checks.KINDS[goal["check_kind"]].baseline is None:
             return None
@@ -229,10 +247,12 @@ def _try_baseline(goal_id: int) -> float | None:
             value = checks.baseline(goal)
         except (checks.Unavailable, hand.HandError, OSError, ValueError, sqlite3.Error):
             return None
+        if not checks._finite(value):
+            return None
         with hand.transaction(conn):
             conn.execute("UPDATE goals SET baseline = ?, baseline_at = ? WHERE id = ? AND baseline IS NULL",
-                         (value, hand.now(), goal_id))
-        return value
+                         (float(value), hand.now(), goal_id))
+        return float(value)
     finally:
         conn.close()
 
@@ -254,11 +274,18 @@ def check() -> Json:
                     base = goal.get("baseline")
                     if checks.KINDS[goal["check_kind"]].baseline is not None and base is None:
                         base = checks.baseline(goal)
+                        if not checks._finite(base):
+                            raise checks.Unavailable("non-finite baseline")
+                        base = float(base)
                         goal.update(baseline=base, baseline_at=now)
                         with hand.transaction(conn):
                             conn.execute("UPDATE goals SET baseline = ?, baseline_at = ? WHERE id = ?"
                                          " AND baseline IS NULL", (base, now, goal["id"]))
-                    result = checks.evaluate(goal, base)
+                    candidate = checks.evaluate(goal, base)
+                    if not isinstance(candidate, Mapping) or not isinstance(candidate.get("evidence"), Mapping):
+                        raise checks.Unavailable("invalid check result")
+                    json.dumps(dict(candidate["evidence"]), sort_keys=True, default=str, allow_nan=False)
+                    result = dict(candidate)
                 except (checks.Unavailable, hand.HandError, OSError, ValueError, sqlite3.Error) as exc:
                     note = str(exc) or type(exc).__name__
                 if result is not None and result["passed"]:
@@ -270,11 +297,12 @@ def check() -> Json:
                 evidence = dict(result["evidence"]) if result is not None else {}
                 if note:
                     evidence["unavailable"] = note[:300]
+                encoded_evidence = json.dumps(evidence, sort_keys=True, default=str, allow_nan=False)
                 with hand.transaction(conn):
                     changed = conn.execute(
                         "UPDATE goals SET status = ?, checked_at = ?, evidence = ?,"
                         " resolved_at = CASE WHEN ? = 'open' THEN NULL ELSE ? END WHERE id = ? AND status = 'open'",
-                        (status, now, json.dumps(evidence, sort_keys=True, default=str), status, now, goal["id"]),
+                        (status, now, encoded_evidence, status, now, goal["id"]),
                     ).rowcount
                 entry = {"id": goal["id"], "status": status, "evidence": evidence}
                 if status == "open" or not changed:
@@ -306,9 +334,12 @@ def _tell_the_mind(goal: Mapping[str, Any], status: str, evidence: Mapping[str, 
 def listing(status: str | None = None, limit: int = 50) -> Json:
     if status is not None and status not in STATUSES:
         raise hand.HandError(f"status must be one of {', '.join(STATUSES)}")
-    goals = [g for g in all_goals() if status is None or g["status"] == status]
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise hand.HandError("limit must be a positive integer")
+    all_rows = all_goals()
+    goals = [g for g in all_rows if status is None or g["status"] == status]
     goals.sort(key=lambda g: -g["id"])
-    return {"goals": goals[:limit], "open": sum(1 for g in all_goals() if g["status"] == "open"), "max_open": MAX_OPEN}
+    return {"goals": goals[:limit], "open": sum(1 for g in all_rows if g["status"] == "open"), "max_open": MAX_OPEN}
 
 
 def room() -> Json:
@@ -338,6 +369,8 @@ def world() -> Json:
         report = checks.world_report()
     except checks.Unavailable as exc:
         return {"available": False, "why": str(exc)}
+    if not isinstance(report, Mapping):
+        return {"available": False, "why": "hands/world report did not answer"}
     out: Json = {"available": True, "W": checks.parse_world(report)}
     if checks._finite(report.get("J")):
         out["J"] = report["J"]
