@@ -24,11 +24,49 @@ from .. import hand
 from . import ledger
 
 
+_MAX_SOURCE_LEN = 120
+
+
 def _limit(value: str) -> int:
-    number = int(value)
+    if not value or not value.isascii() or not value.isdigit():
+        raise argparse.ArgumentTypeError("--limit is 1..500")
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("--limit is 1..500") from exc
     if not 1 <= number <= 500:
         raise argparse.ArgumentTypeError("--limit is 1..500")
     return number
+
+
+def _source(value: str) -> str:
+    if any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F or 0xD800 <= ord(ch) <= 0xDFFF for ch in value):
+        raise argparse.ArgumentTypeError(f"--source is 1..{_MAX_SOURCE_LEN} printable characters")
+    text = value.strip()
+    if not text or len(text) > _MAX_SOURCE_LEN:
+        raise argparse.ArgumentTypeError(f"--source is 1..{_MAX_SOURCE_LEN} printable characters")
+    return text
+
+
+def _has_bad_char(value: Any) -> bool:
+    if isinstance(value, str):
+        return any(
+            (ord(ch) < 0x20 and ch not in "\t\n\r")
+            or 0x7F <= ord(ch) <= 0x9F
+            or 0xD800 <= ord(ch) <= 0xDFFF
+            for ch in value
+        )
+    if isinstance(value, dict):
+        return any(_has_bad_char(k) or _has_bad_char(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_has_bad_char(item) for item in value)
+    return False
+
+
+def _propose(body: Any, source: str | None) -> dict[str, Any]:
+    if _has_bad_char(body):
+        raise hand.HandError("stdin contains invalid control or surrogate characters")
+    return ledger.propose(body, source=source)
 
 
 def parser() -> argparse.ArgumentParser:
@@ -40,9 +78,9 @@ def parser() -> argparse.ArgumentParser:
         sub.set_defaults(handler=handler, takes_body=body)
         return sub
 
-    proposing = verb("propose", lambda a, body: ledger.propose(body, source=a.source), "propose one goal (JSON on stdin)",
+    proposing = verb("propose", lambda a, body: _propose(body, source=a.source), "propose one goal (JSON on stdin)",
                      body=True)
-    proposing.add_argument("--source", default=None, help="who proposed it: a playbook name, 'operator', ...")
+    proposing.add_argument("--source", type=_source, default=None, help="who proposed it: a playbook name, 'operator', ...")
     verb("check", lambda a, _: ledger.check(), "evaluate every open goal against its check")
     listing = verb("list", lambda a, _: ledger.listing(a.status, a.limit), "the goals, newest first")
     listing.add_argument("--status", choices=ledger.STATUSES, default=None)
