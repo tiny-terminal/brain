@@ -104,6 +104,18 @@ class CaptionTest(unittest.TestCase):
         words = [{"text": "one", "start": 0.0, "end": 0.3}, {"text": "two", "start": 3.0, "end": 3.3}]
         self.assertEqual(len(filmcut.caption_chunks(words)), 2)
 
+    def test_minimum_duration_never_overrides_next_group_clamp(self):
+        words = [
+            {"text": "a", "start": 1.0, "end": 1.02},
+            {"text": "b", "start": 1.02, "end": 1.04},
+            {"text": "c", "start": 1.04, "end": 1.06},
+            {"text": "d", "start": 1.1, "end": 1.3},
+        ]
+        chunks = filmcut.caption_chunks(words)
+        self.assertEqual(len(chunks), 2)
+        self.assertLessEqual(chunks[0]["end"], chunks[1]["start"])
+        self.assertGreaterEqual(chunks[0]["end"], chunks[0]["start"])
+
 
 class ArgvTest(unittest.TestCase):
     def argv(self, job=None, stems=False):
@@ -148,7 +160,19 @@ class ArgvTest(unittest.TestCase):
         g = graph(self.argv())
         self.assertIn("textfile='/c/label.txt'", g)
         self.assertIn("textfile='/c/caption-001.txt'", g)
-        self.assertIn("enable='between(t,1.100,1.600)'", g)
+        self.assertIn("enable='gte(t,1.100)*lt(t,1.600)'", g)
+
+
+    def test_adjacent_captions_use_half_open_windows_with_no_shared_boundary_frame(self):
+        words = [
+            {"text": "a", "start": 1.0, "end": 1.02},
+            {"text": "b", "start": 1.02, "end": 1.04},
+            {"text": "c", "start": 1.04, "end": 1.06},
+            {"text": "d", "start": 1.1, "end": 1.3},
+        ]
+        g = graph(self.argv({**JOB, "captions": words}))
+        self.assertIn("enable='gte(t,1.000)*lt(t,1.100)'", g)
+        self.assertIn("enable='gte(t,1.100)*lt(t,1.300)'", g)
 
     def test_stems_are_off_unless_asked_and_then_quiet_and_faded(self):
         g = graph(self.argv({**JOB, "stem_volume_pct": 15}, stems=True))
