@@ -31,9 +31,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from typing import Mapping
+import re
+from typing import Any, Mapping
 
 CENTS = 100
+_MAX_RAW_CHARS = 64
+_WHOLE_RE = re.compile(r"^[+-]?[0-9]+\Z")
 
 #: key -> (default, ceiling, may be zero)
 AMOUNTS = {
@@ -70,18 +73,40 @@ class Rent:
         return self.per_day_cents > 0 and self.per_month_cents > 0
 
 
-def _raw(env: Mapping[str, str], key: str) -> str:
-    return str(env.get(key) or "").strip()
+def _utf8_clean(text: str) -> bool:
+    if "\x00" in text:
+        return False
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
-def _amount(env: Mapping[str, str], key: str) -> int:
+def _raw(env: Mapping[str, Any], key: str) -> str:
+    if not isinstance(env, Mapping):
+        raise SettingsError("environment settings must be a mapping")
+    val = env.get(key)
+    if val is None:
+        return ""
+    if isinstance(val, bool) or not isinstance(val, (str, int, float, Decimal)):
+        raise SettingsError(f"{key} is not readable")
+    text = str(val).strip()
+    if not _utf8_clean(text):
+        raise SettingsError(f"{key} contains invalid characters")
+    return text
+
+
+def _amount(env: Mapping[str, Any], key: str) -> int:
     default, ceiling, zero = AMOUNTS[key]
     raw = _raw(env, key) or default
+    if len(raw) > _MAX_RAW_CHARS or "_" in raw:
+        raise SettingsError(f"{key} is not a number")
     try:
         value = Decimal(raw)
     except InvalidOperation:
         raise SettingsError(f"{key} is not a number") from None
-    if not value.is_finite() or value < 0 or (value == 0 and not zero):
+    if not value.is_finite() or value < 0 or (value == 0 and (not zero or raw.startswith("-"))):
         raise SettingsError(f"{key} must be a number above zero" + (" (or 0, off)" if zero else ""))
     if value > ceiling:
         raise SettingsError(f"{key} is above its ceiling of {ceiling}")
@@ -91,23 +116,22 @@ def _amount(env: Mapping[str, str], key: str) -> int:
     return int(cents)
 
 
-def _count(env: Mapping[str, str], key: str) -> int:
+def _count(env: Mapping[str, Any], key: str) -> int:
     default, ceiling, zero = COUNTS[key]
     raw = _raw(env, key)
     if not raw:
         return default
-    try:
-        value = int(raw)
-    except ValueError:
-        raise SettingsError(f"{key} is a whole number") from None
-    if value < 0 or (value == 0 and not zero):
+    if len(raw) > _MAX_RAW_CHARS or not _WHOLE_RE.match(raw):
+        raise SettingsError(f"{key} is a whole number")
+    value = int(raw)
+    if value < 0 or (value == 0 and (not zero or raw.startswith("-"))):
         raise SettingsError(f"{key} must be above zero" + (" (or 0, never)" if zero else ""))
     if value > ceiling:
         raise SettingsError(f"{key} is above its ceiling of {ceiling}")
     return value
 
 
-def load(env: Mapping[str, str]) -> Rent:
+def load(env: Mapping[str, Any]) -> Rent:
     """The settings, or SettingsError naming the first wrong key."""
     found = Rent(
         _amount(env, "RENT_MAX_PER_BOUNTY_USD"),
@@ -116,19 +140,22 @@ def load(env: Mapping[str, str]) -> Rent:
         _count(env, "RENT_AUTO_ACCEPT_HOURS"),
         _amount(env, "RENT_MAX_PER_MONTH_USD"),
     )
-    if found.on and found.per_bounty_cents > found.per_day_cents:
+    if found.per_day_cents > 0 and found.per_bounty_cents > found.per_day_cents:
         raise SettingsError("RENT_MAX_PER_BOUNTY_USD is above RENT_MAX_PER_DAY_USD: no bounty could ever be posted")
-    if found.on and found.per_bounty_cents > found.per_month_cents:
+    if found.per_month_cents > 0 and found.per_bounty_cents > found.per_month_cents:
         raise SettingsError("RENT_MAX_PER_BOUNTY_USD is above RENT_MAX_PER_MONTH_USD: no bounty could ever be posted")
     return found
 
 
-def check(env: Mapping[str, str]) -> str:
+def check(env: Mapping[str, Any]) -> str:
     """bin/doctor: one line saying what is on, or SettingsError."""
     found = load(env)
     if not found.on:
         return f"rent off ({off_switch(found)}=0)"
-    if not _raw(env, "RENTAHUMAN_API_KEY"):
+    key = _raw(env, "RENTAHUMAN_API_KEY")
+    if any(ch.isspace() or not ch.isprintable() for ch in key):
+        raise SettingsError("RENTAHUMAN_API_KEY contains whitespace or control characters")
+    if not key:
         return "rent has no RENTAHUMAN_API_KEY: nothing is posted until the operator adds the box's key"
     accept = f"auto-accept after {found.auto_accept_hours}h" if found.auto_accept_hours else "no auto-accept"
     return (f"rent on: ${found.per_bounty_cents / CENTS:g} a bounty, ${found.per_day_cents / CENTS:g} a day,"
@@ -137,4 +164,8 @@ def check(env: Mapping[str, str]) -> str:
 
 def off_switch(found: Rent) -> str:
     """The key that has renting off."""
-    return "RENT_MAX_PER_DAY_USD" if not found.per_day_cents else "RENT_MAX_PER_MONTH_USD"
+    if not found.per_day_cents:
+        return "RENT_MAX_PER_DAY_USD"
+    if not found.per_month_cents:
+        return "RENT_MAX_PER_MONTH_USD"
+    raise SettingsError("renting is not off")
