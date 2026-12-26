@@ -177,17 +177,17 @@ class PaywallTest(Scratch):
             "https://facilitator.example#frag",
             "https://facilitator.example\tbad",
         ]
-        real_urlopen = urllib.request.urlopen
+        real_open = paywall._FACILITATOR_OPENER.open
         facilitator_calls: list[str] = []
 
-        def guarded_urlopen(req, *args, **kwargs):
+        def guarded_open(req, *args, **kwargs):
             url = req.full_url if isinstance(req, urllib.request.Request) else str(req)
             if not (url.endswith("/verify") or url.endswith("/settle")):
-                return real_urlopen(req, *args, **kwargs)
+                return real_open(req, *args, **kwargs)
             facilitator_calls.append(url)
             raise urllib.error.URLError("blocked in test")
 
-        with mock.patch("urllib.request.urlopen", side_effect=guarded_urlopen):
+        with mock.patch.object(paywall._FACILITATOR_OPENER, "open", side_effect=guarded_open):
             for bad in bad_urls:
                 with self.subTest(url=bad):
                     self.configure(X402_FACILITATOR_URL=bad)
