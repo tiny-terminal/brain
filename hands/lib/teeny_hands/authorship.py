@@ -81,8 +81,17 @@ def what(name: str) -> str:
     return next((r.what for r in NOT_TEENYS if r.name == name), name)
 
 
+def _as_text(raw: Any) -> Any:
+    if isinstance(raw, memoryview):
+        return bytes(raw).decode("utf-8", "replace")
+    if isinstance(raw, (bytes, bytearray)):
+        return raw.decode("utf-8", "replace")
+    return raw
+
+
 def _object(raw: Any) -> Any:
-    if isinstance(raw, (str, bytes)):
+    raw = _as_text(raw)
+    if isinstance(raw, str):
         try:
             return json.loads(raw)
         except ValueError:
@@ -100,10 +109,15 @@ def fields_of(raw: Any) -> Json:
     """A hold's `text` column as its fields: the guard files a multi-field
     write as a JSON object ({"title": ..., "body": ...}) and a single text as
     a plain string, which reads here as {"body": text}."""
-    got = _object(raw)
+    decoded = _as_text(raw)
+    got = _object(decoded)
     if isinstance(got, Mapping):
         return dict(got)
-    return {"body": got if isinstance(got, str) else str(raw or "")}
+    if isinstance(got, str):
+        return {"body": got}
+    if isinstance(decoded, str):
+        return {"body": decoded}
+    return {"body": "" if decoded is None else str(decoded)}
 
 
 def code_wrote(context: Any, text: Any) -> str | None:
@@ -119,4 +133,6 @@ def code_wrote(context: Any, text: Any) -> str | None:
 def teenys_own(direction: Any, context: Any, text: Any) -> bool:
     """Whether a hold is on Teeny's own words: not inbound (strangers' words,
     never Teeny's), and no recogniser says code wrote it."""
-    return direction != "inbound" and code_wrote(context, text) is None
+    norm_dir = _as_text(direction)
+    is_inbound = isinstance(norm_dir, str) and norm_dir.strip().lower() == "inbound"
+    return not is_inbound and code_wrote(context, text) is None
