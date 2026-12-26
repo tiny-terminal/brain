@@ -84,7 +84,7 @@ def _row(row: sqlite3.Row) -> Json:
         if isinstance(out.get(key), str):
             try:
                 out[key] = json.loads(out[key])
-            except ValueError:
+            except (TypeError, ValueError, RecursionError):
                 pass
     return out
 
@@ -93,6 +93,8 @@ def listing(status: str | None = None, limit: int = 50) -> Json:
     """`hands/build jobs`: the builder's jobs, newest first."""
     if status is not None and status not in STATUSES:
         raise hand.HandError(f"status must be one of {', '.join(STATUSES)}")
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > 10_000:
+        raise hand.HandError("limit must be an integer between 1 and 10000")
     conn = db()
     try:
         query = "SELECT * FROM build_jobs"
