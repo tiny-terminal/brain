@@ -241,6 +241,14 @@ broker gives it one read-only view of them, `bin/teeny pulse`
   (`last_failures`, with `failure`, `provider` or `playbook`, where the run
   says), and what Teeny heard from outside. Only Teeny's own words are quoted; other people's are
   counted, and the titles it heard are marked as data.
+- **`pauses`**: the X credit pause, read through `hands/x`'s own
+  `credit.status()` reader; pulse never queries `x_credit_pause` itself and
+  never probes X. `pauses.x.active` is `true` with the row's `since`, `until`
+  and `strikes` while a row is active (including an open-ended null `until`),
+  and `false` with null times and zero strikes when the ledger has no row.
+  An expired `until` is also open: the hand's next call may probe. If the
+  credit module or store cannot be read, `active` is null and `error` is
+  `unreadable`: unknown is not an open lane, and pulse still exits 0.
 - **`audience`**: the numbers `hands/stats` records each day (the pinned
   `stats-snapshot` job): X followers, Moltbook followers and karma, Reddit
   karma, GitHub followers and stars. Each has its latest value and when it
