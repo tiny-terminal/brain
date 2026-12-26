@@ -82,7 +82,16 @@ def root() -> Path:
 
 def domain() -> str:
     value = (hand.setting("DEPLOY_DOMAIN") or DEFAULT_DOMAIN).strip().lower()
-    if not re.fullmatch(r"[a-z0-9.-]{3,200}", value) or ".." in value:
+    labels = value.split(".")
+    valid = (
+        3 <= len(value) <= 200
+        and len(labels) >= 2
+        and all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", lbl) for lbl in labels)
+        and bool(re.fullmatch(r"[a-z]{2,63}|xn--[a-z0-9-]{1,59}", labels[-1]))
+        and value != "localhost"
+        and not value.endswith(".localhost")
+    )
+    if not valid:
         raise hand.HandError("DEPLOY_DOMAIN is not a domain name")
     return value
 
@@ -182,7 +191,9 @@ def publish(job_id: int) -> Json:
     with hand.lock("deploy"):
         fresh, live, old = base / f".{site}.new", base / site, base / f".{site}.old"
         for leftover in (fresh, old):
-            if leftover.exists():
+            if leftover.is_symlink():
+                leftover.unlink()
+            elif leftover.exists():
                 shutil.rmtree(leftover)
         fresh.mkdir()
         for rel, _ in files:
@@ -215,17 +226,19 @@ def listing(max_rows: int = 50) -> Json:
 
 
 def unpublish(site: str, note: str) -> Json:
-    if not SLUG.fullmatch(site or ""):
+    if not isinstance(site, str) or not SLUG.fullmatch(site):
         raise hand.Refused("that is not a site name", rule="name")
-    live = root() / site
-    if not live.is_dir():
-        raise hand.Refused(f"{site} is not published", rule="unknown")
-    shutil.rmtree(live)
-    conn = db()
-    try:
-        with hand.transaction(conn):
-            conn.execute("INSERT INTO deploys (site, at, files, bytes, url, status, note) VALUES (?, ?, 0, 0, ?, 'unpublished', ?)",
-                         (site, hand.now(), url_of(site), (note or "")[:300]))
-    finally:
-        conn.close()
+    site_url = url_of(site)
+    with hand.lock("deploy"):
+        live = root() / site
+        if live.is_symlink() or not live.is_dir():
+            raise hand.Refused(f"{site} is not published", rule="unknown")
+        shutil.rmtree(live)
+        conn = db()
+        try:
+            with hand.transaction(conn):
+                conn.execute("INSERT INTO deploys (site, at, files, bytes, url, status, note) VALUES (?, ?, 0, 0, ?, 'unpublished', ?)",
+                             (site, hand.now(), site_url, (note or "")[:300]))
+        finally:
+            conn.close()
     return {"unpublished": site}
