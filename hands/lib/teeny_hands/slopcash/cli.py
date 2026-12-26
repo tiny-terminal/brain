@@ -24,15 +24,66 @@ GitHub stays with `hands/gh comment`: this hand posts nothing to GitHub.
 from __future__ import annotations
 
 import argparse
+import re
 from typing import Any
 
 from .. import hand
 from . import actions, reads
 
+_LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
+_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
+
+
+def _valid_utf8(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _has_control(text: str) -> bool:
+    return any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in text)
+
+
+def _steward(value: str | None) -> str | None:
+    if value is None:
+        return None
+    name = value.lstrip("@") if isinstance(value, str) else ""
+    if not isinstance(value, str) or _LOGIN.fullmatch(name) is None:
+        raise hand.HandError("--steward must be a GitHub login")
+    return value
+
+
+def _repo(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or _REPO.fullmatch(value) is None or value.split("/")[1] in (".", ".."):
+        raise hand.HandError(f"not a repository name: {value!r}")
+    return value
+
+
+def _reason(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or _has_control(value):
+        raise hand.HandError("--reason must not contain control characters")
+    return value
+
 
 def _bounded(low: int, high: int, what: str):
     def parse(value: str) -> int:
-        number = int(value)
+        if not isinstance(value, str):
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        digits = value[1:] if low < 0 and value.startswith("-") and value != "-0" else value
+        if not digits or not digits.isascii() or not digits.isdigit():
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        try:
+            number = int(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}") from None
         if not low <= number <= high:
             raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
         return number
@@ -51,17 +102,17 @@ def parser() -> argparse.ArgumentParser:
 
     verb("project", lambda a, _: reads.project(a.id), "the project and why it is paused").add_argument("id", nargs="?", metavar="ID")
     verb("job", lambda a, _: reads.job(a.id), "the listing as posted").add_argument("id", nargs="?", metavar="ID")
-    verb("jobs", lambda a, _: reads.jobs(a.steward), "every project a steward has").add_argument("--steward", default=None)
+    verb("jobs", lambda a, _: reads.jobs(_steward(a.steward)), "every project a steward has").add_argument("--steward", default=None)
     verb("revisions", lambda a, _: reads.revisions(a.id), "the revision history").add_argument("id", nargs="?", metavar="ID")
-    listing = verb("submissions", lambda a, _: reads.submissions(a.state, a.max, a.repo), "pull requests and Slopbot's reviews")
+    listing = verb("submissions", lambda a, _: reads.submissions(a.state, a.max, _repo(a.repo)), "pull requests and Slopbot's reviews")
     listing.add_argument("--state", default="open", choices=reads.STATES)
     listing.add_argument("--max", type=_bounded(1, 100, "--max"), default=20)
     listing.add_argument("--repo", default=None)
-    one = verb("submission", lambda a, _: reads.submission(a.number, a.repo), "one pull request in full")
+    one = verb("submission", lambda a, _: reads.submission(a.number, _repo(a.repo)), "one pull request in full")
     one.add_argument("number", type=_bounded(1, 10**9, "NUMBER"), metavar="NUMBER")
     one.add_argument("--repo", default=None)
 
-    post = verb("post-job", lambda a, _: actions.post_job(a.file, a.reason, a.confirm), "edit the listing (operator)")
+    post = verb("post-job", lambda a, _: actions.post_job(a.file, _reason(a.reason), a.confirm), "edit the listing (operator)")
     post.add_argument("--file", required=True, metavar="PATH")
     post.add_argument("--reason", default=None)
     post.add_argument("--confirm", action="store_true")
@@ -73,4 +124,7 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str]) -> int:
-    return hand.run("slopcash", parser(), argv)
+    if not isinstance(argv, (list, tuple)) or not all(_valid_utf8(arg) for arg in argv):
+        hand.emit({"ok": False, "error": "bad arguments to hands/slopcash"})
+        return 1
+    return hand.run("slopcash", parser(), list(argv))
