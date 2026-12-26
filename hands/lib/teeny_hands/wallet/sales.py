@@ -41,7 +41,7 @@ Json = dict[str, Any]
 
 PRICES_FILE = Path(__file__).resolve().parents[4] / "evals" / "prices.toml"
 #: The request number in a memo: "request 12", "req #12", "#12". The first one wins.
-MEMO_REQUEST = re.compile(r"(?:\brequest\s*#?\s*|\breq\s*#?\s*|#)(\d{1,9})\b", re.IGNORECASE)
+MEMO_REQUEST = re.compile(r"(?:\brequest\s*#?\s*|\breq\s*#?\s*|(?<!\w)#)([0-9]{1,9})\b", re.IGNORECASE)
 #: request_payments statuses. `paid` holds the request's place; the refund
 #: ones follow a request Teeny could not build.
 STATUSES = ("paid", "under_price", "refund_due", "refunded", "refund_in_doubt")
@@ -80,7 +80,12 @@ def prices_raw(path: Path | None = None) -> Json:
 def prices(path: Path | None = None) -> Json:
     """The frozen price list and refund limits, in micro-dollars. A missing
     or bad value is an error: frozen config never fails open."""
-    data = prices_raw(path)
+    try:
+        data = prices_raw(path)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise hand.HandError(f"evals/prices.toml: {exc}") from None
+    if not isinstance(data, Mapping) or not isinstance(data.get("prices"), Mapping) or not isinstance(data.get("refunds"), Mapping):
+        raise hand.HandError("evals/prices.toml: missing [prices] or [refunds] section")
     try:
         out = {
             "build_request": caps.dollars_to_micro(data["prices"]["build_request_usdc"], "build_request_usdc"),
@@ -103,8 +108,13 @@ def price_list() -> Json:
 
 
 def request_in(memo: str | None) -> int | None:
-    found = MEMO_REQUEST.search(memo or "")
-    return int(found.group(1)) if found else None
+    if not isinstance(memo, str):
+        return None
+    found = MEMO_REQUEST.search(memo)
+    if not found:
+        return None
+    req_id = int(found.group(1))
+    return req_id if req_id > 0 else None
 
 
 def _request(conn, request_id: int):
@@ -155,11 +165,16 @@ def match() -> Json:
             matched.append({"request": request_id, "signature": row["signature"], "status": status})
         # A paid request Teeny then could not build: its money goes back.
         marks = ",".join("?" * len(NOT_BUILT))
-        with hand.transaction(conn):
-            due = conn.execute(
-                f"UPDATE request_payments SET status = 'refund_due', note = 'the request was not built', updated_at = ?"
-                f" WHERE status = 'paid' AND request_id IN (SELECT id FROM build_requests WHERE status IN ({marks}))",
-                (hand.now(), *NOT_BUILT)).rowcount
+        try:
+            with hand.transaction(conn):
+                due = conn.execute(
+                    f"UPDATE request_payments SET status = 'refund_due', note = 'the request was not built', updated_at = ?"
+                    f" WHERE status = 'paid' AND request_id IN (SELECT id FROM build_requests WHERE status IN ({marks}))",
+                    (hand.now(), *NOT_BUILT)).rowcount
+        except sqlite3.OperationalError as exc:
+            if str(exc) != "no such table: build_requests":
+                raise
+            due = 0
     finally:
         conn.close()
     return {"matched": matched, "refunds_due": due}
@@ -200,16 +215,18 @@ def refundable(conn, ref: str, to: str, asset: str, raw: int) -> Json:
     USDC, within the frozen refund limits. Each refused with its rule."""
     if not hand.flag("REQUEST_REFUNDS", False):
         raise hand.Refused("refunds are off: REQUEST_REFUNDS=1 in secrets/teeny.env", rule="off")
-    found = re.fullmatch(r"request-payment:(\d{1,12})", ref)
+    found = re.fullmatch(r"request-payment:(\d{1,12})", ref, re.ASCII) if isinstance(ref, str) else None
     try:
         row = conn.execute("SELECT * FROM request_payments WHERE id = ?", (int(found.group(1)),)).fetchone() if found else None
-    except sqlite3.OperationalError:  # no request_payments yet: nothing is due
+    except sqlite3.OperationalError as exc:
+        if str(exc) != "no such table: request_payments":
+            raise
         row = None
     if row is None or row["status"] != "refund_due":
         raise hand.Refused("that is not a refund that is due", rule="refund")
-    if row["sender"] != to:
+    if not isinstance(to, str) or row["sender"] != to:
         raise hand.Refused("a refund goes back to the address that sent the deposit, only", rule="refund_address")
-    if asset != "USDC" or int(row["amount_raw"]) != raw:
+    if asset != "USDC" or isinstance(raw, bool) or not isinstance(raw, int) or raw <= 0 or int(row["amount_raw"]) != raw:
         raise hand.Refused("a refund is the deposit's exact amount in USDC", rule="refund_amount")
     limits = prices()
     if raw > limits["refund_max"]:
@@ -286,6 +303,8 @@ def run() -> Json:
 
 
 def payments(max_rows: int = 50) -> Json:
+    if isinstance(max_rows, bool) or not isinstance(max_rows, int) or max_rows < 1 or max_rows > 1000:
+        raise hand.HandError("max_rows must be an integer between 1 and 1000")
     conn = db()
     try:
         rows = conn.execute("SELECT * FROM request_payments ORDER BY id DESC LIMIT ?", (max_rows,)).fetchall()
