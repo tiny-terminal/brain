@@ -14,6 +14,7 @@ here. Unlike a JavaScript slice, a cut never splits a character.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 
@@ -42,7 +43,7 @@ def x_max_length() -> int:
         value = float(raw.strip())
     except ValueError:
         return X_LONG_POST_LIMIT
-    if value != value:  # NaN
+    if math.isnan(value):
         return X_LONG_POST_LIMIT
     return int(min(max(value, MAX_POST_LENGTH), X_LONG_POST_LIMIT))
 
@@ -111,7 +112,7 @@ def count_emoji(text: str) -> int:
 
 def post_length(text: str) -> int:
     """The length of a post as the legacy service measured it: UTF-16 code units."""
-    return len(text.encode("utf-16-le")) // 2
+    return sum(2 if ord(c) > 0xFFFF else 1 for c in text)
 
 
 @dataclass
@@ -194,11 +195,12 @@ def apply_house_style(
     # The same handle further in is still a second tag. The name is kept and
     # only the @ goes, so the sentence still addresses them.
     if replying_to:
-        handle = replying_to.lstrip("@")
-        anywhere = re.compile(rf"@({re.escape(handle)})\b", re.IGNORECASE)
-        if anywhere.search(text):
-            text = anywhere.sub(r"\1", text)
-            fixes.append("unlinked a repeated @handle X already tags")
+        handle = replying_to.strip().lstrip("@").strip()
+        if handle:
+            anywhere = re.compile(rf"@({re.escape(handle)})\b", re.IGNORECASE)
+            if anywhere.search(text):
+                text = anywhere.sub(r"\1", text)
+                fixes.append("unlinked a repeated @handle X already tags")
 
     # An em or en dash reads as machine-written, and the humanizer bans it.
     if "—" in text or "–" in text:
@@ -218,9 +220,11 @@ def apply_house_style(
         fixes.append("dropped a disclaimer")
 
     emoji = count_emoji(text)
-    if max_emoji is not None and emoji > max_emoji:
-        text = _cap_emoji(text, max_emoji)
-        fixes.append(f"cut {emoji - max_emoji} emoji over the cap of {max_emoji}")
+    if max_emoji is not None:
+        cap = max(0, max_emoji)
+        if emoji > cap:
+            text = _cap_emoji(text, cap)
+            fixes.append(f"cut {emoji - cap} emoji over the cap of {cap}")
 
     if post_length(text) > max_length:
         text = truncate_at_boundary(text, max_length)
