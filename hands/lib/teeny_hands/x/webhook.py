@@ -83,7 +83,9 @@ def crc_response(secret: str, token: str) -> Json:
 
 
 def valid_signature(secret: str, body: bytes, header: str | None) -> bool:
-    return bool(header) and hmac.compare_digest(signature(secret, body), header)
+    if not isinstance(secret, str) or not secret or not isinstance(header, str) or not header:
+        return False
+    return hmac.compare_digest(signature(secret, body), header)
 
 
 def _is_retweet(text: str) -> bool:
@@ -275,7 +277,7 @@ class Receiver:
             return 401, {"error": "bad signature"}
         try:
             delivery = json.loads(body)
-        except ValueError:
+        except (ValueError, UnicodeDecodeError, RecursionError):
             return 400, {"error": "not JSON"}
         me_id = str(self.me["id"])
         posts = posts_from_delivery(delivery, me_id)
@@ -314,18 +316,31 @@ class Receiver:
                 self.work.task_done()
 
 
-def serve(host: str, port: int) -> None:
-    secret = hand.require("X_API_SECRET")
-    receiver = Receiver(secret, _identity())
-    threading.Thread(target=receiver.drain, daemon=True).start()
+def _parse_content_length(raw: str | None) -> int | None:
+    """Non-negative decimal Content-Length header, or None if malformed."""
+    if raw is None:
+        return 0
+    text = raw.strip()
+    if not text:
+        return 0
+    if not text.isascii() or not text.isdigit():
+        return None
+    stripped = text.lstrip("0") or "0"
+    if len(stripped) > 12:
+        return MAX_BODY + 1
+    return int(stripped)
 
+
+def _handler_class(receiver: Receiver) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args: Any) -> None:
             pass
 
         def _answer(self, method: str) -> None:
-            length = int(self.headers.get("content-length") or 0)
-            if length > MAX_BODY:
+            length = _parse_content_length(self.headers.get("content-length"))
+            if length is None:
+                status, body = 400, {"error": "bad content-length"}
+            elif length > MAX_BODY:
                 status, body = 413, {"error": "too large"}
             else:
                 raw = self.rfile.read(length) if length else b""
@@ -344,5 +359,12 @@ def serve(host: str, port: int) -> None:
         def do_POST(self) -> None:
             self._answer("POST")
 
+    return Handler
+
+
+def serve(host: str, port: int) -> None:
+    secret = hand.require("X_API_SECRET")
+    receiver = Receiver(secret, _identity())
+    threading.Thread(target=receiver.drain, daemon=True).start()
     _log(f"listening on {host}:{port} for @{receiver.me.get('username') or receiver.me['id']}")
-    ThreadingHTTPServer((host, port), Handler).serve_forever()
+    ThreadingHTTPServer((host, port), _handler_class(receiver)).serve_forever()
