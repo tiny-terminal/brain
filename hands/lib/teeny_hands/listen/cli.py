@@ -20,20 +20,41 @@ and runs the same under DRY_RUN.
 from __future__ import annotations
 
 import argparse
+import math
+import re
 from typing import Any
 
 from .. import hand
 from . import ledger, scan, sources
 
+_ASCII_INT = re.compile(r"\A-?[0-9]+\Z")
+_ASCII_FLOAT = re.compile(r"\A[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\Z")
+_TOPIC_RE = re.compile(r"\A[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])?\Z")
+
 
 def _bounded(low: float, high: float, what: str, kind: type = int):
     def parse(value: str) -> Any:
-        number = kind(value)
+        if kind is int:
+            if not _ASCII_INT.fullmatch(value):
+                raise argparse.ArgumentTypeError(f"{what} must be an ASCII integer")
+            number: Any = int(value)
+        else:
+            if not _ASCII_FLOAT.fullmatch(value):
+                raise argparse.ArgumentTypeError(f"{what} must be a finite ASCII number")
+            number = float(value)
+            if not math.isfinite(number):
+                raise argparse.ArgumentTypeError(f"{what} must be finite")
         if not low <= number <= high:
             raise argparse.ArgumentTypeError(f"{what} is {low:g}..{high:g}")
         return number
 
     return parse
+
+
+def _query(value: str) -> str:
+    if not value.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise argparse.ArgumentTypeError("QUERY must be a non-empty string without control characters")
+    return value
 
 
 def _items(items: list) -> dict:
@@ -62,7 +83,7 @@ def parser() -> argparse.ArgumentParser:
     d.add_argument("--max", type=_bounded(1, 30, "--max"), default=8)
 
     h = verb("hn", lambda a, _: _items(sources.hn(a.query, a.days, a.max)), "one Hacker News search")
-    h.add_argument("query", metavar="QUERY")
+    h.add_argument("query", type=_query, metavar="QUERY")
     h.add_argument("--days", type=_bounded(1, 30, "--days"), default=2)
     h.add_argument("--max", type=_bounded(1, 20, "--max"), default=5)
 
@@ -80,11 +101,9 @@ def parser() -> argparse.ArgumentParser:
 
 
 def _topic(value: str) -> str:
-    """A GitHub topic: lowercase letters, digits and dashes."""
-    import re
-
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,49}", value):
-        raise argparse.ArgumentTypeError("a GitHub topic is lowercase letters, digits and dashes")
+    """A GitHub topic: lowercase letters, digits and dashes, never ending in a dash."""
+    if not _TOPIC_RE.fullmatch(value):
+        raise argparse.ArgumentTypeError("a GitHub topic is lowercase letters, digits and interior dashes")
     return value
 
 
