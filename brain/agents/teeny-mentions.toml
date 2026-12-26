@@ -9,7 +9,7 @@
 id = "teeny-mentions"
 display_name = "Teeny (mentions draft)"
 when_to_use = "Drafts answers to a batch of X mentions as strict JSON for bin/inbound-consume. Not a chat delegate."
-temperature = 0.8
+temperature = 0.6
 # max_iterations is 2, not 1, though a tool-less turn is one model call and
 # cannot loop: the vendored harness pauses a session turn at the cap even
 # after a final answer, so at 1 every turn is recorded as failed (vendor

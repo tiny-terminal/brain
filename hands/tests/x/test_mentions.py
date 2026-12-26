@@ -383,3 +383,62 @@ class ReplyableTest(IngestBase):
                          " VALUES (?, 'u', 'ana', 'c', 'nice one', ?, 'offered', 1, 1)", (mention_id, json.dumps(post)))
         self.assertEqual(mentions.skip_unreplyable(), {"skipped": 1})
         self.assertEqual(self.statuses(), {"1": "offered", "2": "offered", "3": "skipped"})
+
+
+class AddressedTest(IngestBase):
+    """Regression, 2026-12-26: the account was shadow banned on X after it
+    kept answering $TINY shill posts that tagged it, and tags in a pile under
+    other people's posts. It now answers only a comment under one of its own
+    posts or a direct mention: a post of its own that tags it and is not
+    about $TINY."""
+
+    INBOX = None
+
+    def posts(self, *rows: tuple[str, str, dict]) -> dict:
+        out = raw_page(*((i, "9", t) for i, t, _ in rows))
+        for d, (_, _, extra) in zip(out["data"], rows):
+            d.update(extra)
+        return out
+
+    def test_tiny_posts_and_tags_under_other_peoples_posts_are_skipped(self):
+        from teeny_hands import stimuli
+
+        mentions._db().execute("INSERT INTO x_posts (id, kind, text, created_at) VALUES ('500', 'post', 'my post', 1)")
+        reply_to = lambda i: {"referenced_tweets": [{"type": "replied_to", "id": i}]}
+        self.x.route("GET", MENTIONS, self.posts(
+            ("16", "@tinyterminal_ $TINY to the moon", reply_to("500")),
+            ("15", "@tinyterminal_ what are you building today?", {}),
+            ("14", "Day 98 until $Tiny is $1. @tinyterminal_", {}),
+            ("13", "@BSCnSOLnSUI @someone @tinyterminal_ soon", reply_to("777")),
+            ("12", "gm @tinyterminal_ 2AF7CqwieUjUPALL7icuZtL3X7wENdjUjGBMmfV2pump", {}),
+        ))
+        mentions.ingest()
+        self.assertEqual(self.statuses(), {"12": "skipped", "13": "skipped", "14": "skipped", "15": "offered", "16": "offered"})
+        notes = {r["id"]: r["note"] for r in hand.db().execute("SELECT id, note FROM x_mentions").fetchall()}
+        self.assertEqual({notes[i] for i in ("12", "13", "14")}, {mentions.NOT_ADDRESSED})
+        self.assertEqual(sorted(s["ref"] for s in stimuli.take(max_items=10, max_chars=10_000)["stimuli"]), ["15", "16"])
+
+    def test_a_reply_to_the_account_counts_even_when_its_post_is_not_in_the_ledger(self):
+        from teeny_hands.x import profile
+
+        conn = mentions._db()
+        conn.executescript(profile.SCHEMA)
+        conn.execute("INSERT INTO x_profile (handle, user_id, name, read_at) VALUES ('tinyterminal_', '1000', 'Teeny', 1)")
+        self.x.route("GET", MENTIONS, self.posts(
+            ("11", "@tinyterminal_ $TINY forever", {"in_reply_to_user_id": "1000",
+                                                    "referenced_tweets": [{"type": "replied_to", "id": "4"}]})))
+        mentions.ingest()
+        self.assertEqual(self.statuses(), {"11": "offered"})
+
+    def test_the_backlog_verb_skips_offered_tiny_posts(self):
+        self.offered = ReplyableTest.offered.__get__(self)
+        self.offered("1", "@tinyterminal_ gm robot")
+        self.offered("2", "$TINY soon @tinyterminal_")
+        self.assertEqual(mentions.skip_unreplyable(), {"skipped": 1})
+        self.assertEqual(self.statuses(), {"1": "offered", "2": "skipped"})
+
+    def test_off_switch_lets_every_tagged_mention_through(self):
+        self.configure(X_REPLY_DIRECT_ONLY="0")
+        self.x.route("GET", MENTIONS, raw_page(("11", "9", "Day 98 until $Tiny is $1. @tinyterminal_")))
+        mentions.ingest()
+        self.assertEqual(self.statuses(), {"11": "offered"})

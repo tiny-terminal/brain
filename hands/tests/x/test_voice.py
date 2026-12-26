@@ -74,7 +74,7 @@ class CheckVoiceTest(Scratch):
         long = "so " * 70
         with self.assertRaises(hand.Refused) as caught:
             posting_rules.check_voice(long, "reply")
-        self.assertIn("at most 180", caught.exception.reason)
+        self.assertIn("at most 140", caught.exception.reason)
         posting_rules.check_voice(long, "post")
 
     def test_a_reply_is_one_or_two_sentences(self):
