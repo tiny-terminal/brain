@@ -40,6 +40,7 @@ keeps DRY_RUN as always.
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from typing import Any, Mapping
 
@@ -123,13 +124,28 @@ def _heard(since: float, me: str) -> dict[str, list[Json]]:
             payload = json.loads(row["payload"] or "{}")
         except ValueError:
             continue
-        post_id = payload.get("post_id") if isinstance(payload, Mapping) else None
+        raw_post_id = payload.get("post_id") if isinstance(payload, Mapping) else None
+        try:
+            post_id = client.object_id(raw_post_id, "post_id") if isinstance(raw_post_id, str) else None
+        except hand.HandError:
+            post_id = None
+        at = row["at"]
+        if isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at):
+            continue
         who = row["who"] or ""
         if not post_id or not who or who.lower() == me or len(_flat(row["text"])) < MIN_CHARS:
             continue
-        out.setdefault(str(post_id), []).append({
-            "comment_id": row["ref"], "agent": who, "text": row["text"], "at": row["at"],
-            "parent_id": payload.get("parent_id"),
+        raw_parent = payload.get("parent_id") if isinstance(payload, Mapping) else None
+        parent_id = (
+            raw_parent.strip()
+            if isinstance(raw_parent, str) and raw_parent.strip()
+            else str(raw_parent)
+            if isinstance(raw_parent, int) and not isinstance(raw_parent, bool)
+            else None
+        )
+        out.setdefault(post_id, []).append({
+            "comment_id": row["ref"], "agent": who, "text": row["text"], "at": float(at),
+            "parent_id": parent_id,
         })
     return out
 
@@ -176,6 +192,8 @@ def _index(nodes: Any) -> tuple[dict[str, Mapping[str, Any]], dict[str, list[Map
 
 
 def highlight(hours: int = 24, api: RestApi | None = None) -> Json:
+    if isinstance(hours, bool) or not isinstance(hours, (int, float)) or not math.isfinite(hours) or hours <= 0:
+        raise hand.HandError("hours must be a positive number")
     me = reads.me_name(api).lower()
     heard = _heard(hand.now() - hours * HOUR, me)
     karma: dict[str, int | None] = {}
@@ -329,6 +347,11 @@ def helpdesk(body: Any, api: RestApi | None = None) -> Json:
     answering = body.get("body") not in (None, "")
     if not answering and body.get("pain") is None:
         raise hand.HandError('nothing to do: give "post_id" and "body" to answer, or "pain" to file, or both')
+    if not answering and (
+        body.get("body") == ""
+        or any(body.get(k) is not None for k in ("post_id", "parent_id", "format", "experiment"))
+    ):
+        raise hand.HandError('give "post_id" and a non-empty "body" to answer, or omit comment fields when only filing "pain"')
     out: Json = {}
     refusals: list[hand.Refused] = []
     comment = {k: body[k] for k in ("post_id", "body", "parent_id", "format", "experiment") if k in body}
@@ -365,6 +388,10 @@ def helpdesk(body: Any, api: RestApi | None = None) -> Json:
 def voiced(request_id: int) -> list[Json]:
     """Where the pain behind a build request was voiced, oldest first, each
     {post_id, comment_id?, agent, url}; empty for a request from anywhere else."""
+    if isinstance(request_id, bool) or not isinstance(request_id, int):
+        raise hand.HandError("request_id must be an integer")
+    if request_id < 1 or request_id >= (1 << 63):
+        return []
     conn = db()
     try:
         rows = conn.execute("SELECT post_id, comment_id, agent FROM moltbook_pains WHERE request_id = ? ORDER BY id",
