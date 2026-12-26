@@ -18,6 +18,16 @@ from typing import Any, Mapping
 from . import git, hand
 
 
+def _valid_utf8(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _check(_: argparse.Namespace, __: Any) -> Mapping[str, Any]:
     return git.check()
 
@@ -27,12 +37,19 @@ def _whoami(_: argparse.Namespace, __: Any) -> Mapping[str, Any]:
     return {"name": name, "email": email}
 
 
-def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="hands/git", description=__doc__.split("\n\n")[0])
-    verbs = parser.add_subparsers()
+def parser() -> argparse.ArgumentParser:
+    root = argparse.ArgumentParser(prog="hands/git", description=(__doc__ or "").split("\n\n")[0])
+    verbs = root.add_subparsers(dest="verb")
     for name, handler, help_text in (
         ("check", _check, "prove git can commit as Teeny here"),
         ("whoami", _whoami, "the identity Teeny commits as"),
     ):
-        verbs.add_parser(name, help=help_text).set_defaults(handler=handler)
-    return hand.run("git", parser, argv)
+        verbs.add_parser(name, help=help_text).set_defaults(handler=handler, takes_body=False)
+    return root
+
+
+def main(argv: list[str]) -> int:
+    if not isinstance(argv, (list, tuple)) or not all(_valid_utf8(arg) for arg in argv):
+        hand.emit({"ok": False, "error": "bad arguments to hands/git"})
+        return 1
+    return hand.run("git", parser(), list(argv))
