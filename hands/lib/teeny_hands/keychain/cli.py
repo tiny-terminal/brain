@@ -24,16 +24,41 @@ from .. import hand
 from . import store
 
 
+def _encodable(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _safe_text(value: Any) -> str:
+    return str(value).encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def _clean_host(value: Any) -> str:
+    if not isinstance(value, str) or not _encodable(value):
+        raise hand.HandError("--host must be a hostname")
+    host = value.strip().lower().rstrip(".")
+    if not host or any(ch.isspace() for ch in host) or any(ch in host for ch in ("/", "?", "#", "@", ":")):
+        raise hand.HandError("--host must be a hostname")
+    return host
+
+
 def _create(args: argparse.Namespace) -> dict[str, Any]:
     from .. import websites
     from ..tasks import queue
 
     site = store.site(args.site)
+    handle = store.handle(args.handle)
+    if args.why is not None and not _encodable(args.why):
+        raise hand.HandError("--why must be valid UTF-8 text")
+    why = (args.why or "").strip() or "made with hands/keychain create"
     if websites.denied(f"https://{site}/", websites.load_deny()):
         raise hand.Refused(f"{site} is on deploy/browser-deny.txt: the browser never opens it", rule="denied",
                            site=site)
-    out = store.create(site, args.handle)
-    queue.record_account(out["site"], out["handle"], args.why or "made with hands/keychain create", task_id=0)
+    out = store.create(site, handle)
+    queue.record_account(out["site"], out["handle"], why, task_id=0)
     return out
 
 
@@ -56,9 +81,11 @@ def _secret(args: argparse.Namespace) -> int:
               file=sys.stderr)
         return 2
     try:
-        word = store.secret_for(args.host, args.handle)
+        host = _clean_host(args.host)
+        handle = store.handle(args.handle) if args.handle else None
+        word = store.secret_for(host, handle)
     except (hand.HandError, hand.Refused) as exc:
-        print(f"keychain: {exc}", file=sys.stderr)
+        print(f"keychain: {_safe_text(exc)}", file=sys.stderr)
         return 1
     sys.stdout.write(word)
     sys.stdout.flush()
@@ -70,9 +97,11 @@ def _reveal(args: argparse.Namespace) -> int:
         print("keychain: `reveal` prints to a terminal only", file=sys.stderr)
         return 2
     try:
+        if not _encodable(args.site) or (args.handle is not None and not _encodable(args.handle)):
+            raise hand.HandError("arguments must be valid UTF-8")
         handle, word = store._open(store.site(args.site), store.handle(args.handle) if args.handle else None)  # noqa: SLF001
     except (hand.HandError, hand.Refused) as exc:
-        print(f"keychain: {exc}", file=sys.stderr)
+        print(f"keychain: {_safe_text(exc)}", file=sys.stderr)
         return 1
     print(f"{handle} on {store.site(args.site)}: {word}")
     return 0
@@ -101,6 +130,9 @@ def main(argv: list[str]) -> int:
         else:
             sub.add_argument("--site", required=True)
         sub.add_argument("--handle", default=None)
-        args = sub.parse_args(argv[1:])
+        try:
+            args = sub.parse_args(argv[1:])
+        except SystemExit as exc:
+            return 1 if exc.code else 0
         return _secret(args) if argv[0] == "secret" else _reveal(args)
     return hand.run("keychain", parser(), argv)
