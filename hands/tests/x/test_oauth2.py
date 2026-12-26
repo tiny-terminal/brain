@@ -107,3 +107,110 @@ class OAuth2Test(Scratch):
         self.assertEqual((form["grant_type"], form["code"]), ("authorization_code", "c1"))
         self.assertEqual([r[0] for r in self.stored()], ["token"])
         self.assertEqual(oauth2.access_token(Post()), "at-C")
+
+
+    def test_expires_in_rejects_bool_non_finite_and_overflow(self):
+        for bad in (True, float("inf"), float("nan"), 10**400):
+            (self.root / "state" / "hands.db").unlink(missing_ok=True)
+            post = Post((200, {"access_token": "at-B", "refresh_token": "rt-B", "expires_in": bad}))
+            self.assertEqual(oauth2.access_token(post), "at-B")
+            [(_, _, expires_at)] = self.stored()
+            self.assertEqual(expires_at, NOW + 7200.0)
+
+    def test_callback_refuses_malformed_url_and_non_ascii_state(self):
+        oauth2.connect()
+        with self.assertRaises(hand.Refused):
+            oauth2.callback("http://[bad/?code=c1&state=s1", Post())
+        with self.assertRaises(hand.Refused):
+            oauth2.callback("https://example.test/cb?code=c1&state=%C3%A9", Post())
+
+    def test_post_refuses_301_302_303_redirects_without_hitting_target(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from threading import Thread
+
+        target_hits: list[str] = []
+
+        class TargetHandler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+            def do_GET(self):
+                target_hits.append("GET")
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{}")
+            def do_POST(self):
+                target_hits.append("POST")
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+        target = HTTPServer(("127.0.0.1", 0), TargetHandler)
+        t_target = Thread(target=target.serve_forever, daemon=True)
+        t_target.start()
+        target_url = f"http://127.0.0.1:{target.server_address[1]}/steal"
+        try:
+            for code in (301, 302, 303):
+                with self.subTest(status=code):
+                    class RedirectHandler(BaseHTTPRequestHandler):
+                        def log_message(self, *args):
+                            pass
+                        def do_POST(self):
+                            n = int(self.headers.get("Content-Length", "0"))
+                            if n:
+                                self.rfile.read(n)
+                            self.send_response(code)
+                            self.send_header("Location", target_url)
+                            self.end_headers()
+
+                    srv = HTTPServer(("127.0.0.1", 0), RedirectHandler)
+                    t = Thread(target=srv.serve_forever, daemon=True)
+                    t.start()
+                    try:
+                        status, body = oauth2._post(f"http://127.0.0.1:{srv.server_address[1]}/token", {"a": "b"}, "Basic secret")
+                        self.assertEqual(status, code)
+                        self.assertEqual(body, {})
+                    finally:
+                        srv.shutdown()
+                        srv.server_close()
+            self.assertEqual(target_hits, [])
+        finally:
+            target.shutdown()
+            target.server_close()
+
+    def test_post_rejects_oversized_success_and_error_responses(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from threading import Thread
+
+        for code in (200, 400):
+            with self.subTest(status=code):
+                class HugeHandler(BaseHTTPRequestHandler):
+                    def log_message(self, *args):
+                        pass
+                    def do_POST(self):
+                        n = int(self.headers.get("Content-Length", "0"))
+                        if n:
+                            self.rfile.read(n)
+                        body = b"{" + b" " * (oauth2.MAX_TOKEN_RESPONSE + 16) + b"}"
+                        self.send_response(code)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        try:
+                            self.wfile.write(body)
+                        except OSError:
+                            pass
+
+                srv = HTTPServer(("127.0.0.1", 0), HugeHandler)
+                t = Thread(target=srv.serve_forever, daemon=True)
+                t.start()
+                try:
+                    with self.assertRaises(hand.HandError) as caught:
+                        oauth2._post(f"http://127.0.0.1:{srv.server_address[1]}/token", {"a": "b"}, "Basic secret")
+                    self.assertIn("exceeded", str(caught.exception))
+                finally:
+                    srv.shutdown()
+                    srv.server_close()
+
+    def test_truncated_sealed_blob_raises_hand_error(self):
+        with self.assertRaises(hand.HandError):
+            oauth2._open("token", b"short")
