@@ -18,6 +18,7 @@ sending $TINY to that address; nothing here moves anything.
 from __future__ import annotations
 
 import datetime as _dt
+import math
 import re
 from typing import Any, Mapping
 
@@ -231,7 +232,12 @@ def _public_buy(row: Mapping[str, Any]) -> Json:
     return out
 
 
+_SQLITE_MAX_ID = (1 << 63) - 1
+
+
 def ledger(max_rows: int) -> Json:
+    if isinstance(max_rows, bool) or not isinstance(max_rows, int) or not 1 <= max_rows <= _SQLITE_MAX_ID:
+        raise hand.HandError("max_rows must be a positive integer")
     conn = store.db()
     try:
         rows = conn.execute("SELECT * FROM wallet_payments ORDER BY id DESC LIMIT ?", (max_rows,)).fetchall()
@@ -248,6 +254,10 @@ def ledger(max_rows: int) -> Json:
 
 
 def buy_receipt(buy_id: int) -> Json:
+    if isinstance(buy_id, bool) or not isinstance(buy_id, int):
+        raise hand.HandError("buy_id must be an integer")
+    if not 1 <= buy_id <= _SQLITE_MAX_ID:
+        raise hand.Refused(f"there is no $TINY buy buy-{buy_id} that went out", rule="unknown")
     conn = store.db()
     try:
         row = store.buy(conn, buy_id)
@@ -271,14 +281,19 @@ def receipt_for(ref: str) -> Json:
 
 
 def receipt(payment_id: int) -> Json:
+    if isinstance(payment_id, bool) or not isinstance(payment_id, int):
+        raise hand.HandError("payment_id must be an integer")
+    if not 1 <= payment_id <= _SQLITE_MAX_ID:
+        raise hand.Refused(f"there is no payment {payment_id}", rule="unknown")
     conn = store.db()
     try:
         row = store.payment(conn, payment_id)
         if row is None:
             raise hand.Refused(f"there is no payment {payment_id}", rule="unknown")
         out = _public(row)
-        if row["purpose"] == "bounty" and str(row["ref"]).isdigit():
-            bounty = conn.execute("SELECT title FROM bounties WHERE id = ?", (int(row["ref"]),)).fetchone()
+        ref_text = str(row["ref"])
+        if row["purpose"] == "bounty" and ref_text.isascii() and ref_text.isdigit() and 1 <= int(ref_text) <= _SQLITE_MAX_ID:
+            bounty = conn.execute("SELECT title FROM bounties WHERE id = ?", (int(ref_text),)).fetchone()
             if bounty is not None:
                 out["for"] = f"the prize for bounty #{row['ref']}: {bounty['title']}"
         elif row["purpose"] == "bill":
@@ -297,6 +312,8 @@ def receipts_due(max_rows: int = 5) -> Json:
     """Paid payments and $TINY buys no X post of Teeny's has carried the
     signature of yet, oldest first: what the wallet-receipt playbook still
     owes a receipt post for."""
+    if isinstance(max_rows, bool) or not isinstance(max_rows, int) or max_rows < 1:
+        raise hand.HandError("max_rows must be a positive integer")
     conn = store.db()
     try:
         has_posts = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'x_posts'").fetchone()
@@ -306,7 +323,8 @@ def receipts_due(max_rows: int = 5) -> Json:
         due = []
         for _, is_buy, row_id in sorted(done):
             got = (buy_receipt(row_id) if is_buy else receipt(row_id))["receipt"]
-            if has_posts and conn.execute("SELECT 1 FROM x_posts WHERE instr(text, ?) > 0", (got["signature"],)).fetchone():
+            sig = got.get("signature")
+            if sig and has_posts and conn.execute("SELECT 1 FROM x_posts WHERE instr(text, ?) > 0", (sig,)).fetchone():
                 continue
             due.append(got)
     finally:
@@ -342,7 +360,19 @@ def _x402(days: int, since: float, mint: str) -> Json:
         if record.get("status") != "settled" or at is None or at < since:
             continue
         if record.get("asset") == mint:
-            total += int(record.get("amountAtomic") or 0)
+            raw_amt = record.get("amountAtomic")
+            if raw_amt in (None, "", 0, "0"):
+                atomic = 0
+            elif isinstance(raw_amt, bool) or (isinstance(raw_amt, float) and not math.isfinite(raw_amt)):
+                raise hand.HandError("x402 payment has an invalid amountAtomic")
+            else:
+                try:
+                    atomic = int(raw_amt)
+                except (TypeError, ValueError) as exc:
+                    raise hand.HandError("x402 payment has an invalid amountAtomic") from exc
+            if atomic < 0:
+                raise hand.HandError("x402 payment has a negative amountAtomic")
+            total += atomic
             count += 1
         else:
             other += 1
@@ -362,21 +392,28 @@ def cost_parts(days: int) -> Json:
     formats this; `accounts` (the weekly page, accounts.py) adds it up in
     cents, so both read the same numbers."""
     since = hand.now() - days * store.DAY
+    if isinstance(days, bool) or not isinstance(days, (int, float)) or not math.isfinite(days) or days < 0:
+        raise hand.HandError("days must be a non-negative number")
     out: Json = {"days": days, "since": since, "complete": True}
     try:
         report = hand.core("cost_report", {"days": days})
         totals = report.get("totals") if isinstance(report, Mapping) else None
         totals = totals if isinstance(totals, Mapping) else {}
+        cost_usd = float(totals.get("cost_usd") or 0.0)
+        charged_usd = float(totals.get("charged_usd") or 0.0)
+        estimated_usd = float(totals.get("estimated_usd") or 0.0)
+        if not (math.isfinite(cost_usd) and math.isfinite(charged_usd) and math.isfinite(estimated_usd)):
+            raise hand.HandError("cost_report returned a non-finite dollar amount")
         out["models"] = {
-            "micro": round(float(totals.get("cost_usd") or 0.0) * caps.MICRO),
+            "micro": round(cost_usd * caps.MICRO),
             "calls": int(totals.get("calls") or 0),
             "unpriced_calls": int(totals.get("unpriced_calls") or 0),
-            "charged_micro": round(float(totals.get("charged_usd") or 0.0) * caps.MICRO),
-            "estimated_micro": round(float(totals.get("estimated_usd") or 0.0) * caps.MICRO),
+            "charged_micro": round(charged_usd * caps.MICRO),
+            "estimated_micro": round(estimated_usd * caps.MICRO),
         }
         if out["models"]["unpriced_calls"]:
             out["complete"] = False
-    except hand.HandError as exc:
+    except (hand.HandError, TypeError, ValueError, OverflowError) as exc:
         out["models_error"] = str(exc)
         out["complete"] = False
     try:
