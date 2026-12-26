@@ -45,6 +45,24 @@ MAX_SOURCE_BYTES = 25 * 1024 * 1024
 MAX_TEXT = 120
 MAX_PANEL_TEXT = 90
 MODEL = "compositor"
+_SQLITE_MAX_INT = (1 << 63) - 1
+
+
+def _scrub_surrogates(value: Any) -> Any:
+    if isinstance(value, str):
+        return "".join("\ufffd" if 0xD800 <= ord(c) <= 0xDFFF else c for c in value)
+    if isinstance(value, list):
+        return [_scrub_surrogates(v) for v in value]
+    if isinstance(value, dict):
+        return {_scrub_surrogates(k): _scrub_surrogates(v) for k, v in value.items()}
+    return value
+
+
+def _alt(body: Any) -> str | None:
+    alt = assets.alt_text(body)
+    if alt is not None and any(0xD800 <= ord(c) <= 0xDFFF or not c.isprintable() for c in alt):
+        raise hand.Refused("alt carries a control character", rule="alt")
+    return alt
 
 
 def _setting_cap() -> int:
@@ -92,10 +110,9 @@ def _open(path: Any) -> tuple[Any, str]:
     if resolved.stat().st_size > MAX_SOURCE_BYTES:
         raise hand.Refused(f"a picture is at most {MAX_SOURCE_BYTES // (1024 * 1024)} MB", rule="source")
     try:
-        image = Image.open(resolved)
-        if getattr(image, "is_animated", False):
-            raise hand.Refused("a meme is drawn on a still, not an animation", rule="source")
-        image.close()
+        with Image.open(resolved) as probe:
+            if getattr(probe, "is_animated", False):
+                raise hand.Refused("a meme is drawn on a still, not an animation", rule="source")
         image = fit.open_checked(resolved)
     except hand.Refused:
         raise
@@ -214,19 +231,22 @@ def caption(body: Any) -> Json:
     if top is None and bottom is None:
         raise hand.Refused("a caption needs words: top, bottom or both", rule="text")
     style = _choice(body, "style", compose.STYLES, "impact")
-    alt = assets.alt_text(body) or f"{'a picture' if style != 'label' else 'a labelled picture'} with the words {_quote(top, bottom)}"
+    alt = _alt(body) or f"{'a picture' if style != 'label' else 'a labelled picture'} with the words {_quote(top, bottom)}"
     image, source = _open(body.get("image"))
     try:
-        result, blocks = compose.caption(image, top, bottom, style)
-    except compose.Unfit as exc:
-        raise _unfit(exc) from None
-    detail = {"style": style, "source": source, "blocks": blocks}
-    prompt = f"{style} caption on {source}: {_quote(top, bottom)}"
-    if hand.dry_run():
-        data, ext = _encode(result, _prefer(source))
-        return {"dry_run": True, "would_make": "meme", "prompt": prompt, "alt": alt, **detail,
-                "size": list(result.size), "bytes": len(data), "format": ext}
-    return _save("meme", prompt, result, _prefer(source), detail, alt)
+        try:
+            result, blocks = compose.caption(image, top, bottom, style)
+        except compose.Unfit as exc:
+            raise _unfit(exc) from None
+        detail = {"style": style, "source": source, "blocks": blocks}
+        prompt = f"{style} caption on {source}: {_quote(top, bottom)}"
+        if hand.dry_run():
+            data, ext = _encode(result, _prefer(source))
+            return {"dry_run": True, "would_make": "meme", "prompt": prompt, "alt": alt, **detail,
+                    "size": list(result.size), "bytes": len(data), "format": ext}
+        return _save("meme", prompt, result, _prefer(source), detail, alt)
+    finally:
+        image.close()
 
 
 def comic(body: Any) -> Json:
@@ -242,35 +262,42 @@ def comic(body: Any) -> Json:
     for n, panel in enumerate(panels, 1):
         panel = _only(panel, {"image", "caption"}, f"panel {n}: image, caption?")
         texts.append(words(panel.get("caption"), f"panel {n} caption", MAX_PANEL_TEXT))
-    for panel in panels:
-        image, source = _open(panel.get("image"))
-        images.append(image)
-        sources.append(source)
-    try:
-        result, setting = compose.comic(images, texts, layout, position)
-    except compose.Unfit as exc:
-        raise _unfit(exc) from None
     said = [t for t in texts if t]
-    alt = assets.alt_text(body) or (f"a {len(panels)}-panel comic" + (f" lettered {_quote(*said)}" if said else ""))
-    detail = {"layout": layout, "captions": position, "sources": sources, **setting}
-    prompt = f"{len(panels)}-panel {layout} comic: {_quote(*said) or '(no words)'}"
-    if hand.dry_run():
-        data, ext = _encode(result, "jpg")
-        return {"dry_run": True, "would_make": "comic", "prompt": prompt, "alt": alt, **detail,
-                "size": list(result.size), "bytes": len(data), "format": ext}
-    return _save("comic", prompt, result, "jpg", detail, alt)
+    alt = _alt(body) or (f"a {len(panels)}-panel comic" + (f" lettered {_quote(*said)}" if said else ""))
+    try:
+        for panel in panels:
+            image, source = _open(panel.get("image"))
+            images.append(image)
+            sources.append(source)
+        try:
+            result, setting = compose.comic(images, texts, layout, position)
+        except compose.Unfit as exc:
+            raise _unfit(exc) from None
+        detail = {"layout": layout, "captions": position, "sources": sources, **setting}
+        prompt = f"{len(panels)}-panel {layout} comic: {_quote(*said) or '(no words)'}"
+        if hand.dry_run():
+            data, ext = _encode(result, "jpg")
+            return {"dry_run": True, "would_make": "comic", "prompt": prompt, "alt": alt, **detail,
+                    "size": list(result.size), "bytes": len(data), "format": ext}
+        return _save("comic", prompt, result, "jpg", detail, alt)
+    finally:
+        for opened in images:
+            opened.close()
 
 
 def public(row) -> Json:
     out = assets._public(row)
     try:
-        out["detail"] = json.loads(row["detail"]) if row["detail"] else None
-    except ValueError:
+        raw_detail = row["detail"]
+        out["detail"] = json.loads(raw_detail) if isinstance(raw_detail, str) and raw_detail else None
+    except (ValueError, TypeError):
         out["detail"] = None
-    return out
+    return _scrub_surrogates(out)
 
 
 def listing(limit: int) -> Json:
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= _SQLITE_MAX_INT:
+        raise hand.Refused("limit must be a positive integer", rule="limit")
     conn = assets._db()
     try:
         rows = conn.execute(
@@ -287,11 +314,13 @@ def listing(limit: int) -> Json:
 
 
 def get(asset_id: int) -> Json:
+    if isinstance(asset_id, bool) or not isinstance(asset_id, int) or not 1 <= asset_id <= _SQLITE_MAX_INT:
+        raise hand.Refused(f"no meme or comic {asset_id}", rule="id")
     conn = assets._db()
     try:
         row = conn.execute("SELECT * FROM media_assets WHERE id = ? AND kind IN ('meme', 'comic')", (asset_id,)).fetchone()
         if row is None:
-            raise hand.Refused(f"no meme or comic {asset_id}")
+            raise hand.Refused(f"no meme or comic {asset_id}", rule="id")
         return {"asset": public(row)}
     finally:
         conn.close()
