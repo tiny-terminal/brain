@@ -50,7 +50,8 @@ AMOUNTS = {
 #: The keys this file reads (and bin/doctor checks).
 KEYS = ("SURPLUS_SWEEP", "SURPLUS_ADDRESS", *AMOUNTS)
 
-_EVM = re.compile(r"^0x[0-9a-fA-F]{40}$")
+_EVM = re.compile(r"\A0x[0-9a-fA-F]{40}\Z")
+_ZERO_EVM = "0x" + "0" * 40
 
 
 class SettingsError(Exception):
@@ -103,6 +104,8 @@ def _address(env: Mapping[str, str]) -> str:
         raise SettingsError("SURPLUS_ADDRESS is not set")
     if not _EVM.match(address):
         raise SettingsError("SURPLUS_ADDRESS is an EVM address, 0x and 40 hex digits")
+    if address.lower() == _ZERO_EVM:
+        raise SettingsError("SURPLUS_ADDRESS cannot be the zero address")
     return address
 
 
@@ -140,10 +143,14 @@ def check(env: Mapping[str, str]) -> str:
     """bin/doctor: one line saying what is on, or SettingsError. Off, the keys
     that are set are still checked, so turning it on cannot surprise."""
     if not on(env):
-        for key in AMOUNTS:
-            _amount(env, key)
+        parsed = {key: _amount(env, key) for key in AMOUNTS}
         if _raw(env, "SURPLUS_ADDRESS"):
             _address(env)
+        target = _rail_target(env)
+        if target is not None and parsed["SURPLUS_KEEP_BASE_USD"] < target:
+            raise SettingsError(
+                "SURPLUS_KEEP_BASE_USD must be at least X402_FUND_TARGET_USD while X402_FUND=1, or the top-up and the"
+                " sweep would move the same dollars back and forth")
         return "surplus sweep off"
     found = load(env)
     return (f"surplus sweep on: SOL above {found.keep_sol_raw / LAMPORTS:g} bridged to Base, USDC on Base above"
