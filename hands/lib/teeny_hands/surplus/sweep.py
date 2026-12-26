@@ -97,14 +97,27 @@ def _tell(ref: str, text: str, payload: Mapping[str, Any]) -> None:
 
 
 def _held(balance: Mapping[str, Any], chain: str, asset: str) -> int | None:
+    if not isinstance(balance, Mapping):
+        return None
     if chain == "solana":
         entry = balance.get("sol" if asset == "SOL" else "usdc")
     else:
-        entry = (((balance.get("evm") or {}).get("networks") or {}).get(chain) or {}).get(asset.lower())
-    try:
-        return int(entry["raw"]) if isinstance(entry, Mapping) else None
-    except (KeyError, TypeError, ValueError):
+        evm = balance.get("evm")
+        networks = evm.get("networks") if isinstance(evm, Mapping) else None
+        network = networks.get(chain) if isinstance(networks, Mapping) else None
+        entry = network.get(asset.lower()) if isinstance(network, Mapping) else None
+    if not isinstance(entry, Mapping):
         return None
+    raw = entry.get("raw")
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw if raw >= 0 else None
+    if isinstance(raw, str):
+        text = raw.strip()
+        if text.isascii() and text.isdigit():
+            return int(text)
+    return None
 
 
 def _load() -> tuple[settings.Sweep, Any]:
@@ -155,8 +168,10 @@ def _payout(balance: Mapping[str, Any], found: settings.Sweep, the_caps: Any, co
     if excess < found.min_payout_micro:
         return {"outcome": "nothing", **summary}
     gas = _held(balance, "base", "ETH")
-    if gas is None or gas < found.min_gas_wei:
-        why = (f"Teeny's Base address holds {caps.display(gas or 0, 'ETH')} ETH, under the"
+    if gas is None:
+        return _refused_payout("ETH on Base could not be read, so gas for the USDC transfer cannot be verified", "gas", summary)
+    if gas < found.min_gas_wei:
+        why = (f"Teeny's Base address holds {caps.display(gas, 'ETH')} ETH, under the"
                f" {caps.display(found.min_gas_wei, 'ETH')} SURPLUS_MIN_GAS_ETH a USDC transfer needs for gas")
         return _refused_payout(why, "gas", summary)
     try:
@@ -224,7 +239,7 @@ def _bridge(balance: Mapping[str, Any], found: settings.Sweep, the_caps: Any, co
     free = max(0, min(sol - found.keep_sol_raw, sol // 2))
     if free < found.min_bridge_raw:
         return {"outcome": "nothing", **summary}
-    if the_caps.convert_day_micro is None:
+    if the_caps.convert_day_micro is None or the_caps.convert_day_micro <= 0:
         return _refused_bridge(f"{caps.CONVERT_PER_DAY} is not set, so the wallet bridges nothing", "caps", summary)
     conn = store.db()
     try:
@@ -321,6 +336,8 @@ def sweep(core: Core = hand.core) -> Json:
 
 
 def runs(max_rows: int) -> list[Json]:
+    if isinstance(max_rows, bool) or not isinstance(max_rows, int) or max_rows < 1 or max_rows > 1000:
+        raise hand.HandError("max_rows must be an integer between 1 and 1000")
     from ..wallet import caps
 
     conn = db()
