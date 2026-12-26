@@ -93,6 +93,7 @@ decides without telling: for closing a pile of stale holds at once.
 from __future__ import annotations
 
 import argparse
+import re
 from typing import Any, Mapping
 
 from .. import hand
@@ -371,10 +372,11 @@ def expire_run(args: argparse.Namespace, body: Any) -> Mapping[str, Any]:
         raise hand.Refused(f"expire only closes links holds, not {args.category!r}", rule="expire")
     if args.direction != "outbound":
         raise hand.Refused(f"expire only closes outbound holds, not {args.direction!r}", rule="expire")
-    try:
-        days = int(args.older_than_days)
-    except (TypeError, ValueError):
-        raise hand.Refused(f"--older-than-days must be a whole number, not {args.older_than_days!r}", rule="expire")
+    raw_days = args.older_than_days
+    digits = raw_days[1:] if isinstance(raw_days, str) and raw_days.startswith("-") else raw_days
+    if not isinstance(raw_days, str) or not digits or not digits.isascii() or not digits.isdigit():
+        raise hand.Refused(f"--older-than-days must be a whole number, not {raw_days!r}", rule="expire")
+    days = int(raw_days)
     if not 3 <= days <= 365:
         raise hand.Refused("--older-than-days must be 3..365", rule="expire")
     return holds.expire_stale(args.category, args.direction, days, dry_run=args.dry_run)
@@ -390,10 +392,23 @@ def links_list(args: argparse.Namespace, body: Any) -> Mapping[str, Any]:
     return {"links": holds.approved_link_rows()}
 
 
+_ALLOWLIST_HOST = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+
+
 def links_approve(args: argparse.Namespace, body: Any) -> Mapping[str, Any]:
     entry = args.entry.strip().lower()
+    for scheme in ("https://", "http://"):
+        if entry.startswith(scheme):
+            entry = entry[len(scheme):]
+            break
+    try:
+        entry.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise hand.HandError("give a host, or host/path, to allow") from exc
+    if any(ch.isspace() for ch in entry) or any(ch in entry for ch in ("?", "#", "@")):
+        raise hand.HandError("give a host, or host/path, to allow")
     parsed = parse_allowlist([entry])
-    if not parsed or not parsed[0].host:
+    if not parsed or not _ALLOWLIST_HOST.match(parsed[0].host):
         raise hand.HandError("give a host, or host/path, to allow")
     holds.allow_link(entry, None)
     gate.refresh_approved_links()
@@ -406,11 +421,20 @@ def repeats_count(args: argparse.Namespace, body: Any) -> Mapping[str, Any]:
     return repeats.count(args.days)
 
 
-def _days(value: str) -> int:
-    days = int(value)
-    if not 1 <= days <= 365:
-        raise argparse.ArgumentTypeError("--days is 1..365")
-    return days
+def _bounded(low: int, high: int, what: str):
+    def parse(value: str) -> int:
+        digits = value[1:] if low < 0 and value.startswith("-") else value
+        if not digits or not digits.isascii() or not digits.isdigit():
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        number = int(value)
+        if not low <= number <= high:
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        return number
+
+    return parse
+
+
+_days = _bounded(1, 365, "--days")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -429,26 +453,26 @@ def parser() -> argparse.ArgumentParser:
     holds_p = verbs.add_parser("holds").add_subparsers(dest="action")
     listing = holds_p.add_parser("list")
     listing.add_argument("--status", choices=holds.STATUSES)
-    listing.add_argument("--limit", type=int)
+    listing.add_argument("--limit", type=_bounded(1, 10_000, "--limit"))
     listing.set_defaults(handler=holds_list)
     for decision, name in (("approved", "approve"), ("rejected", "reject")):
         review = holds_p.add_parser(name)
-        review.add_argument("id", type=int)
+        review.add_argument("id", type=_bounded(1, (1 << 63) - 1, "ID"))
         review.add_argument("--note")
         review.add_argument("--quiet", action="store_true", help="decide without telling the drafter")
         review.set_defaults(handler=_review(decision))
     release = holds_p.add_parser("release")
-    release.add_argument("id", type=int)
+    release.add_argument("id", type=_bounded(1, (1 << 63) - 1, "ID"))
     release.add_argument("--note")
     release.add_argument("--quiet", action="store_true", help="release without telling the drafter")
     release.set_defaults(handler=holds_release)
 
     review_p = verbs.add_parser("review")
-    review_p.add_argument("--limit", type=int, default=10)
+    review_p.add_argument("--limit", type=_bounded(1, 1_000, "--limit"), default=10)
     review_p.set_defaults(handler=review_run)
     reviews_p = verbs.add_parser("reviews")
     reviews_p.add_argument("--sampled", action="store_true", help="only the releases queued for the operator to read")
-    reviews_p.add_argument("--limit", type=int, default=100)
+    reviews_p.add_argument("--limit", type=_bounded(1, 10_000, "--limit"), default=100)
     reviews_p.set_defaults(handler=reviews_list)
     verbs.add_parser("rescreen").set_defaults(handler=rescreen_run)
 
