@@ -17,6 +17,7 @@ cannot undo a later unfollow.
 
 from __future__ import annotations
 
+import math
 from datetime import datetime
 from typing import Any, Iterable, Mapping
 
@@ -43,8 +44,16 @@ CREATE TABLE IF NOT EXISTS x_follows (
 """
 
 
+MIN_I64 = -(1 << 63)
+MAX_I64 = (1 << 63) - 1
+
+
 def _db():
     return open_db(SCHEMA)
+
+
+def _utf8(value: str) -> str:
+    return value.encode("utf-8", "replace").decode("utf-8")
 
 
 def _epoch(stamp: Any) -> float | None:
@@ -53,13 +62,26 @@ def _epoch(stamp: Any) -> float | None:
         return None
     try:
         parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-    except ValueError:
+        ts = parsed.timestamp() if parsed.tzinfo else None
+    except (ValueError, OverflowError, OSError):
         return None
-    return parsed.timestamp() if parsed.tzinfo else None
+    return ts if ts is not None and math.isfinite(ts) else None
 
 
 def _int(value: Any) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if 0 <= value <= MAX_I64 else None
+
+
+def _finite_at(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        ts = float(value)
+    except OverflowError:
+        return None
+    return ts if math.isfinite(ts) else None
 
 
 def _user(side: Any) -> Mapping[str, Any]:
@@ -87,13 +109,18 @@ def from_delivery(delivery: Any, me_id: str) -> list[Json]:
     payload = data.get("payload") if isinstance(data.get("payload"), Mapping) else {}
     source, target = _user(payload.get("source")), _user(payload.get("target"))
     follower, followed = source.get("id"), target.get("id")
+    if isinstance(follower, bool) or isinstance(followed, bool):
+        return []
     if not follower or str(followed) != me_id or str(follower) == me_id:
         return []
-    event: Json = {"kind": data["event_type"], "userId": str(follower), "at": _epoch(data.get("created_at")) or hand.now()}
+    ep = _epoch(data.get("created_at"))
+    event: Json = {"kind": data["event_type"], "userId": _utf8(str(follower)), "at": ep if ep is not None else hand.now()}
     metrics = source.get("public_metrics") if isinstance(source.get("public_metrics"), Mapping) else {}
+    username = _utf8(source["username"]) if isinstance(source.get("username"), str) and source["username"] else None
+    created_at = _utf8(source["created_at"]) if isinstance(source.get("created_at"), str) and source["created_at"] else None
     for key, value in (
-        ("username", source.get("username")),
-        ("createdAt", source.get("created_at")),
+        ("username", username),
+        ("createdAt", created_at),
         ("followers", _int(metrics.get("followers_count"))),
         ("verified", source.get("verified") if isinstance(source.get("verified"), bool) else None),
     ):
@@ -110,13 +137,25 @@ def record(events: Iterable[Mapping[str, Any]]) -> dict[str, int]:
     try:
         now = hand.now()
         for event in events:
-            at = float(event["at"])
+            if not isinstance(event, Mapping) or event.get("kind") not in EVENTS:
+                continue
+            raw_uid = event.get("userId")
+            if isinstance(raw_uid, bool) or raw_uid is None or not str(raw_uid).strip():
+                continue
+            uid = _utf8(str(raw_uid).strip())
+            at = _finite_at(event.get("at"))
+            if at is None:
+                continue
             following = event["kind"] == FOLLOW
-            row = conn.execute("SELECT event_at FROM x_follows WHERE user_id = ?", (event["userId"],)).fetchone()
-            if row is not None and row["event_at"] >= at:
+            row = conn.execute("SELECT event_at FROM x_follows WHERE user_id = ?", (uid,)).fetchone()
+            prev_at = _finite_at(row["event_at"]) if row is not None else None
+            if prev_at is not None and prev_at >= at:
                 counts["stale"] += 1
                 continue
-            verified = event.get("verified")
+            verified = event.get("verified") if isinstance(event.get("verified"), bool) else None
+            uname = _utf8(event["username"]) if isinstance(event.get("username"), str) and event["username"] else None
+            ucreated = _utf8(event["createdAt"]) if isinstance(event.get("createdAt"), str) and event["createdAt"] else None
+            followers = _int(event.get("followers"))
             conn.execute(
                 "INSERT INTO x_follows (user_id, username, followed_at, unfollowed_at, event_at, user_created_at,"
                 " followers, verified, updated_at) VALUES (?,?,?,?,?,?,?,?,?)"
@@ -130,13 +169,13 @@ def record(events: Iterable[Mapping[str, Any]]) -> dict[str, int]:
                 "  verified = COALESCE(excluded.verified, verified),"
                 "  updated_at = excluded.updated_at",
                 (
-                    event["userId"],
-                    event.get("username"),
+                    uid,
+                    uname,
                     at if following else None,
                     None if following else at,
                     at,
-                    event.get("createdAt"),
-                    event.get("followers"),
+                    ucreated,
+                    followers,
                     None if verified is None else int(verified),
                     now,
                 ),
@@ -152,7 +191,7 @@ def follow_state(user_ids: Iterable[str]) -> dict[str, bool | None]:
     True (its last event was a follow), False (an unfollow), None (no event
     seen: it followed before the subscription, or never). Reads nothing from
     X; hands/giveaway asks `hands/x users` only about the None ones."""
-    ids = [str(i) for i in user_ids if i]
+    ids = [_utf8(str(i)) for i in user_ids if i and not isinstance(i, bool)]
     state: dict[str, bool | None] = {i: None for i in ids}
     if not ids:
         return state
