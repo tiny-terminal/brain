@@ -35,9 +35,13 @@ def home() -> Path:
     return hand.state_dir() / HOME
 
 
+def _valid_segment(name: object) -> bool:
+    return isinstance(name, str) and name not in ("", ".", "..") and "/" not in name and "\x00" not in name
+
+
 def _step(parent: int, name: str) -> int:
     """NAME under the folder PARENT is open on, as a real folder's descriptor."""
-    if name in ("", ".", "..") or "/" in name:
+    if not _valid_segment(name):
         raise HomeError(f"not a folder name: {name!r}")
     try:
         found = os.stat(name, dir_fd=parent, follow_symlinks=False)
@@ -91,8 +95,13 @@ def ensure(*parts: str) -> Path:
 
 def write(parts: tuple[str, ...], name: str, text: str, mode: int = 0o644) -> Path:
     """Writes TEXT whole to state/home/<parts...>/NAME; never through a link."""
-    if name in ("", ".", "..") or "/" in name:
+    if not _valid_segment(name):
         raise HomeError(f"not a file name: {name!r}")
+    if isinstance(mode, bool) or not isinstance(mode, int) or not (0 <= mode <= 0o777):
+        raise HomeError(f"invalid file mode: {mode!r}")
+    if not isinstance(text, str):
+        raise HomeError("text must be a string")
+    safe_text = text.encode("utf-8", "replace").decode("utf-8")
     folder = _open(parts)
     tmp = f".{name}.{secrets.token_hex(8)}.tmp"
     try:
@@ -100,7 +109,7 @@ def write(parts: tuple[str, ...], name: str, text: str, mode: int = 0o644) -> Pa
         try:
             os.fchmod(fd, mode)
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(text)
+                fh.write(safe_text)
             os.rename(tmp, name, src_dir_fd=folder, dst_dir_fd=folder)
         except BaseException:
             try:
@@ -146,7 +155,7 @@ def head(parts: tuple[str, ...], name: str, most: int = HEAD_BYTES) -> str | Non
     """The first MOST bytes of a plain file state/home/<parts...>/NAME as
     text; None when it is not there or not a plain file. Never through a
     link, and a FIFO left there opens at once and is refused."""
-    if name in ("", ".", "..") or "/" in name:
+    if not _valid_segment(name) or isinstance(most, bool) or not isinstance(most, int) or most < 0:
         return None
     try:
         folder = _folder(parts)
@@ -172,7 +181,7 @@ def move(src: tuple[str, ...], dst: tuple[str, ...], name: str) -> bool:
     """Moves the plain file NAME from state/home/<src...> to <dst...>, never
     through a link and never over a file already there. False when there
     is nothing plain to move or the name is taken."""
-    if name in ("", ".", "..") or "/" in name:
+    if not _valid_segment(name):
         raise HomeError(f"not a file name: {name!r}")
     here = _open(src)
     try:
@@ -205,16 +214,24 @@ def prune(parts: tuple[str, ...], keep: set[str], suffix: str) -> list[str]:
     """Removes from state/home/<parts...> every entry named *SUFFIX that is
     not in KEEP and is not a folder; never through a link. Answers the names
     it removed."""
+    if not isinstance(suffix, str) or not suffix or "/" in suffix or "\x00" in suffix:
+        raise HomeError(f"invalid prune suffix: {suffix!r}")
     folder = _open(parts)
     removed: list[str] = []
     try:
         for name in sorted(os.listdir(folder)):
             if not name.endswith(suffix) or name in keep:
                 continue
-            found = os.stat(name, dir_fd=folder, follow_symlinks=False)
+            try:
+                found = os.stat(name, dir_fd=folder, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
             if stat.S_ISDIR(found.st_mode):
                 continue
-            os.unlink(name, dir_fd=folder)
+            try:
+                os.unlink(name, dir_fd=folder)
+            except FileNotFoundError:
+                continue
             removed.append(name)
     except OSError as exc:
         raise HomeError(f"could not tidy {'/'.join((HOME, *parts))} ({exc.strerror or exc})") from None
