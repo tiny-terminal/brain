@@ -41,11 +41,14 @@ _MESSAGE_CHARS = 200
 #: The most of a job's log that is kept, and how many times that is read.
 MAX_LOG_BYTES = 2 * 1024 * 1024
 MAX_LOG_CHUNKS = 50
+MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+MAX_ERROR_BYTES = 64 * 1024
+_LOCAL = ("127.0.0.1", "localhost", "::1")
 
 Json = dict[str, Any]
 
-_NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,99})$")
-_OWNER = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+_NAME = re.compile(r"\A[A-Za-z0-9](?:[A-Za-z0-9._-]{0,99})\Z")
+_OWNER = re.compile(r"\A[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\Z")
 
 
 def user() -> str:
@@ -109,7 +112,7 @@ def where(path: str) -> str:
 def _message(body: bytes) -> str | None:
     try:
         parsed = json.loads(body)
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
         return None
     if isinstance(parsed, Mapping) and isinstance(parsed.get("message"), str) and parsed["message"].strip():
         return parsed["message"].strip()[:_MESSAGE_CHARS]
@@ -135,11 +138,28 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _validate_base(value: str) -> str:
+    if not isinstance(value, str) or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value) or "?" in value or "#" in value:
+        raise hand.HandError("GITHUB_API_BASE must be https")
+    try:
+        parts = urllib.parse.urlsplit(value)
+        _ = parts.port
+    except ValueError:
+        raise hand.HandError("GITHUB_API_BASE must be https") from None
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    if parts.username is not None or parts.password is not None:
+        raise hand.HandError("GITHUB_API_BASE must be https")
+    if not ((scheme == "https" and host) or (scheme == "http" and host in _LOCAL)):
+        raise hand.HandError("GITHUB_API_BASE must be https")
+    return value.rstrip("/")
+
+
 class GitHubApi:
     """A client for the slice of the GitHub REST API Teeny uses."""
 
     def __init__(self, base: str, token: str) -> None:
-        self._base = base.rstrip("/")
+        self._base = _validate_base(base)
         self._token = token
 
     def __repr__(self) -> str:
@@ -172,17 +192,37 @@ class GitHubApi:
         text = b""
         asked = where(path)
         try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-                text = response.read()
+            with urllib.request.build_opener(_NoRedirect).open(request, timeout=TIMEOUT_SECONDS) as response:
+                chunks: list[bytes] = []
+                total = 0
+                while True:
+                    need = MAX_RESPONSE_BYTES + 1 - total
+                    chunk = response.read(min(65536, need))
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    total += len(chunk)
+                    if total > MAX_RESPONSE_BYTES:
+                        failure = GitHubError(f"GitHub answer for {method} {asked} is over {MAX_RESPONSE_BYTES} bytes",
+                                              None, method, asked)
+                        break
+                if failure is None:
+                    text = b"".join(chunks)
+                    remaining = getattr(response, "length", None)
+                    if isinstance(remaining, int) and not isinstance(remaining, bool) and remaining > 0:
+                        failure = GitHubError(f"GitHub closed the connection early for {method} {asked}",
+                                              None, method, asked)
         except urllib.error.HTTPError as exc:
             try:
-                error_body = exc.read()
-            except OSError:
+                error_body = exc.read(MAX_ERROR_BYTES)
+            except (OSError, http.client.HTTPException):
                 error_body = b""
+            finally:
+                exc.close()
             message = _message(error_body)
             said = f"GitHub {method} {asked} answered {exc.code}"
             failure = GitHubError(f"{said}: {message}" if message else said, exc.code, method, asked)
-        except (urllib.error.URLError, OSError, ValueError) as exc:
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
             failure = GitHubError(
                 f"could not reach GitHub for {method} {asked} ({type(getattr(exc, 'reason', exc)).__name__})",
                 None, method, asked)
@@ -192,7 +232,7 @@ class GitHubApi:
             return {}
         try:
             return json.loads(text)
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, RecursionError):
             raise GitHubError(f"GitHub sent something unreadable for {method} {asked}", None, method, asked) from None
 
     def _path(self, *parts: str) -> str:
