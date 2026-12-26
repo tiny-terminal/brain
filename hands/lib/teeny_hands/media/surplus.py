@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -23,6 +25,33 @@ from .. import hand
 BASE = "https://api.surplusintelligence.ai"
 AGENT = "teeny-hands/1 (+https://github.com/tiny-terminal/brain)"
 _MESSAGE_CHARS = 200
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
+_BAD_URL_CHARS = re.compile(r"[\x00-\x20\x7f]")
+_SQLITE_I64_MAX = (1 << 63) - 1
+
+
+def _scrub(value: Any) -> Any:
+    if isinstance(value, str):
+        return _SURROGATE.sub("\ufffd", value)
+    if isinstance(value, list):
+        return [_scrub(v) for v in value]
+    if isinstance(value, tuple):
+        return [_scrub(v) for v in value]
+    if isinstance(value, dict):
+        return {(_scrub(k) if isinstance(k, str) else k): _scrub(v) for k, v in value.items()}
+    return value
+
+
+def _check_timeout(timeout: float) -> float:
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
+        raise SurplusError("invalid Surplus timeout")
+    return float(timeout)
+
+
+def _check_limit(limit: int) -> int:
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+        raise SurplusError("invalid Surplus byte limit")
+    return limit
 
 
 class SurplusError(hand.HandError):
@@ -52,8 +81,8 @@ def _message(raw: bytes) -> tuple[str | None, Any]:
     if isinstance(error, dict):
         error = error.get("message") or error.get("code") or error.get("type")
     if isinstance(error, str):
-        return error.split(" Unusual bug?")[0][:_MESSAGE_CHARS], parsed
-    return None, parsed
+        return _SURROGATE.sub("\ufffd", error).split(" Unusual bug?")[0][:_MESSAGE_CHARS], _scrub(parsed)
+    return None, _scrub(parsed)
 
 
 class Surplus:
@@ -65,13 +94,19 @@ class Surplus:
         return "Surplus()"
 
     def _request(self, method: str, path: str, body: Any = None, timeout: float = 60.0, headers: dict | None = None):
+        timeout = _check_timeout(timeout)
+        if not isinstance(path, str) or not path.startswith("/") or path.startswith("//") or _BAD_URL_CHARS.search(path):
+            raise SurplusError("invalid Surplus request path")
         if not self._key:
             raise hand.HandError("SURPLUS_API_KEY is not set in secrets/teeny.env")
         all_headers = {"accept": "application/json", "user-agent": AGENT, "authorization": f"Bearer {self._key}"}
         all_headers.update(headers or {})
         data = None
         if body is not None:
-            data = json.dumps(body).encode()
+            try:
+                data = json.dumps(_scrub(body), allow_nan=False).encode("utf-8")
+            except (TypeError, ValueError):
+                raise SurplusError("Surplus request body is not valid JSON") from None
             all_headers["content-type"] = "application/json"
         return urllib.request.Request(self._base + path, data=data, headers=all_headers, method=method), timeout
 
@@ -94,7 +129,7 @@ class Surplus:
         if not raw:
             return {}
         try:
-            return json.loads(raw)
+            return _scrub(json.loads(raw))
         except ValueError:
             raise SurplusError("Surplus sent something unreadable") from None
 
@@ -105,6 +140,7 @@ class Surplus:
         bytes, and what Surplus billed for it (its x-si-buyer-cost-micro
         header, None when absent). `fields` and `file` (name, bytes, type)
         make it a multipart upload instead of a JSON body."""
+        limit = _check_limit(limit)
         if fields is not None or file is not None:
             request, timeout = self._request("POST", path, None, timeout, {"accept": "*/*"})
             boundary = "teeny" + uuid.uuid4().hex
@@ -138,36 +174,61 @@ class Surplus:
     def download(self, path_or_url: str, limit: int, timeout: float = 120.0) -> bytes:
         """An artifact: on Surplus's host with the key; a redirect it answers
         is followed once, to wherever it points, without the key."""
+        limit = _check_limit(limit)
+        timeout = _check_timeout(timeout)
+        if not isinstance(path_or_url, str) or not path_or_url or _BAD_URL_CHARS.search(path_or_url):
+            raise SurplusError("invalid Surplus download URL")
         parsed = urllib.parse.urlparse(path_or_url)
         own = urllib.parse.urlparse(self._base)
-        if parsed.scheme and parsed.netloc and parsed.netloc != own.netloc:
-            return _fetch(urllib.request.Request(path_or_url, headers={"user-agent": AGENT}), limit, timeout)
-        path = parsed.path if parsed.scheme else path_or_url
+        if parsed.scheme or parsed.netloc:
+            if parsed.netloc == own.netloc and parsed.scheme == own.scheme:
+                path = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+            else:
+                if parsed.scheme != "https" or not parsed.netloc:
+                    raise SurplusError("Surplus download URL is not https")
+                return _fetch(urllib.request.Request(path_or_url, headers={"user-agent": AGENT}), limit, timeout)
+        else:
+            path = path_or_url
         request, timeout = self._request("GET", path, None, timeout, {"accept": "*/*"})
         try:
             return _fetch(request, limit, timeout)
         except _Redirect as moved:
-            if not moved.location.startswith("https://"):
+            target = urllib.parse.urlparse(moved.location)
+            if target.scheme != "https" or not target.netloc or _BAD_URL_CHARS.search(moved.location):
                 raise SurplusError("Surplus redirected the download somewhere that is not https") from None
             return _fetch(urllib.request.Request(moved.location, headers={"user-agent": AGENT}), limit, timeout)
 
 
 def _billed(header: str | None) -> int | None:
-    try:
-        return int(header) if header is not None else None
-    except ValueError:
+    if not isinstance(header, str):
         return None
+    text = header.strip()
+    if not text or not text.isascii() or not text.isdigit():
+        return None
+    value = int(text)
+    return value if 0 <= value <= _SQLITE_I64_MAX else None
+
+
+def _safe_header_token(value: str) -> str:
+    clean = _SURROGATE.sub("\ufffd", str(value))
+    return clean.replace("\r", "").replace("\n", "").replace("\x00", "").replace('"', "%22")
 
 
 def _multipart(boundary: str, fields: dict[str, str], file: tuple[str, bytes, str] | None) -> bytes:
     parts: list[bytes] = []
     for name, value in fields.items():
-        parts.append(f'--{boundary}\r\ncontent-disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
+        safe_name = _safe_header_token(name)
+        safe_val = _SURROGATE.sub("\ufffd", str(value))
+        parts.append(
+            f'--{boundary}\r\ncontent-disposition: form-data; name="{safe_name}"\r\n\r\n{safe_val}\r\n'.encode("utf-8")
+        )
     if file is not None:
         name, data, kind = file
-        parts.append(f'--{boundary}\r\ncontent-disposition: form-data; name="file"; filename="{name}"\r\n'
-                     f"content-type: {kind}\r\n\r\n".encode() + data + b"\r\n")
-    parts.append(f"--{boundary}--\r\n".encode())
+        safe_file = _safe_header_token(name)
+        safe_kind = _safe_header_token(kind)
+        parts.append(f'--{boundary}\r\ncontent-disposition: form-data; name="file"; filename="{safe_file}"\r\n'
+                     f"content-type: {safe_kind}\r\n\r\n".encode("utf-8") + data + b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode("utf-8"))
     return b"".join(parts)
 
 
@@ -182,7 +243,7 @@ def _whole(response, limit: int) -> bytes:
     raising, so a truncated picture or track would pass as whole."""
     data = response.read(limit + 1)
     expected = response.headers.get("content-length")
-    if expected and expected.isdigit() and len(data) <= limit and len(data) < int(expected):
+    if expected and expected.isascii() and expected.isdigit() and len(data) <= limit and len(data) < int(expected):
         raise http.client.IncompleteRead(data, int(expected) - len(data))
     return data
 
