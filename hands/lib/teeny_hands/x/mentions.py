@@ -101,6 +101,11 @@ def _screen(post: Json) -> Any:
 
 #: The note on a mention X will not take a reply to.
 NOT_REPLYABLE = "not replyable: no tag in text"
+#: The note on a mention that is neither a comment on one of the account's
+#: posts nor a direct mention (`posting_rules.addressed`): a $TINY post or a
+#: tag in a pile under somebody else's post. Replying to those got the
+#: account shadow banned, so it is never offered.
+NOT_ADDRESSED = "not addressed: not a direct mention or a comment on my post"
 
 
 def _username() -> str:
@@ -129,6 +134,55 @@ def replyable(conn: sqlite3.Connection, text: Any, conversation_id: Any = None, 
                for i in mine) if mine else False
 
 
+def _stored(post: Any) -> dict:
+    if isinstance(post, str):
+        try:
+            post = json.loads(post)
+        except ValueError:
+            post = None
+    return post if isinstance(post, dict) else {}
+
+
+def addressed(conn: sqlite3.Connection, text: Any, conversation_id: Any = None, post_id: Any = None, post: Any = None) -> bool:
+    """Whether the reply gate (`posting_rules.check_engaged_first`) would take
+    a reply to this mention as one the account makes, judged from the ledger
+    alone (no X read): a direct mention (`posting_rules.direct_mention`), or a
+    comment under one of its own posts (it replies to the account, or the
+    ledger has the post it answers, quotes or sits under). Always true with
+    `X_REPLY_DIRECT_ONLY=0`."""
+    stored = _stored(post)
+    target = {**stored, "id": post_id, "text": text}
+    if rules.tagged_reply_allowed(target, _username()):
+        return True
+    me = _account_id(conn)
+    if me and str(stored.get("inReplyToUserId") or "") == str(me):
+        return True
+    ids = {str(i) for i in (stored.get("inReplyToId"), stored.get("quotedId")) if i}
+    if conversation_id and str(conversation_id) != str(post_id or ""):
+        ids.add(str(conversation_id))
+    return any(conn.execute("SELECT 1 FROM x_posts WHERE id = ?", (i,)).fetchone() for i in ids)
+
+
+def _account_id(conn: sqlite3.Connection) -> str | None:
+    """The account's own user id as `hands/x profile` last stored it, or
+    None: the ledger then decides alone whether a mention is under one of its
+    posts."""
+    try:
+        row = conn.execute("SELECT user_id FROM x_profile WHERE lower(handle) = lower(?)", (_username(),)).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    return row["user_id"] if row and row["user_id"] else None
+
+
+def _skip_note(conn: sqlite3.Connection, text: Any, conversation_id: Any, post_id: Any, post: Any) -> str | None:
+    """Why a mention is never offered, or None when it may be."""
+    if not replyable(conn, text, conversation_id, post_id, post):
+        return NOT_REPLYABLE
+    if not addressed(conn, text, conversation_id, post_id, post):
+        return NOT_ADDRESSED
+    return None
+
+
 def skip_unreplyable(conn: sqlite3.Connection | None = None) -> Mapping[str, Any]:
     """Marks `offered` mentions that can never be replied to `skipped` (note
     `NOT_REPLYABLE`) and closes their waiting stimuli, so the backlog shows
@@ -140,11 +194,12 @@ def skip_unreplyable(conn: sqlite3.Connection | None = None) -> Mapping[str, Any
     conn = conn or _db()
     skipped = 0
     for row in conn.execute("SELECT id, text, conversation_id, post FROM x_mentions WHERE status = 'offered'").fetchall():
-        if replyable(conn, row["text"], row["conversation_id"], row["id"], row["post"]):
+        note = _skip_note(conn, row["text"], row["conversation_id"], row["id"], row["post"])
+        if note is None:
             continue
         stimuli.close("x", row["id"])
         cur = conn.execute("UPDATE x_mentions SET status = 'skipped', note = ?, updated_at = ? WHERE id = ? AND status = 'offered'",
-                           (NOT_REPLYABLE, hand.now(), row["id"]))
+                           (note, hand.now(), row["id"]))
         skipped += cur.rowcount
     return {"skipped": skipped}
 
@@ -335,9 +390,10 @@ def ingest(max_results: int | None = None, offer: bool = True, x: XApi | None = 
                     conn.execute("UPDATE x_mentions SET status = 'skipped', note = 'drop entry', updated_at = ? WHERE id = ?",
                                  (hand.now(), post["id"]))
                     continue
-                if not replyable(conn, post.get("text"), pending["conversation_id"], post.get("id"), post):
+                note = _skip_note(conn, post.get("text"), pending["conversation_id"], post.get("id"), post)
+                if note is not None:
                     conn.execute("UPDATE x_mentions SET status = 'skipped', note = ?, updated_at = ? WHERE id = ?",
-                                 (NOT_REPLYABLE, hand.now(), post["id"]))
+                                 (note, hand.now(), post["id"]))
                     continue
                 try:
                     _offer(post)

@@ -14,8 +14,8 @@
 id = "x-reply"
 display_name = "Teeny (X replies)"
 when_to_use = "Drafts one X reply as strict JSON for bin/x-replies, in the session of its conversation. Not a chat delegate."
-# High: one line, in the voice; the guard and the voice check catch what goes too far.
-temperature = 1.0
+# 0.6, not 1.0: at 1.0 replies rambled, a second clause tacked onto every line.
+temperature = 0.6
 # 2, not 1: see teeny-mentions.toml (bin/lib/agent_check.py NO_TOOLS_MAX_ITERATIONS).
 max_iterations = 2
 sandbox_mode = "read_only"
