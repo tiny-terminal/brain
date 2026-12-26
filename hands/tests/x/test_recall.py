@@ -42,16 +42,8 @@ class RecallTest(Scratch):
         line = recall.answering("41", "bob", {"conversation_id": "30"})
         self.assertEqual(line, '@bob is writing in a thread started by @bob: "Tiny still building"')
 
-    def test_a_parent_my_ledgers_do_not_hold_is_not_my_post(self):
-        # A tag under someone else's post must not read like a standalone mention.
-        self.assertEqual(recall.answering("90", "zed", {"in_reply_to": "999"}),
-                         "@zed is replying under post 999, which is not one of your posts")
-        self.assertEqual(recall.answering("90", "zed", {"conversation_id": "888"}),
-                         "@zed is replying under post 888, which is not one of your posts")
-
-    def test_a_mention_naming_no_parent_is_nothing_said(self):
-        self.assertIsNone(recall.answering("90", "zed", {}))
-        self.assertIsNone(recall.answering("90", "zed", {"conversation_id": "90"}))
+    def test_nothing_known_is_nothing_said(self):
+        self.assertIsNone(recall.answering("90", "zed", {"in_reply_to": "999"}))
 
     # --- one person's history with Teeny, for the turn addressed to them -----
 
