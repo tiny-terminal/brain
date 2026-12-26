@@ -33,6 +33,7 @@ submission, a message), so nothing reaches the mind twice.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from typing import Any, Iterable, Mapping
 
@@ -87,16 +88,40 @@ def db() -> sqlite3.Connection:
     return conn
 
 
+_UPDATABLE_COLUMNS = frozenset(
+    {
+        "at", "updated_at", "status", "title", "request", "idem", "pay_cents", "total_cents",
+        "bounty_id", "url", "pay_url", "application_id", "hire_id", "conversation_id",
+        "submission_id", "posted_at", "hired_at", "extra_cents", "paid_at", "note", "why",
+    }
+)
+_POS_INT = re.compile(r"[1-9][0-9]{0,12}")
+
+
+def _job_id(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if isinstance(value, str):
+        text = value.strip()
+        if _POS_INT.fullmatch(text):
+            return int(text)
+    return None
+
+
 def row(conn: sqlite3.Connection, job_id: int) -> dict[str, Any] | None:
-    found = conn.execute("SELECT * FROM rent_jobs WHERE id = ?", (job_id,)).fetchone()
+    number = _job_id(job_id)
+    if number is None:
+        return None
+    found = conn.execute("SELECT * FROM rent_jobs WHERE id = ?", (number,)).fetchone()
     return dict(found) if found else None
 
 
 def need(conn: sqlite3.Connection, job_id: Any) -> dict[str, Any]:
-    try:
-        number = int(job_id)
-    except (TypeError, ValueError):
-        raise hand.Refused("job is a rent job's number (hands/rent list)") from None
+    number = _job_id(job_id)
+    if number is None:
+        raise hand.Refused("job is a rent job's number (hands/rent list)")
     found = row(conn, number)
     if found is None:
         raise hand.Refused(f"no rent job #{number}")
@@ -104,6 +129,9 @@ def need(conn: sqlite3.Connection, job_id: Any) -> dict[str, Any]:
 
 
 def update(conn: sqlite3.Connection, job_id: int, **fields: Any) -> None:
+    bad = sorted(set(fields) - _UPDATABLE_COLUMNS)
+    if bad:
+        raise hand.HandError(f"unknown rent_jobs column(s): {', '.join(bad)}")
     fields["updated_at"] = hand.now()
     names = ", ".join(f"{name} = ?" for name in fields)
     conn.execute(f"UPDATE rent_jobs SET {names} WHERE id = ?", (*fields.values(), job_id))
@@ -125,7 +153,9 @@ def charge(conn: sqlite3.Connection, job_id: int, ref: str, cents: int) -> None:
     """Counts CENTS beyond a job's posted total against the day they were
     charged (not the day the job was made), once per REF. Call it in the
     transaction that updates `extra_cents`."""
-    seen(conn, job_id, "charge", ref, {"cents": int(cents)})
+    if isinstance(cents, bool) or not isinstance(cents, int) or cents < 0:
+        raise hand.HandError("cents must be a non-negative integer")
+    seen(conn, job_id, "charge", ref, {"cents": cents})
 
 
 def spent_today(conn: sqlite3.Connection) -> int:
@@ -153,11 +183,19 @@ def spent_since(conn: sqlite3.Connection, start: float) -> int:
 
 def open_jobs(conn: sqlite3.Connection, statuses: Iterable[str] = OPEN) -> list[dict[str, Any]]:
     wanted = tuple(statuses)
+    if not wanted:
+        return []
+    if not all(isinstance(s, str) for s in wanted):
+        raise hand.HandError("statuses must be strings")
     marks = ",".join("?" for _ in wanted)
     return [dict(r) for r in conn.execute(f"SELECT * FROM rent_jobs WHERE status IN ({marks}) ORDER BY id", wanted)]
 
 
 def listing(conn: sqlite3.Connection, status: str | None, limit: int = 50) -> list[dict[str, Any]]:
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+        raise hand.HandError("limit must be an integer between 1 and 1000")
+    if status is not None and not isinstance(status, str):
+        raise hand.HandError("status must be a string")
     if status:
         rows = conn.execute("SELECT * FROM rent_jobs WHERE status = ? ORDER BY id DESC LIMIT ?", (status, limit))
     else:
