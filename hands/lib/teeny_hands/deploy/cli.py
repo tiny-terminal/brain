@@ -16,14 +16,35 @@ from .. import hand
 from . import publish
 
 
+_MAX_NOTE_LEN = 300
+
+
 def _bounded(low: int, high: int, what: str):
     def parse(value: str) -> int:
-        number = int(value)
+        neg = low < 0 and value.startswith("-")
+        digits = value[1:] if neg else value
+        if not digits or not digits.isascii() or not digits.isdigit():
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        if neg and all(ch == "0" for ch in digits):
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        try:
+            number = int(value)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}") from exc
         if not low <= number <= high:
             raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
         return number
 
     return parse
+
+
+def _note(value: str) -> str:
+    if not value.isprintable() or any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F or 0xD800 <= ord(ch) <= 0xDFFF for ch in value):
+        raise argparse.ArgumentTypeError(f"--note is 1..{_MAX_NOTE_LEN} printable characters")
+    text = value.strip()
+    if not text or len(text) > _MAX_NOTE_LEN:
+        raise argparse.ArgumentTypeError(f"--note is 1..{_MAX_NOTE_LEN} printable characters")
+    return text
 
 
 def parser() -> argparse.ArgumentParser:
@@ -39,7 +60,7 @@ def parser() -> argparse.ArgumentParser:
     verb("list", lambda a, _: publish.listing(a.max), "what is published").add_argument("--max", type=_bounded(1, 500, "--max"), default=50)
     down = verb("unpublish", lambda a, _: publish.unpublish(a.site, a.note), "take a site down (operator)")
     down.add_argument("site", metavar="SITE")
-    down.add_argument("--note", required=True)
+    down.add_argument("--note", type=_note, required=True)
     return root
 
 
