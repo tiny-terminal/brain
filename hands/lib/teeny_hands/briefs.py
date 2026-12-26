@@ -69,16 +69,20 @@ Json = dict[str, Any]
 
 def _db():
     conn = hand.open_db(SCHEMA)
-    # A ledger from before surfaces: every brief in it was an X brief.
-    if "surface" not in {r[1] for r in conn.execute("PRAGMA table_info(briefs)")}:
-        try:
-            conn.execute("ALTER TABLE briefs ADD COLUMN surface TEXT NOT NULL DEFAULT 'x'")
-            conn.commit()
-        except sqlite3.OperationalError as exc:
-            if "duplicate column" not in str(exc):
-                raise
-    _widen_surfaces(conn)
-    return conn
+    try:
+        # A ledger from before surfaces: every brief in it was an X brief.
+        if "surface" not in {r[1] for r in conn.execute("PRAGMA table_info(briefs)")}:
+            try:
+                conn.execute("ALTER TABLE briefs ADD COLUMN surface TEXT NOT NULL DEFAULT 'x'")
+                conn.commit()
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc):
+                    raise
+        _widen_surfaces(conn)
+        return conn
+    except BaseException:
+        conn.close()
+        raise
 
 
 def _widen_surfaces(conn: sqlite3.Connection) -> None:
@@ -192,7 +196,8 @@ def post(body: Any) -> Json:
         raise hand.Refused("post needs the brief's id")
     if not isinstance(text, str) or not text.strip():
         raise hand.Refused("post needs the text to post")
-    media_ids = body.get("media_ids") or []
+    raw_media = body.get("media_ids")
+    media_ids = [] if raw_media is None else raw_media
     if not isinstance(media_ids, list) or not all(isinstance(m, str) and m for m in media_ids):
         raise hand.HandError('"media_ids" must be a list of media ids')
     # The brief is what the post is about: its anchor (hands/x refuses a post without one).
@@ -204,28 +209,39 @@ def post(body: Any) -> Json:
             row = conn.execute("SELECT status FROM briefs WHERE id = ?", (brief_id,)).fetchone()
             if row is None or row["status"] != "open":
                 raise hand.Refused(f"brief {brief_id} is not open")
-            done = subprocess.run(
-                [str(_x_hand()), "post"],
-                input=json.dumps(x_body),
-                capture_output=True,
-                text=True,
-                cwd=str(hand.root()),
-                timeout=300,
-            )
             try:
-                result = json.loads(done.stdout.strip().splitlines()[-1]) if done.stdout.strip() else {}
-            except json.JSONDecodeError:
-                result = {"raw": done.stdout[-500:]}
+                done = subprocess.run(
+                    [str(_x_hand()), "post"],
+                    input=json.dumps(x_body),
+                    capture_output=True,
+                    text=True,
+                    cwd=str(hand.root()),
+                    timeout=300,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise hand.HandError("hands/x post timed out") from exc
+            except OSError as exc:
+                raise hand.HandError(f"could not run hands/x: {exc}") from exc
+            try:
+                parsed = json.loads(done.stdout.strip().splitlines()[-1]) if done.stdout.strip() else {}
+            except (json.JSONDecodeError, RecursionError):
+                parsed = {"raw": done.stdout[-500:]}
+            result = parsed if isinstance(parsed, dict) else {"raw": done.stdout[-500:]}
             if done.returncode == 2:
                 raise hand.Refused(result.get("refused") or "hands/x refused the post", brief=brief_id, x=result)
             if done.returncode != 0:
                 raise hand.HandError(f"hands/x post failed: {result.get('error') or done.stderr[-300:]}")
             if result.get("dry_run"):
                 return {"brief": brief_id, "x": result, "marked": False}
+            raw_post_id = result.get("id")
+            post_id = str(raw_post_id).strip() if isinstance(raw_post_id, (str, int)) and not isinstance(raw_post_id, bool) else ""
+            if not post_id:
+                raise hand.HandError("hands/x post exited 0 without returning a post id")
             with hand.transaction(conn):
                 conn.execute(
                     "UPDATE briefs SET status = 'posted', post_id = ?, post_text = ?, done_at = ? WHERE id = ?",
-                    (str(result.get("id") or ""), result.get("text") or text, hand.now(), brief_id),
+                    (post_id, result.get("text") if isinstance(result.get("text"), str) and result.get("text") else text,
+                     hand.now(), brief_id),
                 )
             return {"brief": brief_id, "x": result, "marked": True}
         finally:
