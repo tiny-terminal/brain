@@ -22,14 +22,63 @@ from .. import hand
 from . import fund, search
 
 
+def _valid_utf8(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _ascii_int(what: str):
+    def parse(value: str) -> int:
+        if not isinstance(value, str):
+            raise argparse.ArgumentTypeError(f"{what} is an integer")
+        digits = value[1:] if value.startswith("-") and value != "-0" else value
+        if not digits or not digits.isascii() or not digits.isdigit():
+            raise argparse.ArgumentTypeError(f"{what} is an integer")
+        try:
+            return int(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{what} is an integer") from None
+
+    return parse
+
+
 def _bounded(low: int, high: int, what: str):
     def parse(value: str) -> int:
-        number = int(value)
+        if not isinstance(value, str):
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        digits = value[1:] if low < 0 and value.startswith("-") and value != "-0" else value
+        if not digits or not digits.isascii() or not digits.isdigit():
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        try:
+            number = int(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}") from None
         if not low <= number <= high:
             raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
         return number
 
     return parse
+
+
+def _clean_query(query: str) -> str:
+    if not isinstance(query, str) or any(
+        (ord(ch) < 0x20 and ch not in (" ", "\t")) or 0x7F <= ord(ch) <= 0x9F for ch in query
+    ):
+        raise hand.Refused("the query must not contain control characters", rule="query")
+    return query
+
+
+def _clean_urls(urls: list[str]) -> list[str]:
+    for raw in urls:
+        trimmed = raw.strip() if isinstance(raw, str) else ""
+        if any(ch.isspace() or ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in trimmed):
+            raise hand.Refused("each url is an http(s) URL without whitespace or control characters", rule="urls")
+    return urls
 
 
 def parser() -> argparse.ArgumentParser:
@@ -46,19 +95,22 @@ def parser() -> argparse.ArgumentParser:
     verb("log", lambda a, _: fund.log(a.max), "paid requests and fund runs, newest first").add_argument(
         "--max", type=_bounded(1, 500, "--max"), default=20)
 
-    s = verb("search", lambda a, _: search.search(a.query, a.n, a.type, a.contents), "web search through Exa, paid over x402")
+    s = verb("search", lambda a, _: search.search(_clean_query(a.query), a.n, a.type, a.contents), "web search through Exa, paid over x402")
     s.add_argument("query", metavar="QUERY")
-    s.add_argument("--n", type=int, default=5)
+    s.add_argument("--n", type=_ascii_int("--n"), default=5)
     s.add_argument("--type", choices=search.TYPES, default="auto")
     s.add_argument("--contents", choices=search.CONTENTS, default="text")
-    verb("contents", lambda a, _: search.contents(a.urls), "the text of up to ten pages, through Exa").add_argument(
+    verb("contents", lambda a, _: search.contents(_clean_urls(a.urls)), "the text of up to ten pages, through Exa").add_argument(
         "urls", metavar="URL", nargs="+")
-    c = verb("crawl", lambda a, _: search.crawl(a.query, a.n, a.scrape), "Firecrawl's x402 search (off by default)")
+    c = verb("crawl", lambda a, _: search.crawl(_clean_query(a.query), a.n, a.scrape), "Firecrawl's x402 search (off by default)")
     c.add_argument("query", metavar="QUERY")
-    c.add_argument("--n", type=int, default=5)
+    c.add_argument("--n", type=_ascii_int("--n"), default=5)
     c.add_argument("--scrape", action="store_true")
     return root
 
 
 def main(argv: list[str]) -> int:
-    return hand.run("x402", parser(), argv)
+    if not isinstance(argv, (list, tuple)) or not all(_valid_utf8(arg) for arg in argv):
+        hand.emit({"ok": False, "error": "bad arguments to hands/x402"})
+        return 1
+    return hand.run("x402", parser(), list(argv))
