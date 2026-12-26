@@ -33,6 +33,7 @@ Reads only. A table that does not exist yet reads as empty.
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
@@ -49,6 +50,25 @@ LINE_CHARS = 320
 AUDIENCE = (("x", "followers"), ("moltbook", "followers"), ("moltbook", "karma"), ("reddit", "karma"))
 
 Json = dict[str, Any]
+
+
+def _finite(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        f = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _valid_day(raw: Any) -> datetime | None:
+    if not isinstance(raw, str) or len(raw) != 10:
+        return None
+    try:
+        return datetime.strptime(raw, "%Y-%m-%d")
+    except ValueError:
+        return None
 
 
 def _tables(conn: sqlite3.Connection) -> set[str]:
@@ -73,21 +93,26 @@ def audience(conn: sqlite3.Connection) -> list[Json]:
         return []
     out = []
     for source, metric in AUDIENCE:
-        latest = conn.execute(
-            "SELECT value, date FROM stats WHERE source = ? AND metric = ? ORDER BY date DESC LIMIT 1", (source, metric)
-        ).fetchone()
-        if latest is None:
+        rows = conn.execute(
+            "SELECT value, date FROM stats WHERE source = ? AND metric = ? ORDER BY date DESC", (source, metric)
+        ).fetchall()
+        valid: list[tuple[str, datetime, float]] = []
+        for r in rows:
+            parsed_day = _valid_day(r["date"])
+            val = _finite(r["value"])
+            if parsed_day is not None and val is not None:
+                valid.append((r["date"], parsed_day, val))
+        if not valid:
             continue
-        item: Json = {"metric": f"{source}.{metric}", "value": _num(latest["value"]), "date": latest["date"]}
-        day = datetime.strptime(latest["date"], "%Y-%m-%d")
+        latest_date, day, latest_val = valid[0]
+        item: Json = {"metric": f"{source}.{metric}", "value": _num(latest_val), "date": latest_date}
         for label, back in (("d1", 1), ("d7", 7)):
             cutoff = (day - timedelta(days=back)).strftime("%Y-%m-%d")
-            before = conn.execute(
-                "SELECT value FROM stats WHERE source = ? AND metric = ? AND date <= ? ORDER BY date DESC LIMIT 1",
-                (source, metric, cutoff),
-            ).fetchone()
-            if before is not None:
-                item[label] = _num(latest["value"] - before["value"])
+            before_val = next((v for d_str, _, v in valid if d_str <= cutoff), None)
+            if before_val is not None:
+                change = _finite(latest_val - before_val)
+                if change is not None:
+                    item[label] = _num(change)
         out.append(item)
     return out
 
@@ -110,12 +135,20 @@ def moltbook_daily(conn: sqlite3.Connection) -> Json:
     """The newest snapshot's moltbook_ledger metrics, with its date; {} before one."""
     if "stats" not in _tables(conn):
         return {}
-    row = conn.execute("SELECT max(date) FROM stats WHERE source = 'moltbook_ledger'").fetchone()
-    if not row or row[0] is None:
+    dates = [
+        r[0]
+        for r in conn.execute("SELECT DISTINCT date FROM stats WHERE source = 'moltbook_ledger' ORDER BY date DESC")
+        if _valid_day(r[0]) is not None
+    ]
+    if not dates:
         return {}
-    values = {r["metric"]: _num(r["value"]) for r in conn.execute(
-        "SELECT metric, value FROM stats WHERE source = 'moltbook_ledger' AND date = ?", (row[0],))}
-    return {"date": row[0], **values}
+    latest_date = dates[0]
+    values: Json = {}
+    for r in conn.execute("SELECT metric, value FROM stats WHERE source = 'moltbook_ledger' AND date = ?", (latest_date,)):
+        val = _finite(r["value"])
+        if isinstance(r["metric"], str) and val is not None:
+            values[r["metric"]] = _num(val)
+    return {"date": latest_date, **values} if values else {}
 
 
 def _daily_line(daily: Json) -> str | None:
@@ -128,10 +161,16 @@ NOT_A_SKIP = ("daily budget spent", "already running")
 
 
 def _at(text: Any) -> float | None:
-    try:
-        return datetime.strptime(str(text), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
-    except ValueError:
+    if not isinstance(text, str) or not text:
         return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            return None
+        ts = parsed.timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+    return ts if math.isfinite(ts) else None
 
 
 def playbooks(since: float) -> list[Json]:
@@ -140,8 +179,12 @@ def playbooks(since: float) -> list[Json]:
     anchor judge made. Unreadable lines are passed over. Most posts first."""
     out = []
     for path in sorted((hand.state_dir() / "act").glob("*/runs.jsonl")):
+        try:
+            content = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
         runs = posts = skips = not_anchored = 0
-        for line in path.read_text(errors="replace").splitlines():
+        for line in content.splitlines():
             try:
                 record = json.loads(line)
             except ValueError:
@@ -153,7 +196,8 @@ def playbooks(since: float) -> list[Json]:
             skipped = record.get("skipped")
             if isinstance(skipped, str) and skipped not in NOT_A_SKIP:
                 skips += 1
-            for action in record.get("actions") or []:
+            actions = record.get("actions")
+            for action in (actions if isinstance(actions, list) else []):
                 if not isinstance(action, dict):
                     continue
                 if action.get("action") == "post" and action.get("status") == "done":
@@ -292,9 +336,11 @@ def by_format(writes: Iterable[Json]) -> list[Json]:
 def rank(writes: Iterable[Json], top: int = TOP) -> tuple[list[Json], list[Json]]:
     """The `top` best writes by result (the newer first on a tie) and the
     `top` worst of the rest, the worst first: a write is never both."""
-    ranked = sorted(writes, key=lambda w: (-w["result"], -w["at"]))
+    if top <= 0:
+        return [], []
+    ranked = sorted(writes, key=lambda w: (-float(_finite(w.get("result")) or 0.0), -float(_finite(w.get("at")) or 0.0)))
     best = ranked[:top]
-    rest = [w for w in ranked if w not in best]
+    rest = ranked[top:]
     return best, list(reversed(rest))[:top]
 
 
@@ -328,6 +374,8 @@ def _surface_line(name: str, days: int, surface: Json) -> str:
 
 
 def board(days: int = 7) -> Json:
+    if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 3650:
+        raise hand.HandError("days must be a whole number from 1 to 3650")
     conn = hand.db()
     try:
         since = hand.now() - days * DAY
