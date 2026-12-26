@@ -16,20 +16,41 @@ through `actions`.
 from __future__ import annotations
 
 import argparse
+import re
 from typing import Any
 
 from .. import hand
 from . import actions, audit, ledger
 
+_ASCII_INT = re.compile(r"\A[0-9]+\Z")
+_REPO_RE = re.compile(r"\A([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)\Z")
+
 
 def _bounded(low: int, high: int, what: str):
     def parse(value: str) -> int:
-        number = int(value)
+        if not isinstance(value, str) or not _ASCII_INT.fullmatch(value):
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        try:
+            number = int(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}") from None
         if not low <= number <= high:
             raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
         return number
 
     return parse
+
+
+def _repo_name(value: str) -> str:
+    if not isinstance(value, str):
+        raise argparse.ArgumentTypeError("repo must be OWNER/REPO")
+    match = _REPO_RE.fullmatch(value)
+    if match is None or len(value) > 140:
+        raise argparse.ArgumentTypeError("repo must be OWNER/REPO")
+    owner, name = match.groups()
+    if owner in (".", "..") or name in (".", ".."):
+        raise argparse.ArgumentTypeError("repo must be OWNER/REPO")
+    return value
 
 
 def parser() -> argparse.ArgumentParser:
@@ -42,10 +63,10 @@ def parser() -> argparse.ArgumentParser:
         return sub
 
     listing = verb("queue", lambda a, _: audit.queue(a.repo, a.max), "open pull requests, audited")
-    listing.add_argument("--repo", default=None, metavar="OWNER/REPO")
+    listing.add_argument("--repo", type=_repo_name, default=None, metavar="OWNER/REPO")
     listing.add_argument("--max", type=_bounded(1, 100, "--max"), default=20)
     one = verb("audit", lambda a, _: audit.audit(a.repo, a.number), "audit one pull request")
-    one.add_argument("repo", metavar="OWNER/REPO")
+    one.add_argument("repo", type=_repo_name, metavar="OWNER/REPO")
     one.add_argument("number", type=_bounded(1, 10**9, "NUMBER"))
     logged = verb("injections", lambda a, _: {"injections": ledger.injections(a.days, a.max)},
                   "prompt-injection attempts logged")
