@@ -52,6 +52,7 @@ MAX_LESSONS = 20
 STALE_DAYS = 5
 #: How long past its deadline an experiment with its posts waits for a verdict.
 GRACE_DAYS = 2
+_MAX_SQLITE_INT = 2**63 - 1
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS experiments (
@@ -84,8 +85,12 @@ def db() -> sqlite3.Connection:
     return hand.open_db(SCHEMA)
 
 
+def _has_surrogate(text: str) -> bool:
+    return any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
+
+
 def _line(value: Any, name: str, most: int) -> str:
-    if not isinstance(value, str) or not " ".join(value.split()):
+    if not isinstance(value, str) or _has_surrogate(value) or not " ".join(value.split()):
         raise hand.HandError(f'"{name}" must be a non-empty string')
     text = " ".join(value.split())
     if len(text) > most:
@@ -94,8 +99,12 @@ def _line(value: Any, name: str, most: int) -> str:
 
 
 def _whole(value: Any, name: str, low: int, high: int) -> int:
-    if isinstance(value, str) and value.strip().isdecimal():
-        value = int(value.strip())
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.isascii() and stripped.isdecimal():
+            if len(stripped) > len(str(high)) + 8:
+                raise hand.HandError(f'"{name}" is a whole number from {low} to {high}')
+            value = int(stripped)
     if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
         raise hand.HandError(f'"{name}" is a whole number from {low} to {high}')
     return value
@@ -121,6 +130,8 @@ def propose(body: Any, source: str | None = None) -> Json:
     """One experiment. Refused with `too_many_open` past MAX_OPEN, and with
     `duplicate` while another open one tests the same format on the same
     surface (its posts would be counted twice)."""
+    if source is not None and (not isinstance(source, str) or _has_surrogate(source)):
+        raise hand.HandError('"source" must be a valid UTF-8 string')
     if not isinstance(body, Mapping):
         raise hand.HandError("stdin must be a JSON object with surface, hypothesis, format, posts and a deadline")
     allowed = {"surface", "hypothesis", "format", "metric", "posts", "deadline", "deadline_days"}
@@ -131,7 +142,10 @@ def propose(body: Any, source: str | None = None) -> Json:
     if surface not in SURFACES:
         raise hand.HandError(f'"surface" is one of {", ".join(SURFACES)}')
     hypothesis = _line(body.get("hypothesis"), "hypothesis", HYPOTHESIS_CHARS)
-    _, tagged = tags.split({"format": body.get("format")})
+    raw_fmt = body.get("format")
+    if not isinstance(raw_fmt, str) or _has_surrogate(raw_fmt):
+        raise hand.HandError('"format" is required: the tag the experiment\'s posts carry')
+    _, tagged = tags.split({"format": raw_fmt})
     if not tagged["format"]:
         raise hand.HandError('"format" is required: the tag the experiment\'s posts carry')
     metric = body.get("metric") or "result"
@@ -272,6 +286,11 @@ def score(exp_id: int | None = None) -> Json:
     """Scores the open experiments (or one) and records the numbers. `due`
     is true once the planned posts are measured or the deadline has passed:
     then it is time to conclude."""
+    if exp_id is not None:
+        if isinstance(exp_id, bool) or not isinstance(exp_id, int) or exp_id < 1:
+            raise hand.HandError('"id" is a positive whole number')
+        if exp_id > _MAX_SQLITE_INT:
+            raise hand.Refused(f"there is no experiment {exp_id}", rule="unknown", id=exp_id)
     conn = db()
     try:
         with hand.transaction(conn):
@@ -335,16 +354,24 @@ def _brief(row: Mapping[str, Any], live: Mapping[str, Any] | None = None) -> Jso
     if live is not None:
         item["due"] = bool(live["enough"] or live["past_deadline"])
     if row["status"] == "concluded":
-        item.update(verdict=row["verdict"], lesson=row["lesson"], concluded=_date(row["concluded_at"]))
+        item.update(
+            verdict=row["verdict"],
+            lesson=row["lesson"],
+            concluded=_date(row["concluded_at"]) if row["concluded_at"] is not None else None,
+        )
     return item
 
 
 def listing(status: str | None = "open", limit: int = 20) -> Json:
     """The experiments, newest first; an open one with its numbers as of
     now (computed, not stored)."""
+    if status is not None and status not in STATUSES:
+        raise hand.HandError(f'"status" is one of {", ".join(STATUSES)}')
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= _MAX_SQLITE_INT:
+        raise hand.HandError('"limit" is a positive whole number')
     conn = db()
     try:
-        where, params = ("WHERE status = ?", (status,)) if status else ("", ())
+        where, params = ("WHERE status = ?", (status,)) if status is not None else ("", ())
         rows = conn.execute(f"SELECT * FROM experiments {where} ORDER BY id DESC LIMIT ?", (*params, limit)).fetchall()
         items = [_brief(r, measure(conn, r) if r["status"] == "open" else None) for r in rows]
     finally:
@@ -354,6 +381,8 @@ def listing(status: str | None = "open", limit: int = 20) -> Json:
 
 def lessons(limit: int = 10) -> Json:
     """What the concluded experiments taught, newest first."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= _MAX_SQLITE_INT:
+        raise hand.HandError('"limit" is a positive whole number')
     conn = db()
     try:
         rows = conn.execute("SELECT * FROM experiments WHERE status = 'concluded' ORDER BY concluded_at DESC, id DESC"
@@ -362,4 +391,4 @@ def lessons(limit: int = 10) -> Json:
         conn.close()
     return {"lessons": [{"id": r["id"], "surface": r["surface"], "format": r["format"], "verdict": r["verdict"],
                          "lesson": r["lesson"], "n": r["n"], "avg": r["avg"], "baseline_avg": r["baseline_avg"],
-                         "concluded": _date(r["concluded_at"])} for r in rows]}
+                         "concluded": _date(r["concluded_at"]) if r["concluded_at"] is not None else None} for r in rows]}
