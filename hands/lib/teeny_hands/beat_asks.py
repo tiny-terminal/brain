@@ -38,6 +38,7 @@ statuses are kept; never anybody else's.
 
 from __future__ import annotations
 
+import math
 import sqlite3
 import sys
 from typing import Any, Mapping
@@ -89,8 +90,22 @@ def _db() -> sqlite3.Connection:
     return hand.open_db(SCHEMA)
 
 
+_I64_MAX = (1 << 63) - 1
+
+
+def _utf8(text: str) -> str:
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
+def _ledger_id(key: str) -> int | None:
+    if not (0 < len(key) <= 20 and key.isascii() and key.isdigit()):
+        return None
+    val = int(key)
+    return val if 0 <= val <= _I64_MAX else None
+
+
 def _about(text: Any) -> str:
-    words = " ".join(str(text or "").split())
+    words = " ".join(_utf8(str(text or "")).split())
     return words if len(words) <= ABOUT_CHARS else words[:ABOUT_CHARS].rstrip() + "..."
 
 
@@ -100,12 +115,18 @@ def record(intent: str, ref: str, about: Any, thread: str | None = None, last: s
     row; answers its id."""
     if intent not in INTENTS:
         raise hand.HandError(f"intent is one of {', '.join(INTENTS)}")
+    if not isinstance(ref, str) or not ref.strip():
+        raise hand.HandError("ref must be a non-empty string")
+    clean_ref = _utf8(ref.strip())
+    clean_thread = _utf8(thread) if isinstance(thread, str) else None
+    clean_last = _utf8(last) if isinstance(last, str) else None
     conn = _db()
     try:
         with hand.transaction(conn):
             conn.execute("INSERT OR IGNORE INTO beat_asks (intent, ref, about, thread, created_at, last)"
-                         " VALUES (?, ?, ?, ?, ?, ?)", (intent, ref, _about(about), thread, hand.now(), last))
-            row = conn.execute("SELECT id FROM beat_asks WHERE intent = ? AND ref = ?", (intent, ref)).fetchone()
+                         " VALUES (?, ?, ?, ?, ?, ?)",
+                         (intent, clean_ref, _about(about), clean_thread, hand.now(), clean_last))
+            row = conn.execute("SELECT id FROM beat_asks WHERE intent = ? AND ref = ?", (intent, clean_ref)).fetchone()
     finally:
         conn.close()
     return int(row[0])
@@ -227,10 +248,10 @@ def refresh() -> list[Json]:
         for row in rows:
             kind, _, key = str(row["ref"]).partition(":")
             try:
-                if kind == "request" and key.isdigit():
-                    last, ended = _request_state(int(key))
-                elif kind == "task" and key.isdigit():
-                    last, ended = _task_state(int(key))
+                if kind == "request" and (lid := _ledger_id(key)) is not None:
+                    last, ended = _request_state(lid)
+                elif kind == "task" and (lid := _ledger_id(key)) is not None:
+                    last, ended = _task_state(lid)
                 elif kind == "pitch":
                     if hand.now() - float(row["created_at"]) < STUDIO_HOURS * 3600:
                         last, ended = "on the studio's desk", None
@@ -281,6 +302,15 @@ def waiting() -> list[Json]:
 
 def closed_since(since: float) -> list[Json]:
     """The asks that ended after SINCE, oldest first."""
+    if isinstance(since, bool) or not isinstance(since, (int, float)):
+        raise hand.HandError("since must be a finite timestamp")
+    try:
+        since_val = float(since)
+    except OverflowError as exc:
+        raise hand.HandError("since is out of range") from exc
+    if not math.isfinite(since_val):
+        raise hand.HandError("since must be a finite timestamp")
+    since = since_val
     conn = _db()
     try:
         rows = conn.execute("SELECT * FROM beat_asks WHERE status = 'closed' AND closed_at >= ? ORDER BY closed_at, id",
