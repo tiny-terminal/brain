@@ -28,6 +28,7 @@ comes from Moltbook, not a stranger, but it is still only data here.
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
+import math
 from typing import Any
 
 from .. import hand
@@ -36,6 +37,8 @@ from . import challenge
 
 #: Per read. Two reads stay well inside the challenge's 5 minutes.
 READ_TIMEOUT = 60.0
+#: Largest operand magnitude whose sum/product still quantizes cleanly to 0.01 in default 28-digit Decimal precision.
+_MAX_OPERAND = Decimal("1e12")
 
 _SHAPE = 'Answer with one JSON object and nothing else: {"a": <number>, "op": "+" | "-" | "*" | "/", "b": <number>}.'
 
@@ -61,20 +64,34 @@ def enabled() -> bool:
     return hand.flag("MOLTBOOK_CHALLENGE_MODEL", True)
 
 
+def _utf8_clean(text: str) -> bool:
+    if "\x00" in text:
+        return False
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _number(value: Any) -> Decimal | None:
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return None
-    try:
-        number = Decimal(str(value).strip())
-    except InvalidOperation:
+    if isinstance(value, float) and not math.isfinite(value):
         return None
-    return number if number.is_finite() else None
+    try:
+        number = Decimal(value) if isinstance(value, int) else Decimal(str(value).strip())
+    except (InvalidOperation, ValueError, OverflowError):
+        return None
+    if not number.is_finite() or number.copy_abs() > _MAX_OPERAND:
+        return None
+    return number
 
 
 def _read(prompt: str) -> tuple[Decimal, str, Decimal] | None:
     params: dict[str, Any] = {"message": prompt}
-    model = hand.setting("SAFETY_JUDGE_MODEL")
-    if model:
+    model = (hand.setting("SAFETY_JUDGE_MODEL") or "").strip()
+    if model and _utf8_clean(model):
         params["model_override"] = model
     try:
         reply = hand.core("inference_agent_chat_simple", params, timeout=READ_TIMEOUT)
@@ -83,8 +100,11 @@ def _read(prompt: str) -> tuple[Decimal, str, Decimal] | None:
     answer = _json_answer(reply)
     if not isinstance(answer, dict):
         return None
-    a, op, b = _number(answer.get("a")), answer.get("op"), _number(answer.get("b"))
-    if a is None or b is None or op not in _OPS:
+    op = answer.get("op")
+    if not isinstance(op, str) or op not in _OPS:
+        return None
+    a, b = _number(answer.get("a")), _number(answer.get("b"))
+    if a is None or b is None:
         return None
     return a, op, b
 
@@ -92,11 +112,13 @@ def _read(prompt: str) -> tuple[Decimal, str, Decimal] | None:
 def solve(text: str) -> str | None:
     """The answer with two decimals, or None when the two reads do not agree
     on one that the text supports."""
-    if not enabled() or not isinstance(text, str) or not text.strip() or len(text) > 2000:
+    if not enabled() or not isinstance(text, str) or not text.strip() or len(text) > 2000 or not _utf8_clean(text):
         return None
     # The noise Moltbook writes after the question ("lobster splits this
     # word slowly") reads as an operation to a model as much as to the parser.
     text = challenge.question(text)
+    if not text.strip():
+        return None
     written = challenge.numbers_in(text)
     answers = set()
     for prompt in PROMPTS:
@@ -106,7 +128,10 @@ def solve(text: str) -> str | None:
         a, op, b = read
         if written is not None and not {a, b} <= written:
             return None
-        answer = challenge.compute(a, op, b)
+        try:
+            answer = challenge.compute(a, op, b)
+        except InvalidOperation:
+            return None
         if answer is None:
             return None
         answers.add(answer)
