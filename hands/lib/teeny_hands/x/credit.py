@@ -67,6 +67,37 @@ def _next_at(row: Any, now: float) -> float:
     return row["until"] if row["until"] > now else max(now, row["probe_until"])
 
 
+def status() -> dict[str, Any]:
+    """The pause ledger for read-only observers such as pulse.
+
+    Unlike paused(), this distinguishes an empty ledger from one that could
+    not be read. An expired row is not active: its wait is over and the next
+    hand call may probe, including while that probe's lease is held. A null
+    until is open-ended and therefore active. This only reads the ledger; it
+    never probes X or changes the hand's pause behavior.
+    """
+    try:
+        # An observer must not create the database, install the schema, switch
+        # its journal mode, or even replay a WAL. SQLite's read-only URI keeps
+        # pulse's read-only contract intact; paused() still uses open_db().
+        uri = (hand.state_dir() / "hands.db").resolve().as_uri() + "?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=0)
+        conn.row_factory = sqlite3.Row
+        try:
+            row = _row(conn)
+        finally:
+            conn.close()
+    except _BROKEN as exc:
+        _warn(exc)
+        return {"active": None, "error": "unreadable"}
+    if row is None:
+        return {"active": False, "since": None, "until": None, "strikes": 0}
+    until = row["until"]
+    active = until is None or until > hand.now()
+    return {"active": active, "since": iso(row["since"]),
+            "until": iso(until) if until is not None else None, "strikes": row["strikes"]}
+
+
 def paused() -> float | None:
     """When the hand next tries X, while it is refusing calls; None when a
     call may go (there is no pause, or its wait is over and the next call
