@@ -22,6 +22,7 @@ These are pure functions: no network, no files.
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -67,18 +68,28 @@ def tokens(text: Any) -> list[str]:
     return untagged(text).split() if isinstance(text, str) else []
 
 
+def _finite(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        num = float(value)
+    except OverflowError:
+        return None
+    return num if math.isfinite(num) else None
+
+
 def joined(beats: list[Json]) -> str:
     """The one text read aloud for the whole film: each spoken beat's
     narration, in order, a paragraph apart."""
-    return "\n\n".join(" ".join(tokens(b.get("narration"))) for b in beats if tokens(b.get("narration")))
+    return "\n\n".join(" ".join(tokens(b.get("narration"))) for b in beats if isinstance(b, dict) and tokens(b.get("narration")))
 
 
 def _hold(beat: Json) -> float:
-    hold = beat.get("hold", HOLD)
-    if isinstance(hold, bool) or not isinstance(hold, (int, float)) or not HOLD_RANGE[0] <= hold <= HOLD_RANGE[1]:
+    num = _finite(beat.get("hold", HOLD))
+    if num is None or not HOLD_RANGE[0] <= num <= HOLD_RANGE[1]:
         raise hand.Refused(f"beat {beat.get('id')!r}: a beat of action holds {HOLD_RANGE[0]:g} to "
                            f"{HOLD_RANGE[1]:g} seconds", rule="clock")
-    return float(hold)
+    return num
 
 
 def clock(beats: list[Json], words: list[Json], beat_max: float = BEAT_MAX) -> Json:
@@ -87,20 +98,36 @@ def clock(beats: list[Json], words: list[Json], beat_max: float = BEAT_MAX) -> J
     narration audio (`from`-`to` in the audio) with where it starts in the
     film (`at`). Refused when the words do not match the text or a beat runs
     longer than `beat_max`."""
-    if not isinstance(beats, list) or not beats:
+    bm = _finite(beat_max)
+    if bm is None or bm <= 0:
+        raise hand.Refused("beat_max must be a positive number of seconds", rule="clock")
+    beat_max = bm
+    if not isinstance(beats, list) or not beats or not all(isinstance(b, dict) for b in beats):
         raise hand.Refused("a film has no beats", rule="clock")
+    if not isinstance(words, list):
+        raise hand.Refused("narration word timings must be a list", rule="clock")
     counts = [len(tokens(b.get("narration"))) for b in beats]
     if sum(counts) != len(words):
         raise hand.Refused(f"the narration was read as {len(words)} words, and its text has {sum(counts)}",
                            rule="clock")
     if not any(counts):
         raise hand.Refused("a film has no narration", rule="clock")
+    prev_end = 0.0
+    checked_words: list[tuple[float, float]] = []
+    for w in words:
+        if not isinstance(w, dict):
+            raise hand.Refused("each timed word must be an object", rule="clock")
+        ws, we = _finite(w.get("start")), _finite(w.get("end"))
+        if ws is None or we is None or not (0.0 <= ws <= we) or ws < prev_end - 1e-9:
+            raise hand.Refused("narration word timings are invalid or out of order", rule="clock")
+        prev_end = we
+        checked_words.append((ws, we))
     # Each spoken beat's first and last word.
     spans: list[tuple[float, float] | None] = []
     at = 0
     for count in counts:
         if count:
-            spans.append((words[at]["start"], words[at + count - 1]["end"]))
+            spans.append((checked_words[at][0], checked_words[at + count - 1][1]))
             at += count
         else:
             spans.append(None)
@@ -127,10 +154,14 @@ def clock(beats: list[Json], words: list[Json], beat_max: float = BEAT_MAX) -> J
             begin, end = cuts[i]
             pieces.append({"beat": name, "from": round(begin, 3), "to": round(end, 3), "at": round(t, 3)})
             length = end - begin
-        room = len(beat.get("sfx") or []) * SFX_SECONDS if spans[i] else 0.0
+        sfx = beat.get("sfx")
+        if sfx is not None and not isinstance(sfx, list):
+            raise hand.Refused(f"beat {name!r}: sfx must be a list", rule="clock", beat=name)
+        sfx_room = len(sfx or []) * SFX_SECONDS
+        room = sfx_room if spans[i] else 0.0
         length += max(TAIL, room) if i == len(beats) - 1 else (max(BREATH, room) if spans[i] else 0.0)
         if spans[i] is None:
-            length = max(length, len(beat.get("sfx") or []) * SFX_SECONDS)
+            length = max(length, sfx_room)
         if length > beat_max + 1e-9:
             raise hand.Refused(f"beat {name!r} runs {length:.1f} s, over the {beat_max:g} s a clip can be: "
                                "split it or say less", rule="clock", beat=name)
@@ -142,4 +173,9 @@ def clock(beats: list[Json], words: list[Json], beat_max: float = BEAT_MAX) -> J
 def buy(window: Json, sold: list[int] | None) -> int | None:
     """The clip length to buy for a beat's window: the shortest on sale that
     covers it, trimmed afterwards; None when the model sells none so long."""
-    return at_least(window["t1"] - window["t0"], sold)
+    if not isinstance(window, dict):
+        raise hand.Refused("a beat window must be an object", rule="clock")
+    t0, t1 = _finite(window.get("t0")), _finite(window.get("t1"))
+    if t0 is None or t1 is None or t1 < t0:
+        raise hand.Refused("a beat window has invalid bounds", rule="clock")
+    return at_least(t1 - t0, sold)
