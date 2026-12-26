@@ -122,10 +122,20 @@ def _aead() -> Any:
 
 
 def _number(value: Any, what: str = "delivery") -> int:
-    try:
-        number = int(value)
-    except (TypeError, ValueError):
-        raise hand.Refused(f"{what} is a delivery's number (hands/deliveries list)") from None
+    if isinstance(value, bool):
+        raise hand.Refused(f"{what} is a delivery's number (hands/deliveries list)")
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, str):
+        raw = value.strip()
+        if not raw or not raw.isascii() or not raw.isdigit():
+            raise hand.Refused(f"{what} is a delivery's number (hands/deliveries list)")
+        stripped = raw.lstrip("0") or "0"
+        if len(stripped) > 12:
+            raise hand.Refused(f"{what} is a delivery's number (hands/deliveries list)")
+        number = int(stripped)
+    else:
+        raise hand.Refused(f"{what} is a delivery's number (hands/deliveries list)")
     if number < 1:
         raise hand.Refused(f"{what} is a delivery's number (hands/deliveries list)")
     return number
@@ -301,12 +311,16 @@ def address_for(number: int, job: Mapping[str, Any]) -> str:
     `job`. Refused unless the delivery is linked to that very job, the job
     has someone hired, and an address is on file."""
     conn = db()
-    row = _row(conn, number)
-    if row["job_id"] != job["id"]:
-        raise hand.Refused(f"delivery #{number} is not linked to rent job #{job['id']} (link_delivery first)")
+    try:
+        row = _row(conn, number)
+    finally:
+        conn.close()
+    job_id = job.get("id")
+    if row["job_id"] is None or job_id is None or isinstance(job_id, bool) or row["job_id"] != job_id:
+        raise hand.Refused(f"delivery #{number} is not linked to rent job #{job_id} (link_delivery first)")
     if job.get("status") not in JOB_HIRED or not job.get("conversation_id"):
-        raise hand.Refused(f"rent job #{job['id']} has nobody hired to send an address to")
-    if row["status"] != "sealed" or row["sealed"] is None:
+        raise hand.Refused(f"rent job #{job_id} has nobody hired to send an address to")
+    if row["status"] != "sealed" or row["sealed"] is None or row["nonce"] is None:
         raise hand.Refused(f"delivery #{number} has no address on file ({row['status']})")
     try:
         address = _aead().decrypt(row["nonce"], row["sealed"], str(number).encode()).decode()
@@ -319,9 +333,12 @@ def address_for(number: int, job: Mapping[str, Any]) -> str:
 
 def sent(number: int) -> None:
     conn = db()
-    with hand.transaction(conn):
-        conn.execute("UPDATE deliveries SET sent_at = COALESCE(sent_at, ?), updated_at = ? WHERE id = ?",
-                     (hand.now(), hand.now(), number))
+    try:
+        with hand.transaction(conn):
+            conn.execute("UPDATE deliveries SET sent_at = COALESCE(sent_at, ?), updated_at = ? WHERE id = ?",
+                         (hand.now(), hand.now(), number))
+    finally:
+        conn.close()
 
 
 # --- keeping it short-lived -----------------------------------------------------------------
