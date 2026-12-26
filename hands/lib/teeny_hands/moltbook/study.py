@@ -30,6 +30,7 @@ to CONTENT_CHARS.
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
@@ -61,23 +62,25 @@ class _Partial(Exception):
 
 
 def _iso(at: float) -> str:
-    return datetime.fromtimestamp(at, timezone.utc).isoformat().replace("+00:00", "Z")
+    return datetime.fromtimestamp(float(at), timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def _when(value: Any) -> float | None:
-    if not isinstance(value, str):
+    if not isinstance(value, str) or not value.strip():
         return None
     try:
-        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+        moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        return moment.timestamp()
+    except (ValueError, OSError, OverflowError):
         return None
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return moment.timestamp()
 
 
 def _number(value: Any) -> int:
-    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return 0
+    return int(value)
 
 
 def _item(post: Mapping[str, Any]) -> Json:
@@ -97,12 +100,15 @@ def _item(post: Mapping[str, Any]) -> Json:
 def _best(posts: list[Any], since: float, count: int) -> list[Json]:
     seen: dict[Any, Json] = {}
     for post in posts:
-        if not isinstance(post, Mapping) or post.get("id") is None or post["id"] in seen:
+        if not isinstance(post, Mapping):
+            continue
+        pid = post.get("id")
+        if pid is None or not isinstance(pid, (str, int)) or isinstance(pid, bool) or pid in seen:
             continue
         created = _when(post.get("created_at"))
         if created is None or created < since:
             continue
-        seen[post["id"]] = _item(post)
+        seen[pid] = _item(post)
     return sorted(seen.values(), key=lambda p: -p["score"])[:count]
 
 
@@ -113,7 +119,8 @@ def _read(api: RestApi | None) -> Json:
     for submolt in (None, *SUBMOLTS):
         for sort in SORTS:
             try:
-                posts = reads.feed(submolt, sort, FEED_MAX, api).get("posts")
+                feed = reads.feed(submolt, sort, FEED_MAX, api)
+                posts = feed.get("posts") if isinstance(feed, Mapping) else None
             except RestError as error:
                 if error.status == 429:
                     raise _Partial({"since": _iso(since), "top": [], "by_submolt": {}, "rate_limited": True,
@@ -245,7 +252,7 @@ def _groups(writes: list[Json], key: str) -> list[Json]:
             group.update(median_score=_median(scores), best_score=max(scores),
                          median_comments=_median([w["comment_count"] for w in shown]),
                          worst={"id": worst["id"], "score": worst["score"],
-                                **({"title": worst["title"][:TITLE_CHARS]} if worst.get("title") else {})})
+                                **({"title": str(worst["title"])[:TITLE_CHARS]} if worst.get("title") else {})})
         out.append(group)
     return sorted(out, key=lambda g: (-g.get("median_score", -1), -g["n"], g[key]))
 
@@ -271,20 +278,30 @@ def summary_lines(got: Json | None = None) -> list[str]:
     """The summary as short lines for a prompt: one per window and table,
     each group as `name n=N med M best B cmt C`, best first."""
     got = summary() if got is None else got
+    if not isinstance(got, Mapping):
+        return []
     lines = []
     for window, tables in got.items():
+        if not isinstance(tables, Mapping):
+            continue
         for kind, by in (("posts", "by_format"), ("posts", "by_submolt"), ("comments", "by_format")):
-            groups = tables[kind][by]
-            if not groups:
+            kind_table = tables.get(kind)
+            groups = kind_table.get(by) if isinstance(kind_table, Mapping) else None
+            if not isinstance(groups, list) or not groups:
                 continue
             key = "submolt" if by == "by_submolt" else "format"
             parts = [f"{g[key]} n={g['n']}" + (f" med {g['median_score']} best {g['best_score']} cmt {g['median_comments']}"
                                                 if g["n"] else "") + (f" hidden {g['hidden']}" if g.get("hidden") else "")
-                     for g in groups]
-            worst = next((g for g in reversed(groups) if g["n"]), None)
+                     for g in groups if isinstance(g, Mapping) and key in g and "n" in g]
+            if not parts:
+                continue
+            worst = next((g for g in reversed(groups) if isinstance(g, Mapping) and g.get("n")), None)
             tail = ""
-            if worst and len(groups) > 1:
-                tail = f"; worst {worst[key]}" + (f" \"{worst['worst']['title'][:50]}\"" if worst["worst"].get("title") else "")
+            if worst and len(parts) > 1:
+                worst_entry = worst.get("worst") if isinstance(worst.get("worst"), Mapping) else {}
+                raw_title = worst_entry.get("title")
+                clean_title = " ".join(str(raw_title).split())[:50] if raw_title else ""
+                tail = f"; worst {worst[key]}" + (f' "{clean_title}"' if clean_title else "")
             lines.append(f"Moltbook {kind} {by.replace('_', ' ')}, last {window}: " + "; ".join(parts) + tail)
     return lines
 
