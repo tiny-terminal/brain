@@ -87,10 +87,12 @@ def stability(model: str) -> float:
     default (STABILITY); v3 takes only 0.0, 0.5 or 1.0, so its value is
     rounded to the nearest of them."""
     raw = hand.setting("FILM_VOICE_STABILITY")
+    default = STABILITY.get(model, STABILITY_DEFAULT)
     try:
-        value = min(1.0, max(0.0, float(raw))) if raw else STABILITY.get(model, STABILITY_DEFAULT)
+        parsed = float(raw) if raw else default
+        value = min(1.0, max(0.0, parsed)) if math.isfinite(parsed) else default
     except ValueError:
-        value = STABILITY.get(model, STABILITY_DEFAULT)
+        value = default
     return min((0.0, 0.5, 1.0), key=lambda v: abs(v - value)) if model == "eleven_v3" else value
 
 
@@ -114,10 +116,18 @@ def _sum(total: int | None, more: int | None) -> int | None:
 
 def _span(start: Any, end: Any) -> bool:
     """A real stretch of time: numbers, finite, not negative, not backwards."""
+    nums: list[float] = []
     for value in (start, end):
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
             return False
-    return 0 <= start <= end
+        try:
+            num = float(value)
+        except OverflowError:
+            return False
+        if not math.isfinite(num):
+            return False
+        nums.append(num)
+    return 0.0 <= nums[0] <= nums[1]
 
 
 def words_of(alignment: Any) -> list[Json]:
@@ -133,20 +143,32 @@ def words_of(alignment: Any) -> list[Json]:
         return []
     if not (len(chars) == len(starts) == len(ends)):
         return []
+    if not all(isinstance(c, str) for c in chars):
+        return []
+    full = "".join(chars)
+    tag_spans = [m.span() for m in _TAG.finditer(full)]
     words: list[Json] = []
     current: Json | None = None
+    prev_start = 0.0
+    offset = 0
     for char, start, end in zip(chars, starts, ends):
-        if not isinstance(char, str) or not _span(start, end):
+        if not _span(start, end):
             return []
-        if char.isspace() or not char:
+        s_val, e_val = float(start), float(end)
+        if s_val < prev_start:
+            return []
+        prev_start = s_val
+        c_start, c_end = offset, offset + len(char)
+        offset = c_end
+        in_tag = any(t0 < c_end and c_start < t1 for t0, t1 in tag_spans)
+        if in_tag or char.isspace() or not char:
             current = None
             continue
         if current is None:
-            current = {"text": "", "start": float(start), "end": float(end)}
+            current = {"text": "", "start": s_val, "end": e_val}
             words.append(current)
         current["text"] += char
-        current["end"] = float(end)
-    # A v3 [tag] is timed like the words around it but is not one of them.
+        current["end"] = e_val
     out = []
     for word in words:
         text = _TAG.sub("", word["text"])
@@ -162,6 +184,8 @@ def speak(text: Any, api: Surplus | None = None) -> Json:
     models = voice_models()
     limit = min(TEXT_MAX.get(m, TEXT_MAX_DEFAULT) for m in models)
     text = _text(text, "the narration", limit)
+    if not " ".join(_TAG.sub(" ", text).split()):
+        raise hand.Refused("the narration is empty", rule="body")
     voice = voice_id()
     if hand.dry_run():
         return {"dry_run": True, "audio": b"", "words": [], "model": models[0], "voice": voice, "cost_micro": 0}
