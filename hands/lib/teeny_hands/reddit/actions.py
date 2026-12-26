@@ -19,6 +19,7 @@ would have been (`would_queue`), after every rule and the guard ran.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import sys
 from typing import Any, Mapping
@@ -41,8 +42,19 @@ KINDS = {"comment": "reddit_comment", "reply": "reddit_reply", "post": "reddit_p
          "subscribe": "reddit_subscribe"}
 #: The cap group each verb counts against.
 GROUPS = {"comment": "comment", "reply": "comment", "post": "post", "upvote": "upvote", "subscribe": "subscribe"}
+_BAD_URL_CHARS = re.compile(r"[\s\x00-\x1f\x7f\\\"'<>`]")
 
 Json = dict[str, Any]
+
+
+def _utf8_clean(text: str) -> bool:
+    if "\x00" in text:
+        return False
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 # --- the body ---------------------------------------------------------------------------
@@ -51,20 +63,31 @@ Json = dict[str, Any]
 def body_of(body: Any, required: tuple[str, ...], optional: tuple[str, ...] = ()) -> dict[str, Any]:
     if not isinstance(body, Mapping):
         raise hand.HandError(f"stdin must be a JSON object with {', '.join(required)}")
-    unknown = sorted(set(body) - {*required, *optional})
+    unknown = sorted(str(k) for k in set(body) - {*required, *optional})
     if unknown:
         raise hand.HandError(f"unknown field(s) in the body: {', '.join(unknown)}")
     for key in required:
-        if body.get(key) in (None, ""):
+        val = body.get(key)
+        if val is None or val == "":
             raise hand.HandError(f'"{key}" is required')
     return dict(body)
 
 
 def _words(body: Mapping[str, Any], key: str) -> str:
     value = body.get(key)
-    if not isinstance(value, str) or not value.strip():
-        raise hand.HandError(f'"{key}" must be a non-empty string')
+    if not isinstance(value, str) or not value.strip() or not _utf8_clean(value):
+        raise hand.HandError(f'"{key}" must be a non-empty UTF-8 string')
     return value.strip()
+
+
+def _optional_words(body: Mapping[str, Any], key: str) -> str | None:
+    value = body.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not _utf8_clean(value):
+        raise hand.HandError(f'"{key}" must be a UTF-8 string')
+    stripped = value.strip()
+    return stripped or None
 
 
 # --- the guard ------------------------------------------------------------------------------
@@ -73,7 +96,12 @@ def _words(body: Mapping[str, Any], key: str) -> str:
 def guarded(fields: Mapping[str, str], kind: str, context: Mapping[str, Any]) -> dict[str, str]:
     """The guard's say on every field; the fields to publish when it allows."""
     verdict = check_fields(dict(fields), surface="reddit", kind=kind, context=dict(context))
-    if verdict.kind == "allow" and isinstance(verdict.fields, dict) and set(verdict.fields) == set(fields):
+    if (
+        verdict.kind == "allow"
+        and isinstance(verdict.fields, dict)
+        and set(verdict.fields) == set(fields)
+        and all(isinstance(v, str) and v.strip() and _utf8_clean(v) for v in verdict.fields.values())
+    ):
         return dict(verdict.fields)
     if verdict.kind == "hold":
         raise hand.Refused("held", category=verdict.category, hold_id=verdict.hold_id, field=verdict.field,
@@ -87,7 +115,7 @@ def _link_allowed(url: str) -> None:
     """A link post's URL is published too: it must be on the guard's link allowlist."""
     from ..guard import gate, links
 
-    if len(url) > 2000 or not url.startswith("https://"):
+    if len(url) > 2000 or not url.startswith("https://") or not url.isascii() or _BAD_URL_CHARS.search(url):
         raise hand.Refused("a link post's url is one https link", rule="link")
     reason = links.judge_link(links.FoundLink(url, links.parse_url(url)), gate.allowlist())
     if reason is not None:
@@ -147,7 +175,7 @@ def queue_task(verb: str, kind: str, rows: list[Json], start_url: str, goal: str
             "targets": [r["target"] for r in rows]}
 
 
-def _write(verb: str, sub: str, target: str, fields: dict[str, str], start_url: str, goal: str, done_when: str,
+def _write(verb: str, sub: str, target: str, fields: dict[str, str], start_url: str, goal: str | Any, done_when: str,
            context: Json, url: str | None = None) -> Json:
     """comment, reply and post: the account, the allowlist, the subreddit's
     rules, the caps (and for a post the ramp and the gap), crypto, the guard;
@@ -176,10 +204,11 @@ def _write(verb: str, sub: str, target: str, fields: dict[str, str], start_url: 
     if url:
         _link_allowed(url)
     published = guarded(fields, verb, {**context, "subreddit": sub})
-    goal = f"Log in to Reddit as u/{found['handle']} if you are not already. {goal}" + _rules_line(sub, said)
+    resolved_goal = goal(published) if callable(goal) else goal
+    full_goal = f"Log in to Reddit as u/{found['handle']} if you are not already. {resolved_goal}" + _rules_line(sub, said)
     return queue_task(verb, KINDS[verb], [{"target": target, "subreddit": sub, "title": published.get("title"),
                                             "body": published["body"]}],
-                      start_url, goal, done_when, text=published["body"], checks=checks)
+                      start_url, full_goal, done_when, text=published["body"], checks=checks)
 
 
 _WROTE = ("Report ok with reddit.permalink: the permalink of what you wrote (its \"permalink\" link). If Reddit "
@@ -208,31 +237,38 @@ def post(body: Any) -> Json:
     body = body_of(body, ("subreddit", "title"), ("body", "url"))
     sub = rules.subreddit(body["subreddit"])
     title = _words(body, "title")
-    rules.need_account()
-    sub = rules.check_allowed(sub)
-    url = body.get("url").strip() if isinstance(body.get("url"), str) and body["url"].strip() else None
-    text = body.get("body").strip() if isinstance(body.get("body"), str) and body["body"].strip() else None
+    url = _optional_words(body, "url")
+    text = _optional_words(body, "body")
     if text is None and url is None:
         raise hand.HandError('a post needs "body" (a text post) or "url" (a link post)')
+    rules.need_account()
+    sub = rules.check_allowed(sub)
     fields = {"title": title, "body": text or url or ""}
     target = f"r/{sub.lower()}:{hand.now():.0f}"
     if url:
-        what = f'a link post with the url {url}' + (" and text as its text, typed exactly" if text else "")
+        what = f"a link post with the url {url}" + (" and text as its text, typed exactly" if text else "")
     else:
         what = "a text post with text as its body, typed exactly"
-    result = _write(
-        "post", sub, target, fields, f"https://old.reddit.com/r/{sub}/submit",
-        f'Open start_url and submit {what}. Its title, typed exactly: "{title}".',
-        "The post is up. " + _WROTE, {"url": url} if url else {}, url=url,
+    return _write(
+        "post",
+        sub,
+        target,
+        fields,
+        f"https://old.reddit.com/r/{sub}/submit",
+        lambda pub: f'Open start_url and submit {what}. Its title, typed exactly: "{pub["title"]}".',
+        "The post is up. " + _WROTE,
+        {"url": url} if url else {},
+        url=url,
     )
-    return result
 
 
 def upvote(body: Any) -> Json:
     """Upvotes up to VOTE_BATCH things a browse brought back, in one task."""
     if isinstance(body, Mapping) and "permalink" in body and "targets" not in body:
-        body = {"targets": [body["permalink"]]}
-    body = body_of(body, ("targets",))
+        checked = body_of(body, ("permalink",))
+        body = {"targets": [checked["permalink"]]}
+    else:
+        body = body_of(body, ("targets",))
     given = body["targets"]
     if not isinstance(given, list) or not given or len(given) > rules.VOTE_BATCH:
         raise hand.HandError(f'"targets" is a list of 1 to {rules.VOTE_BATCH} permalinks')
