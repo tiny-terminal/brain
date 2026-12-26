@@ -36,6 +36,7 @@ import datetime as _dt
 import json
 import math
 import re
+import sqlite3
 import subprocess
 from typing import Any, Callable, Mapping
 
@@ -45,10 +46,10 @@ Json = dict[str, Any]
 
 COMPONENTS = ("attention", "tiny", "money", "capability", "shipped", "world")
 STATS_SOURCES = ("x", "moltbook", "github")
-_METRIC = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
-_KIND = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
-_REPO = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
-_LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+_METRIC = re.compile(r"^[a-z][a-z0-9_]{0,39}\Z")
+_KIND = re.compile(r"^[a-z][a-z0-9_]{0,31}\Z")
+_REPO = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/(?!\.{1,2}\Z)[A-Za-z0-9._-]{1,100}\Z")
+_LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\Z")
 USDC_MICRO = 1_000_000
 MAX_AMOUNT = 1_000_000_000
 
@@ -69,6 +70,8 @@ def stats_value(source: str, metric: str, at: float | None) -> float | None:
     all); when `at` is given and nothing is that old, the oldest after it."""
     from ..stats import collect
 
+    if at is not None and not _finite(at):
+        raise Unavailable("invalid stats timestamp")
     conn = collect.db()
     try:
         if at is None:
@@ -82,7 +85,18 @@ def stats_value(source: str, metric: str, at: float | None) -> float | None:
                                    (source, metric)).fetchone()
     finally:
         conn.close()
-    return None if row is None else float(row["value"])
+    if row is None:
+        return None
+    raw = row["value"]
+    if isinstance(raw, bool):
+        raise Unavailable(f"invalid stats row for {source}.{metric}")
+    try:
+        val = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        raise Unavailable(f"invalid stats row for {source}.{metric}") from None
+    if not math.isfinite(val):
+        raise Unavailable(f"non-finite stats row for {source}.{metric}")
+    return val
 
 
 def merged_prs(repo: str, author: str, since: float) -> list[Json]:
@@ -91,9 +105,15 @@ def merged_prs(repo: str, author: str, since: float) -> list[Json]:
     from ..gh import reads
     from ..gh.client import GitHubApi
 
-    day = _dt.datetime.fromtimestamp(since, _dt.timezone.utc).strftime("%Y-%m-%d")
+    try:
+        day = _dt.datetime.fromtimestamp(since, _dt.timezone.utc).strftime("%Y-%m-%d")
+    except (OverflowError, OSError, TypeError, ValueError) as exc:
+        raise Unavailable(f"invalid proposal timestamp: {exc}") from None
     got = GitHubApi.from_settings().search_issues(f"repo:{repo} author:{author} type:pr is:merged merged:>={day}", 50)
-    return [reads._pr_item(i) for i in got.get("items") or [] if isinstance(i, dict)]
+    items = got.get("items") if isinstance(got, Mapping) else None
+    if not isinstance(items, list):
+        return []
+    return [reads._pr_item(i) for i in items if isinstance(i, dict)]
 
 
 def github_user() -> str:
@@ -208,7 +228,12 @@ def stimuli_seen(kind: str, surface: str | None, since: float, until: float) -> 
 
 
 def _finite(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _amount(params: Mapping[str, Any], key: str, whole: bool = False) -> float:
@@ -262,7 +287,9 @@ Result = Json  # {"passed": bool, "evidence": {...}}
 
 
 def _rise(now: float, base: float, at_least: float, **more: Any) -> Result:
-    rise = now - base
+    if not _finite(now) or not _finite(base):
+        raise Unavailable("non-finite check metric or baseline")
+    rise = now - float(base)
     return {"passed": rise >= at_least, "evidence": {"now": now, "baseline": base, "rise": rise,
                                                       "at_least": at_least, **more}}
 
@@ -287,9 +314,13 @@ def _ts(text: Any) -> float | None:
     if not isinstance(text, str):
         return None
     try:
-        return _dt.datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
-    except ValueError:
+        parsed = _dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=_dt.timezone.utc)
+        ts = parsed.timestamp()
+    except (ValueError, OverflowError, OSError):
         return None
+    return ts if math.isfinite(ts) else None
 
 
 def _pr_eval(goal: Mapping[str, Any], _base: Any) -> Result:
@@ -300,7 +331,8 @@ def _pr_eval(goal: Mapping[str, Any], _base: Any) -> Result:
     except hand.HandError as exc:
         raise Unavailable(f"GitHub search: {exc}") from None
     inside = [pr for pr in prs
-              if (at := _ts(pr.get("merged_at"))) is not None and goal["proposed_at"] <= at <= goal["deadline_at"]
+              if isinstance(pr, Mapping)
+              and (at := _ts(pr.get("merged_at"))) is not None and goal["proposed_at"] <= at <= goal["deadline_at"]
               and str(pr.get("repo") or repo).lower() == repo.lower()]
     return {"passed": bool(inside), "evidence": {"repo": repo, "author": author,
                                                   "merged": [pr.get("html_url") or pr.get("number") for pr in inside][:5]}}
@@ -314,15 +346,26 @@ def _build_eval(goal: Mapping[str, Any], _base: Any) -> Result:
 
 def _wallet_baseline(_goal: Mapping[str, Any]) -> float:
     try:
-        return float(usdc_balance())
-    except (hand.HandError, KeyError, TypeError, ValueError) as exc:
+        raw = usdc_balance()
+        if isinstance(raw, bool) or not _finite(raw) or raw < 0:
+            raise ValueError("invalid wallet balance")
+        return float(raw)
+    except (hand.HandError, KeyError, TypeError, ValueError, OverflowError) as exc:
         raise Unavailable(f"wallet balance: {exc}") from None
 
 
 def _wallet_eval(goal: Mapping[str, Any], base: float) -> Result:
+    if not _finite(base) or base < 0:
+        raise Unavailable("invalid wallet baseline")
     now = _wallet_baseline(goal)
-    out = usdc_paid_out(goal.get("baseline_at") or goal["proposed_at"])
-    inflow = now - base + out
+    since = goal["baseline_at"] if goal.get("baseline_at") is not None else goal["proposed_at"]
+    try:
+        out = usdc_paid_out(since)
+        if isinstance(out, bool) or not _finite(out) or out < 0:
+            raise ValueError("invalid wallet paid-out total")
+    except (hand.HandError, sqlite3.Error, KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise Unavailable(f"wallet paid out: {exc}") from None
+    inflow = now - float(base) + float(out)
     want = goal["params"]["at_least_usdc"] * USDC_MICRO
     return {"passed": inflow >= want, "evidence": {"usdc_raw_now": now, "usdc_raw_baseline": base,
                                                     "usdc_raw_paid_out": out, "inflow_usdc": inflow / USDC_MICRO,
