@@ -32,6 +32,9 @@ LABEL = "fence-proposal"
 PROPOSAL_DAYS = 7
 DEFAULT_REPO = "tiny-terminal/brain"
 FIELDS = {"fence": 60, "title": 120, "ask": 1500, "evidence": 3000, "would_do": 1500, "risk": 1500}
+_SINGLE_LINE_FIELDS = ("fence", "title")
+_FENCES_HEADING = re.compile(r"(?:^|\n)## The fences[ \t]*\n")
+_NEXT_HEADING = re.compile(r"\n## ")
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS fence_proposals (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -71,9 +74,15 @@ def fence_table() -> dict[str, str]:
     """docs/governance.md's fences: id -> the fence, in its words."""
     try:
         text = (hand.root() / "docs" / "governance.md").read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return {}
-    section = text.split("\n## The fences\n", 1)[-1].split("\n## ", 1)[0]
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    found = _FENCES_HEADING.search(normalized)
+    if not found:
+        return {}
+    rest = normalized[found.end():]
+    stop = _NEXT_HEADING.search(rest)
+    section = rest[: stop.start()] if stop else rest
     out: dict[str, str] = {}
     for line in section.splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
@@ -97,11 +106,18 @@ def _clean(body: Any) -> dict[str, str]:
     out = {}
     for name, limit in FIELDS.items():
         value = body.get(name)
-        if not isinstance(value, str) or not value.strip():
+        if not isinstance(value, str):
             raise hand.Refused(f"a proposal needs {name}", rule="shape")
-        if len(value) > limit:
+        if "\x00" in value or any(0xD800 <= ord(ch) <= 0xDFFF for ch in value):
+            raise hand.Refused(f"{name} contains invalid characters", rule="shape")
+        cleaned = value.strip()
+        if not cleaned:
+            raise hand.Refused(f"a proposal needs {name}", rule="shape")
+        if name in _SINGLE_LINE_FIELDS and any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+            raise hand.Refused(f"{name} must be a single line without control characters", rule="shape")
+        if len(cleaned) > limit:
             raise hand.Refused(f"{name} is over {limit} characters", rule="shape")
-        out[name] = value.strip()
+        out[name] = cleaned
     return out
 
 
@@ -129,7 +145,7 @@ def build(fields: Mapping[str, str]) -> dict[str, str]:
     lines = [f"**Fence:** {named}", "", "## What I am asking for", "", fields["ask"], "",
              "## My evidence", "", fields["evidence"], "", "## What the ladder says (frozen code, not me)", "", *ladder,
              "", "## What I would do with it", "", fields["would_do"], "", "## What could go wrong", "", fields["risk"],
-             "", "---", "A fence proposal from Teeny (docs/governance.md, \"How a fence changes\"). It changes nothing "
+             "", "---", 'A fence proposal from Teeny (docs/governance.md, "How a fence changes"). It changes nothing '
              "by itself: the operator answers here, and lands any change in a pull request of their own."]
     return {"title": f"fence-proposal: {fields['title']}", "body": "\n".join(lines)}
 
@@ -144,7 +160,9 @@ def propose(_args: Any, body: Any, gh: Any = None) -> Mapping[str, Any]:
 
     fields = _clean(body)
     issue = build(fields)
-    repo = hand.setting("LADDER_ISSUE_REPO", DEFAULT_REPO) or DEFAULT_REPO
+    raw_repo = (hand.setting("LADDER_ISSUE_REPO", DEFAULT_REPO) or DEFAULT_REPO).strip() or DEFAULT_REPO
+    owner, name = client.split_repo(raw_repo)
+    repo = f"{owner}/{name}"
     conn = hand.open_db(_SCHEMA)
     try:
         if _recent(conn):
@@ -160,21 +178,22 @@ def propose(_args: Any, body: Any, gh: Any = None) -> Mapping[str, Any]:
             if got.get("dry_run"):
                 return {"dry_run": True, "would_open_issue": repo, "label": LABEL, "fence": fields["fence"],
                         "title": got["title"], "body": got["body"]}
+            issue_num = got.get("number")
+            valid_num = issue_num if isinstance(issue_num, int) and not isinstance(issue_num, bool) and issue_num > 0 else None
             with hand.transaction(conn):
                 conn.execute("INSERT INTO fence_proposals (at, fence, repo, number) VALUES (?, ?, ?, ?)",
-                             (hand.now(), fields["fence"], repo, got.get("number")))
+                             (hand.now(), fields["fence"], repo, valid_num))
         finally:
             conn.close()
     labelled = False
-    if got.get("number"):
-        owner, name = client.split_repo(repo)
+    if valid_num is not None:
         try:
             api = gh or client.GitHubApi.from_settings()
-            api.call("POST", f"/repos/{owner}/{name}/issues/{int(got['number'])}/labels", body={"labels": [LABEL]})
+            api.call("POST", f"/repos/{owner}/{name}/issues/{valid_num}/labels", body={"labels": [LABEL]})
             labelled = True
         except Exception:  # noqa: BLE001 - the issue is open either way; the title says what it is
             labelled = False
-    return {"opened_issue": repo, "number": got.get("number"), "html_url": got.get("html_url"), "label": labelled,
+    return {"opened_issue": repo, "number": valid_num, "html_url": got.get("html_url"), "label": labelled,
             "fence": fields["fence"]}
 
 
