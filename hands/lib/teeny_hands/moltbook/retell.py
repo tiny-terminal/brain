@@ -42,6 +42,9 @@ How the thresholds were chosen, from the 55 posts in the live ledger on
 
 from __future__ import annotations
 
+import math
+from decimal import Decimal, InvalidOperation
+
 import re
 import sqlite3
 from typing import Any
@@ -67,16 +70,33 @@ RULE = ("Your own posts there, seen by everyone: a story already told there is n
         "with a new angle. A new post needs a new fact or a new subject; the hand refuses a retelling.")
 
 
+def _utf8(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    return value.encode("utf-8", "replace").decode("utf-8")
+
+
+def _num_key(token: str) -> tuple[int, Any]:
+    cleaned = token.replace(",", "")
+    try:
+        return (0, Decimal(cleaned))
+    except InvalidOperation:
+        return (1, cleaned)
+
+
 def counts(title: str) -> set[str]:
     """The numbers in a title that read as a count."""
-    return {n for n in _NUMBER.findall(title or "") if "," in n or "." in n or len(n) >= 2}
+    text = title if isinstance(title, str) else ""
+    return {n for n in _NUMBER.findall(text) if "," in n or "." in n or len(n) >= 2}
 
 
 def compare(title: str, body: str | None, old_title: str, old_body: str | None) -> dict[str, Any]:
     """How alike a new post is to an earlier one: the counts their titles
     share, their word-set Jaccard, and whether that is a retelling."""
-    shared = sorted(counts(title) & counts(old_title), key=lambda n: float(n.replace(",", "")))
-    words = round(repeats.similarity(f"{title}\n{body or ''}", f"{old_title}\n{old_body or ''}"), 3)
+    t_new, b_new = _utf8(title), _utf8(body)
+    t_old, b_old = _utf8(old_title), _utf8(old_body)
+    shared = sorted(counts(t_new) & counts(t_old), key=_num_key)
+    words = round(repeats.similarity(f"{t_new}\n{b_new}", f"{t_old}\n{b_old}"), 3)
     return {"counts": shared, "words": words, "retold": len(shared) >= SAME_COUNTS or words >= SAME_WORDS}
 
 
@@ -92,7 +112,19 @@ def _seen(conn: sqlite3.Connection, limit: int | None = None) -> list[sqlite3.Ro
 
 
 def _ago(at: float) -> str:
-    secs = max(0, int(hand.now() - at))
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or (isinstance(at, float) and not math.isfinite(at)):
+        return "1 min ago"
+    try:
+        now = hand.now()
+        if at >= now:
+            secs = 0
+        else:
+            diff = now - at
+            if isinstance(diff, float) and not math.isfinite(diff):
+                return "1 min ago"
+            secs = max(0, int(diff))
+    except (OverflowError, ValueError, TypeError):
+        return "1 min ago"
     if secs < 5400:
         return f"{max(1, secs // 60)} min ago"
     return f"{secs // 3600} h ago"
@@ -134,5 +166,5 @@ def lately() -> list[str]:
     if not rows:
         return []
     return ["## what you posted on Moltbook in the last 24 h",
-            *(f"- {_ago(r['at'])}, m/{r['submolt']}: {r['title']}" for r in rows),
+            *(f"- {_ago(r['at'])}, m/{_utf8(r['submolt'])}: {_utf8(r['title'])}" for r in rows),
             RULE]
