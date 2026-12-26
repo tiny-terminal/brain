@@ -34,7 +34,9 @@ by a turn that has no acting tools.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import math
 import secrets
 from typing import Any, Iterable, Mapping
 
@@ -108,14 +110,42 @@ def to_mind() -> bool:
     return (hand.setting("TEENY_INBOX", "mind") or "mind").strip().lower() != "core"
 
 
+_I64_MIN, _I64_MAX = -(1 << 63), (1 << 63) - 1
+
+
+def _utf8(value: str) -> str:
+    return value.encode("utf-8", "replace").decode("utf-8")
+
+
+def _sanitize_json(value: Any) -> Any:
+    if isinstance(value, str):
+        return _utf8(value)
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, list):
+        return [_sanitize_json(v) for v in value]
+    if isinstance(value, Mapping):
+        return {_utf8(str(k)): _sanitize_json(v) for k, v in value.items()}
+    return value
+
+
+def _dump_payload(payload: Mapping[str, Any] | None) -> str:
+    cleaned = _sanitize_json(dict(payload or {}))
+    return json.dumps(cleaned if isinstance(cleaned, dict) else {}, ensure_ascii=False, allow_nan=False)
+
+
 def _clip(text: str, limit: int = MAX_TEXT_CHARS) -> str:
-    text = text.strip()
+    text = _utf8(text).strip()
     return text if len(text) <= limit else text[:limit].rstrip() + " [...cut]"
 
 
 def _row(row) -> Json:
     out = {k: row[k] for k in ("id", "surface", "kind", "ref", "who", "text", "at")}
-    out["payload"] = json.loads(row["payload"] or "{}")
+    try:
+        parsed = json.loads(row["payload"] or "{}")
+    except (TypeError, ValueError, RecursionError):
+        parsed = {}
+    out["payload"] = parsed if isinstance(parsed, dict) else {}
     return out
 
 
@@ -129,15 +159,18 @@ def add(surface: str, kind: str, ref: str, text: str, who: str | None = None,
             raise hand.HandError(f"a stimulus needs a {name}")
     if not isinstance(text, str) or not text.strip():
         raise hand.HandError("a stimulus needs text")
+    clean_kind = _utf8(kind.strip())
+    clean_ref = _utf8(ref.strip())
+    clean_who = _utf8(who) if isinstance(who, str) else None
+    safe_at = float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at) else None
     now = hand.now()
-    conn = db()
-    with hand.transaction(conn):
+    with contextlib.closing(db()) as conn, hand.transaction(conn):
         cur = conn.execute(
             "INSERT OR IGNORE INTO stimuli (id, surface, kind, ref, who, text, payload, at, status, updated_at)"
             " VALUES (?,?,?,?,?,?,?,?,?, ?)",
-            (f"{surface}:{kind}:{ref}", surface, kind.strip(), ref.strip(), who,
+            (f"{surface}:{clean_kind}:{clean_ref}", surface, clean_kind, clean_ref, clean_who,
              _clip(text, NUDGE_TEXT_CHARS if surface == "nudge" else MAX_TEXT_CHARS),
-             json.dumps(dict(payload or {}), ensure_ascii=False), at if at is not None else now,
+             _dump_payload(payload), safe_at if safe_at is not None else now,
              "filed" if surface in FILED_SURFACES else "pending", now),
         )
     return cur.rowcount == 1
@@ -146,7 +179,11 @@ def add(surface: str, kind: str, ref: str, text: str, who: str | None = None,
 def has(surface: str, kind: str, ref: str) -> bool:
     """Whether the inbox already holds this event, whatever its status: a
     caller that pays to screen an event (hands/hn) asks first."""
-    row = db().execute("SELECT 1 FROM stimuli WHERE id = ?", (f"{surface}:{kind}:{ref.strip()}",)).fetchone()
+    if not isinstance(kind, str) or not isinstance(ref, str):
+        return False
+    stim_id = f"{surface}:{_utf8(kind.strip())}:{_utf8(ref.strip())}"
+    with contextlib.closing(db()) as conn:
+        row = conn.execute("SELECT 1 FROM stimuli WHERE id = ?", (stim_id,)).fetchone()
     return row is not None
 
 
@@ -155,13 +192,15 @@ def again(surface: str, kind: str, ref: str, payload: Mapping[str, Any]) -> bool
     with new details: something a beat read and left that is still owed
     (a comment on Teeny's own Moltbook post, moltbook/owed.py). False when
     it is not there or not settled (pending or taken already)."""
+    if not isinstance(kind, str) or not isinstance(ref, str):
+        return False
     now = hand.now()
-    conn = db()
-    with hand.transaction(conn):
+    stim_id = f"{surface}:{_utf8(kind.strip())}:{_utf8(ref.strip())}"
+    with contextlib.closing(db()) as conn, hand.transaction(conn):
         cur = conn.execute(
             "UPDATE stimuli SET status = 'pending', tick = NULL, taken_at = NULL, payload = ?, updated_at = ?"
             " WHERE id = ? AND status = 'done'",
-            (json.dumps(dict(payload), ensure_ascii=False), now, f"{surface}:{kind}:{ref}"),
+            (_dump_payload(payload), now, stim_id),
         )
     return cur.rowcount == 1
 
@@ -208,12 +247,14 @@ def drained() -> tuple[tuple[str, str], ...]:
 def close(surface: str, ref: str) -> int:
     """The heartbeat dealt with this one (answered, or not worth an answer):
     its pending row is done, so it is never offered again."""
+    if not isinstance(ref, str):
+        return 0
     now = hand.now()
-    conn = db()
-    with hand.transaction(conn):
+    clean_ref = _utf8(ref.strip())
+    with contextlib.closing(db()) as conn, hand.transaction(conn):
         cur = conn.execute(
             "UPDATE stimuli SET status = 'done', updated_at = ? WHERE status = 'pending' AND surface = ? AND ref = ?",
-            (now, surface, ref),
+            (now, surface, clean_ref),
         )
     return cur.rowcount
 
@@ -226,8 +267,7 @@ def take(max_items: int = 20, max_chars: int = 30_000, leave: Iterable[tuple[str
     left = {(str(s), str(k)) for s, k in leave}
     now = hand.now()
     tick = secrets.token_hex(6)
-    conn = db()
-    with hand.transaction(conn):
+    with contextlib.closing(db()) as conn, hand.transaction(conn):
         conn.execute(
             "UPDATE stimuli SET status = 'pending', tick = NULL, taken_at = NULL, updated_at = ?"
             " WHERE status = 'taken' AND taken_at < ?",
@@ -256,8 +296,7 @@ def _finish(tick: str, status: str) -> int:
     if not isinstance(tick, str) or not tick:
         raise hand.HandError("needs a tick id")
     now = hand.now()
-    conn = db()
-    with hand.transaction(conn):
+    with contextlib.closing(db()) as conn, hand.transaction(conn):
         if status == "done":
             cur = conn.execute(
                 "UPDATE stimuli SET status = 'done', updated_at = ? WHERE status = 'taken' AND tick = ?", (now, tick)
@@ -287,17 +326,17 @@ def pending(max_items: int = 200, leave: Iterable[tuple[str, str]] = ()) -> list
     drains never crowds out the rest."""
     left = [(str(a), str(b)) for a, b in leave]
     clause = "".join(" AND NOT (surface = ? AND kind = ?)" for _ in left)
-    conn = db()
-    rows = conn.execute(
-        f"SELECT * FROM stimuli WHERE status = 'pending'{clause} ORDER BY at, rowid LIMIT ?",
-        (*[v for pair in left for v in pair], max_items),
-    ).fetchall()
+    with contextlib.closing(db()) as conn:
+        rows = conn.execute(
+            f"SELECT * FROM stimuli WHERE status = 'pending'{clause} ORDER BY at, rowid LIMIT ?",
+            (*[v for pair in left for v in pair], max_items),
+        ).fetchall()
     return [_row(r) for r in rows]
 
 
 def counts() -> dict[str, int]:
-    conn = db()
-    got = dict(conn.execute("SELECT status, COUNT(*) FROM stimuli GROUP BY status").fetchall())
+    with contextlib.closing(db()) as conn:
+        got = dict(conn.execute("SELECT status, COUNT(*) FROM stimuli GROUP BY status").fetchall())
     return {s: int(got.get(s, 0)) for s in STATUSES}
 
 
@@ -305,8 +344,8 @@ def recent(max_items: int = 50, chars: int | None = None) -> Json:
     """The newest stimuli, any status. With `chars`, each text is cut to
     that length and the payload left out: small enough to be a playbook's
     input (bin/act cuts an input at 20 000 characters, mid-JSON)."""
-    conn = db()
-    rows = conn.execute("SELECT * FROM stimuli ORDER BY at DESC, rowid DESC LIMIT ?", (max_items,)).fetchall()
+    with contextlib.closing(db()) as conn:
+        rows = conn.execute("SELECT * FROM stimuli ORDER BY at DESC, rowid DESC LIMIT ?", (max_items,)).fetchall()
     out = [{**_row(r), "status": r["status"]} for r in rows]
     if chars is not None:
         for item in out:
@@ -331,18 +370,17 @@ def follow_up(due_at: float, about: str, ref: str | None = None) -> Json:
     now = hand.now()
     if not isinstance(about, str) or not about.strip():
         raise hand.HandError("a follow-up needs `about`")
-    if not isinstance(due_at, (int, float)) or due_at <= now:
+    if isinstance(due_at, bool) or not isinstance(due_at, (int, float)) or not math.isfinite(due_at) or due_at <= now:
         raise hand.HandError("a follow-up is due in the future")
     if due_at - now > MAX_FOLLOW_UP_SECS:
         raise hand.HandError(f"a follow-up is due within {MAX_FOLLOW_UP_SECS // 86400} days")
-    ref = ref.strip() if isinstance(ref, str) and ref.strip() else None
-    conn = db()
-    with hand.transaction(conn):
+    ref = _utf8(ref.strip()) if isinstance(ref, str) and ref.strip() else None
+    with contextlib.closing(db()) as conn, hand.transaction(conn):
         cur = conn.execute(
             "INSERT INTO follow_ups (due_at, about, ref, status, created_at) VALUES (?,?,?, 'pending', ?)",
             (float(due_at), _clip(about), ref, now),
         )
-    out: Json = {"id": cur.lastrowid, "due_at": float(due_at), "about": about.strip()}
+    out: Json = {"id": cur.lastrowid, "due_at": float(due_at), "about": _utf8(about.strip())}
     if ref:
         out["ref"] = ref
     return out
@@ -351,8 +389,7 @@ def follow_up(due_at: float, about: str, ref: str | None = None) -> Json:
 def raise_due() -> int:
     """Every follow-up now due becomes a `self` stimulus, once."""
     now = hand.now()
-    conn = db()
-    with hand.transaction(conn):
+    with contextlib.closing(db()) as conn, hand.transaction(conn):
         due = conn.execute(
             "SELECT * FROM follow_ups WHERE status = 'pending' AND due_at <= ? ORDER BY due_at", (now,)
         ).fetchall()
@@ -384,10 +421,11 @@ def _close(conn, rows: list, status: str) -> None:
 def drop_follow_up(id: int | None = None, ref: str | None = None) -> list[int]:
     """Clears waiting follow-ups, by id or by ref, so they never come due.
     The ids dropped; none when nothing by that id or ref is still waiting."""
+    if id is not None and (isinstance(id, bool) or not isinstance(id, int) or not (_I64_MIN <= id <= _I64_MAX)):
+        raise hand.HandError("follow-up id must be a 64-bit integer")
     if id is None and not (isinstance(ref, str) and ref.strip()):
         raise hand.HandError("dropping a follow-up needs its id or ref")
-    conn = db()
-    with hand.transaction(conn):
+    with contextlib.closing(db()) as conn, hand.transaction(conn):
         if id is not None:
             rows = conn.execute("SELECT id FROM follow_ups WHERE id = ? AND status = 'pending'", (id,)).fetchall()
         else:
@@ -400,18 +438,17 @@ def resolve(refs: Iterable[str], keep: Iterable[int] = ()) -> list[Json]:
     """The thing these refs name was just answered: every waiting follow-up
     about it is resolved and never comes due, except the ids in `keep`."""
     spare = set(keep)
-    conn = db()
-    with hand.transaction(conn):
+    with contextlib.closing(db()) as conn, hand.transaction(conn):
         rows = [r for r in _waiting_on(conn, refs) if r["id"] not in spare]
         _close(conn, rows, "resolved")
     return [{"id": r["id"], "about": r["about"], "ref": r["ref"]} for r in rows]
 
 
 def follow_ups(status: str = "pending") -> Json:
-    conn = db()
-    rows = conn.execute(
-        "SELECT id, due_at, about, ref, status FROM follow_ups WHERE status = ? ORDER BY due_at", (status,)
-    ).fetchall()
+    with contextlib.closing(db()) as conn:
+        rows = conn.execute(
+            "SELECT id, due_at, about, ref, status FROM follow_ups WHERE status = ? ORDER BY due_at", (status,)
+        ).fetchall()
     return {"follow_ups": [dict(r) for r in rows]}
 
 
@@ -423,8 +460,7 @@ def note(text: str, who: str | None = None, tick: str | None = None) -> Json:
     day's notes into MEMORY.md; recall keeps them after that."""
     if not isinstance(text, str) or not text.strip():
         raise hand.HandError("a note needs text")
-    conn = db()
-    with hand.transaction(conn):
+    with contextlib.closing(db()) as conn, hand.transaction(conn):
         cur = conn.execute(
             "INSERT INTO mind_notes (note, who, tick, at) VALUES (?,?,?,?)", (_clip(text), who, tick, hand.now())
         )
@@ -432,14 +468,14 @@ def note(text: str, who: str | None = None, tick: str | None = None) -> Json:
 
 
 def notes(since: float = 0.0, who: str | None = None, max_items: int = 200) -> Json:
-    conn = db()
-    if who:
-        rows = conn.execute(
-            "SELECT id, note, who, at FROM mind_notes WHERE at >= ? AND who = ? COLLATE NOCASE ORDER BY at LIMIT ?",
-            (since, who, max_items),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            "SELECT id, note, who, at FROM mind_notes WHERE at >= ? ORDER BY at LIMIT ?", (since, max_items)
-        ).fetchall()
+    with contextlib.closing(db()) as conn:
+        if who:
+            rows = conn.execute(
+                "SELECT id, note, who, at FROM mind_notes WHERE at >= ? AND who = ? COLLATE NOCASE ORDER BY at LIMIT ?",
+                (since, who, max_items),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id, note, who, at FROM mind_notes WHERE at >= ? ORDER BY at LIMIT ?", (since, max_items)
+            ).fetchall()
     return {"notes": [dict(r) for r in rows]}
