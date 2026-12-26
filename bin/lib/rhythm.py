@@ -140,6 +140,7 @@ def load() -> Json:
 
 def save(state: Mapping[str, Any]) -> None:
     path = _path()
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(dict(state), ensure_ascii=False, sort_keys=True) + "\n")
     os.replace(tmp, path)

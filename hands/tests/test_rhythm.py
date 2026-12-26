@@ -205,5 +205,18 @@ class TimeOfDayTest(unittest.TestCase):
         self.assertIn("17:00 in the evening", rhythm.time_of_day(T0 + 10 * 3600))
 
 
+class SaveTest(unittest.TestCase):
+    def test_save_creates_missing_state_directory(self):
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "nested" / "state" / "mind.json"
+            self.assertFalse(target.parent.exists())
+            with mock.patch.object(rhythm, "_path", return_value=target):
+                rhythm.save({"mood": "focused", "energy": 90})
+                self.assertTrue(target.is_file())
+                self.assertEqual(rhythm.load()["mood"], "focused")
+
+
 if __name__ == "__main__":
     unittest.main()
