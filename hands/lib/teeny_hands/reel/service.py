@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import re
 import urllib.error
+from urllib.parse import urlsplit
 import urllib.request
 from typing import Any
 
@@ -33,6 +34,7 @@ from .. import hand
 DEFAULT_URL = "http://reel:8080"
 _TASK = re.compile(r"[0-9a-f-]{36}")
 _MESSAGE_CHARS = 300
+_ERROR_READ_BYTES = 65536
 
 #: Upstream's task states (app/models/const.py).
 STATE_FAILED = -1
@@ -54,7 +56,38 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
-def _task(task_id: str) -> str:
+def _scrub(value: Any) -> Any:
+    if isinstance(value, str):
+        return value.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
+    if isinstance(value, list):
+        return [_scrub(item) for item in value]
+    if isinstance(value, dict):
+        return {_scrub(k): _scrub(v) for k, v in value.items()}
+    return value
+
+
+def _clean_message(value: Any) -> str:
+    text = _scrub(str(value))
+    return "".join(ch for ch in " ".join(text.split()) if ch.isprintable())[:_MESSAGE_CHARS]
+
+
+def _format_size(limit: int) -> str:
+    if limit >= 1 << 20:
+        return f"{limit // (1024 * 1024)} MB"
+    if limit >= 1024:
+        return f"{limit // 1024} KB"
+    return f"{limit} B"
+
+
+def _check_base(url: str) -> str:
+    cleaned = url.strip().rstrip("/")
+    parts = urlsplit(cleaned)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ReelError("REEL_URL must be an http(s) URL")
+    return cleaned
+
+
+def _task(task_id: Any) -> str:
     if not isinstance(task_id, str) or not _TASK.fullmatch(task_id):
         raise ReelError("the reel service answered a task id that is not one")
     return task_id
@@ -62,10 +95,21 @@ def _task(task_id: str) -> str:
 
 class Reel:
     def __init__(self, base: str | None = None) -> None:
-        self._base = (base or hand.setting("REEL_URL") or DEFAULT_URL).rstrip("/")
+        raw = base if base is not None else (hand.setting("REEL_URL") or DEFAULT_URL)
+        if not isinstance(raw, str) or not raw.strip():
+            raise ReelError("REEL_URL must be an http(s) URL")
+        self._base = _check_base(raw)
 
     def _open(self, method: str, path: str, body: Any = None, timeout: float = 30.0, limit: int = 1 << 20) -> bytes:
-        data = json.dumps(body).encode() if body is not None else None
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ReelError("download limit must be a positive integer")
+        data = None
+        if body is not None:
+            try:
+                encoded_json = json.dumps(body, allow_nan=False, ensure_ascii=False)
+                data = encoded_json.encode("utf-8")
+            except (TypeError, ValueError, UnicodeEncodeError) as exc:
+                raise ReelError(f"invalid reel request payload ({type(exc).__name__})") from None
         headers = {"accept": "application/json", "user-agent": "teeny-hands-reel"}
         if data is not None:
             headers["content-type"] = "application/json"
@@ -75,16 +119,17 @@ class Reel:
                 raw = response.read(limit + 1)
         except urllib.error.HTTPError as exc:
             try:
-                parsed = json.loads(exc.read() or b"{}")
-                message = parsed.get("message") if isinstance(parsed, dict) else None
+                parsed = json.loads(exc.read(_ERROR_READ_BYTES) or b"{}")
+                raw_msg = parsed.get("message") if isinstance(parsed, dict) else None
+                message = _clean_message(raw_msg) if raw_msg not in (None, "") else ""
             except (ValueError, OSError):
-                message = None
+                message = ""
             text = f"the reel service answered {exc.code}"
-            raise ReelError(f"{text}: {str(message)[:_MESSAGE_CHARS]}" if message else text, exc.code) from None
+            raise ReelError(f"{text}: {message}" if message else text, exc.code) from None
         except (urllib.error.URLError, OSError, ValueError) as exc:
             raise ReelError(f"could not reach the reel service ({type(getattr(exc, 'reason', exc)).__name__})") from None
         if len(raw) > limit:
-            raise ReelError(f"the reel service sent more than {limit // (1024 * 1024)} MB")
+            raise ReelError(f"the reel service sent more than {_format_size(limit)}")
         return raw
 
     def _json(self, method: str, path: str, body: Any = None, timeout: float = 30.0) -> dict:
@@ -95,11 +140,13 @@ class Reel:
             raise ReelError("the reel service sent something unreadable") from None
         if not isinstance(parsed, dict):
             raise ReelError("the reel service sent something unreadable")
-        return parsed
+        return _scrub(parsed)
 
     def submit(self, job: dict) -> str:
-        answer = self._json("POST", "/teeny/v1/reels", job)
-        return _task((answer.get("data") or {}).get("task_id"))
+        data = self._json("POST", "/teeny/v1/reels", job).get("data")
+        if not isinstance(data, dict):
+            raise ReelError("the reel service answered a task with nothing in it")
+        return _task(data.get("task_id"))
 
     def status(self, task_id: str) -> dict:
         data = self._json("GET", f"/api/v1/tasks/{_task(task_id)}").get("data")
@@ -140,7 +187,7 @@ class Reel:
         return data
 
     def cut_file(self, cut_id: str, name: str, limit: int) -> bytes:
-        if not re.fullmatch(r"cut\.mp4|frame-[0-9]\.jpg", name or ""):
+        if not isinstance(name, str) or not re.fullmatch(r"cut\.mp4|frame-[0-9]\.jpg", name):
             raise ReelError("the reel service named a file a cut does not have")
         return self._open("GET", f"/teeny/v1/cuts/{_task(cut_id)}/{name}", timeout=120.0, limit=limit)
 
