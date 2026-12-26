@@ -144,7 +144,8 @@ def _field(spec: str, low: int, high: int, where: str) -> list[int]:
     values: set[int] = set()
     for part in spec.split(","):
         step = 1
-        if "/" in part:
+        has_step = "/" in part
+        if has_step:
             part, step_s = part.split("/", 1)
             if not step_s.isdigit() or int(step_s) == 0:
                 raise PolicyError(f"{where}: bad step in {spec!r}")
@@ -158,7 +159,7 @@ def _field(spec: str, low: int, high: int, where: str) -> list[int]:
             start, end = int(a), int(b)
         elif part.isdigit():
             start = int(part)
-            end = high if step > 1 else start
+            end = high if has_step else start
         else:
             raise PolicyError(f"{where}: unsupported field {spec!r} (use numbers, *, ranges, lists and steps)")
         if not (low <= start <= end <= high):
