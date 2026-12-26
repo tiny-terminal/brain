@@ -38,14 +38,20 @@ and publishes nothing: a post attaches the file through hands/x upload.
 from __future__ import annotations
 
 import argparse
+import re
 from typing import Mapping
 
 from .. import hand
 from . import assets, flavors
 
+_ASCII_INT = re.compile(r"\A-?[0-9]+\Z")
+SUPPORTED_KINDS = ("image", "video")
+
 
 def _bounded(low: int, high: int, what: str):
     def parse(value: str) -> int:
+        if not _ASCII_INT.fullmatch(value):
+            raise argparse.ArgumentTypeError(f"{what} must be an ASCII integer")
         number = int(value)
         if not low <= number <= high:
             raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
@@ -67,6 +73,8 @@ ALIASES = {
 def parser(kind: str, registry: Mapping[str, flavors.Flavor] | None = None) -> argparse.ArgumentParser:
     """hands/<kind>'s verbs; for video, built from `registry` (the flavors'
     REGISTRY unless a test hands it another)."""
+    if kind not in SUPPORTED_KINDS:
+        raise hand.HandError(f"unsupported media kind {kind!r}; expected 'image' or 'video'")
     registry = flavors.REGISTRY if registry is None else registry
     root = argparse.ArgumentParser(prog=f"hands/{kind}", description=f"{kind.capitalize()}s of Teeny for its posts.")
     verbs = root.add_subparsers(dest="verb")
@@ -87,7 +95,10 @@ def parser(kind: str, registry: Mapping[str, flavors.Flavor] | None = None) -> a
             for step in flavor.steps:
                 verb(step.name, step.handler, step.help, body=step.takes_body, under=steps)
         for alias, (name, step_name) in ALIASES.items():
-            step = registry[name].step(step_name)
+            flavor = registry.get(name)
+            if flavor is None or not any(s.name == step_name for s in flavor.steps):
+                continue
+            step = flavor.step(step_name)
             verb(alias, step.handler, f"{name} {step_name}, the old spelling", body=step.takes_body)
     else:
         verb("generate", lambda a, body: assets.generate_image(body), f"make one {kind} (JSON on stdin)", body=True)
@@ -103,4 +114,7 @@ def parser(kind: str, registry: Mapping[str, flavors.Flavor] | None = None) -> a
 
 
 def main(kind: str, argv: list[str]) -> int:
+    if kind not in SUPPORTED_KINDS:
+        hand.emit({"ok": False, "error": f"unsupported media kind {kind!r}; expected 'image' or 'video'"})
+        return 1
     return hand.run(kind, parser(kind), argv)
