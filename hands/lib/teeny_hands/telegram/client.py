@@ -7,18 +7,59 @@ else in the hands builds one. Every method is a POST with a JSON body.
 
 from __future__ import annotations
 
+import math
+import re
+import urllib.parse
 from typing import Any, Mapping
 
 from .. import hand
 from ..rest import RestApi, RestError
 
 DEFAULT_BASE = "https://api.telegram.org"
+_LOCAL = ("127.0.0.1", "localhost", "::1")
+_METHOD = re.compile(r"\A[A-Za-z][A-Za-z0-9_]{0,63}\Z")
+_INT_ID = re.compile(r"\A-?[0-9]{1,20}\Z")
+
+
+def _validate_base(base: str) -> str:
+    if not isinstance(base, str):
+        raise hand.HandError("TELEGRAM_API_BASE must be https")
+    value = base.strip().rstrip("/")
+    try:
+        parts = urllib.parse.urlsplit(value)
+    except ValueError:
+        raise hand.HandError("TELEGRAM_API_BASE must be https") from None
+    host = (parts.hostname or "").lower()
+    ok_scheme = parts.scheme == "https" or (parts.scheme == "http" and host in _LOCAL)
+    if (
+        not ok_scheme
+        or not host
+        or parts.username is not None
+        or parts.password is not None
+        or "?" in value
+        or "#" in value
+        or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+    ):
+        raise hand.HandError("TELEGRAM_API_BASE must be https")
+    return value
+
+
+def _parse_ids(raw: str) -> set[int]:
+    out = set()
+    for part in raw.split(","):
+        part = part.strip()
+        if _INT_ID.match(part):
+            out.add(int(part))
+    return out
 
 
 class Bot:
     def __init__(self, token: str, base: str | None = None) -> None:
+        if not isinstance(token, str) or not token or any(ch.isspace() or ch in "/?#" for ch in token):
+            raise hand.HandError("TELEGRAM_BOT_TOKEN is not a valid bot token")
         self._token = token
-        self._api = RestApi("Telegram", base or DEFAULT_BASE, None, "teeny-hands/telegram")
+        resolved_base = DEFAULT_BASE if base is None or base == "" else _validate_base(base)
+        self._api = RestApi("Telegram", resolved_base, None, "teeny-hands/telegram")
 
     def __repr__(self) -> str:
         return "Bot(telegram)"
@@ -26,6 +67,8 @@ class Bot:
     def call(self, method: str, **params: Any) -> Any:
         """One method; Telegram's `result`. A refusal from Telegram
         (`ok: false`) is a RestError with its description, never the URL."""
+        if not isinstance(method, str) or not _METHOD.match(method):
+            raise hand.HandError("Telegram method must be an identifier")
         try:
             got = self._api.call("POST", f"/bot{self._token}/{method}", body=params, auth=False)
         except RestError as error:
@@ -39,8 +82,12 @@ class Bot:
 
 def _retry(body: Mapping[str, Any]) -> float | None:
     params = body.get("parameters")
-    if isinstance(params, Mapping) and isinstance(params.get("retry_after"), (int, float)):
-        return float(params["retry_after"])
+    if isinstance(params, Mapping):
+        raw = params.get("retry_after")
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            seconds = float(raw)
+            if math.isfinite(seconds) and seconds >= 0:
+                return seconds
     return None
 
 
@@ -51,12 +98,7 @@ def bot() -> Bot:
 def owners() -> set[int]:
     """The people Teeny's makers speak to it as (TELEGRAM_OWNERS: user ids,
     comma separated). Their DMs always reach the mind, even at night."""
-    out = set()
-    for part in (hand.setting("TELEGRAM_OWNERS") or "").split(","):
-        part = part.strip()
-        if part.lstrip("-").isdigit():
-            out.add(int(part))
-    return out
+    return _parse_ids(hand.setting("TELEGRAM_OWNERS") or "")
 
 
 def open_dms() -> bool:
@@ -77,7 +119,7 @@ def allowed_chats() -> set[int] | None:
     raw = (hand.setting("TELEGRAM_CHATS") or "").strip()
     if not raw or raw == "*":
         return None
-    return {int(p) for p in (x.strip() for x in raw.split(",")) if p.lstrip("-").isdigit()}
+    return _parse_ids(raw)
 
 
 def name_of(user: Mapping[str, Any] | None) -> str:

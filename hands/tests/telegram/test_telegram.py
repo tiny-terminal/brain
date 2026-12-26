@@ -220,6 +220,47 @@ class TelegramTest(unittest.TestCase):
         code, out, _ = self.cli("send", body={"chat_id": OWNER, "text": "hi steve"})
         self.assertEqual((code, out["sent"]), (0, OWNER), out)
 
+    def test_client_rejects_unsafe_base_method_token_and_malformed_ids(self):
+        from teeny_hands.telegram import client
+
+        for bad_base in (
+            "http://api.telegram.org",
+            "https://user:pass@api.telegram.org",
+            "https://api.telegram.org?a=1",
+            "https://api.telegram.org#frag",
+            "https://[::1",
+            "https://api.telegram.org/bad path",
+            "https://api.telegram.org/bad\npath",
+            "   ",
+        ):
+            with self.assertRaises(hand.HandError, msg=bad_base):
+                client.Bot(TOKEN, bad_base)
+
+        for bad_token in ("", "123/456", "123?x=1", "123 456"):
+            with self.assertRaises(hand.HandError, msg=bad_token):
+                client.Bot(bad_token, self.tg.base)
+
+        bot = client.Bot(TOKEN, self.tg.base)
+        for bad_method in ("", "../getMe", "getMe?x=1", "getMe#x", "get Me"):
+            with self.assertRaises(hand.HandError, msg=bad_method):
+                bot.call(bad_method)
+
+        self.assertIsNone(client._retry({"parameters": {"retry_after": True}}))
+        self.assertIsNone(client._retry({"parameters": {"retry_after": -5}}))
+        self.assertIsNone(client._retry({"parameters": {"retry_after": float("nan")}}))
+        self.assertIsNone(client._retry({"parameters": {"retry_after": float("inf")}}))
+        self.assertEqual(client._retry({"parameters": {"retry_after": 3}}), 3.0)
+
+        self.configure(
+            TELEGRAM_OWNERS="42, --99, -, ², ١٢٣, " + "9" * 5000,
+            TELEGRAM_CHATS="-100123, --55, ², " + "8" * 5000,
+        )
+        self.assertEqual(client.owners(), {42})
+        self.assertEqual(client.allowed_chats(), {-100123})
+        with self.assertRaises(hand.HandError) as bad_ctx:
+            client.Bot(TOKEN, "https://api.telegram.org/bad path")
+        self.assertNotIn(TOKEN, str(bad_ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
