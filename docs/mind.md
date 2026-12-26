@@ -241,6 +241,16 @@ broker gives it one read-only view of them, `bin/teeny pulse`
   (`last_failures`, with `failure`, `provider` or `playbook`, where the run
   says), and what Teeny heard from outside. Only Teeny's own words are quoted; other people's are
   counted, and the titles it heard are marked as data.
+- **`reach`**: every original X post, thread or quote in the pulse window,
+  with its `post_id`, kind, publishing `job` and `posted_at`. `h24` is the
+  stored 24-hour checkpoint from `x_post_metrics`: impressions, likes,
+  reposts, replies and quotes, copied including null fields. It is null and
+  `pending` is true while that checkpoint has not been stored. `by_job`
+  rolls up only posts with a stored checkpoint: post count, median
+  impressions and mean likes, excluding null fields from those calculations.
+  This reads the hourly `stats-snapshot` job's existing measurements; it
+  never fetches X. A missing or unreadable table produces an empty section
+  with `reach.error`, never a failed pulse.
 - **`audience`**: the numbers `hands/stats` records each day (the pinned
   `stats-snapshot` job): X followers, Moltbook followers and karma, Reddit
   karma, GitHub followers and stars. Each has its latest value and when it
