@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import re
 import shutil
@@ -97,7 +98,7 @@ SHAPE = """Answer with one JSON object and nothing else (no prose, no code fence
 
 
 def model() -> str:
-    return (hand.setting("REMAKE_STUDY_MODEL") or DEFAULT_MODEL).strip()
+    return (hand.setting("REMAKE_STUDY_MODEL") or "").strip() or DEFAULT_MODEL
 
 
 # --- the input --------------------------------------------------------------------------------
@@ -127,12 +128,26 @@ def _rel(study_id: str, name: str) -> str:
 
 
 def _cached(study_id: str) -> Json | None:
+    folder = _folder(study_id)
     try:
-        kept = json.loads((_folder(study_id) / "study.json").read_text(encoding="utf-8"))
+        kept = json.loads((folder / "study.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not isinstance(kept, dict) or kept.get("study_id") != study_id:
+    if not isinstance(kept, dict) or kept.get("study_id") != study_id or not isinstance(kept.get("usable"), bool) \
+            or not isinstance(kept.get("shots"), list):
         return None
+    if kept["usable"]:
+        if not (folder / "source.mp4").is_file():
+            return None
+        audio = kept.get("audio")
+        if audio is not None and (not isinstance(audio, str) or audio != _rel(study_id, "audio.m4a")
+                                  or not (folder / "audio.m4a").is_file()):
+            return None
+        for idx, shot in enumerate(kept["shots"], 1):
+            expected_frame = f"shot-{idx}.jpg"
+            if not isinstance(shot, dict) or shot.get("frame") != _rel(study_id, expected_frame) \
+                    or not (folder / expected_frame).is_file():
+                return None
     return {**kept, "cached": True, "cost_usd": 0.0}
 
 
@@ -181,11 +196,20 @@ def _screen_reading(reading: Json) -> list[str]:
 # --- the reading ------------------------------------------------------------------------------
 
 
-def _person(raw: Any, index: int) -> Json | None:
+def _person(raw: Any, index: int, used_refs: set[str] | None = None, *, keep_ref: bool | None = None) -> Json | None:
     if not isinstance(raw, dict):
         return None
     ref = raw.get("ref")
-    return {"ref": ref if isinstance(ref, str) and _REF.fullmatch(ref) else chr(65 + index),
+    taken = used_refs if used_refs is not None else set()
+    valid = keep_ref if keep_ref is not None else (isinstance(ref, str) and bool(_REF.fullmatch(ref)) and ref not in taken)
+    if not valid:
+        preferred = chr(65 + index) if 0 <= index < 26 else "A"
+        if preferred not in taken:
+            ref = preferred
+        else:
+            ref = next((chr(65 + i) for i in range(26) if chr(65 + i) not in taken), preferred)
+    taken.add(ref)  # type: ignore[arg-type]
+    return {"ref": ref,
             "looks": clean_text(raw.get("looks"), CAPS["looks"]), "position": clean_text(raw.get("position"), CAPS["position"]),
             "action": clean_text(raw.get("action"), CAPS["action"])}
 
@@ -202,7 +226,19 @@ def _reader(n: int) -> Callable[[Any], Json | None]:
         for raw in answer["shots"]:
             if not isinstance(raw, dict) or not isinstance(raw.get("people"), list):
                 return None
-            people = [p for p in (_person(r, i) for i, r in enumerate(raw["people"][:MAX_PEOPLE])) if p]
+            raw_people = raw["people"][:MAX_PEOPLE]
+            used_refs: set[str] = set()
+            valid_indices: set[int] = set()
+            for idx, item in enumerate(raw_people):
+                cand_ref = item.get("ref") if isinstance(item, dict) else None
+                if isinstance(cand_ref, str) and _REF.fullmatch(cand_ref) and cand_ref not in used_refs:
+                    used_refs.add(cand_ref)
+                    valid_indices.add(idx)
+            people = [
+                p
+                for idx, item in enumerate(raw_people)
+                if (p := _person(item, idx, used_refs, keep_ref=idx in valid_indices))
+            ]
             shots.append({"people": people, **{k: clean_text(raw.get(k), CAPS[k]) for k in ("setting", "motion", "camera", "speech")}})
         return {"shots": shots, "summary": clean_text(answer.get("summary"), CAPS["summary"]),
                 "flags": {name: flags[name] for name in FLAGS}}
@@ -233,9 +269,9 @@ def max_shot_seconds() -> float:
     raw = hand.setting("REMAKE_MAX_SHOT_SECONDS")
     try:
         value = float(raw) if raw not in (None, "") else DEFAULT_MAX_SHOT
-    except ValueError:
+    except (ValueError, OverflowError):
         value = DEFAULT_MAX_SHOT
-    if value != value:  # NaN
+    if not math.isfinite(value):
         value = DEFAULT_MAX_SHOT
     return max(MAX_SHOT_RANGE[0], min(value, MAX_SHOT_RANGE[1]))
 
@@ -261,6 +297,8 @@ def study(body: Any, ingest: Any = None, api: Any = None, sleep: Callable[[float
             code, video_id = charts.parse_id(chart_id)  # type: ignore[misc]
         else:
             probed = ingest.probe(url)
+            if not isinstance(probed, dict):
+                raise _Problem("fetch", "the ingest service named a video that is not one")
             code, video_id = CODES.get(probed.get("source")), probed.get("video_id")
             if code is None or not isinstance(video_id, str) or not _VIDEO_ID.fullmatch(video_id):
                 raise _Problem("fetch", "the ingest service named a video that is not one")
@@ -352,13 +390,14 @@ def _keep(study_id: str, answer: Json, staging: Path | None, readable: bool) -> 
     beside its study.json; an unusable one, only its study.json; one that
     could not be read, nothing. Whatever is kept is made readable by others
     (DIR_MODE, FILE_MODE)."""
+    _remake_dir()
     final = _folder(study_id)
     fetching.keep(final, "study.json", answer, staging, readable)
-    if not final.is_dir():
+    if not final.is_dir() or final.is_symlink():
         return
     os.chmod(final, DIR_MODE)
     for path in final.iterdir():
-        if path.is_file():
+        if not path.is_symlink() and path.is_file():
             os.chmod(path, FILE_MODE)
 
 
@@ -392,7 +431,9 @@ def _assemble(study_id: str, url: str, got: Json, source: Json, reading: Json | 
         shots.append({"n": shot["n"], "start": shot.get("start"), "seconds": shot["seconds"],
                       "frame": _rel(study_id, shot["frame"]) if usable else None, **seen})
     has_audio = "audio.m4a" in got["files"]
-    cost = round(spend.cost_micro / 1_000_000, 6) if spend.cost_micro is not None else (0.0 if not spend.asks else None)
+    raw_cost = spend.cost_micro
+    valid_cost = isinstance(raw_cost, (int, float)) and not isinstance(raw_cost, bool) and math.isfinite(raw_cost) and raw_cost >= 0
+    cost = round(raw_cost / 1_000_000, 6) if valid_cost else (0.0 if raw_cost is None and not spend.asks else None)
     return {"study_id": study_id, "source": source,
             "excerpt": {"start": got["excerpt"]["start"], "seconds": got["excerpt"]["seconds"]},
             "aspect": got["aspect"], "audio": _rel(study_id, "audio.m4a") if usable and has_audio else None,
