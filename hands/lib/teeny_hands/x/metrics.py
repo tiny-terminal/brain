@@ -18,8 +18,9 @@ records under DRY_RUN too, as `moltbook metrics refresh` does.
 
 from __future__ import annotations
 
+import math
 import sqlite3
-from typing import Any
+from typing import Any, Mapping
 
 from .. import hand
 from . import open_db
@@ -63,8 +64,19 @@ def db() -> sqlite3.Connection:
     return conn
 
 
+_I64_MAX = (1 << 63) - 1
+
+
+def _counter(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return min(value, _I64_MAX)
+
+
 def _due(age: float) -> int | None:
     """The latest checkpoint `age` seconds have reached."""
+    if not math.isfinite(age) or age < 0:
+        return None
     reached = [c for c in CHECKPOINTS if age >= c * HOUR]
     return reached[-1] if reached else None
 
@@ -83,7 +95,13 @@ def refresh(x: XApi | None = None) -> Json:
         ).fetchall()
         due = []
         for row in rows:
-            checkpoint = _due(now - float(row["created_at"]))
+            try:
+                created_at = float(row["created_at"])
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not math.isfinite(created_at):
+                continue
+            checkpoint = _due(now - created_at)
             if checkpoint is not None and checkpoint > done.get(row["id"], 0):
                 due.append((row["id"], checkpoint))
         out: Json = {"recorded": [], "missing": [], "left": max(0, len(due) - MAX_FETCHES), "rate_limited": False}
@@ -98,14 +116,19 @@ def refresh(x: XApi | None = None) -> Json:
             else:
                 out["error"] = str(error)
             return out
-        found = {p["id"]: p.get("metrics") or {} for p in got}
+        found: dict[str, Mapping[str, Any]] = {}
+        if isinstance(got, list):
+            for p in got:
+                if isinstance(p, Mapping) and isinstance(p.get("id"), str) and p["id"]:
+                    raw_m = p.get("metrics")
+                    found[p["id"]] = raw_m if isinstance(raw_m, Mapping) else {}
         for post_id, checkpoint in due:
             counters = found.get(post_id)
             if counters is None:
                 out["missing"].append(post_id)
                 values: list[Any] = [None] * len(COUNTERS)
             else:
-                values = [counters.get(name) for name in COUNTERS]
+                values = [_counter(counters.get(name)) for name in COUNTERS]
             conn.execute(
                 f"INSERT OR IGNORE INTO x_post_metrics (post_id, checkpoint, at, {', '.join(COUNTERS)})"
                 f" VALUES (?, ?, ?, {', '.join('?' * len(COUNTERS))})",
@@ -119,6 +142,8 @@ def refresh(x: XApi | None = None) -> Json:
 
 
 def listing(days: int = 7, fmt: str | None = None) -> Json:
+    if isinstance(days, bool) or not isinstance(days, int) or days < 0 or days > 36500:
+        raise hand.HandError("days must be an integer between 0 and 36500")
     """The latest row of each own post measured in the last `days`, newest
     post first, with its kind, format and the first 120 characters. `fmt`
     keeps only the posts made in that format (a playbook asking "did my
