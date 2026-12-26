@@ -17,8 +17,25 @@ from .. import hand
 from . import collect
 
 
+def _valid_utf8(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _days(value: str) -> int:
-    number = int(value)
+    if not isinstance(value, str) or not value or not value.isascii() or not value.isdigit():
+        raise argparse.ArgumentTypeError("--days is 1..365")
+    if len(value) > 1 and value.startswith("0"):
+        raise argparse.ArgumentTypeError("--days is 1..365")
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("--days is 1..365") from exc
     if not 1 <= number <= 365:
         raise argparse.ArgumentTypeError("--days is 1..365")
     return number
@@ -40,4 +57,7 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str]) -> int:
-    return hand.run("world", parser(), argv)
+    if not isinstance(argv, (list, tuple)) or not all(_valid_utf8(arg) for arg in argv):
+        hand.emit({"ok": False, "error": "bad arguments to hands/world"})
+        return 1
+    return hand.run("world", parser(), list(argv))
