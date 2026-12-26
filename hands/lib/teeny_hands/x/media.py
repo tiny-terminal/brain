@@ -25,7 +25,9 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
+import struct
 import time
 import urllib.error
 import urllib.parse
@@ -80,16 +82,18 @@ def resolve_upload_path(path: str) -> Path:
     """The real file behind `path` (relative to the checkout unless
     absolute), when it is a regular file inside one of the upload folders.
     Symlinks and `..` are resolved first, so neither can point it elsewhere."""
+    refusal = hand.Refused(
+        "upload takes only a file under state/media/ or brain/assets/", rule="path", allowed=list(UPLOAD_ROOTS)
+    )
+    if not isinstance(path, str) or not path.strip() or "\x00" in path:
+        raise refusal
     root = hand.root().resolve()
     candidate = Path(path)
     if not candidate.is_absolute():
         candidate = root / candidate
-    refusal = hand.Refused(
-        "upload takes only a file under state/media/ or brain/assets/", rule="path", allowed=list(UPLOAD_ROOTS)
-    )
     try:
         resolved = candidate.resolve(strict=True)
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
         raise refusal from None
     allowed = [(root / folder).resolve() for folder in UPLOAD_ROOTS]
     if not resolved.is_file() or not any(resolved.is_relative_to(folder) for folder in allowed):
@@ -97,18 +101,45 @@ def resolve_upload_path(path: str) -> Path:
     return resolved
 
 
+def _valid_ftyp_header(raw: bytes) -> bool:
+    if len(raw) < 16 or raw[4:8] != b"ftyp":
+        return False
+    (box_size,) = struct.unpack(">I", raw[:4])
+    if box_size == 1:
+        (large_size,) = struct.unpack(">Q", raw[8:16])
+        return large_size >= 24
+    return box_size == 0 or box_size >= 16
+
+
+def _valid_mp4_file(data: bytes) -> bool:
+    if not _valid_ftyp_header(data[:16]):
+        return False
+    (box_size,) = struct.unpack(">I", data[:4])
+    if box_size == 1:
+        if len(data) < 24:
+            return False
+        (large_size,) = struct.unpack(">Q", data[8:16])
+        return 24 <= large_size <= len(data)
+    if box_size == 0:
+        return len(data) >= 16
+    return 16 <= box_size <= len(data)
+
+
 def sniff(data: bytes) -> str | None:
     """The file's type from its first bytes, not its name: a name is
     whatever the writer chose."""
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+    if not isinstance(data, (bytes, bytearray, memoryview)):
+        return None
+    raw = bytes(data[:32])
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
         return "image/png"
-    if data.startswith(b"\xff\xd8\xff"):
+    if raw.startswith(b"\xff\xd8\xff"):
         return "image/jpeg"
-    if data.startswith((b"GIF87a", b"GIF89a")):
+    if raw.startswith((b"GIF87a", b"GIF89a")):
         return "image/gif"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+    if len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
         return "image/webp"
-    if data[4:8] == b"ftyp":
+    if _valid_ftyp_header(raw):
         return "video/mp4"
     return None
 
@@ -119,7 +150,9 @@ def check_alt(alt: str | None) -> str | None:
     model, no hold: a refusal here is a rewrite, never a hold to release)."""
     if alt is None:
         return None
-    text = " ".join(alt.split())
+    if not isinstance(alt, str):
+        raise hand.Refused("--alt must be a string", rule="alt")
+    text = " ".join(alt.encode("utf-8", "replace").decode("utf-8").split())
     if not text:
         raise hand.Refused("--alt must not be empty", rule="alt")
     if len(text) > ALT_MAX_CHARS:
@@ -145,7 +178,7 @@ def upload(path: str, x: XApi | None = None, alt: str | None = None) -> dict[str
     resolved = resolve_upload_path(path)
     data = resolved.read_bytes()
     mime = sniff(data)
-    if mime is None:
+    if mime is None or (mime == 'video/mp4' and not _valid_mp4_file(data)):
         raise hand.Refused("upload takes a PNG, JPEG, WebP, GIF or MP4 file", rule="type")
     if CATEGORIES[mime] == "tweet_image" and len(data) > IMAGE_MAX_BYTES:
         raise hand.Refused(f"X takes a still of at most {IMAGE_MAX_BYTES:,} bytes and this one is {len(data):,}",
@@ -154,15 +187,22 @@ def upload(path: str, x: XApi | None = None, alt: str | None = None) -> dict[str
     if alt is not None and mime == "video/mp4":
         raise hand.Refused("alt text goes on a picture or a GIF, not a video", rule="alt")
     source = str(resolved.relative_to(hand.root().resolve()))
-    conn = open_db(rules.SCHEMA)
     extra: dict[str, Any] = {"alt": alt} if alt is not None else {}
     if hand.dry_run():
         media_id = f"dry-run-{os.urandom(6).hex()}"
-        rules.record_media(conn, media_id, source, mime, len(data), dry_run=True)
+        conn = open_db(rules.SCHEMA)
+        try:
+            rules.record_media(conn, media_id, source, mime, len(data), dry_run=True)
+        finally:
+            conn.close()
         return {"dry_run": True, "media_id": media_id, "mime": mime, "bytes": len(data), **extra}
     x = x or XApi.from_settings()
     media_id = upload_media(x, data, mime)
-    rules.record_media(conn, media_id, source, mime, len(data))
+    conn = open_db(rules.SCHEMA)
+    try:
+        rules.record_media(conn, media_id, source, mime, len(data))
+    finally:
+        conn.close()
     if alt is not None:
         # The media is X's now and recorded, so a refused description is
         # reported beside the id, never raised: the picture can still go out.
@@ -213,10 +253,17 @@ def _data(response: Mapping[str, Any]) -> Mapping[str, Any]:
     return data if isinstance(data, Mapping) else {}
 
 
+def _poll_wait(value: Any, default: float = 1.0) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    val = float(value)
+    return val if math.isfinite(val) else default
+
+
 def _await_processing(x: XApi, media_id: str, info: Any) -> None:
     info = info if isinstance(info, Mapping) else {}
     state = info.get("state")
-    wait = info.get("check_after_secs") if isinstance(info.get("check_after_secs"), int) else 1
+    wait = _poll_wait(info.get("check_after_secs"), 1.0)
     for _ in range(UPLOAD_POLL_ATTEMPTS):
         if state in (None, "succeeded"):
             return
@@ -227,8 +274,8 @@ def _await_processing(x: XApi, media_id: str, info: Any) -> None:
         info = _data(status).get("processing_info")
         info = info if isinstance(info, Mapping) else {}
         state = info.get("state")
-        if isinstance(info.get("check_after_secs"), int):
-            wait = info["check_after_secs"]
+        if "check_after_secs" in info:
+            wait = _poll_wait(info.get("check_after_secs"), wait)
     raise XError(f"X is still processing media {media_id} after {UPLOAD_POLL_ATTEMPTS} checks")
 
 
@@ -267,11 +314,14 @@ def _rendition(gif: Mapping[str, Any]) -> str | None:
         image = images.get(name)
         if not isinstance(image, Mapping) or not isinstance(image.get("url"), str) or not image["url"]:
             continue
-        try:
-            size = float(image.get("size") or 0)
-        except (TypeError, ValueError):
+        raw_size = image.get("size")
+        if isinstance(raw_size, bool) or raw_size is None:
             continue
-        if 0 < size <= GIF_MAX_BYTES:
+        try:
+            size = float(raw_size)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(size) and 0 < size <= GIF_MAX_BYTES:
             return image["url"]
     return None
 
@@ -279,11 +329,19 @@ def _rendition(gif: Mapping[str, Any]) -> str | None:
 def _from_giphy(url: str, base: str) -> bool:
     """Giphy's own media hosts over https, or the configured Giphy base
     itself (a proxy in front of it, or the tests' fake)."""
-    parts, origin = urllib.parse.urlsplit(url), urllib.parse.urlsplit(base)
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
+        return False
+    try:
+        parts, origin = urllib.parse.urlsplit(url), urllib.parse.urlsplit(base)
+        _ = parts.port
+    except ValueError:
+        return False
+    if parts.username is not None or parts.password is not None:
+        return False
     host = (parts.hostname or "").lower()
     if parts.scheme == "https" and (host == "giphy.com" or host.endswith(".giphy.com")):
         return True
-    return (parts.scheme, parts.netloc) == (origin.scheme, origin.netloc)
+    return bool(origin.scheme and origin.netloc) and (parts.scheme, parts.netloc) == (origin.scheme, origin.netloc)
 
 
 def attach_gif(x: XApi, gif_id: str) -> str:
@@ -313,5 +371,9 @@ def attach_gif(x: XApi, gif_id: str) -> str:
     if len(data) > GIF_MAX_BYTES:
         raise hand.Refused(f"GIF {gif_id} is over the X upload limit", rule="attachments")
     media_id = upload_media(x, data, "image/gif")
-    rules.record_media(open_db(rules.SCHEMA), media_id, f"giphy:{gif_id}", "image/gif", len(data))
+    conn = open_db(rules.SCHEMA)
+    try:
+        rules.record_media(conn, media_id, f"giphy:{gif_id}", "image/gif", len(data))
+    finally:
+        conn.close()
     return media_id
