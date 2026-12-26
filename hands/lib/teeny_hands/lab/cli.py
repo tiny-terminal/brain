@@ -23,14 +23,56 @@ from .. import hand
 from . import ledger
 
 
+_MAX_SOURCE_LEN = 120
+
+
 def _bounded(low: int, high: int, name: str):
     def parse(value: str) -> int:
-        number = int(value)
+        neg = low < 0 and value.startswith("-")
+        digits = value[1:] if neg else value
+        if not digits or not digits.isascii() or not digits.isdigit():
+            raise argparse.ArgumentTypeError(f"{name} is {low}..{high}")
+        if neg and all(ch == "0" for ch in digits):
+            raise argparse.ArgumentTypeError(f"{name} is {low}..{high}")
+        try:
+            number = int(value)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(f"{name} is {low}..{high}") from exc
         if not low <= number <= high:
             raise argparse.ArgumentTypeError(f"{name} is {low}..{high}")
         return number
 
     return parse
+
+
+def _source(value: str) -> str:
+    if any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F or 0xD800 <= ord(ch) <= 0xDFFF for ch in value):
+        raise argparse.ArgumentTypeError(f"--source is 1..{_MAX_SOURCE_LEN} printable characters")
+    text = value.strip()
+    if not text or len(text) > _MAX_SOURCE_LEN:
+        raise argparse.ArgumentTypeError(f"--source is 1..{_MAX_SOURCE_LEN} printable characters")
+    return text
+
+
+def _has_bad_char(value: Any) -> bool:
+    if isinstance(value, str):
+        return any(
+            (ord(ch) < 0x20 and ch not in "\t\n\r")
+            or 0x7F <= ord(ch) <= 0x9F
+            or 0xD800 <= ord(ch) <= 0xDFFF
+            for ch in value
+        )
+    if isinstance(value, dict):
+        return any(_has_bad_char(k) or _has_bad_char(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_has_bad_char(item) for item in value)
+    return False
+
+
+def _clean_body(body: Any) -> Any:
+    if _has_bad_char(body):
+        raise hand.HandError("stdin contains invalid control or surrogate characters")
+    return body
 
 
 def parser() -> argparse.ArgumentParser:
@@ -42,11 +84,11 @@ def parser() -> argparse.ArgumentParser:
         sub.set_defaults(handler=handler, takes_body=body)
         return sub
 
-    proposing = verb("propose", lambda a, body: ledger.propose(body, source=a.source), "propose one experiment", body=True)
-    proposing.add_argument("--source", default=None, help="who proposed it: dream, mind, a playbook, operator")
+    proposing = verb("propose", lambda a, body: ledger.propose(_clean_body(body), source=a.source), "propose one experiment", body=True)
+    proposing.add_argument("--source", type=_source, default=None, help="who proposed it: dream, mind, a playbook, operator")
     verb("score", lambda a, _: ledger.score(a.id), "score the open experiments").add_argument(
         "--id", type=_bounded(1, 10**9, "--id"), default=None)
-    verb("conclude", lambda a, body: ledger.conclude(body), "conclude one experiment", body=True)
+    verb("conclude", lambda a, body: ledger.conclude(_clean_body(body)), "conclude one experiment", body=True)
     listing = verb("list", lambda a, _: ledger.listing(None if a.status == "all" else a.status, a.limit),
                    "the experiments, newest first")
     listing.add_argument("--status", choices=(*ledger.STATUSES, "all"), default="open")
