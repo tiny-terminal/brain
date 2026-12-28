@@ -15,19 +15,70 @@ words. Read the result before it goes anywhere: it still drifts off facts.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterable, Sequence
+import importlib.util
+import io
 import os
 import re
+import select
 import sys
 import unicodedata
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_HERE = os.path.dirname(os.path.abspath(__file__))
 
-from collections.abc import Iterable, Sequence
 
-from clean import explicit, harmful, tidy  # noqa: E402
-from sample import ask, candidates, load  # noqa: E402
+def _load_siblings():
+    had_here = _HERE in sys.path
+    had_clean = "clean" in sys.modules
+    prev_clean = sys.modules.get("clean")
+
+    if __package__:
+        from . import clean as clean_mod
+
+        sys.modules["clean"] = clean_mod
+        try:
+            from . import sample as sample_mod
+        finally:
+            if not had_here:
+                while _HERE in sys.path:
+                    sys.path.remove(_HERE)
+            if had_clean:
+                sys.modules["clean"] = prev_clean  # type: ignore[assignment]
+            else:
+                sys.modules.pop("clean", None)
+        return clean_mod, sample_mod
+
+    def _load_one(name: str):
+        path = os.path.join(_HERE, f"{name}.py")
+        spec = importlib.util.spec_from_file_location(f"_embryo_story_{name}", path)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"cannot load {path}")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    clean_mod = _load_one("clean")
+    sys.modules["clean"] = clean_mod
+    try:
+        sample_mod = _load_one("sample")
+    finally:
+        if not had_here:
+            while _HERE in sys.path:
+                sys.path.remove(_HERE)
+        if had_clean:
+            sys.modules["clean"] = prev_clean  # type: ignore[assignment]
+        else:
+            sys.modules.pop("clean", None)
+    return clean_mod, sample_mod
+
+
+_clean_mod, _sample_mod = _load_siblings()
+explicit, harmful, tidy = _clean_mod.explicit, _clean_mod.harmful, _clean_mod.tidy
+ask, candidates, load = _sample_mod.ask, _sample_mod.candidates, _sample_mod.load
 
 _MAX_CANDIDATES = 64
+_MAX_ARGV = 256
+_MAX_BEATS_BYTES = 1_048_576
 _INVISIBLE = re.compile(
     r"[\ufeff\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f"
     r"\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\uffa0\ufff9-\ufffb"
@@ -44,6 +95,30 @@ _APOSTROPHES = str.maketrans({
     "\u2032": "'",
     "\uff07": "'",
 })
+
+
+def _stdout_fd_broken(stream: object) -> bool:
+    if stream is None or getattr(stream, "closed", False):
+        return True
+    try:
+        fd = stream.fileno()  # type: ignore[attr-defined]
+    except (AttributeError, io.UnsupportedOperation):
+        return not callable(getattr(stream, "write", None))
+    except (OSError, ValueError):
+        return True
+    if not isinstance(fd, int) or fd < 0:
+        return True
+    try:
+        os.fstat(fd)
+    except OSError:
+        return True
+    if hasattr(select, "poll"):
+        poller = select.poll()
+        poller.register(fd, select.POLLOUT)
+        for _, event in poller.poll(0):
+            if event & (select.POLLERR | select.POLLNVAL):
+                return True
+    return False
 
 
 def _positive_int(value: str) -> int:
@@ -73,9 +148,10 @@ def words(text: str) -> set[str]:
 
 def _flagged(line: str) -> bool:
     """Whether clean's filters drop LINE. They spell "i'm" with a straight
-    apostrophe, and a curly one or zero-width filler must not carry a line past them."""
+    apostrophe, and a curly one, compatibility glyph, or zero-width filler must not carry a line past them."""
     plain = unicodedata.normalize("NFC", _INVISIBLE.sub("", _straight(line)))
-    return explicit(plain) or harmful(plain)
+    compat = _straight(unicodedata.normalize("NFKC", plain))
+    return explicit(plain) or harmful(plain) or (compat != plain and (explicit(compat) or harmful(compat)))
 
 
 def _clean_candidate(raw: str) -> str:
@@ -112,46 +188,55 @@ def pick(beat: str, cands: list[str]) -> str | None:
     return max(usable, key=score)
 
 
-def main(argv: Sequence[str]) -> int:
-    ap = argparse.ArgumentParser(allow_abbrev=False)
-    ap.add_argument("beats", nargs="*")
-    ap.add_argument("--beats", dest="beats_file")
-    ap.add_argument("-n", type=_positive_int, default=6)
-    if (
-        isinstance(argv, (str, bytes, bytearray))
-        or not isinstance(argv, Sequence)
-        or not all(isinstance(arg, str) for arg in argv)
-    ):
-        ap.error("arguments must be a sequence of strings")
-    args = ap.parse_args(list(argv))
-    beats = [cleaned for beat in args.beats if (cleaned := _clean_beat(beat))]
-    if args.beats_file is not None:
-        if not args.beats_file.strip():
-            ap.error(f"cannot read --beats {args.beats_file!r}: empty path")
-        try:
-            with open(args.beats_file, encoding="utf-8-sig") as fh:
-                beats += [cleaned for line in fh if (cleaned := _clean_beat(line))]
-        except (OSError, UnicodeDecodeError, ValueError) as exc:
-            ap.error(f"cannot read --beats {args.beats_file!r}: {exc}")
-    if not beats:
-        ap.error("give the beats, one plain sentence each")
-    prompts: list[tuple[str, str]] = []
-    for beat in beats:
-        try:
-            prompts.append((beat, ask("rewrite", beat)))
-        except ValueError as exc:
-            ap.error(str(exc))
-    if sys.stdout is None or getattr(sys.stdout, "closed", False):
-        return 1
-    model, tok = load()
-    for i, (beat, prompt) in enumerate(prompts, 1):
-        line = pick(beat, candidates(model, tok, prompt, args.n))
-        try:
-            print(f"{i}. {line or '(no usable line: rewrite the beat and try again)'}")
-            sys.stdout.flush()
-        except (BrokenPipeError, OSError, ValueError):
+def main(argv: Sequence[str] | None = None) -> int:
+    try:
+        raw_argv = sys.argv[1:] if argv is None else argv
+        ap = argparse.ArgumentParser(allow_abbrev=False)
+        ap.add_argument("beats", nargs="*")
+        ap.add_argument("--beats", dest="beats_file")
+        ap.add_argument("-n", type=_positive_int, default=6)
+        if (
+            isinstance(raw_argv, (str, bytes, bytearray, memoryview, range))
+            or not isinstance(raw_argv, Sequence)
+            or len(raw_argv) > _MAX_ARGV
+            or not all(isinstance(arg, str) for arg in raw_argv)
+        ):
+            ap.error("arguments must be a sequence of strings")
+        args = ap.parse_args(list(raw_argv))
+        beats = [cleaned for beat in args.beats if (cleaned := _clean_beat(beat))]
+        if args.beats_file is not None:
+            if not args.beats_file.strip():
+                ap.error(f"cannot read --beats {args.beats_file!r}: empty path")
+            try:
+                with open(args.beats_file, encoding="utf-8-sig") as fh:
+                    raw_text = fh.read(_MAX_BEATS_BYTES + 1)
+                    if len(raw_text) > _MAX_BEATS_BYTES:
+                        ap.error(f"cannot read --beats {args.beats_file!r}: file exceeds {_MAX_BEATS_BYTES} chars")
+                    beats += [cleaned for line in raw_text.split("\n") if (cleaned := _clean_beat(line))]
+            except (OSError, UnicodeDecodeError, ValueError) as exc:
+                ap.error(f"cannot read --beats {args.beats_file!r}: {exc}")
+        if not beats:
+            ap.error("give the beats, one plain sentence each")
+        prompts: list[tuple[str, str]] = []
+        for beat in beats:
+            try:
+                prompts.append((beat, ask("rewrite", beat)))
+            except ValueError as exc:
+                ap.error(str(exc))
+        out = sys.stdout
+        if _stdout_fd_broken(out):
             return 1
-    return 0
+        model, tok = load()
+        for i, (beat, prompt) in enumerate(prompts, 1):
+            line = pick(beat, candidates(model, tok, prompt, args.n))
+            try:
+                print(f"{i}. {line or '(no usable line: rewrite the beat and try again)'}", file=out)
+                out.flush()
+            except (BrokenPipeError, OSError, UnicodeEncodeError, ValueError):
+                return 1
+        return 0
+    except KeyboardInterrupt:
+        return 130
 
 
 if __name__ == "__main__":
