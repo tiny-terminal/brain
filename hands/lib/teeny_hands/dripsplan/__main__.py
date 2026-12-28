@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import io
 import os
 import select
 import sys
@@ -34,6 +35,13 @@ class _MissingStdout:
         raise OSError("stdout is unavailable")
 
 
+def _is_closed(stream: Any) -> bool:
+    try:
+        return bool(getattr(stream, "closed", False))
+    except ValueError:
+        return True
+
+
 def _valid_arg(item: Any) -> bool:
     if not isinstance(item, str):
         return False
@@ -48,9 +56,11 @@ def _valid_arg(item: Any) -> bool:
 def _stdout_fd_broken(stream: Any) -> bool:
     try:
         fd = stream.fileno()
-    except (AttributeError, OSError, ValueError):
+    except (AttributeError, io.UnsupportedOperation):
         return False
-    if not isinstance(fd, int) or fd < 0:
+    except (OSError, ValueError):
+        return True
+    if not isinstance(fd, int) or isinstance(fd, bool) or fd < 0:
         return True
     try:
         os.fstat(fd)
@@ -70,7 +80,7 @@ def _silence_broken_stdout(stream: Any) -> None:
         fd = stream.fileno()
     except (AttributeError, OSError, ValueError):
         return
-    if not isinstance(fd, int) or fd < 0 or not _stdout_fd_broken(stream):
+    if not isinstance(fd, int) or isinstance(fd, bool) or fd < 0 or not _stdout_fd_broken(stream):
         return
     devnull = -1
     try:
@@ -86,15 +96,28 @@ def _silence_broken_stdout(stream: Any) -> None:
                 pass
 
 
-def _safe_stderr(message: str) -> None:
+def _safe_stderr(message: object) -> None:
     err = sys.stderr
-    if err is None or getattr(err, "closed", False):
+    if err is None:
         return
     try:
-        err.write(message + "\n")
+        if getattr(err, "closed", False):
+            return
+        err.write(f"{message}\n")
         err.flush()
     except (AttributeError, OSError, UnicodeEncodeError, ValueError):
         pass
+
+
+def _normalize_exit(raw_code: object) -> int:
+    if raw_code is None:
+        return 0
+    if isinstance(raw_code, bool):
+        return 1 if raw_code else 0
+    if isinstance(raw_code, int):
+        return int(raw_code)
+    _safe_stderr(raw_code)
+    return 1
 
 
 def run(argv: Sequence[str] | None = None) -> int:
@@ -112,20 +135,23 @@ def run(argv: Sequence[str] | None = None) -> int:
     orig_out = sys.stdout
     orig_err = sys.stderr
     replace_out = orig_out is None
-    replace_err = orig_err is None or bool(getattr(orig_err, "closed", False))
+    replace_err = orig_err is None or _is_closed(orig_err)
     try:
         if not replace_out and _stdout_fd_broken(orig_out):
             _silence_broken_stdout(orig_out)
+            return 1
+        if not replace_out and _is_closed(orig_out):
             return 1
         if replace_out:
             sys.stdout = _MissingStdout()  # type: ignore[assignment]
         if replace_err:
             sys.stderr = _NullStderr()  # type: ignore[assignment]
-        code = int(cli.main(list(raw_args)))
-        if sys.stdout is not orig_out or orig_out is None:
-            return code
-        if getattr(orig_out, "closed", False):
-            return code
+        try:
+            code = _normalize_exit(cli.main(list(raw_args)))
+        except SystemExit as exc:
+            code = _normalize_exit(exc.code)
+        if orig_out is None or _is_closed(orig_out):
+            return 1
         orig_out.flush()
         if _stdout_fd_broken(orig_out):
             _silence_broken_stdout(orig_out)
@@ -139,10 +165,8 @@ def run(argv: Sequence[str] | None = None) -> int:
     except UnicodeEncodeError:
         return 1
     finally:
-        if replace_out:
-            sys.stdout = orig_out
-        if replace_err:
-            sys.stderr = orig_err
+        sys.stdout = orig_out
+        sys.stderr = orig_err
 
 
 if __name__ == "__main__":
