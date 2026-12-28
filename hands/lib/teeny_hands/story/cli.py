@@ -16,9 +16,13 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Iterable, Mapping
+import contextvars
+import errno
+import io
 import itertools
 import json
 import os
+import select
 import sys
 from typing import Any, NoReturn
 import unicodedata
@@ -29,6 +33,11 @@ from . import audit, desk, runs, store
 _MAX_STORYLINE_LEN = 128
 _INVISIBLE_FILLERS = frozenset(
     {"\u115f", "\u1160", "\u17b4", "\u17b5", "\u180e", "\u2800", "\u3164", "\uffa0"}
+)
+_STDOUT_WRITE_ERRNOS = frozenset(
+    getattr(errno, name)
+    for name in ("EBADF", "EPIPE", "EIO", "ENOSPC", "EDQUOT", "EFBIG", "EINVAL", "ECONNRESET")
+    if hasattr(errno, name)
 )
 
 
@@ -137,42 +146,95 @@ def parser() -> argparse.ArgumentParser:
 
 
 _MAX_ARGV = 64
+_SERIALIZATION_FALLBACK: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "story_cli_serialization_fallback", default=False
+)
 
 
-def _silence_broken_stdout() -> None:
+class _StdoutWriteError(Exception):
+    """Raised when writing or flushing a JSON line to sys.stdout fails."""
+
+
+def _stdout_fd_broken(stream: object) -> bool:
+    if stream is None or getattr(stream, "closed", False):
+        return True
     try:
-        fd = sys.stdout.fileno()
+        fd = stream.fileno()  # type: ignore[attr-defined]
+    except (AttributeError, io.UnsupportedOperation):
+        return not callable(getattr(stream, "write", None))
+    except (OSError, ValueError):
+        return True
+    if not isinstance(fd, int) or fd < 0:
+        return True
+    try:
+        os.fstat(fd)
+    except OSError:
+        return True
+    if hasattr(select, "poll"):
+        poller = select.poll()
+        poller.register(fd, select.POLLOUT)
+        for _, event in poller.poll(0):
+            if event & (select.POLLERR | select.POLLNVAL):
+                return True
+    return False
+
+
+def _silence_broken_stdout(stream: object | None = None, *, force: bool = False) -> None:
+    target = sys.stdout if stream is None else stream
+    try:
+        fd = target.fileno()  # type: ignore[attr-defined]
     except (AttributeError, OSError, ValueError):
+        return
+    if not isinstance(fd, int) or fd < 0:
+        return
+    if not force and not _stdout_fd_broken(target):
         return
     devnull = -1
     try:
         devnull = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(devnull, fd)
+        if devnull != fd:
+            os.dup2(devnull, fd)
     except OSError:
         pass
     finally:
-        if devnull >= 0:
+        if devnull >= 0 and devnull != fd:
             try:
                 os.close(devnull)
             except OSError:
                 pass
-    try:
-        sys.stdout.flush()
-    except (OSError, UnicodeEncodeError, ValueError):
-        pass
 
 
 def _safe_emit(obj: Mapping[str, Any]) -> None:
+    out = sys.stdout
+    if out is None or getattr(out, "closed", False):
+        raise _StdoutWriteError("stdout closed")
     try:
-        sys.stdout.write(json.dumps(obj, ensure_ascii=False, sort_keys=True) + "\n")
-        sys.stdout.flush()
+        line = json.dumps(obj, ensure_ascii=False, sort_keys=True, allow_nan=False) + "\n"
+    except (TypeError, ValueError):
+        _SERIALIZATION_FALLBACK.set(True)
+        line = json.dumps({"ok": False, "error": "non-serializable story output"}, ensure_ascii=True, sort_keys=True) + "\n"
+    try:
+        out.write(line)
+        out.flush()
     except UnicodeEncodeError:
-        sys.stdout.write(json.dumps(obj, ensure_ascii=True, sort_keys=True) + "\n")
-        sys.stdout.flush()
+        ascii_line = json.dumps(obj, ensure_ascii=True, sort_keys=True, allow_nan=False) + "\n"
+        try:
+            out.write(ascii_line)
+            out.flush()
+        except (BrokenPipeError, OSError, ValueError) as exc:
+            raise _StdoutWriteError("stdout write failed") from exc
+    except (BrokenPipeError, OSError, ValueError) as exc:
+        raise _StdoutWriteError("stdout write failed") from exc
 
 
 def main(argv: Iterable[str]) -> int:
     try:
+        out = sys.stdout
+        if out is None or getattr(out, "closed", False):
+            return 1
+        if _stdout_fd_broken(out):
+            _silence_broken_stdout(out, force=True)
+            return 1
         if isinstance(argv, (str, bytes, bytearray, memoryview, range, Mapping)) or not isinstance(argv, Iterable):
             _safe_emit({"ok": False, "error": "bad arguments to hands/story"})
             return 1
@@ -181,16 +243,36 @@ def main(argv: Iterable[str]) -> int:
             _safe_emit({"ok": False, "error": "bad arguments to hands/story"})
             return 1
         original_emit = hand.emit
+        fallback_token = _SERIALIZATION_FALLBACK.set(False)
         hand.emit = _safe_emit  # type: ignore[assignment]
         try:
             code = hand.run("story", parser(), items)
-            sys.stdout.flush()
-            return code
+            if _SERIALIZATION_FALLBACK.get() and code == 0:
+                code = 1
         except UnicodeEncodeError:
             _safe_emit({"ok": False, "error": "bad arguments to hands/story"})
             return 1
         finally:
             hand.emit = original_emit  # type: ignore[assignment]
-    except (OSError, ValueError):
-        _silence_broken_stdout()
+            _SERIALIZATION_FALLBACK.reset(fallback_token)
+        try:
+            out.flush()
+        except BrokenPipeError:
+            _silence_broken_stdout(out, force=True)
+            return 1
+        except OSError as exc:
+            if exc.errno in _STDOUT_WRITE_ERRNOS or getattr(out, "closed", False) or _stdout_fd_broken(out):
+                _silence_broken_stdout(out, force=True)
+                return 1
+            raise
+        except ValueError:
+            if getattr(out, "closed", False) or _stdout_fd_broken(out):
+                _silence_broken_stdout(out, force=True)
+                return 1
+            raise
+        return code
+    except KeyboardInterrupt:
+        return 130
+    except _StdoutWriteError:
+        _silence_broken_stdout(sys.stdout, force=True)
         return 1
