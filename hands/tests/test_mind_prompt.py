@@ -65,6 +65,41 @@ class MindPromptShellTest(unittest.TestCase):
                           "mind.md pipes output into a hand")
 
 
+class MindPromptCycleOrderTest(unittest.TestCase):
+    """Buildable cycle asks come before drafts that need a person."""
+
+    RULES = (
+        "- Buildable first: take the oldest cycle ask whose files are not frozen before any draft-only one.",
+        "- Only when every waiting cycle ask is draft-only, or the only one left is too big for one PR, may you take a frozen draft.",
+        "- If the broker refuses a frozen PR, note it once and take a buildable ask instead; never spend the wake retrying it.",
+    )
+
+    def test_the_three_rules_follow_the_cycle_asks_rule_word_for_word(self):
+        anchor = "**Then cycle asks:** at most one `cycle-N.md` a wake"
+        start = MIND.index(anchor)
+        end = MIND.index("\n**First, the inbox pass.**", start)
+        section = MIND[start:end]
+        positions = [section.index(rule) for rule in self.RULES]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(section.splitlines()[1:4], list(self.RULES))
+
+    def test_only_draft_only_asks_with_a_free_slot_allow_a_frozen_draft(self):
+        self.assertIn("every waiting cycle ask is draft-only", self.RULES[1])
+        docs = (REPO / "docs" / "mind.md").read_text(encoding="utf-8")
+        self.assertIn("Only when all waiting asks are draft-only", docs)
+        self.assertIn("`MIND_FROZEN_PRS_PER_DAY` cap is unchanged", docs)
+
+    def test_a_refused_frozen_pr_moves_to_buildable_work_without_a_retry(self):
+        self.assertIn("refuses a frozen PR", self.RULES[2])
+        self.assertIn("take a buildable ask instead", self.RULES[2])
+        self.assertIn("never spend the wake retrying it", self.RULES[2])
+
+    def test_an_oversized_buildable_ask_does_not_fall_back_to_a_draft(self):
+        self.assertIn("too big for one PR", self.RULES[1])
+        docs = (REPO / "docs" / "mind.md").read_text(encoding="utf-8")
+        self.assertIn("one issue\n  comment naming its blocker, then the next buildable ask", docs)
+
+
 class MindPromptWorkaroundTest(unittest.TestCase):
     def test_a_workaround_names_the_fix_it_stands_in_for(self):
         # A workaround never counts as the fix. The rule is in the self-change

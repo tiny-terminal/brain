@@ -546,7 +546,8 @@ person instead:
 - `MIND_FROZEN_PRS_PER_DAY` (default 1, `0` off, at most 3) caps the drafts
   a UTC day, counted in `state/broker/frozen-prs-opened.json`, apart from
   `MIND_PRS_PER_DAY`, which must still be on and not spent. Spent or off,
-  the change is refused as before, the refusal saying why;
+  the change is refused as before, the refusal saying why. The cycle-ordering
+  rule below does not change this cap or the frozen route;
 - the babysitter never merges a `teeny/frozen-*` branch, whoever approved it
   (`frozen_branch`, a block in `babysit/audit.py`), and its agent never works
   one. CI's `frozen` job stays red on it on purpose. A person lands it by
@@ -924,7 +925,14 @@ them.
 - **The evolve cycle** (`bin/cycle`, daily, and its hourly check): each issue
   it files whose claim window passed with nobody on it, as
   `notes/inbox/cycle-<issue>.md` (docs/evolve.md, "The cycle": to my mind).
-  These come first, at most one a wake; a frozen one is draft-only.
+  These come first, at most one a wake; a frozen one is draft-only. The mind
+  takes the oldest ask whose files are not frozen before any draft-only ask.
+  Only when all waiting asks are draft-only, or the only one left is too big
+  for one PR, may it take a frozen draft. If the broker refuses that draft,
+  it notes the refusal once and takes a buildable ask instead, without
+  retrying the draft that day. An oversized buildable ask gets one issue
+  comment naming its blocker, then the next buildable ask. The
+  `MIND_FROZEN_PRS_PER_DAY` cap is unchanged.
 
 Nothing builds any of these automatically: the builder that did was retired
 on 2026-11-24. The mind reads them and decides, and ships what it makes

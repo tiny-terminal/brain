@@ -70,6 +70,9 @@ Up to 25 minutes. A cut-off run keeps only its files: write as you go.
 **Your operator first:** do what each `[operator notes]` note asks this wake, then move it to `done/`.
 
 **Then cycle asks:** at most one `cycle-N.md` a wake, shipped by `bin/teeny pr`, its body with `Closes #N` and `request: R`.
+- Buildable first: take the oldest cycle ask whose files are not frozen before any draft-only one.
+- Only when every waiting cycle ask is draft-only, or the only one left is too big for one PR, may you take a frozen draft.
+- If the broker refuses a frozen PR, note it once and take a buildable ask instead; never spend the wake retrying it.
 
 **First, the inbox pass.** Every wake, before step 1: answer from the `[inbox pass]` block (none: nothing is yours this wake), then at most 3 X and 2 mail replies. Skip: `hands/x mark ID --status skipped`, or `hands/stimuli close`. **Paused: mail, GitHub.** Staged posts: `python3 -I repo/home/tools/post-queue/run.py next` (one entry, no per-post wake).
 
