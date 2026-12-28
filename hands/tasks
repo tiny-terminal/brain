@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import errno
+import io
 import os
+import select
 import sys
 
 _LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib")
@@ -13,10 +16,85 @@ if _LIB not in sys.path:
 from teeny_hands.tasks.cli import main  # noqa: E402
 
 
-def _silence_broken_stdout(stream: object) -> None:
+_STDOUT_WRITE_ERRNOS = frozenset(
+    getattr(errno, name)
+    for name in ("EBADF", "EPIPE", "EIO", "ENOSPC", "EDQUOT", "EFBIG", "EINVAL", "ECONNRESET")
+    if hasattr(errno, name)
+)
+
+
+class _StdoutBoundaryError(Exception):
+    """Raised when writing or flushing sys.stdout fails inside main()."""
+
+
+class _BoundaryStdout:
+    def __init__(self, stream: object) -> None:
+        self._stream = stream
+
+    def write(self, data: str) -> int:
+        try:
+            return self._stream.write(data)  # type: ignore[attr-defined]
+        except (BrokenPipeError, OSError, ValueError) as exc:
+            raise _StdoutBoundaryError from exc
+
+    def writelines(self, lines: object) -> None:
+        try:
+            self._stream.writelines(lines)  # type: ignore[attr-defined]
+        except (BrokenPipeError, OSError, ValueError) as exc:
+            raise _StdoutBoundaryError from exc
+
+    def flush(self) -> None:
+        try:
+            self._stream.flush()  # type: ignore[attr-defined]
+        except (BrokenPipeError, OSError, ValueError) as exc:
+            raise _StdoutBoundaryError from exc
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._stream, name)
+
+
+def _emit_stderr(message: object) -> None:
+    err = sys.stderr
+    if err is None or getattr(err, "closed", False):
+        return
+    try:
+        err.write(f"{message}\n")
+        err.flush()
+    except (AttributeError, OSError, ValueError):
+        pass
+
+
+def _stdout_fd_broken(stream: object) -> bool:
+    if stream is None or getattr(stream, "closed", False):
+        return True
+    try:
+        fd = stream.fileno()  # type: ignore[attr-defined]
+    except (AttributeError, io.UnsupportedOperation):
+        return not callable(getattr(stream, "write", None))
+    except (OSError, ValueError):
+        return True
+    if not isinstance(fd, int) or fd < 0:
+        return True
+    try:
+        os.fstat(fd)
+    except OSError:
+        return True
+    if hasattr(select, "poll"):
+        poller = select.poll()
+        poller.register(fd, select.POLLOUT)
+        for _, event in poller.poll(0):
+            if event & (select.POLLERR | select.POLLNVAL):
+                return True
+    return False
+
+def _silence_broken_stdout(stream: object, *, force: bool = False) -> None:
     try:
         fd = stream.fileno()  # type: ignore[attr-defined]
     except (AttributeError, OSError, ValueError):
+        return
+    if not isinstance(fd, int) or fd < 0:
+        return
+    if not force and not _stdout_fd_broken(stream):
         return
     devnull = -1
     try:
@@ -34,24 +112,71 @@ def _silence_broken_stdout(stream: object) -> None:
 
 def run(argv: Sequence[str] | None = None) -> int:
     """Execute hands/tasks safely with import, SIGINT, and broken-pipe guards."""
-    out = sys.stdout
-    if out is None or getattr(out, "closed", False):
-        return 1
-    if argv is None:
-        args = list(sys.argv[1:])
-    elif isinstance(argv, (str, bytes, bytearray)) or not isinstance(argv, Sequence) or not all(isinstance(a, str) for a in argv):
-        return 1
-    else:
-        args = list(argv)
     try:
-        code = main(args)
-        out.flush()
+        out = sys.stdout
+        if out is None or getattr(out, "closed", False):
+            return 1
+        if _stdout_fd_broken(out):
+            _silence_broken_stdout(out, force=True)
+            return 1
+        if argv is None:
+            args = list(sys.argv[1:])
+        elif (
+            isinstance(argv, (str, bytes, bytearray, memoryview, range))
+            or not isinstance(argv, Sequence)
+            or not all(isinstance(a, str) for a in argv)
+        ):
+            return 1
+        else:
+            args = list(argv)
+        proxy = _BoundaryStdout(out)
+        wrapped = sys.stdout is out
+        if wrapped:
+            sys.stdout = proxy  # type: ignore[assignment]
+        try:
+            code = int(main(args))
+        except _StdoutBoundaryError:
+            _silence_broken_stdout(out, force=True)
+            return 1
+        except SystemExit as exc:
+            if exc.code is None:
+                code = 0
+            elif isinstance(exc.code, int):
+                code = int(exc.code)
+            else:
+                _emit_stderr(exc.code)
+                code = 1
+        except (BrokenPipeError, OSError):
+            if getattr(out, "closed", False) or _stdout_fd_broken(out):
+                _silence_broken_stdout(out, force=True)
+                return 1
+            raise
+        finally:
+            if wrapped and sys.stdout is proxy:
+                sys.stdout = out  # type: ignore[assignment]
+        if getattr(out, "closed", False):
+            return 1
+        try:
+            out.flush()
+        except BrokenPipeError:
+            _silence_broken_stdout(out, force=True)
+            return 1
+        except OSError as exc:
+            if exc.errno in _STDOUT_WRITE_ERRNOS or getattr(out, "closed", False) or _stdout_fd_broken(out):
+                _silence_broken_stdout(out, force=True)
+                return 1
+            raise
+        except ValueError:
+            if getattr(out, "closed", False) or _stdout_fd_broken(out):
+                _silence_broken_stdout(out, force=True)
+                return 1
+            raise
+        if _stdout_fd_broken(out):
+            _silence_broken_stdout(out, force=True)
+            return 1
         return code
     except KeyboardInterrupt:
         return 130
-    except (AttributeError, BrokenPipeError, OSError, ValueError):
-        _silence_broken_stdout(out)
-        return 1
 
 
 if __name__ == "__main__":
