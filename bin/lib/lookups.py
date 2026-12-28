@@ -259,8 +259,9 @@ def _job_runs(clean: Json) -> tuple[int, Json]:
     wanted = {name, f"teeny.{name}"}
     mine = [j for j in jobs if str(j.get("name") or "") in wanted or str(j.get("id") or "") == name]
     if not mine:
-        return 2, {"refused": f"no cron job named {name}; `teeny pulse` (or your pulse line) names them",
-                   "rule": "unknown"}
+        known = sorted({str(j.get("name") or "").removeprefix("teeny.") for j in jobs if j.get("name")})
+        return 2, {"refused": f"no cron job named {name}; known jobs: {', '.join(known) or '(none)'}",
+                   "known_jobs": known, "rule": "unknown"}
     ids = {str(j["id"]) for j in mine}
     ran = sorted((r for r in runs if str(r.get("job_id")) in ids), key=lambda r: r.get("seq") or 0, reverse=True)[:5]
     job = mine[0]
@@ -393,7 +394,7 @@ def look(do: str, intent: Mapping[str, Any], run_hand: RunHand, count: Callable[
         name, argv = spec.argv(clean)
         code, out = run_hand(name, argv, None)
     if code != 0:
-        return code, {k: v for k, v in out.items() if k in ("refused", "error", "rule", "reason")} or {"error": "it failed"}
+        return code, {k: v for k, v in out.items() if k in ("refused", "error", "rule", "reason", "known_jobs")} or {"error": "it failed"}
     text, was_cut = cut(json.dumps(spec.keep(out, clean), ensure_ascii=False, sort_keys=True))
     text, held = screened(text, spec.surface, f"lookup:{do}:{spec.item(clean)}")
     return 0, {"ok": True, "lookup": do, "found": text, "cut": was_cut, "held": held}

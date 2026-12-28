@@ -194,6 +194,8 @@ class LookupTest(Scratch):
 
     def test_job_runs_reads_the_cron_store_and_writes_nothing(self):
         jobs = [{"id": "j1", "name": "teeny.moltbook-owed", "expression": "*/5 * * * *", "enabled": True,
+                 "next_run_ms": None},
+                {"id": "j2", "name": "teeny-receipts", "expression": "0 9 * * *", "enabled": False,
                  "next_run_ms": None}]
         runs = [{"job_id": "j1", "seq": 1, "status": "ok", "started_ms": T0 * 1000, "duration_ms": 1500,
                  "output": "first\nkey sk-abcdefghijklmnopqrstuvwxyz0123456789 done\n"}]
@@ -207,7 +209,25 @@ class LookupTest(Scratch):
         self.assertEqual(found["runs"][0]["status"], "ok")
         self.assertEqual(sorted(found["runs"][0]), ["secs", "started", "status"])
         self.assertEqual(code, 2)
-        self.assertIn("no cron job named nope", missing["refused"])
+        self.assertIn("no cron job named nope; known jobs: moltbook-owed, teeny-receipts", missing["refused"])
+        self.assertEqual(missing["known_jobs"], ["moltbook-owed", "teeny-receipts"])
+
+    def test_job_runs_names_a_disabled_job_on_an_unknown_name(self):
+        import cron_store
+
+        jobs = [{"id": "receipts-id", "name": "teeny-receipts", "expression": "0 9 * * *", "enabled": False,
+                 "next_run_ms": None}]
+        runs = [{"job_id": "receipts-id", "seq": 5, "status": "error", "started_ms": T0 * 1000,
+                 "duration_ms": 1500}]
+        with mock.patch.object(cron_store, "jobs", return_value=jobs), mock.patch.object(cron_store, "runs", return_value=runs):
+            code, missing = self.look("job_runs", job="wrong-name")
+            self.assertEqual(code, 2)
+            self.assertEqual(missing["known_jobs"], ["teeny-receipts"])
+            code, found = self.look("job_runs", job="teeny-receipts")
+        self.assertEqual(code, 0, found)
+        answer = json.loads(found["found"])
+        self.assertEqual((answer["job"], answer["enabled"], answer["next_run"]), ("teeny-receipts", False, None))
+        self.assertEqual(answer["runs"][0]["status"], "error")
 
     def test_job_runs_never_shows_what_any_job_printed(self):
         import cron_store
