@@ -285,6 +285,19 @@ def inbox_passes(since: float) -> Json | None:
     return {"wakes_given_the_block": given, "wakes_that_skipped_it": len(owed), "last_skipped": owed[-MAX_FAILURES:][::-1]}
 
 
+def pauses() -> Json:
+    """The X credit pause, through the hand's own read-only status reader.
+
+    Import and store failures mean unknown, never an open lane. Pulse does
+    not query x_credit_pause itself or probe X.
+    """
+    try:
+        from teeny_hands.x import credit
+        return {"x": credit.status()}
+    except Exception:  # an optional observer must never break the pulse
+        return {"x": {"active": None, "error": "unreadable"}}
+
+
 def pulse(days: int = DEFAULT_DAYS) -> Json:
     now = hand.now()
     since = now - days * 86400
@@ -309,6 +322,7 @@ def pulse(days: int = DEFAULT_DAYS) -> Json:
         out["jobs_unreadable"] = "the core's cron store could not be read"
     else:
         out["jobs"] = listed
+    out["pauses"] = pauses()
     out["audience"] = audience()
     if not out["audience"]:
         out["audience_unread"] = NO_AUDIENCE
