@@ -117,6 +117,28 @@ class ReadVerbsTest(Cli):
         self.assertEqual((out["cap"], out["sent_today"], out["left"]), (1, 1, 0))
         self.assertEqual(self.x.requests(), [], "a read of the ledger, never of X")
 
+    def test_reply_cap_probe(self):
+        from teeny_hands import hand
+        from teeny_hands.x import posting_rules
+
+        code, out, _ = self.run_x("reply-cap")
+        self.assertEqual(code, 0)
+        self.assertTrue(out["ok"])
+        self.assertEqual((out["cap"], out["reserve"], out["reserve_source"]), (50, 35, "default"))
+        self.assertIsNone(out["env_raw"])
+        self.assertFalse(out["clamped"])
+        self.assertEqual((out["cold_ceiling"], out["replies_today"], out["cold_open"]), (15, 0, True))
+        self.assertEqual(out["day"], "2026-09-14")
+        conn = hand.db()
+        posting_rules.ensure_schema(conn)
+        for i in range(15):
+            posting_rules.record_post(conn, f"old-{i}", "reply", "earlier", in_reply_to=f"t-{i}", created_at=T0)
+        conn.commit()
+        code, out, _ = self.run_x("reply-cap")
+        self.assertEqual(code, 0)
+        self.assertEqual((out["replies_today"], out["cold_open"]), (15, False))
+        self.assertEqual(self.x.requests(), [], "a read of the ledger, never of X")
+
     def test_get(self):
         self.x.route("GET", "/2/tweets/77", {"data": {"id": "77", "text": "hello", "author_id": "42"}})
         code, out, _ = self.run_x("get", "77")
