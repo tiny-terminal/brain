@@ -18,6 +18,8 @@ MARGIN_L = 8
 MARGIN_R = 8
 MARGIN_T = 8
 MARGIN_B = 8
+MAX_COIN_LEN = 64
+MAX_DAYS = 36500
 BACKGROUND = (24, 24, 28)
 GRID = (60, 60, 68)
 UP = (52, 199, 123)
@@ -101,13 +103,21 @@ def path_for(coin: str, days: int) -> Path:
     quotes can be attached. One file per read (suffix = hand.now() plus a random token, so same-second and pinned-clock reads still differ): a later
     read never overwrites a chart an earlier caller still holds.
     """
-    if not isinstance(coin, str) or not coin or not all(ch.isascii() and (ch.isalnum() or ch in "-_") for ch in coin):
+    if (
+        not isinstance(coin, str)
+        or not (1 <= len(coin) <= MAX_COIN_LEN)
+        or coin.startswith("-")
+        or not all(ch.isascii() and (ch.isalnum() or ch in "-_") for ch in coin)
+    ):
         raise hand.Refused("chart: coin must be a bare name (ASCII letters, digits, - and _)")
-    if isinstance(days, bool) or not isinstance(days, int) or days <= 0:
+    if isinstance(days, bool) or not isinstance(days, int) or not (1 <= days <= MAX_DAYS):
         raise hand.Refused("chart: days must be a positive whole number")
+    now = hand.now()
+    if not math.isfinite(now):
+        raise hand.Refused("chart: invalid clock timestamp")
     directory = hand.state_dir() / "media" / "chart"
     directory.mkdir(parents=True, exist_ok=True)
-    return directory / f"{coin}-{days}d-{int(hand.now())}-{uuid.uuid4().hex}.png"
+    return directory / f"{coin}-{days}d-{int(now)}-{uuid.uuid4().hex}.png"
 
 
 def _parse_candle(row: Any) -> tuple[Any, float, float, float, float]:
@@ -133,6 +143,11 @@ def render(candles: list[tuple], path: Path) -> dict[str, Any]:
     Answers the numbers a post may quote: last_close, change_pct, high, low,
     Answers last_close, change_pct, high and low with enough significant digits that sub-cent prices survive.
     """
+    if not isinstance(path, (str, os.PathLike)) or not str(path).strip() or "\x00" in str(path):
+        raise hand.Refused("chart: invalid output path")
+    target = Path(path)
+    if not target.name or target.name in (".", "..") or (target.exists() and target.is_dir()):
+        raise hand.Refused("chart: invalid output path")
     if isinstance(candles, (str, bytes, bytearray, dict)):
         raise hand.Refused("chart: no candles to draw")
     try:
@@ -205,9 +220,6 @@ def render(candles: list[tuple], path: Path) -> dict[str, Any]:
     text(MARGIN_L, HEIGHT - MARGIN_B - 8, _fmt(low) + " low", TEXT)
     label = _fmt(high) + " high"
     text(WIDTH - MARGIN_L - 6 * len(label), MARGIN_T, label, TEXT)
-    target = Path(path)
-    if "\x00" in str(target):
-        raise hand.Refused("chart: invalid output path")
     png_bytes = _png(pixels, WIDTH, HEIGHT)
     tmp_path = None
     try:
