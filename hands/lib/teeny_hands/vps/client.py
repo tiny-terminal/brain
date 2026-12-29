@@ -11,6 +11,7 @@ prepaid balance), and the paths.
 
 from __future__ import annotations
 
+import math
 import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, Mapping
@@ -52,9 +53,23 @@ def provider(value: str | None) -> str:
 
 
 def _base(setting: str, default: str) -> str:
-    value = hand.setting(setting, default) or default
-    parts = urllib.parse.urlsplit(value)
-    if parts.scheme != "https" and (parts.hostname or "") not in _LOCAL:
+    value = (hand.setting(setting, default) or default).strip().rstrip("/")
+    try:
+        parts = urllib.parse.urlsplit(value)
+        _ = parts.port
+    except ValueError:
+        raise hand.HandError(f"{setting} must be https") from None
+    host = (parts.hostname or "").lower()
+    ok_scheme = parts.scheme == "https" or (parts.scheme == "http" and host in _LOCAL)
+    if (
+        not ok_scheme
+        or not host
+        or parts.username is not None
+        or parts.password is not None
+        or "?" in value
+        or "#" in value
+        or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+    ):
         raise hand.HandError(f"{setting} must be https")
     return value
 
@@ -75,7 +90,7 @@ def _unwrap(answer: Any) -> Any:
 
 
 def _cost(value: Any) -> float | None:
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0:
         return float(value)
     return None
 
@@ -88,7 +103,7 @@ def plans(name: str, api_: RestApi) -> list[Plan]:
         answer = api_.call("GET", "/plans", query=[("per_page", "500")], auth=False)
         systems_answer = api_.call("GET", "/os", query=[("per_page", "500")], auth=False)
         systems = {o["name"]: o["id"] for o in (systems_answer.get("os") or []) if isinstance(o, Mapping)
-                   and isinstance(o.get("name"), str) and isinstance(o.get("id"), int)}  # fmt: skip
+                   and isinstance(o.get("name"), str) and isinstance(o.get("id"), int) and not isinstance(o.get("id"), bool)}  # fmt: skip
         rows = answer.get("plans") if isinstance(answer, Mapping) else None
         if not isinstance(rows, list):
             raise hand.HandError("Vultr sent no plan list")
@@ -111,7 +126,7 @@ def plans(name: str, api_: RestApi) -> list[Plan]:
             continue
         specs = p.get("specs") if isinstance(p.get("specs"), Mapping) else {}
         systems = {o["name"]: o["id"] for o in (p.get("available_os") or []) if isinstance(o, Mapping)
-                   and isinstance(o.get("name"), str) and isinstance(o.get("id"), int)}  # fmt: skip
+                   and isinstance(o.get("name"), str) and isinstance(o.get("id"), int) and not isinstance(o.get("id"), bool)}  # fmt: skip
         # EQVPS places a server itself (Germany or Finland); there is no region to pick.
         out.append(Plan("eqvps", p["slug"], _cost(price["amount"]), specs.get("vcpu"), specs.get("memory_mb"),
                         specs.get("disk_gb"), bool(specs.get("ipv4")), ("",), systems))  # fmt: skip
@@ -176,7 +191,11 @@ def address(name: str, server: Mapping[str, Any]) -> str | None:
         return ip if isinstance(ip, str) and ip and ip != "0.0.0.0" else None
     access = server.get("access") if isinstance(server.get("access"), Mapping) else {}
     host, port = access.get("host"), access.get("port")
-    return f"{host}:{port}" if isinstance(host, str) and host else None
+    if not isinstance(host, str) or not host:
+        return None
+    if isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535:
+        return f"{host}:{port}"
+    return host
 
 
 def destroy(name: str, api_: RestApi, server_id: str) -> None:
