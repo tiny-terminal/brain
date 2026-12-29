@@ -150,14 +150,22 @@ def _same_path(a, b):
     return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
 
+def _normalize_seps(value):
+    """Normalize alternate host path separators to '/' without rewriting
+    literal backslashes on POSIX filesystems where os.altsep is None."""
+    if os.altsep:
+        return value.replace(os.sep, "/").replace(os.altsep, "/")
+    return value
+
+
 def _split_symlink_target(target, home_real):
     """Split one raw symlink target into ('abs'|'rel', segments) without
     following any further links. Absolute targets outside home_real return None."""
     if not target or "\x00" in target:
         return None
-    if target.startswith(("/", "\\")) or os.path.isabs(target) or os.path.splitdrive(target)[0]:
-        t_norm = target.replace("\\", "/")
-        h_norm = home_real.replace("\\", "/").rstrip("/")
+    t_norm = _normalize_seps(target)
+    if t_norm.startswith("/") or os.path.isabs(target) or os.path.splitdrive(target)[0]:
+        h_norm = _normalize_seps(home_real).rstrip("/")
         prefix = h_norm + "/"
         if os.name == "nt":
             if not os.path.normcase(t_norm).startswith(os.path.normcase(prefix)):
@@ -167,7 +175,7 @@ def _split_symlink_target(target, home_real):
         rel_suffix = t_norm[len(prefix):]
         segs = [part for part in rel_suffix.split("/") if part and part != "."]
         return ("abs", segs)
-    segs = [part for part in target.replace("\\", "/").split("/") if part and part != "."]
+    segs = [part for part in t_norm.split("/") if part and part != "."]
     return ("rel", segs)
 
 
@@ -178,11 +186,12 @@ def ref_resolves(ref, home_dir):
     escape `home_dir`."""
     if not isinstance(ref, str) or not ref.strip() or "\x00" in ref:
         return False
-    if ref.startswith(("/", "\\")) or os.path.isabs(ref):
+    ref_norm = _normalize_seps(ref)
+    if ref_norm.startswith("/") or os.path.isabs(ref):
         return False
     if os.path.splitdrive(ref)[0]:
         return False
-    raw_parts = ref.replace("\\", "/").split("/")
+    raw_parts = ref_norm.split("/")
     if any(part == ".." for part in raw_parts):
         return False
     parts = [part for part in raw_parts if part and part != "."]

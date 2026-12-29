@@ -667,8 +667,13 @@ class PostQueueStatusTest(unittest.TestCase):
         self.assertEqual(data["unresolved"], len(refs))
         self.assertTrue(all(row["resolves"] is False for row in data["entries"]))
 
-        # Verify ref_resolves rejects outside references before touching os.path.isfile.
-        with mock.patch.object(post_queue.os.path, "isfile", side_effect=AssertionError("must not stat outside")):
+        # Verify ref_resolves rejects outside references before making any
+        # filesystem syscalls (lstat, open, readlink, stat).
+        bomb = AssertionError("must not touch filesystem for outside reference")
+        with mock.patch.object(post_queue.os, "lstat", side_effect=bomb), \
+                mock.patch.object(post_queue.os, "open", side_effect=bomb), \
+                mock.patch.object(post_queue.os, "readlink", side_effect=bomb), \
+                mock.patch.object(post_queue.os, "stat", side_effect=bomb):
             for ref in ("../secret.txt", "/etc/passwd", "notes/../../secret.txt"):
                 self.assertIs(post_queue.ref_resolves(ref, str(self.home)), False)
 
@@ -692,6 +697,25 @@ class PostQueueStatusTest(unittest.TestCase):
             self.assertIs(post_queue.ref_resolves("notes/escape.md", str(self.home)), False)
             self.assertIs(post_queue.ref_resolves("notes/detour/real.md", str(self.home)), False)
             self.assertIs(post_queue.ref_resolves("notes/alias.md", str(self.home)), True)
+
+        # On POSIX (where os.altsep is None), backslashes are literal filename
+        # characters and must not be converted into path separators.
+        with mock.patch.object(post_queue.os, "altsep", None), \
+                mock.patch.object(post_queue.os, "sep", "/"), \
+                mock.patch.object(post_queue.os, "name", "posix"):
+            self.assertEqual(
+                post_queue._split_symlink_target(r"sub\draft.md", "/tmp/home"),
+                ("rel", [r"sub\draft.md"]),
+            )
+        if os.altsep is None:
+            sub_dir = self.home / "notes" / "sub"
+            sub_dir.mkdir(exist_ok=True)
+            (sub_dir / "draft.md").write_text("nested\n", encoding="utf-8")
+            bslash_link = self.home / "notes" / "bslash.md"
+            bslash_link.symlink_to(r"sub\draft.md")
+            self.assertIs(post_queue.ref_resolves("notes/bslash.md", str(self.home)), False)
+            (self.home / "notes" / r"sub\draft.md").write_text("literal\n", encoding="utf-8")
+            self.assertIs(post_queue.ref_resolves("notes/bslash.md", str(self.home)), True)
 
         # Also exercise _split_symlink_target directly so detour detection is
         # tested even on environments without symlink creation privileges.
