@@ -40,6 +40,7 @@ published. The pinned `guard-review` job runs it.
 from __future__ import annotations
 
 import logging
+import math
 import random
 import re
 import tomllib
@@ -98,18 +99,42 @@ read it.
 Answer with one JSON object and nothing else: {"verdict": "release"} or {"verdict": "keep"}."""
 
 
+_SQLITE_MAX_LIMIT = 10_000
+
+
+def _finite_number(raw: Any) -> float | None:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    try:
+        val = float(raw)
+    except OverflowError:
+        return None
+    return val if math.isfinite(val) else None
+
+
+def _check_limit(limit: Any) -> int:
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= _SQLITE_MAX_LIMIT:
+        raise hand.HandError(f"limit must be an integer in 1..{_SQLITE_MAX_LIMIT}")
+    return limit
+
+
 def config(root: Path | None = None) -> dict[str, Any]:
     """evals/guard-review.toml: the releasable categories, the sample rate,
     the age limit. Missing or broken releases nothing."""
     path = (root or hand.root()) / "evals" / "guard-review.toml"
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
         return {"releasable": (), "sample": 1.0, "max_age_hours": 6.0}
-    releasable = tuple(c for c in raw.get("releasable", []) if isinstance(c, str) and c not in NEVER_RELEASE)
-    sample = float(raw.get("sample", 0.1))
-    return {"releasable": releasable, "sample": min(1.0, max(0.0, sample)),
-            "max_age_hours": float(raw.get("max_age_hours", 6))}
+    raw_rel = raw.get("releasable", [])
+    if not isinstance(raw_rel, list):
+        return {"releasable": (), "sample": 1.0, "max_age_hours": 6.0}
+    sample = _finite_number(raw.get("sample", 0.1))
+    max_age = _finite_number(raw.get("max_age_hours", 6.0))
+    if sample is None or not 0 < sample <= 1 or max_age is None or max_age <= 0:
+        return {"releasable": (), "sample": 1.0, "max_age_hours": 6.0}
+    releasable = tuple(c for c in raw_rel if isinstance(c, str) and c not in NEVER_RELEASE)
+    return {"releasable": releasable, "sample": min(1.0, max(0.0, sample)), "max_age_hours": max_age}
 
 
 def _spine_model() -> str | None:
@@ -146,10 +171,14 @@ def eligible(hold: Mapping[str, Any], cfg: Mapping[str, Any], releasers: Mapping
         return "a person's category"
     if MONEY.search(str(hold.get("text") or "")):
         return "money"
-    if (hold.get("context") or {}).get("surface") not in releasers:
+    ctx = hold.get("context")
+    surface = ctx.get("surface") if isinstance(ctx, Mapping) else None
+    if surface not in releasers:
         return "nothing publishes it"
+    max_age = _finite_number(cfg.get("max_age_hours"))
+    now_num = _finite_number(now)
     at = _epoch(hold.get("at"))
-    if at is None or now - at > cfg["max_age_hours"] * 3600:
+    if at is None or max_age is None or max_age <= 0 or now_num is None or now_num - at > max_age * 3600:
         return "too old"
     return None
 
@@ -157,10 +186,16 @@ def eligible(hold: Mapping[str, Any], cfg: Mapping[str, Any], releasers: Mapping
 def _epoch(text: Any) -> float | None:
     import datetime as dt
 
-    try:
-        return dt.datetime.fromisoformat(str(text).replace("Z", "+00:00")).timestamp()
-    except ValueError:
+    if not isinstance(text, str) or not text.strip():
         return None
+    try:
+        parsed = dt.datetime.fromisoformat(text.strip().replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=dt.timezone.utc)
+        ts = parsed.timestamp()
+    except (ValueError, OSError, OverflowError):
+        return None
+    return ts if math.isfinite(ts) else None
 
 
 def ask(text: str, category: str, model: str) -> str:
@@ -197,6 +232,7 @@ def reviewed_ids() -> set[int]:
 def run(limit: int = LIMIT, *, rng: random.Random | None = None, releasers: Mapping[str, Callable] | None = None,
         asker: Callable[[str, str, str], str] = ask) -> dict[str, Any]:
     """One pass: each eligible pending hold, asked once."""
+    _check_limit(limit)
     out: dict[str, Any] = {"enabled": hand.flag("GUARD_REVIEW", False), "checked": 0,
                            **{o: 0 for o in OUTCOMES}, "sampled": 0}
     if not out["enabled"]:
@@ -243,11 +279,12 @@ def run(limit: int = LIMIT, *, rng: random.Random | None = None, releasers: Mapp
 
 def listing(sampled_only: bool = False, limit: int = 100) -> list[dict[str, Any]]:
     """The reviewer's log, newest first: ids, categories and outcomes only."""
+    _check_limit(limit)
     conn = hand.open_db(_SCHEMA)
     try:
         rows = conn.execute("SELECT at, hold_id, category, outcome, sampled, model FROM guard_reviews"
                             + (" WHERE sampled = 1" if sampled_only else "") + " ORDER BY id DESC LIMIT ?",
-                            (max(1, limit),)).fetchall()
+                            (limit,)).fetchall()
     finally:
         conn.close()
     return [{"at": holds.iso(r[0]), "hold_id": r[1], "category": r[2], "outcome": r[3], "sampled": bool(r[4]),
