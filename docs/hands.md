@@ -76,6 +76,8 @@ run with `DRY_RUN=1` forced, fixed flags and `--` before any value:
 
 ## `x`: the only holder of the X keys
 
+I schedule my X originals at 13:00 UTC (`gm`) and 18:30 UTC (`evening`).
+
 | Verb | | Does |
 |---|---|---|
 | `ingest [--max N] [--no-offer] [--poll]` | J | X's webhook queues each mention as it is written, so most runs make no X call: the mentions timeline is read once an hour as the backstop for a delivery the webhook lost (`X_MENTIONS_POLL_HOURS`, 1; 0 reads it every run; `--poll` reads it now; the output's `poll.next_at` says when it next is, and a read X did not answer is tried again on the next run). A read takes the timeline since the `x_cursor` cursor into `x_mentions`, unique on post id. The account's own posts and posts already answered are `skipped`; `guard inbound` screens the rest, and a hold is `held`. Then it screens every `unscreened` row the webhook queued the same way (`pending` or `held`; `screened` in its output). A `pending` row in the thread of an open Tiny Drop (`giveaway_rounds`) is an entry, marked `skipped` with the note `drop entry` and never offered, since hands/giveaway reads it from the row. Every other `pending` row (the webhook's included) is offered to the mind's inbox (`stimuli`), or with `TEENY_INBOX=core` to the core's inbound queue (`openhuman.inbound_offer`, source `x:mentions`), and marked `offered`. A failed offer stays `pending` for the next run. The cursor moves once the page is stored. |

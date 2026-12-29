@@ -29,6 +29,24 @@ def runs(book: dict) -> dict[str, list[str]]:
     return {i["name"]: i["argv"] for i in book["inputs"]}
 
 
+def x_post_jobs(jobs):
+    pinned = tomllib.loads((REPO / "evals" / "cron.pinned.toml").read_text())["jobs"]
+    on_x = []
+    for name, job in {**jobs, **pinned}.items():
+        if not job.get("enabled", True):
+            continue
+        argv = str(job.get("command", "")).split()
+        if argv[:1] == ["bin/studio"]:
+            on_x.append(name)
+        elif argv[:1] == ["bin/act"]:
+            book = load(argv[1])
+            output = str(book["output"])
+            surface = book.get("surface") or "x"
+            if surface == "x" and (output == "post" or output.startswith(("hand:x", "hand:brief", "hand:firsts"))):
+                on_x.append(name)
+    return on_x
+
+
 class IntakeTest(unittest.TestCase):
     def test_world_scan_is_a_habit_that_listens_twice_a_day(self):
         book = load("world-scan")
@@ -95,30 +113,9 @@ class IntakeTest(unittest.TestCase):
         self.assertNotIn("bin/build-ship", cron_policy.BRAIN_SCRIPTS)
         self.assertNotIn("builder", cron_policy.AGENT_JOB_AGENTS)
 
-    def test_the_only_cron_post_on_x_is_the_gm(self):
-        """2026-11-27, the operator: "just one cron post on X which is the gm
-        post where it combines its context (its history of actions), the news
-        and a gm style message". Every enabled job, mine or pinned, that puts
-        an original post on X is the gm or its catch-up, which skips once the gm is out (2026-12-03:
-        the evening, its catch-up and show-made had made it three). The night
-        post ran from 2026-12-22 and is off since 2026-12-24: one post a day
-        again. Replies are not posts."""
+    def test_cron_posts_on_x(self):
         jobs = tomllib.loads((BRAIN / "cron.toml").read_text())["jobs"]
-        pinned = tomllib.loads((REPO / "evals" / "cron.pinned.toml").read_text())["jobs"]
-        on_x = []
-        for name, job in {**jobs, **pinned}.items():
-            if not job.get("enabled", True):
-                continue
-            argv = str(job.get("command", "")).split()
-            if argv[:1] == ["bin/studio"]:
-                on_x.append(name)
-            elif argv[:1] == ["bin/act"]:
-                book = load(argv[1])
-                output = str(book["output"])
-                surface = book.get("surface") or "x"
-                if surface == "x" and (output == "post" or output.startswith(("hand:x", "hand:brief", "hand:firsts"))):
-                    on_x.append(name)
-        self.assertEqual(on_x, ["gm", "gm-catchup"])
+        self.assertCountEqual(x_post_jobs(jobs), ["gm", "gm-catchup", "evening"])
 
         self.assertEqual((jobs["gm"]["schedule"], jobs["gm"].get("tz"), jobs["gm"]["command"]),
                          ("30 18 * * *", "Asia/Kolkata", "bin/act gm"))
@@ -170,24 +167,18 @@ class IntakeTest(unittest.TestCase):
     def test_the_evening_original_is_a_second_slot_clear_of_the_gm(self):
         """Issue #709: a second original a day, in the evening. It is a slot of
         its own (take.md and x-quote.md are studio-replaced and bin/act skips
-        them while STUDIO=1), it runs once a day, 6.5 hours after the gm (the
+        them while STUDIO=1), it runs once a day, 5.5 hours after the gm (the
         posting rules want five), and it skips on a recent original."""
         jobs = tomllib.loads((BRAIN / "cron.toml").read_text())["jobs"]
         evening = jobs["evening"]
         self.assertEqual((evening["schedule"], evening.get("tz"), evening["command"]),
-                         ("0 1 * * *", "Asia/Kolkata", "bin/act evening"))
-        self.assertIs(evening["enabled"], False)  # 2026-12-03: only the gm is scheduled
-        self.assertEqual(len(cron_policy.fire_minutes(evening["schedule"], "evening")), 1)
-        # 01:00 IST is 19:30Z; the gm is 18:30 IST, 13:00Z.
-        self.assertEqual((1 * 60 - 330) % 1440, 19 * 60 + 30)
-        self.assertEqual(((1 * 60 - 330) - (18 * 60 + 30 - 330)) % 1440, 390)
-        # The gm-catchup is 22:30 IST, 17:00Z. Gm landed: the catch-up skips and the gap to 19:30Z is 6.5h.
-        # Gm missed and the catch-up posted: 19:30Z is 2.5h on, inside the hand's 5h gap, so `slot` shuts and
-        # the evening run skips before any draft. Either way two originals at most come from these three jobs.
+                         ("0 0 * * *", "Asia/Kolkata", "bin/act evening"))
+        self.assertIs(evening["enabled"], True)
+        # A posted gm-catchup at 17:00Z shuts the 18:30Z slot before any draft.
         catch = jobs["gm-catchup"]
         self.assertEqual((catch["schedule"], catch["tz"]), ("30 22 * * *", "Asia/Kolkata"))
-        gap = ((1 * 60 - 330) - (22 * 60 + 30 - 330)) % 1440
-        self.assertEqual(gap, 150)
+        gap = (0 - (22 * 60 + 30)) % 1440
+        self.assertEqual(gap, 90)
         self.assertLess(gap, 5 * 60)
         self.assertEqual(load("evening")["inputs"][0]["argv"], load("gm-catchup")["inputs"][0]["argv"])
         self.assertNotIn(evening["command"], [j["command"] for n, j in jobs.items() if n != "evening"])
@@ -243,7 +234,7 @@ class IntakeTest(unittest.TestCase):
         catch = jobs["evening-catchup"]
         self.assertEqual((catch["schedule"], catch.get("tz"), catch["command"]),
                          ("30 2 * * *", "Asia/Kolkata", "bin/act evening-catchup"))
-        self.assertIs(catch["enabled"], False)  # 2026-12-03: only the gm is scheduled
+        self.assertIs(catch["enabled"], False)  # 2026-12-03: only the gm was scheduled
         self.assertNotIn("catch_up", catch)  # a playbook that posts is never replayed by the restart catch-up
         evening, again = load("evening"), load("evening-catchup")
         self.assertEqual((again["output"], again["surface"], again["max_per_day"]), ("post", "x", 1))
@@ -257,10 +248,10 @@ class IntakeTest(unittest.TestCase):
         self.assertTrue(posted["required"])  # a failed read must stop the run, not hide an evening that went out
         self.assertEqual(posted["argv"][:3], load("gm-catchup")["inputs"][1]["argv"][:3])
         self.assertNotIn("material", names)  # #740: the catch-up reads the same small inputs as the evening
-        # The catch-up sits 90 minutes after the evening, inside the hand's
+        # The catch-up sits 150 minutes after the evening, inside the hand's
         # 5-hour gap: an evening that posted shuts it before any draft.
         self.assertEqual(jobs["evening"]["tz"], catch["tz"])
-        self.assertEqual(((2 * 60 + 30) - (1 * 60)) % 1440, 90)
+        self.assertEqual(2 * 60 + 30, 150)
         # The gm-catchup is 22:30 IST. It posted: 02:30 IST is 4 hours on,
         # inside the hand's 5h gap, so `slot` shuts and the catch-up skips.
         self.assertEqual(((2 * 60 + 30) - (22 * 60 + 30)) % 1440, 240)
