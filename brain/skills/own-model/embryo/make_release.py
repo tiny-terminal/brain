@@ -26,6 +26,7 @@ data/MANIFEST.json, whose `files` are paths relative to work/
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import csv
 import json
 import math
@@ -46,10 +47,30 @@ def _valid_token_id(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+def _has_bad_text_chars(text: str) -> bool:
+    return "\x00" in text or any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
+
+
 def _finite_loss(value: Any) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"loss must be a finite number, got {value!r}")
-    return float(value)
+    try:
+        fval = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"loss must be a finite number, got {value!r}") from exc
+    if not math.isfinite(fval):
+        raise ValueError(f"loss must be a finite number, got {value!r}")
+    return fval
+
+
+def _is_positive_finite_float(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        fval = float(value)
+    except OverflowError:
+        return False
+    return math.isfinite(fval) and fval > 0.0
 
 
 def png(series: dict[str, list[tuple[float, float]]], width: int = 720, height: int = 360) -> bytes:
@@ -159,8 +180,17 @@ GENERATION_DEFAULTS = {"do_sample": True, "temperature": 0.8, "top_p": 0.9, "rep
 
 def generation_defaults(config: dict) -> dict:
     out = dict(config)
-    for key, value in GENERATION_DEFAULTS.items():
-        out.setdefault(key, value)
+    raw_do_sample = out.get("do_sample")
+    if not isinstance(raw_do_sample, bool):
+        out["do_sample"] = GENERATION_DEFAULTS["do_sample"]
+    for float_key in ("temperature", "top_p", "repetition_penalty"):
+        val = out.get(float_key)
+        if not _is_positive_finite_float(val):
+            out[float_key] = GENERATION_DEFAULTS[float_key]
+    for int_key in ("no_repeat_ngram_size", "max_new_tokens"):
+        val = out.get(int_key)
+        if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
+            out[int_key] = GENERATION_DEFAULTS[int_key]
     return out
 
 
@@ -180,17 +210,26 @@ def _normalize_bad_words(entries: Any) -> list[list[int]]:
     return kept
 
 
+def _with_bad_words(config: dict, merged: list[list[int]]) -> dict:
+    if merged:
+        return {**config, "bad_words_ids": merged}
+    if "bad_words_ids" not in config:
+        return config
+    return {k: v for k, v in config.items() if k != "bad_words_ids"}
+
+
 def block_at(config: dict, tokenizer_json: str) -> dict:
     """Bans every token holding an @. Asked to continue "email me at", round 3
     made up addresses that aren't in its data, and the release's leak probe
     refuses any address that isn't mine; with this, the defaults can't write one
     (or a handle) at all."""
+    kept = _normalize_bad_words(config.get("bad_words_ids"))
     if not os.path.isfile(tokenizer_json):
-        return config
+        return _with_bad_words(config, kept)
     with open(tokenizer_json, encoding="utf-8-sig") as fh:
         data = json.load(fh)
     if not isinstance(data, dict):
-        return config
+        return _with_bad_words(config, kept)
     model_obj = data.get("model")
     vocab = model_obj.get("vocab", {}) if isinstance(model_obj, dict) else {}
     found: set[int] = set()
@@ -208,12 +247,9 @@ def block_at(config: dict, tokenizer_json: str) -> dict:
             token, i = entry.get("content"), entry.get("id")
             if isinstance(token, str) and "@" in token and _valid_token_id(i):
                 found.add(i)
-    kept = _normalize_bad_words(config.get("bad_words_ids"))
     ids = sorted(found)
-    if not ids and "bad_words_ids" not in config:
-        return config
     merged = kept + [[i] for i in ids if [i] not in kept]
-    return {**config, "bad_words_ids": merged} if merged else {k: v for k, v in config.items() if k != "bad_words_ids"}
+    return _with_bad_words(config, merged)
 
 
 def embed_template(release: str, bundle: str) -> None:
@@ -223,9 +259,12 @@ def embed_template(release: str, bundle: str) -> None:
         return
     with open(jinja, encoding="utf-8-sig") as fh:
         template = fh.read()
+    if _has_bad_text_chars(template):
+        raise ValueError("chat_template.jinja contains NUL or surrogate code points")
     with open(tpath, encoding="utf-8-sig") as fh:
         config = json.load(fh)
-    config["chat_template"] = template
+    if template.strip():
+        config["chat_template"] = template
     for key in ("is_local", "local_files_only"):
         config.pop(key, None)
     with open(tpath, "w", encoding="utf-8") as fh:
@@ -291,9 +330,11 @@ def _check_release_inputs(run: str, release: str) -> None:
     if os.path.isfile(jinja):
         try:
             with open(jinja, encoding="utf-8-sig") as fh:
-                fh.read()
+                content = fh.read()
         except (OSError, ValueError) as exc:
             sys.exit(f"{release} has a damaged chat_template.jinja ({exc}); the bundle is as it was")
+        if _has_bad_text_chars(content):
+            sys.exit(f"{release} has NUL or surrogate characters in chat_template.jinja; the bundle is as it was")
 
 
 def _check_bundle_target(bundle: str) -> None:
@@ -344,12 +385,21 @@ def main(run: str, bundle: str) -> None:
         overlaps = False
     if overlaps:
         sys.exit(f"bundle {bundle} must be a separate folder, not overlapping {run} or {release}")
-    managed = MODEL_FILES + ("loss.png", "samples.txt", "loss.csv")
+    managed = MODEL_FILES + ("chat_template.jinja", "loss.png", "samples.txt", "loss.csv")
     for name in managed:
         target = os.path.join(bundle, name)
         if os.path.isdir(target) and not os.path.islink(target):
             sys.exit(f"bundle {bundle} has a directory at {name}; expected a file")
     rows, samples, made = read_records(run)
+    src_gpath = os.path.join(release, "generation_config.json")
+    seed_config = {}
+    if os.path.isfile(src_gpath):
+        with open(src_gpath, encoding="utf-8-sig") as fh:
+            loaded = json.load(fh)
+            if isinstance(loaded, dict):
+                seed_config = loaded
+    config = block_at(generation_defaults(seed_config), os.path.join(release, "tokenizer.json"))
+    loss_png = png(held_out_series(rows))
     os.makedirs(os.path.join(bundle, "data"), exist_ok=True)
     for name in managed:  # nothing from an older run survives
         target = os.path.join(bundle, name)
@@ -361,18 +411,11 @@ def main(run: str, bundle: str) -> None:
             shutil.copyfile(src, os.path.join(bundle, name))
     embed_template(release, bundle)
     gpath = os.path.join(bundle, "generation_config.json")
-    seed_config = {}
-    if os.path.isfile(gpath):
-        with open(gpath, encoding="utf-8-sig") as fh:
-            loaded = json.load(fh)
-            if isinstance(loaded, dict):
-                seed_config = loaded
-    config = block_at(generation_defaults(seed_config), os.path.join(bundle, "tokenizer.json"))
     with open(gpath, "w", encoding="utf-8") as fh:
         json.dump(config, fh, indent=2)
     shutil.copyfile(os.path.join(run, "loss.csv"), os.path.join(bundle, "loss.csv"))
     with open(os.path.join(bundle, "loss.png"), "wb") as fh:
-        fh.write(png(held_out_series(rows)))
+        fh.write(loss_png)
     with open(os.path.join(bundle, "samples.txt"), "w", encoding="utf-8") as fh:
         fh.write(samples)
     print(json.dumps({"bundle": bundle, "files": sorted(os.listdir(bundle)), "trained_on": made,
@@ -381,9 +424,14 @@ def main(run: str, bundle: str) -> None:
                                          if not os.path.exists(os.path.join(bundle, f))]}))
 
 
-def cli(argv: list[str] | None = None) -> None:
-    args = sys.argv[1:] if argv is None else list(argv)
-    if len(args) != 2:
+def cli(argv: Sequence[str] | None = None) -> None:
+    if argv is None:
+        args = list(sys.argv[1:])
+    elif isinstance(argv, (str, bytes, bytearray)) or not isinstance(argv, Sequence):
+        sys.exit("usage: python3 -I make_release.py RUN_DIR BUNDLE_DIR")
+    else:
+        args = list(argv)
+    if len(args) != 2 or not all(isinstance(a, str) for a in args):
         sys.exit("usage: python3 -I make_release.py RUN_DIR BUNDLE_DIR")
     main(args[0], args[1])
 
