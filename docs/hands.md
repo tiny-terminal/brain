@@ -140,6 +140,11 @@ X API ─► id recorded at once (a reply: x_replies), then the x_posts ledger r
          a record that fails is logged on stderr, never retried
 ```
 
+Before drafting a reply turn, `bin/lib/x_replies.py` (`skip_reason`) also filters conversation-level silence after checking `daily-per-account` and `cold-account`:
+
+- `stale_thread`: a reply-their-thread candidate whose conversation root is older than `1440` minutes (`STALE_ROOT_AGE_MIN`, when known in the ledger) and whose newest recorded post (`newest_age_min`) is older than `180` minutes (`STALE_NEWEST_AGE_MIN`).
+- `owed_silence`: a candidate (in either someone else's thread or my own) from an author I already replied to in that conversation when the ledgers show no post from them there after my latest reply other than the candidate itself, unless the candidate directly replies to my latest reply.
+
 ### Saying what it is
 
 X asks an automated account to switch on the "Automated" label, to say in

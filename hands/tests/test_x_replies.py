@@ -683,5 +683,104 @@ class ReplyRules(Scratch):
         self.assertEqual([(s["id"], s["why"].split(":")[0]) for s in out["skipped"]], [("101", "cold-account")])
 
 
+class FreshAndSilenceRules(ReplyRules):
+    """#4647: stale_thread and owed_silence conversation skip rules."""
+
+    def test_stale_their_thread_returns_stale_thread(self):
+        self.mention(100, "old topic", who="rooter", conv="100", status="skipped", at=NOW - 25 * 3600,
+                     posted=NOW - 25 * 3600)
+        self.mention(101, "@tinyterminal_ thoughts?", who="alice", conv="100", at=NOW - 200 * 60, in_reply_to="99",
+                     posted=NOW - 200 * 60)
+        self.assertEqual(x_replies.waiting(limit=5), [])
+        self.assertEqual(self.marks, [("101", "skipped", "stale_thread")])
+
+    def test_recent_activity_in_old_thread_is_allowed(self):
+        self.mention(100, "old topic", who="rooter", conv="100", status="skipped", at=NOW - 25 * 3600,
+                     posted=NOW - 25 * 3600)
+        self.mention(101, "@tinyterminal_ thoughts?", who="alice", conv="100", at=NOW - 40 * 60, in_reply_to="99",
+                     posted=NOW - 40 * 60)
+        self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["101"])
+        self.assertEqual(self.marks, [])
+
+    def test_owed_silence_in_their_thread_and_own_thread(self):
+        self.sent(201, 901, NOW - 2 * 86400, who="bob", conv="200")
+        self.mention(202, "@tinyterminal_ bumping another branch", who="bob", conv="200", at=NOW - 60, in_reply_to="199",
+                     posted=NOW - 60)
+        self.assertEqual(x_replies.waiting(limit=5), [])
+        self.assertEqual(self.marks, [("202", "skipped", "owed_silence")])
+
+        self.marks.clear()
+        self.conn.execute("UPDATE x_mentions SET status = 'skipped' WHERE id = '202'")
+        self.conn.execute("INSERT INTO x_posts (id, kind, text, created_at) VALUES ('300', 'post', 'gm', ?)", (NOW - 3600,))
+        self.mention(301, "@tinyterminal_ hey", who="carol", conv="300", status="replied", at=NOW - 2400, in_reply_to="300",
+                     posted=NOW - 2400)
+        self.own_reply(902, 301, "hi carol", at=NOW - 1800)
+        self.conn.execute("INSERT INTO x_replies (in_reply_to, claimed_at, reply_id, replied_at) VALUES ('301', ?, '902', ?)",
+                          (NOW - 1800, NOW - 1800))
+        self.mention(302, "@tinyterminal_ btw under root again", who="carol", conv="300", at=NOW - 60, in_reply_to="300",
+                     posted=NOW - 60)
+        self.assertEqual(x_replies.waiting(limit=5), [])
+        self.assertEqual(self.marks, [("302", "skipped", "owed_silence")])
+
+    def test_direct_answer_to_latest_reply_or_subsequent_post_clears_owed_silence(self):
+        self.sent(201, 901, NOW - 2 * 86400, who="bob", conv="200")
+        self.mention(202, "@tinyterminal_ fair point", who="bob", conv="200", at=NOW - 60, in_reply_to="901",
+                     posted=NOW - 60)
+        self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["202"])
+
+    def test_existing_caps_precede_stale_and_owed_silence(self):
+        self.sent(51, 951, NOW - 600, who="busy", conv="50")
+        self.mention(100, "old topic", who="rooter", conv="100", status="skipped", at=NOW - 25 * 3600,
+                     posted=NOW - 25 * 3600)
+        self.mention(101, "@tinyterminal_ thoughts?", who="busy", conv="100", at=NOW - 200 * 60, in_reply_to="99",
+                     posted=NOW - 200 * 60)
+        self.assertEqual(x_replies.waiting(limit=5), [])
+        self.assertTrue(self.marks[0][2].startswith("daily-per-account:"), self.marks)
+
+    def test_waiting_records_stale_thread_and_owed_silence_counts_in_runs_log(self):
+        self.mention(100, "old topic", who="rooter", conv="100", status="skipped", at=NOW - 25 * 3600,
+                     posted=NOW - 25 * 3600)
+        self.mention(101, "@tinyterminal_ stale", who="alice", conv="100", at=NOW - 200 * 60, in_reply_to="99",
+                     posted=NOW - 200 * 60)
+        self.sent(201, 901, NOW - 2 * 86400, who="bob", conv="200")
+        self.mention(202, "@tinyterminal_ silent", who="bob", conv="200", at=NOW - 60, in_reply_to="199",
+                     posted=NOW - 60)
+        self.mention(301, "@tinyterminal_ fresh", who="newcomer", conv="300", at=NOW - 60, in_reply_to="299",
+                     posted=NOW - 60)
+        real = x_replies.answer
+        x_replies.answer = lambda m: {"id": m["id"], "outcome": "replied"}
+        try:
+            out = x_replies.run()
+        finally:
+            x_replies.answer = real
+        self.assertEqual({(s["id"], s["why"]) for s in out["skipped"]}, {("101", "stale_thread"), ("202", "owed_silence")})
+
+    def test_unparseable_timestamps_missing_conversation_and_ledger_error_fall_back(self):
+        self.mention(100, "old topic", who="rooter", conv="100", status="skipped", at=NOW - 25 * 3600,
+                     posted=NOW - 25 * 3600)
+        self.mention(101, "garbled sibling", who="other", conv="100", status="skipped", at=NOW - 10)
+        self.conn.execute("UPDATE x_mentions SET created_at = 'not-a-timestamp' WHERE id = '101'")
+        self.mention(102, "@tinyterminal_ candidate", who="alice", conv="100", at=NOW - 200 * 60, in_reply_to="99",
+                     posted=NOW - 200 * 60)
+        self.assertEqual(x_replies.waiting(limit=5), [])
+        self.assertEqual(self.marks, [("102", "skipped", "stale_thread")])
+
+        self.marks.clear()
+        self.conn.execute("UPDATE x_mentions SET status = 'offered', created_at = 'not-a-timestamp' WHERE id = '102'")
+        self.conn.commit()
+        self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["102"])
+
+        self.assertIsNone(x_replies.skip_reason(
+            self.conn, {"id": "501", "author_username": "alice", "conversation_id": None, "in_reply_to": "99",
+                        "seen_at": NOW - 200 * 60}))
+
+        class Broken:
+            def execute(self, sql, params=()):
+                raise RuntimeError("db error")
+
+        self.assertIsNone(x_replies.skip_reason(
+            Broken(), {"id": "502", "author_username": "", "conversation_id": "500", "seen_at": NOW - 200 * 60}))
+
+
 if __name__ == "__main__":
     unittest.main()

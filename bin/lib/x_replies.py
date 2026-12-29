@@ -88,6 +88,11 @@ THEIR_THREAD_PER_AUTHOR_DAY = ("X_REPLY_THEIR_THREAD_PER_AUTHOR_DAY", 1)
 #: The notes a skipped mention is marked with, so the next audit can count them.
 COLD_ACCOUNT = "cold-account"
 DAILY_PER_ACCOUNT = "daily-per-account"
+STALE_THREAD = "stale_thread"
+OWED_SILENCE = "owed_silence"
+#: Conversation freshness thresholds (minutes) used by `skip_reason`.
+STALE_ROOT_AGE_MIN = 1440
+STALE_NEWEST_AGE_MIN = 180
 #: A conversation id or a mention id: X's ids are digits.
 _ID = re.compile(r"^\d{1,25}$")
 
@@ -368,25 +373,149 @@ def their_threads_today(conn: Any, who: str) -> int:
                if their_thread(conn, s["mention"], s["conversation_id"], s["in_reply_to"]))
 
 
-def skip_reason(conn: Any, mention: Mapping[str, Any]) -> str | None:
-    """Why a mention in someone else's thread gets no reply, decided from the
-    ledgers before any turn is drafted: `cold-account ...`,
-    `daily-per-account ...`, or None when it may be answered. A mention under
-    my own post, one answering a post of mine, or a direct mention is always
-    None."""
-    who = str(mention.get("author_username") or "").lower()
-    if not who or not their_thread(conn, str(mention["id"]), mention.get("conversation_id"), mention.get("in_reply_to")):
+def _parse_ts(created_at: Any, seen_at: Any = None) -> float | None:
+    """Parse an ISO timestamp string (from `created_at`) or a positive finite
+    epoch timestamp (when `created_at` is absent). Returns None when missing or
+    unparseable."""
+    import math
+    from datetime import datetime, timezone
+
+    if created_at is not None and str(created_at).strip() != "":
+        if isinstance(created_at, bool):
+            return None
+        if isinstance(created_at, (int, float)):
+            val = float(created_at)
+            return val if math.isfinite(val) and val > 0 else None
+        raw = str(created_at).strip()
+        try:
+            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    if seen_at is None or isinstance(seen_at, bool):
         return None
+    if isinstance(seen_at, (int, float)):
+        val = float(seen_at)
+        return val if math.isfinite(val) and val > 0 else None
+    try:
+        val = float(str(seen_at).strip())
+    except ValueError:
+        return None
+    return val if math.isfinite(val) and val > 0 else None
+
+
+def _conversation_root_ts(conn: Any, conv: str, mention: Mapping[str, Any]) -> float | None:
+    """Return the root post timestamp for CONV if present on the mention or in
+    the local ledgers, else None."""
+    root_val = mention.get("root_created_at") or _post_field(mention.get("post"), "rootCreatedAt") or _post_field(
+        mention.get("post"), "conversationCreatedAt")
+    if root_val is not None:
+        return _parse_ts(root_val)
+    row = conn.execute("SELECT created_at, seen_at FROM x_mentions WHERE id = ?", (conv,)).fetchone()
+    if row is not None:
+        parsed = _parse_ts(row[0], row[1])
+        if parsed is not None:
+            return parsed
+    post_row = conn.execute("SELECT created_at FROM x_posts WHERE id = ?", (conv,)).fetchone()
+    if post_row is not None:
+        return _parse_ts(None, post_row[0])
+    return None
+
+
+def _conversation_newest_ts(conn: Any, conv: str, cand_ts: float) -> float:
+    """Newest parseable timestamp across ledgers in CONV, including CAND_TS."""
+    times = [cand_ts]
+    for r in conn.execute("SELECT created_at, seen_at FROM x_mentions WHERE conversation_id = ?", (conv,)).fetchall():
+        ts = _parse_ts(r[0], r[1])
+        if ts is not None:
+            times.append(ts)
+    for r in conn.execute(
+        "SELECT r.replied_at FROM x_replies r JOIN x_mentions m ON m.id = r.in_reply_to"
+        " WHERE r.reply_id IS NOT NULL AND m.conversation_id = ?", (conv,)
+    ).fetchall():
+        ts = _parse_ts(None, r[0])
+        if ts is not None:
+            times.append(ts)
+    post_row = conn.execute("SELECT created_at FROM x_posts WHERE id = ?", (conv,)).fetchone()
+    if post_row is not None:
+        ts = _parse_ts(None, post_row[0])
+        if ts is not None:
+            times.append(ts)
+    return max(times)
+
+
+def _is_owed_silence(conn: Any, mid: str, conv: str, who: str, parent: Any) -> bool:
+    """Whether I already replied to WHO in CONV and my ledgers show no post
+    from WHO in CONV after my latest reply (other than candidate MID, unless
+    MID directly answers my latest reply)."""
+    sent_rows = conn.execute(
+        "SELECT r.reply_id, r.replied_at FROM x_replies r JOIN x_mentions m ON m.id = r.in_reply_to"
+        " WHERE r.reply_id IS NOT NULL AND m.conversation_id = ? AND lower(m.author_username) = ?",
+        (conv, who),
+    ).fetchall()
+    parsed_replies: list[tuple[float, str]] = []
+    for r in sent_rows:
+        reply_id = str(r[0] or "")
+        ts = _parse_ts(None, r[1])
+        if reply_id and ts is not None:
+            parsed_replies.append((ts, reply_id))
+    if not parsed_replies:
+        return False
+    latest_ts, latest_reply_id = max(parsed_replies, key=lambda item: item[0])
+    if parent and str(parent) == latest_reply_id:
+        return False
+    other_rows = conn.execute(
+        "SELECT post, created_at, seen_at FROM x_mentions"
+        " WHERE conversation_id = ? AND lower(author_username) = ? AND id != ?",
+        (conv, who, mid),
+    ).fetchall()
+    for r in other_rows:
+        if _post_field(r[0], "inReplyToId") == latest_reply_id:
+            return False
+        ts = _parse_ts(r[1], r[2])
+        if ts is not None and ts > latest_ts:
+            return False
+    return True
+
+
+def skip_reason(conn: Any, mention: Mapping[str, Any]) -> str | None:
+    """Why a mention gets no reply, decided from the ledgers before any turn is
+    drafted: `daily-per-account ...`, `cold-account ...`, `stale_thread`,
+    `owed_silence`, or None when it may be answered."""
+    mid = str(mention["id"])
+    conv = str(mention.get("conversation_id") or "")
+    parent = mention.get("in_reply_to") or _post_field(mention.get("post"), "inReplyToId")
+    who = str(mention.get("author_username") or "").lower()
+    is_theirs = bool(who) and their_thread(conn, mid, conv, parent)
     now = hand.now()
-    per_day = _int_setting(THEIR_THREAD_PER_AUTHOR_DAY)
-    if per_day:
-        if their_threads_today(conn, who) >= per_day:
+    if is_theirs:
+        per_day = _int_setting(THEIR_THREAD_PER_AUTHOR_DAY)
+        if per_day and their_threads_today(conn, who) >= per_day:
             return f"{DAILY_PER_ACCOUNT}: already answered @{who} in someone else's thread today"
-    cold_after, cold_days = _int_setting(COLD_AFTER), _int_setting(COLD_DAYS)
-    if cold_after and cold_days:
-        sent = _sent_to(conn, who, now - cold_days * 86400.0)
-        if len(sent) >= cold_after and not any(_answered(conn, who, s) for s in sent):
-            return f"{COLD_ACCOUNT}: {len(sent)} replies to @{who} in {cold_days} days, none answered or liked"
+        cold_after, cold_days = _int_setting(COLD_AFTER), _int_setting(COLD_DAYS)
+        if cold_after and cold_days:
+            sent = _sent_to(conn, who, now - cold_days * 86400.0)
+            if len(sent) >= cold_after and not any(_answered(conn, who, s) for s in sent):
+                return f"{COLD_ACCOUNT}: {len(sent)} replies to @{who} in {cold_days} days, none answered or liked"
+    if not conv:
+        return None
+    cand_ts = _parse_ts(mention.get("created_at"), mention.get("seen_at"))
+    if cand_ts is None:
+        return None
+    try:
+        if is_theirs:
+            newest_ts = _conversation_newest_ts(conn, conv, cand_ts)
+            newest_age_min = (now - newest_ts) / 60.0
+            root_ts = _conversation_root_ts(conn, conv, mention)
+            root_stale = root_ts is None or ((now - root_ts) / 60.0 > STALE_ROOT_AGE_MIN)
+            if newest_age_min > STALE_NEWEST_AGE_MIN and root_stale:
+                return STALE_THREAD
+        if who and _is_owed_silence(conn, mid, conv, who, parent):
+            return OWED_SILENCE
+    except Exception as exc:  # noqa: BLE001 - ledger errors fall back to existing checks
+        print(f"x-replies: conversation skip rules unavailable: {type(exc).__name__}", file=sys.stderr)
     return None
 
 
@@ -432,7 +561,7 @@ def waiting(limit: int = PER_RUN, skipped: list[Json] | None = None) -> list[Jso
                if by_author.get(str(m.get("author_username") or "").lower(), 0) < PER_AUTHOR_PER_DAY]
     ids = [m["id"] for m in offered]
     stored = {r["id"]: r for r in conn.execute(
-        f"SELECT id, conversation_id, post FROM x_mentions WHERE id IN ({','.join('?' * len(ids))})", ids)} if ids else {}
+        f"SELECT id, conversation_id, created_at, seen_at, post FROM x_mentions WHERE id IN ({','.join('?' * len(ids))})", ids)} if ids else {}
     out: list[Json] = []
     seen: set[str] = set()
     taken: dict[str, int] = {}
@@ -451,7 +580,14 @@ def waiting(limit: int = PER_RUN, skipped: list[Json] | None = None) -> list[Jso
         theirs = False
         try:
             known = row["conversation_id"] if row else None  # not the stand-in: an unknown thread is no one's
-            why = skip_reason(conn, {**m, "conversation_id": known, "in_reply_to": parent})
+            mention_ctx = {
+                **m,
+                "conversation_id": known,
+                "in_reply_to": parent,
+                **({"created_at": row["created_at"]} if row and row["created_at"] is not None else {}),
+                **({"seen_at": row["seen_at"]} if row and row["seen_at"] is not None else {}),
+            }
+            why = skip_reason(conn, mention_ctx)
             theirs = bool(who) and why is None and their_thread(conn, str(m["id"]), known, parent)
             if theirs and per_day and their_threads_today(conn, who) + theirs_taken.get(who, 0) >= per_day:
                 continue  # this run already answers them in someone else's thread; left offered, not skipped
