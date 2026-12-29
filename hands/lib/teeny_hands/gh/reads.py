@@ -18,8 +18,18 @@ def _gh(gh: GitHubApi | None) -> GitHubApi:
     return gh or GitHubApi.from_settings()
 
 
+def _positive_int(name: str, value: Any, *, maximum: int | None = None) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise hand.HandError(f"{name} must be a positive integer")
+    if maximum is not None and value > maximum:
+        raise hand.HandError(f"{name} must be between 1 and {maximum}")
+    return value
+
+
 def whoami(gh: GitHubApi | None = None) -> Json:
     me = cache.cached("whoami", (), lambda: _gh(gh).whoami())
+    if not isinstance(me, dict) or not isinstance(me.get("login"), str):
+        raise hand.HandError("GitHub whoami returned no login")
     return {**me, "expected": user(), "matches": me["login"].lower() == user().lower()}
 
 
@@ -30,12 +40,16 @@ def repo(value: str, gh: GitHubApi | None = None) -> Json:
 
 def issues(value: str, label: str | None, max_results: int, gh: GitHubApi | None = None) -> Json:
     owner, name = split_repo(value)
+    if label is not None and (not isinstance(label, str) or any(ord(c) < 32 or ord(c) == 127 for c in label)):
+        raise hand.HandError("label must be a single-line string")
+    max_results = _positive_int("max_results", max_results, maximum=100)
     key = (owner.lower(), name.lower(), label, max_results)
     return {"issues": cache.cached("issues", key, lambda: _gh(gh).issues(owner, name, label, max_results))}
 
 
 def pr(value: str, number: int, gh: GitHubApi | None = None) -> Json:
     owner, name = split_repo(value)
+    number = _positive_int("number", number)
     return {"pr": cache.cached("pr", (owner.lower(), name.lower(), number), lambda: _gh(gh).pr(owner, name, number))}
 
 
@@ -86,6 +100,7 @@ def _commit_item(item: Json) -> Json:
 def activity(days: int, gh: GitHubApi | None = None) -> Json:
     """Teeny's own last `days` on GitHub, for the ship log: pull requests
     opened, pull requests merged, and commits."""
+    days = _positive_int("days", days, maximum=3650)
     since = (datetime.fromtimestamp(hand.now(), timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
     me = user()
 
@@ -112,11 +127,13 @@ def checks(repo: str, number: int, gh: GitHubApi | None = None) -> Json:
     A7): `red` and `pending` name the checks, never their logs. Not cached:
     a babysitter needs it fresh."""
     owner, name = split_repo(repo)
+    number = _positive_int("number", number)
     gh = gh or GitHubApi.from_settings()
     pr = gh.pr(owner, name, number)
     if pr is None:
         raise hand.Refused(f"{owner}/{name} has no pull request {number}", rule="not_found")
-    runs = gh.check_runs(owner, name, pr["head_sha"]) if pr.get("head_sha") else []
+    raw_runs = gh.check_runs(owner, name, pr["head_sha"]) if pr.get("head_sha") else []
+    runs = [r for r in (raw_runs if isinstance(raw_runs, list) else []) if isinstance(r, dict) and r.get("name") is not None]
     red = sorted({str(r["name"]) for r in runs if r.get("conclusion") in RED})
     pending = sorted({str(r["name"]) for r in runs if r.get("status") != "completed"})
     green = sorted({str(r["name"]) for r in runs if r.get("conclusion") in ("success", "neutral", "skipped")})
@@ -189,6 +206,7 @@ def pr_feedback(repo: str, number: int, gh: GitHubApi | None = None) -> Json | N
     wrote it (`self`). None when there is no such pull request. One GraphQL
     read, not cached: a revision needs it fresh."""
     owner, name = split_repo(repo)
+    number = _positive_int("number", number)
     data = _gh(gh).graphql(FEEDBACK_QUERY, {"owner": owner, "name": name, "number": number})
     pull = (data.get("repository") or {}).get("pullRequest") if isinstance(data.get("repository"), dict) else None
     if not isinstance(pull, dict):
