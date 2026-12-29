@@ -18,10 +18,11 @@ from __future__ import annotations
 import datetime as _dt
 import hashlib
 import json
+import math
 import sqlite3
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from .. import hand
 from ..wallet import solana
@@ -33,10 +34,23 @@ INDEX = "index.json"
 PREVIEW = "giveaway-preview"
 
 
+def _round_id(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise hand.HandError(f"round_id must be a positive integer, got {value!r}")
+    return value
+
+
 def iso(at: float | None) -> str | None:
     if at is None:
         return None
-    return _dt.datetime.fromtimestamp(at, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if isinstance(at, bool) or not isinstance(at, (int, float)):
+        raise hand.HandError(f"timestamp must be a finite number, got {at!r}")
+    try:
+        if not math.isfinite(at):
+            raise ValueError("not finite")
+        return _dt.datetime.fromtimestamp(at, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (OverflowError, OSError, ValueError) as exc:
+        raise hand.HandError(f"invalid timestamp {at!r}: {exc}") from None
 
 
 def own_handle() -> str:
@@ -46,12 +60,40 @@ def own_handle() -> str:
 def public_status(status: str) -> str:
     """The diary has no `void`: a round with nothing to pay shows as drawn,
     with no claims."""
+    if not isinstance(status, str) or status not in store.STATUSES:
+        raise hand.HandError(f"unknown round status {status!r}")
     return "drawn" if status == "void" else status
 
 
 def authority() -> str | None:
     value = hand.setting("GIVEAWAY_AUTHORITY")
     return value if solana.is_address(value) else None
+
+
+def _claim_entry(d: sqlite3.Row) -> Json:
+    amt = d["amount_raw"]
+    if isinstance(amt, bool) or not isinstance(amt, int) or amt < 0:
+        raise hand.HandError(f"claim amount_raw must be a non-negative integer, got {amt!r}")
+    raw_proof = d["proof"]
+    if raw_proof is None or raw_proof == "":
+        proof: list[Any] = []
+    elif isinstance(raw_proof, str):
+        try:
+            proof = json.loads(raw_proof)
+        except json.JSONDecodeError as exc:
+            raise hand.HandError(f"claim proof is not valid JSON: {exc.msg}") from None
+        if not isinstance(proof, list):
+            raise hand.HandError("claim proof must be a JSON array")
+    else:
+        raise hand.HandError("claim proof must be JSON text")
+    return {
+        "index": int(d["leaf_index"]),
+        "handle": d["handle"],
+        "kind": d["kind"],
+        "address": d["address"],
+        "amount_atomic": str(amt),
+        "proof": proof,
+    }
 
 
 def round_json(conn: sqlite3.Connection, row: sqlite3.Row) -> Json:
@@ -65,7 +107,10 @@ def round_json(conn: sqlite3.Connection, row: sqlite3.Row) -> Json:
                     key=lambda d: d["leaf_index"])
     seed = None
     if row["seed_sha256"]:
-        seed = {"slot": int(row["seed_slot"]), "blockhash": row["seed_blockhash"], "sha256": row["seed_sha256"]}
+        slot = row["seed_slot"]
+        if isinstance(slot, bool) or not isinstance(slot, int) or slot < 0:
+            raise hand.HandError("round seed is missing a valid slot")
+        seed = {"slot": slot, "blockhash": row["seed_blockhash"], "sha256": row["seed_sha256"]}
     txs = {k: row[f"tx_{k}"] for k in ("create", "fund", "clawback") if row[f"tx_{k}"]}
     return {
         "id": rid,
@@ -93,11 +138,7 @@ def round_json(conn: sqlite3.Connection, row: sqlite3.Row) -> Json:
         "seed": seed,
         "entrants": [{"handle": d["handle"], "eligible": bool(d["eligible"]), "reason": d["reason"]} for d in draws],
         "draw_order": [d["handle"] for d in order],
-        "claims": [
-            {"index": int(d["leaf_index"]), "handle": d["handle"], "kind": d["kind"], "address": d["address"],
-             "amount_atomic": str(int(d["amount_raw"])), "proof": json.loads(d["proof"] or "[]")}
-            for d in claims
-        ],
+        "claims": [_claim_entry(d) for d in claims],
         "txs": txs,
     }
 
@@ -117,9 +158,10 @@ def digest(body: str) -> str:
 
 
 def _write(root: Path, round_id: int, round_text: str, index_text: str) -> None:
+    rid = _round_id(round_id)
     folder = root / DIR
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"drop-{round_id}.json").write_text(round_text, encoding="utf-8")
+    (folder / f"drop-{rid}.json").write_text(round_text, encoding="utf-8")
     (folder / INDEX).write_text(index_text, encoding="utf-8")
 
 
@@ -142,12 +184,14 @@ PUBLIC_SETTINGS = ("GIVEAWAY_AUTHORITY", "GIVEAWAY_DEVNET_MINT", "X_BOT_USERNAME
 
 def check_secrets(receipts: Any, diff: str) -> None:
     """receipts.check_secrets, less the values PUBLIC_SETTINGS publishes."""
-    public = {hand.setting(name) for name in PUBLIC_SETTINGS} - {None}
+    public = {v for name in PUBLIC_SETTINGS if isinstance((v := hand.setting(name)), str) and v}
     added = "\n".join(line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
     if receipts.KEY_SHAPES.search(added):
         raise hand.Refused("something shaped like a key")
     for value in receipts.secret_values():
-        if value not in public and value in added:
+        if not isinstance(value, str) or not value or value in public:
+            continue
+        if value in added:
             raise hand.Refused("a value from secrets/")
 
 
@@ -182,6 +226,9 @@ def sync(conn: sqlite3.Connection, round_id: int, overlay: Json | None = None) -
     """Publishes round `round_id` (with `overlay` laid over its JSON, for a
     rehearsal's numbers that were never stored) when its file changed.
     Under DRY_RUN: the preview only."""
+    round_id = _round_id(round_id)
+    if overlay is not None and not isinstance(overlay, Mapping):
+        raise hand.HandError("overlay must be a mapping")
     row = store.get(conn, round_id)
     if row is None:
         raise hand.HandError(f"there is no round {round_id}")
