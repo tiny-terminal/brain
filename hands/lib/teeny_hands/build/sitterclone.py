@@ -34,10 +34,32 @@ from .mindclone import _bare, _git
 Json = dict[str, Any]
 
 SCRATCH = "sitter/git"
+_JOB_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
+_SHA_RE = re.compile(r"\A[0-9a-f]{40}\Z")
+
+
+def _check_job(job: Any) -> str:
+    if not isinstance(job, str) or not _JOB_RE.fullmatch(job) or ".." in job:
+        raise hand.HandError("invalid sitter job identifier")
+    return job
+
+
+def _check_sha(sha: Any, what: str = "head") -> str:
+    if not isinstance(sha, str) or not _SHA_RE.fullmatch(sha):
+        raise hand.HandError(f"invalid {what} commit SHA")
+    return sha
+
+
+def _clean_message(message: Any) -> str:
+    if not isinstance(message, str) or not message.strip() or "\x00" in message:
+        raise hand.HandError("commit message must be a non-empty string without NUL bytes")
+    if any(0xD800 <= ord(ch) <= 0xDFFF for ch in message):
+        raise hand.HandError("commit message contains invalid UTF-16 surrogates")
+    return message
 
 
 def place(job: str) -> mindclone.Place:
-    return mindclone.Place(f"sitter/home/repo-{job}", SCRATCH, keep=False)
+    return mindclone.Place(f"sitter/home/repo-{_check_job(job)}", SCRATCH, keep=False)
 
 
 PREFIX = selfclone.BRANCH_PREFIX
@@ -70,6 +92,10 @@ def prepare(job: str, branch: str, head: str, merge_main: bool) -> Json:
     as a patch, `unmarked` the conflicts git leaves no marker in (deleted on
     one side, changed on the other; binary), `superseded` whether merging it
     into main would change nothing."""
+    _check_job(job)
+    _check_sha(head, "head")
+    if not isinstance(branch, str) or not branch.strip() or "\x00" in branch:
+        raise hand.HandError("branch must be a non-empty string")
     with mindclone.at(place(job)), locked():
         origin = mindclone._fetch_origin()
         if mindclone._rev(f"refs/remotes/origin/{branch}") != head:
@@ -130,7 +156,27 @@ def ship(prepared: Json, message: str, gh: Any = None, as_laid: bool = False, re
     empty commit, or main merged in), to have the checks run again. RESOLVED
     names the unmarked conflicts the agent decided: nothing in the tree could
     show that it did."""
-    branch, head, base, main = prepared["branch"], prepared["head"], prepared["tree"], prepared.get("main")
+    if not isinstance(prepared, dict):
+        raise hand.HandError("prepared must be a mapping")
+    for req in ("job", "branch", "head", "tree"):
+        if req not in prepared:
+            raise hand.HandError(f"prepared is missing {req!r}")
+    _check_job(prepared["job"])
+    branch = prepared["branch"]
+    if not isinstance(branch, str) or not branch.strip() or "\x00" in branch:
+        raise hand.HandError("branch must be a non-empty string")
+    head = _check_sha(prepared["head"], "head")
+    base = _check_sha(prepared["tree"], "tree")
+    main = prepared.get("main")
+    if main is not None:
+        main = _check_sha(main, "main")
+    message = _clean_message(message)
+    if resolved is None:
+        resolved_set: set[str] = set()
+    elif isinstance(resolved, (list, tuple, set, frozenset)) and all(isinstance(x, str) for x in resolved):
+        resolved_set = set(resolved)
+    else:
+        raise hand.HandError("resolved must be a sequence of file paths")
     with mindclone.at(place(prepared["job"])), locked():
         origin = mindclone._fetch_origin()
         if mindclone._rev(f"refs/remotes/origin/{branch}") != head:
@@ -152,7 +198,7 @@ def ship(prepared: Json, message: str, gh: Any = None, as_laid: bool = False, re
         if not files and main is None and not as_laid:
             raise hand.Refused("nothing changed against the pull request's head"
                                + (f"; .gitignore keeps out {', '.join(ignored)}" if ignored else ""), rule="empty")
-        undecided = sorted(set(prepared.get("unmarked") or ()) - set(resolved))
+        undecided = sorted(set(prepared.get("unmarked") or ()) - resolved_set)
         if undecided:
             raise hand.Refused(f"conflict(s) with no marker were not said to be decided: {', '.join(undecided)}; keep "
                                'or delete each, and name it in the report\'s "resolved"', rule="undecided")
