@@ -86,11 +86,18 @@ def shrink(value: Any, excess: int) -> Any | None:
     strings = list(_strings(value))
     if not strings:
         return None
-    path, longest = max(strings, key=lambda found: len(found[1].encode()))
-    # Cut by characters; JSON escapes make a char at least a byte.
-    keep = max(0, len(longest) - len(ELLIPSIS) - max(excess, 1))
-    keep = min(keep, len(longest) - len(ELLIPSIS) - 1)
-    return _set(value, path, longest[:keep] + ELLIPSIS)
+    path, longest = max(strings, key=lambda found: size(found[1]))
+    # Search character prefix length by actual compact-JSON UTF-8 byte size so
+    # multibyte code points and JSON escapes are not over-truncated to "...".
+    target = max(size(ELLIPSIS), size(longest) - max(excess, 1))
+    lo, hi = 0, max(0, len(longest) - len(ELLIPSIS) - 1)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if size(longest[:mid] + ELLIPSIS) <= target:
+            lo = mid
+        else:
+            hi = mid - 1
+    return _set(value, path, longest[:lo] + ELLIPSIS)
 
 
 def fit_one(value: Any, limit: int) -> tuple[Any, bool]:
@@ -128,8 +135,9 @@ def fit(inputs: dict, share: int, total: int | None = None) -> tuple[dict, list[
                 high = level - 1
         for name in inputs:
             if sizes[name] > low:
-                inputs[name], _ = fit_one(inputs[name], low)
-                cut.add(name)
+                inputs[name], was_cut = fit_one(inputs[name], low)
+                if was_cut:
+                    cut.add(name)
         # Whatever could not be cut to the level (no list, no string left)
         # is made up from the biggest of the rest.
         sizes = {name: size(value) for name, value in inputs.items()}
