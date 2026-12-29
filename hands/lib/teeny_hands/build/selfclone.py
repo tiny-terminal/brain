@@ -95,11 +95,18 @@ def _is_ancestor(older: str, newer: str) -> bool:
     return _ok("merge-base", "--is-ancestor", older, newer)
 
 
+def _refuse_not_clone(tree: Path) -> None:
+    try:
+        where = str(tree.relative_to(hand.root()))
+    except ValueError:
+        where = str(tree)
+    raise hand.Refused(f"{where} is there but is not Teeny's clone; it was left alone", rule="not_the_clone")
+
+
 def _clone() -> None:
     tree = worktree()
-    if tree.exists() and any(tree.iterdir()):
-        raise hand.Refused(f"{tree.relative_to(hand.root())} is there but is not Teeny's clone; it was left alone",
-                           rule="not_the_clone")
+    if tree.is_symlink() or (tree.exists() and (not tree.is_dir() or any(tree.iterdir()))):
+        _refuse_not_clone(tree)
     gitdir().parent.mkdir(parents=True, exist_ok=True)
     git.run(hand.state_dir(), "clone", "-q", "--branch", BASE, "--separate-git-dir", str(gitdir()), _url(), str(tree),
             token=hand.setting("GITHUB_TOKEN"))
@@ -149,24 +156,32 @@ def _finished(branch: str) -> bool:
 def _park(branch: str) -> None:
     if dirty():
         _git("add", "-A")
-        _git("commit", "-q", "-m", f"teeny: keep what {branch} left uncommitted")
-    _git("checkout", "-q", BASE)
+        if not _ok("diff", "--cached", "--quiet"):
+            _git("commit", "-q", "-m", f"teeny: keep what {branch} left uncommitted")
+    _git("switch", "-q", BASE)
 
 
 def _write_record(record: Json) -> None:
     path = record_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
-    os.replace(tmp, path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _sync_locked() -> Json:
+    tree = worktree()
+    if tree.is_symlink() or (tree.exists() and not tree.is_dir()):
+        _refuse_not_clone(tree)
     if not gitdir().exists():
         _clone()
         state = "cloned"
     else:
-        worktree().mkdir(parents=True, exist_ok=True)
+        tree.mkdir(parents=True, exist_ok=True)
         fetch()
         state = None
     origin = _rev(ORIGIN_BASE)
