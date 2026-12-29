@@ -15,8 +15,10 @@ default set; it can never add a board outside SAFE_BOARDS. /pol/, /b/,
 from __future__ import annotations
 
 import ipaddress
+import math
 import re
 import time
+import unicodedata
 import urllib.parse
 
 from .. import hand
@@ -56,6 +58,7 @@ DEFAULT_BOARDS = ("x", "lit", "sci", "tv", "g", "diy")
 _BOARD = re.compile(r"\A[a-z0-9]{1,6}\Z")
 _ASCII_DIGITS = re.compile(r"\A[1-9][0-9]*\Z")
 _DNS_LABEL = re.compile(r"\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+_NUMERIC_IPV4_PART = re.compile(r"\A(?:[0-9]+|0x[0-9a-f]+)\Z")
 _PORT_DIGITS = re.compile(r"\A[1-9][0-9]{0,4}\Z")
 _MAX_NO = 10**12
 _last_request: list[float | None] = [None]
@@ -82,24 +85,62 @@ def _has_non_hspace_control(text: str) -> bool:
     return False
 
 
+_INVISIBLE_FILLERS = frozenset(
+    {"\u115f", "\u1160", "\u17b4", "\u17b5", "\u180e", "\u2800", "\u3164", "\uffa0"}
+)
+
+
+def _has_invisible_filler(text: str) -> bool:
+    for ch in text:
+        code = ord(ch)
+        if (
+            ch in _INVISIBLE_FILLERS
+            or 0xFE00 <= code <= 0xFE0F
+            or 0xE0100 <= code <= 0xE01EF
+            or unicodedata.category(ch) == "Cf"
+        ):
+            return True
+    return False
+
+
+def _is_local_host(host: str) -> bool:
+    if host in _LOCAL:
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _allowed_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return addr.is_loopback or (
+        addr.is_global
+        and not addr.is_private
+        and not addr.is_link_local
+        and not addr.is_multicast
+        and not addr.is_reserved
+        and not addr.is_unspecified
+    )
+
+
 def _valid_host(host: str, hostport: str) -> bool:
     if not host or "%" in host or "%" in hostport:
         return False
     if hostport.startswith("["):
         try:
-            ipaddress.ip_address(host)
-            return True
+            addr = ipaddress.ip_address(host)
+            return isinstance(addr, ipaddress.IPv6Address) and _allowed_ip(addr)
         except ValueError:
             return False
     try:
-        ipaddress.ip_address(host)
-        return True
+        addr = ipaddress.ip_address(host)
+        return isinstance(addr, ipaddress.IPv4Address) and _allowed_ip(addr)
     except ValueError:
         pass
     if len(host) > 253 or not host.isascii():
         return False
     labels = host.split(".")
-    if labels[-1].isdigit():
+    if labels[-1].isdigit() or all(bool(_NUMERIC_IPV4_PART.fullmatch(label)) for label in labels):
         return False
     return all(bool(_DNS_LABEL.fullmatch(label)) for label in labels)
 
@@ -147,9 +188,9 @@ def _base() -> str:
         or any(urllib.parse.unquote(seg) in (".", "..") for seg in parts.path.split("/"))
     ):
         raise hand.HandError("CHAN_API_BASE is not a valid URL")
-    if not ((scheme == "https" and host) or (scheme == "http" and host in _LOCAL)) or parts.query or parts.fragment:
+    if not ((scheme == "https" and host) or (scheme == "http" and _is_local_host(host))) or parts.query or parts.fragment:
         raise hand.HandError("CHAN_API_BASE must be https without query or fragment")
-    return value
+    return value.rstrip("/")
 
 
 def api() -> RestApi:
@@ -162,7 +203,7 @@ def pace() -> None:
     gap = float(hand.number("CHAN_MIN_INTERVAL_MS", 1100, 0, 10_000)) / 1000
     now = time.monotonic()
     last = _last_request[0]
-    if last is not None and now >= last:
+    if not isinstance(last, bool) and isinstance(last, (int, float)) and math.isfinite(last) and now >= last:
         wait = last + gap - now
         if wait > 0:
             time.sleep(wait)
@@ -175,7 +216,7 @@ def _trim_board_slashes(raw: str) -> str:
 
 def board(value: object, what: str = "BOARD") -> str:
     """A board Teeny may read, without slashes: "/x/" is "x"."""
-    if not isinstance(value, str) or _has_non_hspace_control(value):
+    if not isinstance(value, str) or len(value) > 256 or _has_non_hspace_control(value) or _has_invisible_filler(value):
         raise hand.HandError(f'"{what}" must be a 4chan board, like x or lit')
     name = _trim_board_slashes(value)
     if not _BOARD.fullmatch(name):
@@ -190,7 +231,7 @@ def boards(value: str | None = None) -> list[str]:
     DEFAULT_BOARDS. A board outside SAFE_BOARDS in CHAN_BOARDS is skipped;
     one named in VALUE is an error."""
     if value is not None:
-        if not isinstance(value, str) or _has_non_hspace_control(value):
+        if not isinstance(value, str) or len(value) > 256 or _has_non_hspace_control(value) or _has_invisible_filler(value):
             raise hand.HandError('"BOARDS" must name a board Teeny reads, like x or lit')
         names = list(dict.fromkeys(board(v) for v in value.split(",") if v.strip(" \t")))
         if not names:
