@@ -31,8 +31,17 @@ class CapsLoadTest(unittest.TestCase):
     def test_amounts_are_exact(self):
         self.assertEqual(caps.to_atomic("1234.5", "x"), 1_234_500_000)
         self.assertEqual(caps.display(1_234_500_000), "1234.5")
+        self.assertEqual(caps.display(-500_000), "-0.5")
+        self.assertEqual(caps.display(-1_200_000), "-1.2")
+        self.assertEqual(caps.display(0), "0")
+        with self.assertRaises(ValueError):
+            caps.display(True)  # type: ignore[arg-type]
         with self.assertRaises(ValueError):
             caps.to_atomic("0.0000001", "x")
+        good = {k: v for k, v in CAPS.items() if k in caps.CAP_KEYS}
+        for bad_whole in ("1_0", "+2", "٢", "9" * 5000):
+            with self.assertRaises(caps.CapsError, msg=bad_whole):
+                caps.load({**good, "GIVEAWAY_ROUNDS_PER_WEEK": bad_whole})
 
 
 class OpenTest(GiveawayCase):
