@@ -2,7 +2,7 @@
   "method": "openhuman.wallet_prepare_program",
   "call_sites": [
     "hands/lib/teeny_hands/giveaway/onchain.py:21",
-    "hands/lib/teeny_hands/giveaway/onchain.py:315"
+    "hands/lib/teeny_hands/giveaway/onchain.py:378"
   ],
   "params": {
     "fields": {
