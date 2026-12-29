@@ -27,6 +27,7 @@ learnability band, the ranking score, ANNECS and the niche archive
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import Any, Iterable, Mapping
 
@@ -53,6 +54,21 @@ _STOP = frozenset(
     "a an the and or of to in on for at by with from into my me i it its is be get gain reach make have has this that"
     " least more than over within new one".split()
 )
+
+
+def _finite_num(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        f = float(value)
+    except OverflowError:
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _sort_ts(value: Any) -> tuple[int, float]:
+    ts = _finite_num(value)
+    return (0, ts) if ts is not None else (1, 0.0)
 
 
 def words(text: str) -> frozenset[str]:
@@ -91,7 +107,11 @@ def same_check(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
     key = checks.KINDS[a["check_kind"]].threshold
     if key is None:
         return True
-    x, y = float(a["params"][key]), float(b["params"][key])
+    x, y = _finite_num(a["params"].get(key)), _finite_num(b["params"].get(key))
+    if x is None or y is None:
+        return False
+    if x <= 0 or y <= 0:
+        return x == y
     return max(x, y) / min(x, y) <= DUPLICATE_THRESHOLD_RATIO
 
 
@@ -101,7 +121,10 @@ def same_target(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
     if subject(a["check_kind"], a["params"]) != subject(b["check_kind"], b["params"]):
         return False
     key = checks.KINDS[a["check_kind"]].threshold
-    return key is None or float(a["params"][key]) == float(b["params"][key])
+    if key is None:
+        return True
+    x, y = _finite_num(a["params"].get(key)), _finite_num(b["params"].get(key))
+    return x is not None and x == y
 
 
 def near_duplicate(goal: Mapping[str, Any], other: Mapping[str, Any]) -> bool:
@@ -130,8 +153,10 @@ def family_stats(goals: list[Mapping[str, Any]], now: float) -> dict[str, Json]:
             continue
         won = g["status"] == "solved"
         f["solved" if won else "failed"] += 1
-        age = now - float(g.get("resolved_at") or now)
-        bucket = "_recent" if age <= RECENT_DAYS * DAY else "_older" if age <= OLDER_DAYS * DAY else None
+        raw_res = g.get("resolved_at")
+        res = now if raw_res is None else _finite_num(raw_res)
+        age = (now - res) if res is not None else -1.0
+        bucket = "_recent" if 0 <= age <= RECENT_DAYS * DAY else "_older" if 0 <= age <= OLDER_DAYS * DAY else None
         if bucket:
             f[bucket][0] += int(won)
             f[bucket][1] += 1
@@ -182,7 +207,7 @@ def rank(goals: list[Mapping[str, Any]], now: float) -> Json:
         ranked.append({"id": g["id"], "instruction": g["instruction"], "family": g["family"],
                        "component": g["component"], "channel": g["channel"], "deadline_at": g["deadline_at"],
                        **score(g, families[g["family"]], goals)})
-    ranked.sort(key=lambda r: (-r["score"], r["deadline_at"], r["id"]))
+    ranked.sort(key=lambda r: (-r["score"], _sort_ts(r.get("deadline_at")), r["id"]))
     fams = sorted(families.values(), key=lambda f: (-f["score"], f["family"]))
     return {"goals": ranked, "families": fams, "new_family": _blank_family("<new>"),
             "formula": "LP(family) * [0 < p_hat < 1] * (1 - p_hat) * interest * E[dJ] * first"}
@@ -194,7 +219,8 @@ def rank(goals: list[Mapping[str, Any]], now: float) -> Json:
 def quality(goal: Mapping[str, Any]) -> float:
     """How much a solved goal says: harder families (lower p̂ when it was
     proposed), heavier components, and firsts count more."""
-    p_hat = float(goal.get("p_hat") if goal.get("p_hat") is not None else 0.5)
+    raw_p = _finite_num(goal.get("p_hat"))
+    p_hat = min(1.0, max(0.0, raw_p)) if raw_p is not None else 0.5
     return round((1 - p_hat) * WEIGHTS[goal["component"]] * (FIRST_WEIGHT if goal.get("first") else 1.0), 6)
 
 
@@ -202,7 +228,8 @@ def annecs(goals: list[Mapping[str, Any]], channels: tuple[str, ...]) -> Json:
     """ANNECS: solved goals that were new when proposed (`novel`) and are not
     a near-duplicate of a goal solved before them; and the MAP-Elites archive
     over (W component x channel), the best solved goal in each niche."""
-    solved = sorted((g for g in goals if g["status"] == "solved"), key=lambda g: (g["resolved_at"], g["id"]))
+    solved = sorted((g for g in goals if g["status"] == "solved"),
+                    key=lambda g: (_sort_ts(g.get("resolved_at")), g["id"]))
     counted: list[Mapping[str, Any]] = []
     for g in solved:
         if g.get("novel") and not any(near_duplicate(g, c) for c in counted):
@@ -215,7 +242,7 @@ def annecs(goals: list[Mapping[str, Any]], channels: tuple[str, ...]) -> Json:
         q = quality(g)
         if cell["best"] is None or q > cell["best"]["quality"]:
             cell["best"] = {"id": g["id"], "instruction": g["instruction"], "family": g["family"], "quality": q,
-                            "check": g["check_kind"], "solved_at": g["resolved_at"]}
+                            "check": g["check_kind"], "solved_at": g.get("resolved_at")}
     empty = [f"{c}/{ch}" for c in checks.COMPONENTS for ch in channels if (c, ch) not in niches]
     return {
         "annecs": len(counted),
