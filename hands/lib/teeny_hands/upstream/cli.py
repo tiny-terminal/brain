@@ -72,10 +72,13 @@ def pin() -> str:
         lock = json.loads((root / LOCK_PATH).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise hand.HandError(f"could not read the pin in {PACKAGE_PATH} and {LOCK_PATH}") from exc
-    wanted = ((package.get("dependencies") or {}).get("openclaw")) if isinstance(package, dict) else None
+    deps = package.get("dependencies") if isinstance(package, Mapping) else None
+    wanted = deps.get("openclaw") if isinstance(deps, Mapping) else None
     if not isinstance(wanted, str) or not VERSION.fullmatch(wanted):
         raise hand.HandError(f"{PACKAGE_PATH} does not pin openclaw to an exact version")
-    locked = (((lock.get("packages") or {}).get("node_modules/openclaw")) or {}).get("version") if isinstance(lock, dict) else None
+    pkgs = lock.get("packages") if isinstance(lock, Mapping) else None
+    oc_pkg = pkgs.get("node_modules/openclaw") if isinstance(pkgs, Mapping) else None
+    locked = oc_pkg.get("version") if isinstance(oc_pkg, Mapping) else None
     if locked != wanted:
         raise hand.HandError(f"{LOCK_PATH} resolves openclaw {locked}, not the pinned {wanted}")
     return wanted
@@ -149,7 +152,10 @@ def _contents(api: Any, repo: str, path: str) -> tuple[str, str]:
     got = api.call("GET", f"/repos/{repo}/contents/{path}")
     if not isinstance(got, Mapping) or not isinstance(got.get("content"), str) or not isinstance(got.get("sha"), str):
         raise hand.HandError(f"could not read {path} on {repo}")
-    return base64.b64decode(got["content"]).decode("utf-8"), got["sha"]
+    try:
+        return base64.b64decode(got["content"]).decode("utf-8"), got["sha"]
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise hand.HandError(f"could not decode {path} on {repo}") from exc
 
 
 def npm_lock(package_text: str, lock_text: str, version: str) -> str:
@@ -158,11 +164,17 @@ def npm_lock(package_text: str, lock_text: str, version: str) -> str:
     with tempfile.TemporaryDirectory(prefix="teeny-pin-bump-") as tmp:
         (Path(tmp) / "package.json").write_text(package_text, encoding="utf-8")
         (Path(tmp) / "package-lock.json").write_text(lock_text, encoding="utf-8")
-        got = subprocess.run(["npm", "install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"],
-                             cwd=tmp, capture_output=True, text=True, timeout=300)
+        try:
+            got = subprocess.run(["npm", "install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"],
+                                 cwd=tmp, capture_output=True, text=True, timeout=300)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise hand.HandError(f"npm could not lock openclaw {version}: {exc}") from exc
         if got.returncode != 0:
             raise hand.HandError(f"npm could not lock openclaw {version}")
-        return (Path(tmp) / "package-lock.json").read_text(encoding="utf-8")
+        try:
+            return (Path(tmp) / "package-lock.json").read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise hand.HandError(f"npm did not write a readable lockfile for openclaw {version}") from exc
 
 
 def _check_lock(lock_text: str, version: str) -> None:
@@ -170,8 +182,10 @@ def _check_lock(lock_text: str, version: str) -> None:
         lock = json.loads(lock_text)
         top = lock["packages"][""]["dependencies"]["openclaw"]
         entry = lock["packages"]["node_modules/openclaw"]
-    except (ValueError, KeyError, TypeError) as exc:
+    except (ValueError, KeyError, TypeError, RecursionError) as exc:
         raise hand.HandError("the new lockfile does not name openclaw") from exc
+    if not isinstance(entry, Mapping):
+        raise hand.HandError("the new lockfile does not name openclaw")
     if top != version or entry.get("version") != version or not str(entry.get("resolved", "")).startswith("https://registry.npmjs.org/"):
         raise hand.Refused(f"the new lockfile does not resolve openclaw {version} from the npm registry", rule="lockfile")
 
@@ -187,7 +201,8 @@ def _push_bump(api: Any, repo: str, version: str, branch: str, runner: Runner) -
     new_lock = runner(new_package, lock_text, version)
     _check_lock(new_lock, version)
     base = api.call("GET", f"/repos/{repo}/git/ref/heads/main")
-    sha = ((base or {}).get("object") or {}).get("sha")
+    obj = base.get("object") if isinstance(base, Mapping) else None
+    sha = obj.get("sha") if isinstance(obj, Mapping) else None
     if not isinstance(sha, str):
         raise hand.HandError(f"could not read main on {repo}")
     try:
@@ -232,6 +247,12 @@ def propose(_args: Any, body: Any, gh: Any = None, fetch: Fetch | None = None, r
     branch = f"{BRANCH_PREFIX}{version}"
     pr = {"repo": repo, "head": branch, "base": "main", "title": f"Bump openclaw to {version}", "body": "\n".join(lines)}
     with hand.lock("pin-proposal", timeout=30):
+        conn = hand.open_db(_SCHEMA)
+        try:
+            if conn.execute("SELECT 1 FROM pin_proposals WHERE tag = ?", (version,)).fetchone():
+                raise hand.Refused(f"the pin bump to {version} was already proposed", rule="once")
+        finally:
+            conn.close()
         if hand.dry_run():
             got = actions.open_pr(pr, api)
             return {"dry_run": True, "would_open_pr": repo, "version": version, "head": branch, "title": got["title"], "body": got["body"]}
