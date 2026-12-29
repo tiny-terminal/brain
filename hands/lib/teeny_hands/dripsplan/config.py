@@ -42,6 +42,36 @@ class ConfigError(Exception):
         super().__init__("; ".join(issues))
 
 
+def _has_surrogate(text):
+    return any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
+
+
+def _contains_surrogate(root):
+    stack = [root]
+    seen = set()
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, str):
+            if _has_surrogate(cur):
+                return True
+        elif isinstance(cur, list):
+            obj_id = id(cur)
+            if obj_id in seen:
+                continue
+            seen.add(obj_id)
+            stack.extend(cur)
+        elif isinstance(cur, dict):
+            obj_id = id(cur)
+            if obj_id in seen:
+                continue
+            seen.add(obj_id)
+            for k, v in cur.items():
+                if isinstance(k, str) and _has_surrogate(k):
+                    return True
+                stack.append(v)
+    return False
+
+
 def _scalar(raw):
     text = raw.strip()
     if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
@@ -49,31 +79,93 @@ def _scalar(raw):
             inner = text[1:-1]
             if "'" in inner.replace("''", ""):
                 raise ConfigError([f"bad single-quoted scalar: {text!r}"])
-            return inner.replace("''", "'")
+            decoded_single = inner.replace("''", "'")
+            if _has_surrogate(decoded_single):
+                raise ConfigError(["invalid UTF-8 surrogate in scalar"])
+            return decoded_single
         try:
             decoded = json.loads(text)
         except ValueError:
             raise ConfigError([f"bad double-quoted scalar: {text!r}"]) from None
-        return decoded if isinstance(decoded, str) else text[1:-1]
+        result = decoded if isinstance(decoded, str) else text[1:-1]
+        if _has_surrogate(result):
+            raise ConfigError(["invalid UTF-8 surrogate in scalar"])
+        return result
     if text.startswith(("'", '"')):
         raise ConfigError([f"unterminated quoted scalar: {text!r}"])
+    if _has_surrogate(text):
+        raise ConfigError(["invalid UTF-8 surrogate in scalar"])
     return text
+
+
+def _split_flow_items(inner):
+    parts, buf = [], []
+    quote = None
+    depth = 0
+    i = 0
+    while i < len(inner):
+        ch = inner[i]
+        i += 1
+        if quote:
+            buf.append(ch)
+            if quote == '"' and ch == "\\" and i < len(inner):
+                buf.append(inner[i])
+                i += 1
+            elif ch == quote:
+                if quote == "'" and inner[i:i + 1] == "'":
+                    buf.append("'")
+                    i += 1
+                else:
+                    quote = None
+        elif ch in "\"'" and (not buf or "".join(buf).strip() == "" or (depth > 0 and "".join(buf).rstrip().endswith(("[", ",")))):
+            quote = ch
+            buf.append(ch)
+        elif ch == "[":
+            depth += 1
+            buf.append(ch)
+        elif ch == "]":
+            depth -= 1
+            if depth < 0:
+                raise ConfigError(["unmatched ']' in flow list"])
+            buf.append(ch)
+        elif ch == "," and depth == 0:
+            part = "".join(buf).strip()
+            if not part:
+                raise ConfigError(["empty item in flow list"])
+            parts.append(part)
+            buf = []
+        else:
+            buf.append(ch)
+    if quote is not None:
+        raise ConfigError(["unterminated quoted scalar in flow list"])
+    if depth != 0:
+        raise ConfigError(["unterminated '[' in flow list"])
+    last = "".join(buf).strip()
+    if not last:
+        raise ConfigError(["empty item in flow list"])
+    parts.append(last)
+    return parts
 
 
 def _value(text):
     """A scalar, or an inline list like [70, 30]. Ints stay ints."""
     text = text.strip()
-    if text.startswith("[") and text.endswith("]"):
+    if text.startswith("["):
+        if not text.endswith("]"):
+            raise ConfigError([f"unterminated flow list: {text!r}"])
         inner = text[1:-1].strip()
         if not inner:
             return []
         try:
-            return [_value(part) for part in inner.split(",")]
+            return [_value(part) for part in _split_flow_items(inner)]
         except RecursionError:
             raise ConfigError(["nested too deeply"]) from None
     scalar = _scalar(text)
     if _INT.match(scalar):
-        return int(scalar)
+        try:
+            return int(scalar)
+        except ValueError:
+            raise ConfigError(["integer literal is too large"]) from None
     return scalar
 
 
@@ -171,9 +263,12 @@ def _read_yaml(text):
     doc, current = {}, None
     list_key = None
     for lineno, raw in enumerate(text.splitlines(), start=1):
+        raw_leading = raw[: len(raw) - len(raw.lstrip(" \t"))]
         line = _strip_comment(raw)
         if not line.strip():
             continue
+        if "\t" in raw_leading:
+            raise ConfigError([f"line {lineno}: tabs are not allowed for indentation"])
         indent = len(line) - len(line.lstrip(" "))
         body = line.strip()
         if body.startswith("- "):
@@ -221,6 +316,8 @@ def read(path):
 
 def read_text(text, source="<config>"):
     """Parse JSON config text, or fall back to the YAML subset."""
+    if _has_surrogate(text):
+        raise ConfigError([f"{source}: not valid UTF-8 text"])
     text = text.removeprefix("\ufeff")
 
     def no_repeats(pairs):
@@ -239,13 +336,12 @@ def read_text(text, source="<config>"):
     except RecursionError:
         raise ConfigError([f"{source}: nested too deeply"]) from None
     except ValueError:
-        try:
-            return _read_yaml(text)
-        except ConfigError:
-            raise
+        doc = _read_yaml(text)
     if not isinstance(doc, dict):
         raise ConfigError([f"{source}: top level must be a mapping, "
                            f"got {type(doc).__name__}"])
+    if _contains_surrogate(doc):
+        raise ConfigError([f"{source}: not valid UTF-8 text"])
     return doc
 
 
@@ -305,6 +401,8 @@ def validate(doc, source="<config>"):
     """
     if not isinstance(doc, dict):
         raise ConfigError([f"{source}: top level must be a mapping"])
+    if _contains_surrogate(doc):
+        raise ConfigError([f"{source}: not valid UTF-8 text"])
     issues = []
     entries = doc.get("entries")
     issues.extend(_check_entries(entries))
@@ -341,8 +439,8 @@ def emit(config, source="<config>"):
     return {
         "config": source,
         "dry_run": True,
-        "note": config["note"],
-        "recipient": config["recipient"],
+        "note": config.get("note", ""),
+        "recipient": config.get("recipient", ""),
         "steps": [
             {"action": "create_drip_list", "order": 1},
             {"action": "set_splits",
