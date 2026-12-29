@@ -54,12 +54,14 @@ Rules (issue #839):
 Exit codes: 0 on success, 1 on a usage error (unknown id, bad reason, bad
 time), 2 when the queue file cannot be read.
 """
+from collections.abc import Sequence
 import contextlib
 import datetime
 import fcntl
 import json
 import os
 import sys
+import unicodedata
 import uuid
 
 GAP_RETRY = datetime.timedelta(hours=6)
@@ -101,11 +103,36 @@ def next_utc_day(at):
 
 def default_queue_path():
     cli = os.environ.get("TEENY_CLI")
-    if cli:
+    if isinstance(cli, str) and cli.strip():
         base = os.path.normpath(os.path.join(os.path.dirname(cli), "..", "work"))
     else:
         base = "work"
     return os.path.join(base, "post-queue.jsonl")
+
+
+def resolve_queue_path(flags):
+    if "queue" in flags:
+        raw = flags["queue"]
+        if not isinstance(raw, str) or not raw.strip():
+            return None
+        return raw
+    env_path = os.environ.get("POST_QUEUE_FILE")
+    if isinstance(env_path, str) and env_path.strip():
+        return env_path
+    return default_queue_path()
+
+
+def _valid_ref(ref):
+    if not isinstance(ref, str):
+        return False
+    visible = False
+    for ch in ref:
+        code = ord(ch)
+        if code < 0x20 or 0x7F <= code <= 0x9F or 0xD800 <= code <= 0xDFFF:
+            return False
+        if not ch.isspace() and unicodedata.category(ch) != "Cf":
+            visible = True
+    return visible
 
 
 def _is_entry(row):
@@ -196,7 +223,7 @@ def save_queue(path, entries):
             for entry in entries:
                 f.write(json.dumps(entry, sort_keys=True) + "\n")
         os.replace(tmp, path)
-    except (OSError, ValueError) as e:
+    except (OSError, UnicodeEncodeError, ValueError) as e:
         with contextlib.suppress(OSError, ValueError):
             os.unlink(tmp)
         print(f"post-queue: cannot write {path}: {e}", file=sys.stderr)
@@ -307,16 +334,23 @@ def is_due(entry, at):
     return True
 
 
+def _utc_sort_key(dt):
+    return dt.astimezone(datetime.timezone.utc).isoformat(timespec="microseconds")
+
+
 def next_score(entry, at):
     """Releases, then entries stale within 24h, then oldest; legacy priority
     remains the final tie-breaker so old queue files and commands still work."""
     expires = parse_time(entry.get("expires"))
     stale = expires is not None and (expires - at) <= STALE_WINDOW
+    raw_ready = entry.get("ready") or entry.get("added") or ""
+    parsed_ready = parse_time(raw_ready)
+    ready_key = _utc_sort_key(parsed_ready) if parsed_ready is not None else raw_ready
     return (
         0 if entry.get("kind", "thought") == "release" else 1,
         0 if stale else 1,
-        fmt_time(expires) if stale else "",
-        entry.get("ready") or entry.get("added") or "",
+        _utc_sort_key(expires) if (stale and expires is not None) else "",
+        ready_key,
         -int(entry.get("priority", 0)),
         entry.get("id", ""),
     )
@@ -326,7 +360,7 @@ def cmd_add(flags, pos, at):
     if not pos or len(pos) > 3:
         return fail("usage: add <ref> [priority] [expiry] [--kind KIND] [--ready TIME]")
     ref = pos[0]
-    if not ref.strip() or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in ref):
+    if not _valid_ref(ref):
         return fail(f"ref must be a non-empty printable string, got {ref!r}")
     try:
         priority = int(pos[1]) if len(pos) > 1 else 0
@@ -344,7 +378,9 @@ def cmd_add(flags, pos, at):
     ready = parse_time(flags["ready"]) if "ready" in flags else at
     if ready is None:
         return fail(f"ready must be an ISO 8601 time, got {flags['ready']!r}")
-    path = flags.get("queue") or os.environ.get("POST_QUEUE_FILE") or default_queue_path()
+    path = resolve_queue_path(flags)
+    if path is None:
+        return fail("--queue must be a non-empty path")
     entries = load_queue(path)
     expired_changed = close_expired(entries, at)
     for entry in entries:
@@ -366,7 +402,9 @@ def cmd_next(flags, pos, at):
     when = parse_time(flags.get("now") or (pos[0] if pos else None)) or at
     if pos and parse_time(pos[0]) is None and not flags.get("now"):
         return fail(f"bad time {pos[0]!r}")
-    path = flags.get("queue") or os.environ.get("POST_QUEUE_FILE") or default_queue_path()
+    path = resolve_queue_path(flags)
+    if path is None:
+        return fail("--queue must be a non-empty path")
     entries = load_queue(path)
     if close_expired(entries, when):
         save_queue(path, entries)
@@ -397,7 +435,9 @@ def cmd_refused(flags, pos, at):
     reason = flags.get("reason") or (pos[1] if len(pos) > 1 else None)
     if reason not in REASONS:
         return fail(f"reason must be one of {', '.join(REASONS)}, got {reason!r}")
-    path = flags.get("queue") or os.environ.get("POST_QUEUE_FILE") or default_queue_path()
+    path = resolve_queue_path(flags)
+    if path is None:
+        return fail("--queue must be a non-empty path")
     entries = load_queue(path)
     entry = next((e for e in entries if e.get("id") == entry_id), None)
     if entry is None:
@@ -442,7 +482,9 @@ def cmd_sent(flags, pos, at):
     if len(pos) != 1:
         return fail("usage: sent <id>")
     entry_id = pos[0]
-    path = flags.get("queue") or os.environ.get("POST_QUEUE_FILE") or default_queue_path()
+    path = resolve_queue_path(flags)
+    if path is None:
+        return fail("--queue must be a non-empty path")
     entries = load_queue(path)
     entry = next((e for e in entries if e.get("id") == entry_id), None)
     if entry is None:
@@ -477,7 +519,9 @@ def cmd_stats(flags, pos, at):
             return fail(f"days must be a positive integer, got {flags['days']!r}")
         if days < 1:
             return fail("days must be a positive integer")
-    path = flags.get("queue") or os.environ.get("POST_QUEUE_FILE") or default_queue_path()
+    path = resolve_queue_path(flags)
+    if path is None:
+        return fail("--queue must be a non-empty path")
     entries = load_queue(path)
     if since is not None and days is None:
         entries = [e for e in entries if (parse_time(e.get("added")) or since) >= since]
@@ -552,7 +596,14 @@ COMMANDS = {
 
 
 def main(argv=None):
-    argv = list(sys.argv[1:] if argv is None else argv)
+    raw_argv = sys.argv[1:] if argv is None else argv
+    if (
+        isinstance(raw_argv, (str, bytes, bytearray))
+        or not isinstance(raw_argv, Sequence)
+        or not all(isinstance(item, str) for item in raw_argv)
+    ):
+        return fail("arguments must be a sequence of strings")
+    argv = list(raw_argv)
     try:
         flags, pos = split_flags(argv)
     except ValueError as e:
@@ -566,7 +617,9 @@ def main(argv=None):
         return fail(f"bad --now time {flags['now']!r}")
     if at is None:
         at = now_utc()
-    path = flags.get("queue") or os.environ.get("POST_QUEUE_FILE") or default_queue_path()
+    path = resolve_queue_path(flags)
+    if path is None:
+        return fail("--queue must be a non-empty path")
     with locked(path):
         return COMMANDS[command](flags, pos[1:], at)
 
