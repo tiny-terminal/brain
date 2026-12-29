@@ -83,6 +83,7 @@ still image). The rest of that folder is emptied.
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import sqlite3
@@ -246,12 +247,61 @@ def _mail_codes(minutes: int, domain: str) -> Json:
     return reads.recent_codes(minutes, domain)
 
 
+_MAX_INT64 = (1 << 63) - 1
+
+
+def _finite_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    num = float(value)
+    return num if math.isfinite(num) else None
+
+
+def _parse_screenshots(raw: Any) -> list[str]:
+    if not raw:
+        return []
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (ValueError, TypeError):
+            return []
+    if not isinstance(raw, list):
+        return []
+    return [item for item in raw if isinstance(item, str) and item.strip()]
+
+
+def _merge_screenshots(existing: list[str], added: list[str]) -> list[str]:
+    merged: list[str] = []
+    seen: set[str] = set()
+    for path in (*existing, *added):
+        if path not in seen:
+            seen.add(path)
+            merged.append(path)
+            if len(merged) >= MAX_SCREENSHOTS:
+                break
+    return merged
+
+
+def _seq_key(run: Mapping[str, Any]) -> float:
+    seq = run.get("seq")
+    num = _finite_number(seq)
+    if num is not None:
+        return num
+    if isinstance(seq, str):
+        try:
+            parsed = float(seq.strip())
+            return parsed if math.isfinite(parsed) else 0.0
+        except ValueError:
+            return 0.0
+    return 0.0
+
+
 def _row(row: sqlite3.Row | None) -> Json | None:
     if row is None:
         return None
     out = {k: row[k] for k in row.keys() if row[k] is not None}
     if "screenshots" in out:
-        out["screenshots"] = json.loads(out["screenshots"])
+        out["screenshots"] = _parse_screenshots(out["screenshots"])
     return out
 
 
@@ -335,7 +385,8 @@ def add(body: Any, source: str | None = None) -> Json:
     body = _body(body, ("goal", "start_url", "done_when"), ("kind", "text"))
     goal, done_when = _text(body, "goal"), _text(body, "done_when")
     start_url = _text(body, "start_url")
-    kind = body.get("kind") or "task"
+    raw_kind = body.get("kind")
+    kind = "task" if raw_kind is None else raw_kind
     if not isinstance(kind, str) or not _KIND.match(kind):
         raise hand.HandError('"kind" must be a short lowercase word (letters, digits, dashes, underscores)')
     typed = body.get("text")
@@ -416,7 +467,8 @@ def _code_for(conn: sqlite3.Connection, row: sqlite3.Row) -> list[Json] | None:
     """What arrived for a task waiting on a code: the mail found, or None
     while it waits (after CODE_WAIT_SECONDS, or when the inbox cannot be
     read, the task goes to a person)."""
-    waited = hand.now() - float(row["code_asked_at"] or 0)
+    asked = _finite_number(row["code_asked_at"])
+    waited = max(0.0, hand.now() - (asked if asked is not None else 0.0))
     minutes = max(1, min(1440, int(waited // 60) + 2))
     try:
         found = []
@@ -446,20 +498,34 @@ def next_task(turned_away: bool = False) -> Json:
     runs took. The desk settles reports before it asks: when it just turned
     one away (`turned_away`), the run did report, so the claim is resumed
     rather than released."""
+    failed_reddit: list[tuple[int, str]] = []
+    result: Json | None = None
+    task: Json | None = None
+    codes: list[Json] | None = None
     with hand.lock("tasks-queue"):
         conn = db()
         try:
             # The core's storage is read before the write transaction opens.
-            claims = [(row["id"], row["attempts"], float(row["claimed_at"] or 0)) for row in conn.execute(
-                "SELECT id, attempts, claimed_at FROM browser_tasks WHERE status = 'claimed'").fetchall()]
-            ended_by = {tid: None if turned_away else _unreported_run(since) for tid, _, since in claims}
+            claims = [
+                (
+                    row["id"],
+                    row["attempts"],
+                    _finite_number(row["claimed_at"]) or 0.0,
+                    str(row["kind"] or ""),
+                    _parse_screenshots(row["screenshots"]),
+                )
+                for row in conn.execute(
+                    "SELECT id, attempts, claimed_at, kind, screenshots FROM browser_tasks WHERE status = 'claimed'"
+                ).fetchall()
+            ]
+            ended_by = {tid: None if turned_away else _unreported_run(since) for tid, _, since, _, _ in claims}
             with hand.transaction(conn):
                 cutoff = hand.now() - STALE_CLAIM_SECONDS
-                for tid, attempts, since in claims:
+                for tid, attempts, since, kind, existing_shots in claims:
                     ended = ended_by[tid]
                     if ended is None and since >= cutoff:
                         continue
-                    shots = _captured(tid, since, BROWSE_MAX_SCREENSHOTS)
+                    shots = _merge_screenshots(existing_shots, _captured(tid, since, BROWSE_MAX_SCREENSHOTS))
                     if attempts >= 2:
                         why = (f"the operator's runs ended without a report, twice; the last said: {ended}"
                                if ended is not None else "abandoned twice: the operator never reported back")
@@ -468,6 +534,8 @@ def next_task(turned_away: bool = False) -> Json:
                             " WHERE id = ?",
                             (hand.now(), why, json.dumps(shots), tid),
                         )
+                        if kind.startswith(REDDIT_PREFIX):
+                            failed_reddit.append((tid, why))
                     else:
                         conn.execute("UPDATE browser_tasks SET status = 'pending', claimed_at = NULL, screenshots = ?"
                                      " WHERE id = ?", (json.dumps(shots), tid))
@@ -475,34 +543,42 @@ def next_task(turned_away: bool = False) -> Json:
                     "SELECT * FROM browser_tasks WHERE status = 'claimed' ORDER BY id LIMIT 1"
                 ).fetchone()
                 if open_claim is not None:
-                    return _offer(_row(open_claim), resumed=True)
-                row, codes = None, None
-                for candidate in conn.execute(
-                    "SELECT * FROM browser_tasks WHERE status = 'pending' ORDER BY created_at, id"
-                ).fetchall():
-                    if candidate["code_from"] is None:
-                        row = candidate
-                        break
-                    codes = _code_for(conn, candidate)
-                    if codes is not None:
-                        row = candidate
-                        break
-                if row is None:
-                    return {"task": None, "reason": "no task is waiting"}
-                if codes is not None:
-                    # A code is handed over once; the run that gets it resumes the task.
-                    conn.execute(
-                        "UPDATE browser_tasks SET status = 'claimed', claimed_at = ?, code_from = NULL WHERE id = ?",
-                        (hand.now(), row["id"]),
-                    )
+                    result = _offer(_row(open_claim), resumed=True)
                 else:
-                    conn.execute(
-                        "UPDATE browser_tasks SET status = 'claimed', claimed_at = ?, attempts = attempts + 1 WHERE id = ?",
-                        (hand.now(), row["id"]),
-                    )
-                task = _row(conn.execute("SELECT * FROM browser_tasks WHERE id = ?", (row["id"],)).fetchone())
+                    row = None
+                    for candidate in conn.execute(
+                        "SELECT * FROM browser_tasks WHERE status = 'pending' ORDER BY created_at, id"
+                    ).fetchall():
+                        if candidate["code_from"] is None:
+                            row = candidate
+                            break
+                        codes = _code_for(conn, candidate)
+                        if codes is not None:
+                            row = candidate
+                            break
+                    if row is None:
+                        result = {"task": None, "reason": "no task is waiting"}
+                    else:
+                        if codes is not None:
+                            # A code is handed over once; the run that gets it resumes the task.
+                            conn.execute(
+                                "UPDATE browser_tasks SET status = 'claimed', claimed_at = ?, code_from = NULL,"
+                                " code_asked_at = NULL WHERE id = ?",
+                                (hand.now(), row["id"]),
+                            )
+                        else:
+                            conn.execute(
+                                "UPDATE browser_tasks SET status = 'claimed', claimed_at = ?, attempts = attempts + 1"
+                                " WHERE id = ?",
+                                (hand.now(), row["id"]),
+                            )
+                        task = _row(conn.execute("SELECT * FROM browser_tasks WHERE id = ?", (row["id"],)).fetchone())
         finally:
             conn.close()
+    for tid, why in failed_reddit:
+        _settle_reddit(tid, "failed", why, None)
+    if result is not None:
+        return result
     assert task is not None
     return _offer(task, mail_codes=codes)
 
@@ -519,11 +595,15 @@ def _screenshots(task_id: int, value: Any) -> list[str]:
     root = hand.root().resolve()
     bases = [(root / base).resolve() for base in SCREENSHOT_ROOTS]
     target = screenshot_dir(task_id)
-    target.mkdir(parents=True, exist_ok=True)
-    kept: list[str] = []
+    validated: list[Path] = []
     for raw in value:
+        if "\x00" in raw:
+            raise hand.HandError('"screenshots" must be a list of file paths')
         given = Path(raw)
-        resolved = (given if given.is_absolute() else root / given).resolve()
+        try:
+            resolved = (given if given.is_absolute() else root / given).resolve()
+        except (OSError, ValueError) as exc:
+            raise hand.HandError(f"invalid screenshot path {raw!r}: {exc}") from exc
         if not any(base in resolved.parents for base in bases):
             raise hand.Refused("a screenshot must come from state/media/ or state/browser/", rule="screenshot_path",
                                path=raw)
@@ -533,10 +613,31 @@ def _screenshots(task_id: int, value: Any) -> list[str]:
             raise hand.HandError(f"no file {raw!r}")
         if resolved.stat().st_size > MAX_SCREENSHOT_BYTES:
             raise hand.Refused("a screenshot is over 5 MB", rule="screenshot_size", path=raw)
-        dest = resolved if resolved.parent == target.resolve() else target / resolved.name
-        if dest != resolved:
+        validated.append(resolved)
+    target.mkdir(parents=True, exist_ok=True)
+    target_resolved = target.resolve()
+    kept: list[str] = []
+    used_dests: set[Path] = set()
+    copied_by_src: dict[Path, Path] = {}
+    for resolved in validated:
+        if resolved in copied_by_src:
+            dest = copied_by_src[resolved]
+        elif resolved.parent == target_resolved:
+            dest = resolved
+            used_dests.add(dest)
+            copied_by_src[resolved] = dest
+        else:
+            dest = target_resolved / resolved.name
+            suffix_n = 2
+            while dest in used_dests or dest.exists():
+                dest = target_resolved / f"{resolved.stem}-{suffix_n}{resolved.suffix}"
+                suffix_n += 1
             shutil.copyfile(resolved, dest)
-        kept.append(str(dest.relative_to(root)))
+            used_dests.add(dest)
+            copied_by_src[resolved] = dest
+        rel = str(dest.relative_to(root))
+        if rel not in kept:
+            kept.append(rel)
     return kept
 
 
@@ -548,14 +649,20 @@ def _unreported_run(since: float) -> str | None:
     Read-only, as bin/crons reads it."""
     store = _desk._cron_store()
     try:
-        ids = {j["id"] for j in store.jobs() if j.get("name") == OPERATOR_JOB}
-        ended = [r for r in store.runs() if str(r.get("job_id")) in ids and isinstance(r.get("started_ms"), (int, float))
-                 and r["started_ms"] >= int(since * 1000) and r.get("finished_ms") is not None]
+        ids = {str(j["id"]) for j in store.jobs() if j.get("name") == OPERATOR_JOB and j.get("id") is not None}
+        since_ms = int(since * 1000)
+        ended = []
+        for r in store.runs():
+            if str(r.get("job_id")) not in ids or r.get("finished_ms") is None:
+                continue
+            started_ms = _finite_number(r.get("started_ms"))
+            if started_ms is not None and started_ms >= since_ms:
+                ended.append(r)
     except store.Unavailable:
         return None
     if not ended:
         return None
-    said = str(max(ended, key=lambda r: r.get("seq") or 0).get("output") or "").strip().splitlines()
+    said = str(max(ended, key=_seq_key).get("output") or "").strip().splitlines()
     return (said[0] if said else "nothing")[:200]
 
 
@@ -629,63 +736,74 @@ def done(body: Any) -> Json:
     elif code_from is not None:
         raise hand.HandError('"code_from" goes only with outcome needs_code')
     account = body.get("account")
-    conn = db()
-    try:
-        row = conn.execute("SELECT status, code_waits, kind, start_url, claimed_at FROM browser_tasks WHERE id = ?",
-                           (task_id,)).fetchone()
-    finally:
-        conn.close()
-    if row is None:
-        raise hand.Refused("unknown task", task_id=task_id)
-    if row["status"] != "claimed":
-        raise hand.Refused(f"task {task_id} is {row['status']}, not claimed", task_id=task_id, status=row["status"])
-    handle = _account(account, row["kind"], outcome)
     reddit = body.get("reddit")
-    if reddit is not None and (not row["kind"].startswith(REDDIT_PREFIX) or not isinstance(reddit, Mapping)):
-        raise hand.HandError('"reddit" is an object, and goes only with a reddit_ task')
-    if outcome == "needs_code" and row["code_waits"] >= MAX_CODE_WAITS:
-        raise hand.Refused(f"task {task_id} already waited for a code {MAX_CODE_WAITS} times; end it with needs_human",
-                           rule="code_waits", task_id=task_id)
-    if row["kind"] == BROWSE and isinstance(body.get("screenshots"), list) \
-            and len(body["screenshots"]) > BROWSE_MAX_SCREENSHOTS:
-        raise hand.HandError(f"a browse task brings back at most {BROWSE_MAX_SCREENSHOTS} screenshots")
-    shots = _screenshots(task_id, body.get("screenshots"))
-    shots += _captured(task_id, float(row["claimed_at"] or 0), BROWSE_MAX_SCREENSHOTS - len(shots))
-    if outcome == "needs_code":
+    with hand.lock("tasks-queue"):
         conn = db()
         try:
+            row = conn.execute(
+                "SELECT status, code_waits, kind, start_url, claimed_at FROM browser_tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+            if row is None:
+                raise hand.Refused("unknown task", task_id=task_id)
+            if row["status"] != "claimed":
+                raise hand.Refused(
+                    f"task {task_id} is {row['status']}, not claimed", task_id=task_id, status=row["status"]
+                )
+            handle = _account(account, row["kind"], outcome)
+            if reddit is not None and (not row["kind"].startswith(REDDIT_PREFIX) or not isinstance(reddit, Mapping)):
+                raise hand.HandError('"reddit" is an object, and goes only with a reddit_ task')
+            if outcome == "needs_code" and row["code_waits"] >= MAX_CODE_WAITS:
+                raise hand.Refused(
+                    f"task {task_id} already waited for a code {MAX_CODE_WAITS} times; end it with needs_human",
+                    rule="code_waits", task_id=task_id,
+                )
+            if row["kind"] == BROWSE and isinstance(body.get("screenshots"), list) \
+                    and len(body["screenshots"]) > BROWSE_MAX_SCREENSHOTS:
+                raise hand.HandError(f"a browse task brings back at most {BROWSE_MAX_SCREENSHOTS} screenshots")
+            start_url = row["start_url"]
+            kind = row["kind"]
+            if handle is not None:
+                from urllib.parse import urlsplit
+
+                site = (urlsplit(start_url).hostname or "").lower()
+                try:
+                    denied = websites.load_deny()
+                except (OSError, websites.BadList) as exc:
+                    raise hand.HandError(f"cannot read deploy/browser-deny.txt: {exc}") from exc
+                if websites.denied(start_url, denied):
+                    raise hand.Refused("the signup's site is on deploy/browser-deny.txt", rule="denied", site=site)
+            shots = _screenshots(task_id, body.get("screenshots"))
+            claimed_at = _finite_number(row["claimed_at"]) or 0.0
+            shots += _captured(task_id, claimed_at, BROWSE_MAX_SCREENSHOTS - len(shots))
             with hand.transaction(conn):
-                changed = conn.execute(
-                    "UPDATE browser_tasks SET status = 'pending', claimed_at = NULL, notes = ?, screenshots = ?,"
-                    " code_from = ?, code_asked_at = ?, code_waits = code_waits + 1 WHERE id = ? AND status = 'claimed'",
-                    (notes, json.dumps(shots), code_from, hand.now(), task_id),
-                ).rowcount
+                if outcome == "needs_code":
+                    changed = conn.execute(
+                        "UPDATE browser_tasks SET status = 'pending', claimed_at = NULL, notes = ?, screenshots = ?,"
+                        " code_from = ?, code_asked_at = ?, code_waits = code_waits + 1 WHERE id = ? AND status = 'claimed'",
+                        (notes, json.dumps(shots), code_from, hand.now(), task_id),
+                    ).rowcount
+                else:
+                    changed = conn.execute(
+                        "UPDATE browser_tasks SET status = ?, notes = ?, screenshots = ?, finished_at = ?"
+                        " WHERE id = ? AND status = 'claimed'",
+                        (outcome, notes, json.dumps(shots), hand.now(), task_id),
+                    ).rowcount
+            if not changed:
+                raise hand.Refused(f"task {task_id} is no longer claimed", task_id=task_id)
         finally:
             conn.close()
-        if not changed:
-            raise hand.Refused(f"task {task_id} is no longer claimed", task_id=task_id)
+    if outcome == "needs_code":
         return {"task_id": task_id, "status": "pending", "waiting_for_code_from": code_from, "screenshots": shots}
-    conn = db()
-    try:
-        with hand.transaction(conn):
-            changed = conn.execute(
-                "UPDATE browser_tasks SET status = ?, notes = ?, screenshots = ?, finished_at = ?"
-                " WHERE id = ? AND status = 'claimed'",
-                (outcome, notes, json.dumps(shots), hand.now(), task_id),
-            ).rowcount
-    finally:
-        conn.close()
-    if not changed:
-        raise hand.Refused(f"task {task_id} is no longer claimed", task_id=task_id)
     out: Json = {"task_id": task_id, "status": outcome, "screenshots": shots}
     if handle is not None:
-        out["account"] = _record_account(task_id, row["start_url"], handle)
-    if row["kind"].startswith(REDDIT_PREFIX):
+        out["account"] = _record_account(task_id, start_url, handle)
+    if kind.startswith(REDDIT_PREFIX):
         settled = _settle_reddit(task_id, outcome, notes, reddit)
         if settled is not None:
             out["reddit"] = settled
-    if outcome == "ok" and row["kind"] in FINDINGS:
-        told = _tell_findings(row["kind"], task_id, row["start_url"], notes, shots)
+    if outcome == "ok" and kind in FINDINGS:
+        told = _tell_findings(kind, task_id, start_url, notes, shots)
         if told:
             out["stimulus"] = told
     return out
@@ -907,11 +1025,13 @@ def desk() -> Json:
 def listing(status: str | None = None, limit: int = 50) -> Json:
     if status is not None and status not in STATUSES:
         raise hand.HandError(f"status must be one of {', '.join(STATUSES)}")
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > _MAX_INT64:
+        raise hand.HandError("limit must be a positive integer")
     conn = db()
     try:
         query = "SELECT * FROM browser_tasks"
         params: tuple[Any, ...] = ()
-        if status:
+        if status is not None:
             query += " WHERE status = ?"
             params = (status,)
         rows = conn.execute(query + " ORDER BY id DESC LIMIT ?", (*params, limit)).fetchall()
