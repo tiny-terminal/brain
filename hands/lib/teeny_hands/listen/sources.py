@@ -74,11 +74,19 @@ ARXIV_QUERY = "cat:cs.MA OR (cat:cs.AI AND ti:agent)"
 _ATOM = "{http://www.w3.org/2005/Atom}"
 
 
+def _check_max(max_results: int) -> None:
+    if isinstance(max_results, bool) or not isinstance(max_results, int) or max_results < 1 or max_results > 100:
+        raise hand.HandError("max_results must be an integer between 1 and 100")
+
+
 def _base(spec: tuple[str, str]) -> str:
     name, default = spec
-    value = hand.setting(name, default) or default
+    value = (hand.setting(name, default) or default).strip()
     parts = urllib.parse.urlsplit(value)
-    if parts.scheme != "https" and (parts.hostname or "").lower() not in _LOCAL:
+    host = (parts.hostname or "").lower()
+    if not host or parts.username or parts.password or parts.query or parts.fragment:
+        raise hand.HandError(f"{name} must be a clean https base URL")
+    if parts.scheme != "https" and not (parts.scheme == "http" and host in _LOCAL):
         raise hand.HandError(f"{name} must be https")
     return value.rstrip("/")
 
@@ -132,7 +140,9 @@ def hn(query: str, days: int, max_results: int, topic: str | None = None, tags: 
 
     got = reads.search(query, tags, max_results, days=days)
     out = []
-    for r in got.get("results") or []:
+    for r in (got.get("results") if isinstance(got, Mapping) and isinstance(got.get("results"), list) else []):
+        if not isinstance(r, Mapping):
+            continue
         title = r.get("title") or r.get("story_title") or ""
         item: Json = {"source": "hn", "ref": str(r.get("id")), "title": _clip(title, TITLE_CHARS),
                       "url": r.get("url") or r.get("link"), "link": r.get("link"), "by": r.get("by"),
@@ -153,6 +163,7 @@ def hn(query: str, days: int, max_results: int, topic: str | None = None, tags: 
 
 def lobsters(max_results: int) -> list[Json]:
     """Lobsters' hottest stories, in its own order."""
+    _check_max(max_results)
     base = _base(LOBSTERS_BASE)
     api = RestApi("Lobsters", base, None, AGENT)
     got = CACHE.cached("lobsters", ("hottest",), lambda: api.call("GET", "/hottest.json", auth=False))
@@ -165,7 +176,7 @@ def lobsters(max_results: int) -> list[Json]:
                     "url": s.get("url") or link, "link": link, "by": s.get("submitter_user"),
                     "score": s.get("score") or 0, "comments": s.get("comment_count") or 0,
                     "at": _epoch(s.get("created_at")),
-                    "tags": [t for t in s.get("tags") or [] if isinstance(t, str)][:5]})
+                    "tags": [t for t in (s.get("tags") if isinstance(s.get("tags"), list) else []) if isinstance(t, str)][:5]})
         if len(out) >= max_results:
             break
     return out
@@ -177,6 +188,9 @@ def lobsters(max_results: int) -> list[Json]:
 def github(max_results: int, topic: str = GITHUB_TOPIC, days: int = GITHUB_DAYS) -> list[Json]:
     """The repositories under `topic` made in the last `days` days, most
     starred first: what builders are starring this week."""
+    _check_max(max_results)
+    if isinstance(days, bool) or not isinstance(days, int) or days < 1 or days > 3650:
+        raise hand.HandError("days must be an integer between 1 and 3650")
     since = dt.datetime.fromtimestamp(hand.now() - days * 86400, dt.timezone.utc).date().isoformat()
     query = [("q", f"topic:{topic} created:>{since}"), ("sort", "stars"), ("order", "desc"),
              ("per_page", str(max_results))]
@@ -204,6 +218,7 @@ def github(max_results: int, topic: str = GITHUB_TOPIC, days: int = GITHUB_DAYS)
 
 def arxiv(max_results: int, query: str = ARXIV_QUERY) -> list[Json]:
     """The newest papers on `query`, newest first."""
+    _check_max(max_results)
     params = [("search_query", query), ("sortBy", "submittedDate"), ("sortOrder", "descending"),
               ("max_results", str(max_results))]
     base = _base(ARXIV_BASE)
