@@ -672,14 +672,32 @@ class PostQueueStatusTest(unittest.TestCase):
             for ref in ("../secret.txt", "/etc/passwd", "notes/../../secret.txt"):
                 self.assertIs(post_queue.ref_resolves(ref, str(self.home)), False)
 
-        # Escaping symlink inside state/home/ must also resolve False.
+        # Escaping symlink and outside-detour symlink chains must resolve False,
+        # while a contained symlink inside state/home/ resolves True.
+        (self.home / "notes" / "real.md").write_text("ok\n", encoding="utf-8")
         escape_link = self.home / "notes" / "escape.md"
+        outside_dir = Path(self.tmp.name) / "outside_detour"
+        outside_dir.mkdir(exist_ok=True)
+        back_link = outside_dir / "back"
+        detour_link = self.home / "notes" / "detour"
+        inside_link = self.home / "notes" / "alias.md"
         try:
             escape_link.symlink_to(outside)
+            back_link.symlink_to(self.home / "notes", target_is_directory=True)
+            detour_link.symlink_to(back_link, target_is_directory=True)
+            inside_link.symlink_to("real.md")
         except OSError:
             pass
         else:
             self.assertIs(post_queue.ref_resolves("notes/escape.md", str(self.home)), False)
+            self.assertIs(post_queue.ref_resolves("notes/detour/real.md", str(self.home)), False)
+            self.assertIs(post_queue.ref_resolves("notes/alias.md", str(self.home)), True)
+
+        # Also exercise _split_symlink_target directly so detour detection is
+        # tested even on environments without symlink creation privileges.
+        home_real = os.path.realpath(str(self.home))
+        self.assertIsNone(post_queue._split_symlink_target(str(outside_dir / "back"), home_real))
+        self.assertEqual(post_queue._split_symlink_target("../../outside/back", home_real), ("rel", ["..", "..", "outside", "back"]))
 
     def test_missing_queue_file_reports_missing_and_empty_queue_omits_missing_flag(self):
         self.assertFalse(self.queue.exists())
@@ -709,18 +727,37 @@ class PostQueueStatusTest(unittest.TestCase):
 
         cases = [
             "not valid json",
+            '{"id": "huge", "ref": "notes/a.md", "added": "' + T0 + '", "priority": ' + ("9" * 5000) + ', "status": "queued"}',
             json.dumps({"id": "a1", "added": T0, "status": "queued"}),  # missing ref
             json.dumps({"id": "a2", "ref": "notes/a.md", "status": "queued"}),  # missing time
             json.dumps({"id": "a3", "ref": "notes/a.md", "added": "not-a-time", "status": "queued"}),
+            json.dumps({"id": "a4", "ref": "notes/a.md", "added": T0, "expires": "not-a-time", "status": "queued"}),
+            json.dumps({"id": "a5", "ref": "notes/a.md", "added": T0, "next_try": "not-a-time", "status": "queued"}),
         ]
         for raw in cases:
-            with self.subTest(raw=raw):
+            with self.subTest(raw=raw[:80]):
                 self.write_rows([raw])
                 code, data, err = self.run_tool("status", "--now", T1)
                 self.assertEqual(code, 2)
                 self.assertIsNone(data)
                 self.assertTrue(err.strip())
                 self.assertEqual(self.work_status.read_bytes(), previous_bytes)
+
+    def test_status_rejects_collision_between_queue_and_report_paths(self):
+        colliding = self.home / "work" / "post-queue-status.json"
+        row = post_queue.new_entry("notes/keep.md", 0, None, post_queue.parse_time(T0))
+        colliding.write_text(json.dumps(row, sort_keys=True) + "\n", encoding="utf-8")
+        before_bytes = colliding.read_bytes()
+
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("TEENY_CLI", None)
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = post_queue.main(["--queue", str(colliding), "status", "--now", T1])
+        self.assertEqual(code, 2)
+        self.assertEqual(out.getvalue().strip(), "")
+        self.assertIn("collides", err.getvalue())
+        self.assertEqual(colliding.read_bytes(), before_bytes)
 
     def test_status_waits_for_existing_queue_lock(self):
         (self.home / "notes" / "after-lock.md").write_text("ok\n", encoding="utf-8")
@@ -795,6 +832,8 @@ class PostQueueStatusTest(unittest.TestCase):
         self.assertEqual(job["schedule"], "40 9 * * *")
         self.assertEqual(job.get("tz", "UTC"), "UTC")
         self.assertEqual(job["command"], "bin/box post-queue status")
+        arch = (REPO / "docs" / "architecture.md").read_text(encoding="utf-8")
+        self.assertIn("post-queue-status", arch)
 
 
 if __name__ == "__main__":

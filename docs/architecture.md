@@ -1378,7 +1378,10 @@ Every scheduled job is in one of two files:
   - `moltbook-prune` (`bin/moltbook-prune`, Saturday 17:30 IST), the weekly
     unfollow of agents that did not follow Teeny back after 7 days, never a
     peer or an agent with a real exchange in the last 14 days
-    (`hands/moltbook prune`); and `episode`, off.
+    (`hands/moltbook prune`); and `episode`, off;
+  - `post-queue-status` (`bin/box post-queue status`, 09:40 UTC), reports
+    staged original queue depth, oldest due age, next pick and unresolved
+    references to `state/home/work/post-queue-status.json` (`docs/mind.md`).
 
 All schedules are read in `CALENDAR_TZ` unless a job sets `tz`. The brain's
 post jobs use `Asia/Kolkata`.

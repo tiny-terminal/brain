@@ -67,6 +67,7 @@ import datetime
 import fcntl
 import json
 import os
+import stat
 import sys
 import uuid
 
@@ -140,9 +141,41 @@ def status_work_path(queue_path):
     return os.path.join(base, STATUS_WORK_NAME)
 
 
+def _same_path(a, b):
+    try:
+        if os.path.exists(a) and os.path.exists(b) and os.path.samefile(a, b):
+            return True
+    except (OSError, ValueError):
+        pass
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
+def _split_symlink_target(target, home_real):
+    """Split one raw symlink target into ('abs'|'rel', segments) without
+    following any further links. Absolute targets outside home_real return None."""
+    if not target or "\x00" in target:
+        return None
+    if target.startswith(("/", "\\")) or os.path.isabs(target) or os.path.splitdrive(target)[0]:
+        t_norm = target.replace("\\", "/")
+        h_norm = home_real.replace("\\", "/").rstrip("/")
+        prefix = h_norm + "/"
+        if os.name == "nt":
+            if not os.path.normcase(t_norm).startswith(os.path.normcase(prefix)):
+                return None
+        elif not t_norm.startswith(prefix):
+            return None
+        rel_suffix = t_norm[len(prefix):]
+        segs = [part for part in rel_suffix.split("/") if part and part != "."]
+        return ("abs", segs)
+    segs = [part for part in target.replace("\\", "/").split("/") if part and part != "."]
+    return ("rel", segs)
+
+
 def ref_resolves(ref, home_dir):
     """True when `ref` names an existing regular file strictly inside `home_dir`.
-    Never traverses or reads outside `home_dir`."""
+    Resolves one component and one symlink hop at a time using dir_fd and
+    O_NOFOLLOW when available, so detour symlinks and TOCTOU swaps cannot
+    escape `home_dir`."""
     if not isinstance(ref, str) or not ref.strip() or "\x00" in ref:
         return False
     if ref.startswith(("/", "\\")) or os.path.isabs(ref):
@@ -157,17 +190,106 @@ def ref_resolves(ref, home_dir):
         return False
     try:
         home_real = os.path.realpath(home_dir)
-        cur = home_real
-        for part in parts:
-            cur = os.path.join(cur, part)
-            if os.path.islink(cur):
-                target = os.path.realpath(cur)
-                if os.path.commonpath([home_real, target]) != home_real or target == home_real:
+        use_dir_fd = (
+            hasattr(os, "O_NOFOLLOW")
+            and os.open in os.supports_dir_fd
+            and os.lstat in os.supports_dir_fd
+            and os.readlink in os.supports_dir_fd
+        )
+        if use_dir_fd:
+            open_dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+            nofollow_dir_flags = open_dir_flags | os.O_NOFOLLOW
+            dir_fds = [os.open(home_real, open_dir_flags)]
+            try:
+                pending = list(parts)
+                symlinks_left = 40
+                while pending:
+                    part = pending.pop(0)
+                    if part == ".":
+                        continue
+                    if part == "..":
+                        if len(dir_fds) <= 1:
+                            return False
+                        os.close(dir_fds.pop())
+                        continue
+                    if pending:
+                        try:
+                            next_fd = os.open(part, nofollow_dir_flags, dir_fd=dir_fds[-1])
+                        except OSError:
+                            st = os.lstat(part, dir_fd=dir_fds[-1])
+                            if not stat.S_ISLNK(st.st_mode) or symlinks_left <= 0:
+                                return False
+                            symlinks_left -= 1
+                            parsed = _split_symlink_target(os.readlink(part, dir_fd=dir_fds[-1]), home_real)
+                            if parsed is None:
+                                return False
+                            kind, segs = parsed
+                            if kind == "abs":
+                                while len(dir_fds) > 1:
+                                    os.close(dir_fds.pop())
+                            pending = segs + pending
+                        else:
+                            dir_fds.append(next_fd)
+                    else:
+                        st = os.lstat(part, dir_fd=dir_fds[-1])
+                        if stat.S_ISLNK(st.st_mode):
+                            if symlinks_left <= 0:
+                                return False
+                            symlinks_left -= 1
+                            parsed = _split_symlink_target(os.readlink(part, dir_fd=dir_fds[-1]), home_real)
+                            if parsed is None:
+                                return False
+                            kind, segs = parsed
+                            if kind == "abs":
+                                while len(dir_fds) > 1:
+                                    os.close(dir_fds.pop())
+                            if not segs:
+                                return False
+                            pending = segs
+                        else:
+                            return stat.S_ISREG(st.st_mode)
+                return False
+            finally:
+                for fd in reversed(dir_fds):
+                    with contextlib.suppress(OSError):
+                        os.close(fd)
+
+        # Fallback for platforms without dir_fd/O_NOFOLLOW: still resolve one
+        # component and one symlink hop at a time without leaving home_real.
+        rel_stack = []
+        pending = list(parts)
+        symlinks_left = 40
+        while pending:
+            part = pending.pop(0)
+            if part == ".":
+                continue
+            if part == "..":
+                if not rel_stack:
                     return False
-        final = os.path.realpath(cur)
-        if os.path.commonpath([home_real, final]) != home_real or final == home_real:
-            return False
-        return os.path.isfile(final)
+                rel_stack.pop()
+                continue
+            cur = os.path.join(home_real, *rel_stack, part)
+            st = os.lstat(cur)
+            if stat.S_ISLNK(st.st_mode):
+                if symlinks_left <= 0:
+                    return False
+                symlinks_left -= 1
+                parsed = _split_symlink_target(os.readlink(cur), home_real)
+                if parsed is None:
+                    return False
+                kind, segs = parsed
+                if kind == "abs":
+                    rel_stack.clear()
+                if not pending and not segs:
+                    return False
+                pending = segs + pending
+            elif pending:
+                if not stat.S_ISDIR(st.st_mode):
+                    return False
+                rel_stack.append(part)
+            else:
+                return stat.S_ISREG(st.st_mode)
+        return False
     except (OSError, ValueError):
         return False
 
@@ -251,10 +373,10 @@ def load_queue(path):
             continue
         try:
             row = json.loads(line)
-        except (json.JSONDecodeError, RecursionError):
+        except (ValueError, RecursionError):
             # A line nested deeper than this interpreter can parse (json
-            # recurses per level) is unreadable the same way a line that is
-            # not JSON is — the same defect class as thread-walk #975.
+            # recurses per level), or holding an integer past Python's
+            # digit-conversion limit, is unreadable like invalid JSON.
             print(f"post-queue: unreadable line in {path}: {line[:80]!r}", file=sys.stderr)
             raise SystemExit(2)
         if not _is_entry(row):
@@ -632,7 +754,12 @@ def _validate_status_entry(entry):
         return False
     if has_ready and ready_dt is None:
         return False
-    return (ready_dt or added_dt) is not None
+    if (ready_dt or added_dt) is None:
+        return False
+    for key in ("expires", "next_try"):
+        if key in entry and entry[key] is not None and parse_time(entry[key]) is None:
+            return False
+    return True
 
 
 def cmd_status(flags, pos, at):
@@ -643,6 +770,9 @@ def cmd_status(flags, pos, at):
     when = parse_time(flags.get("now") or (pos[0] if pos else None)) or at
     path = flags.get("queue") or os.environ.get("POST_QUEUE_FILE") or default_queue_path()
     work_path = status_work_path(path)
+    if _same_path(path, work_path):
+        print(f"post-queue: status output path collides with queue path {path}", file=sys.stderr)
+        return 2
     by_state = dict.fromkeys(STATUS_STATES, 0)
 
     if not os.path.exists(path):
