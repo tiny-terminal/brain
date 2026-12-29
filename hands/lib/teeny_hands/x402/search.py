@@ -113,16 +113,28 @@ def _n(value: Any) -> int:
 
 
 def _url(value: Any) -> str:
-    if not isinstance(value, str) or not value.strip() or len(value) > MAX_URL_CHARS:
+    if not isinstance(value, str):
         raise hand.Refused("each url is an http(s) URL", rule="urls")
-    parts = urllib.parse.urlsplit(value.strip())
-    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
+    cleaned = value.strip()
+    if not cleaned or len(cleaned) > MAX_URL_CHARS or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in cleaned):
+        raise hand.Refused("each url is an http(s) URL", rule="urls")
+    try:
+        parts = urllib.parse.urlsplit(cleaned)
+        _ = parts.port
+    except ValueError:
+        raise hand.Refused("each url is an http(s) URL with a valid host and port", rule="urls") from None
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+    ):
         raise hand.Refused("each url is an http(s) URL with a host and no credentials", rule="urls")
-    return value.strip()
+    return cleaned
 
 
 def _urls(values: Any) -> list[str]:
-    if not isinstance(values, Sequence) or isinstance(values, str) or not 1 <= len(values) <= MAX_URLS:
+    if not isinstance(values, Sequence) or isinstance(values, (str, bytes, bytearray)) or not 1 <= len(values) <= MAX_URLS:
         raise hand.Refused(f"contents takes 1..{MAX_URLS} URLs", rule="urls")
     return [_url(v) for v in values]
 
@@ -147,7 +159,7 @@ def _paid_micro(request_id: Any) -> int:
     rounds to cents)."""
     from ..wallet import store
 
-    if not isinstance(request_id, int):
+    if isinstance(request_id, bool) or not isinstance(request_id, int):
         return 0
     conn = store.db()
     try:
@@ -178,7 +190,7 @@ def _ask(provider: str, url: str, payload: Mapping[str, Any], max_micro: int, co
     status = answer.get("status")
     paid = _paid_micro(answer.get("request_id"))
     spent = f" (paid ${_dollars(paid)})" if paid else " (nothing was paid)"
-    if not isinstance(status, int):
+    if isinstance(status, bool) or not isinstance(status, int):
         raise hand.HandError(f"{provider} answered without a status{spent}")
     if status == 402:
         raise hand.Refused(f"{provider} still asks for payment after the wallet signed: the wallet may lack the USDC{spent}",
@@ -192,7 +204,7 @@ def _ask(provider: str, url: str, payload: Mapping[str, Any], max_micro: int, co
     text = answer.get("body")
     try:
         parsed = json.loads(text) if isinstance(text, str) and not answer.get("truncated") else None
-    except ValueError:
+    except (ValueError, RecursionError):
         parsed = None
     if not isinstance(parsed, dict):
         raise hand.HandError(f"{provider} answered with something unreadable{spent}")
