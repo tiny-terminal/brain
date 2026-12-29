@@ -505,6 +505,35 @@ class PickTest(unittest.TestCase):
         got = runner.pick(self.log({149: 1.0, 150: 2.19, 300: 2.36}, [150, 300]), "tinker://r/sampler_weights/final", None)
         self.assertEqual(got["picked"], "step 150")
 
+    def test_a_loss_that_is_not_a_number_is_never_the_lowest(self):
+        from teeny_hands.tinker import runner
+
+        nan = float("nan")
+        got = runner.pick(self.log({150: nan, 300: 2.1, 450: 2.3}, [150, 300, 450]), "tinker://r/sampler_weights/final", None)
+        self.assertEqual((got["sampler_path"], got["picked"]), ("tinker://r/sampler_weights/000300", "step 300"))
+        self.assertEqual(got["holdout"], {"step": 300, "test/nll": 2.1})
+        # No finite score at all is no held-out score: the last one.
+        got = runner.pick(self.log({150: nan, 300: nan}, [150, 300]), "tinker://r/sampler_weights/final", None)
+        self.assertEqual((got["sampler_path"], got["picked"]), ("tinker://r/sampler_weights/final", "final"))
+
+    def test_a_non_finite_final_loss_never_beats_the_best_saved_checkpoint(self):
+        from teeny_hands.tinker import runner
+
+        for bad_final in (float("-inf"), float("nan"), True, "bad"):
+            tmp = tempfile.TemporaryDirectory()
+            self.addCleanup(tmp.cleanup)
+            log = Path(tmp.name)
+            (log / "metrics.jsonl").write_text(
+                json.dumps({"step": 150, "test/nll": 2.1}) + "\n"
+                + json.dumps({"step": 300, "test/nll": bad_final}) + "\n"
+            )
+            (log / "checkpoints.jsonl").write_text(
+                json.dumps({"name": "000150", "batch": 150, "sampler_path": "tinker://r/sampler_weights/000150"}) + "\n"
+            )
+            got = runner.pick(log, "tinker://r/sampler_weights/final", None)
+            self.assertEqual((got["sampler_path"], got["picked"]), ("tinker://r/sampler_weights/000150", "step 150"))
+            self.assertEqual(got["holdout"], {"step": 150, "test/nll": 2.1})
+
     def test_without_a_held_out_score_it_keeps_the_last(self):
         from teeny_hands.tinker import runner
 
