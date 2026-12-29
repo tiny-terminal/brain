@@ -27,6 +27,7 @@ and arXiv (cached 30 to 60 minutes), and one HN item read per new watch.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Callable, Mapping, Sequence
 
 from .. import hand
@@ -93,31 +94,59 @@ def _watch(items: list[Json]) -> list[int]:
 BRIEF_SUMMARY_CHARS = 160
 
 
+def _utf8(value: Any) -> str:
+    return str(value).encode("utf-8", "replace").decode("utf-8")
+
+
+def _rank_num(value: Any) -> int:
+    if isinstance(value, bool) or value is None:
+        return 0
+    if isinstance(value, int):
+        return value
+    try:
+        f = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return int(f) if math.isfinite(f) else 0
+
+
 def brief(item: Mapping[str, Any]) -> Json:
     """An item as a scan shows it: what a reader needs to have a take and
     find the thing, and no more, so a scan fits a nudge with room to spare."""
-    out: Json = {"title": item["title"]}
-    link = item.get("link") or item.get("url")
+    out: Json = {"title": _utf8(item["title"])}
+    raw_link = item.get("link") or item.get("url")
+    link = _utf8(raw_link) if raw_link else ""
     if link:
         out["link"] = link
-    if item.get("url") and item["url"] != link:
-        out["url"] = item["url"]
+    if item.get("url"):
+        url = _utf8(item["url"])
+        if url != link:
+            out["url"] = url
     for key in ("score", "comments"):
-        if item.get(key):
-            out[key] = item[key]
+        val = _rank_num(item.get(key))
+        if val:
+            out[key] = val
     for key in ("topic", "kind", "by"):
         if item.get(key) and (key != "by" or item.get("about_me")):
-            out[key] = item[key]
-    if item.get("tags"):
-        out["tags"] = item["tags"]
+            out[key] = _utf8(item[key])
+    if isinstance(item.get("tags"), list):
+        tags = [_utf8(t) for t in item["tags"] if isinstance(t, str) and t]
+        if tags:
+            out["tags"] = tags
     if item.get("summary"):
-        text = str(item["summary"])
+        text = _utf8(item["summary"])
         out["summary"] = text if len(text) <= BRIEF_SUMMARY_CHARS else text[:BRIEF_SUMMARY_CHARS].rstrip() + "…"
     return out
 
 
 def scan(days: int = 2, topics: Sequence[str] | None = None, max_items: int = 10, fresh_hours: float = 20.0,
          follow: bool = True) -> Json:
+    if isinstance(days, bool) or not isinstance(days, int) or days < 1 or days > 3650:
+        raise hand.HandError("days must be an integer between 1 and 3650")
+    if isinstance(max_items, bool) or not isinstance(max_items, int) or max_items < 1 or max_items > 500:
+        raise hand.HandError("max_items must be an integer between 1 and 500")
+    if isinstance(fresh_hours, bool) or not isinstance(fresh_hours, (int, float)) or not math.isfinite(fresh_hours) or fresh_hours < 0:
+        raise hand.HandError("fresh_hours must be a non-negative finite number")
     topics = _topics(topics)
     unavailable: dict[str, str] = {}
 
@@ -143,7 +172,18 @@ def scan(days: int = 2, topics: Sequence[str] | None = None, max_items: int = 10
     seen: set[tuple[str, str]] = set()
     items: list[Json] = []
     dropped = 0
-    for item, about in [(i, True) for i in mine] + [(i, False) for i in heard]:
+    for raw_item, about in [(i, True) for i in mine] + [(i, False) for i in heard]:
+        if not isinstance(raw_item, Mapping):
+            continue
+        src, ref = raw_item.get("source"), raw_item.get("ref")
+        if not isinstance(src, str) or not src.strip() or not isinstance(ref, str) or not ref.strip():
+            continue
+        item = {k: (_utf8(v) if isinstance(v, str) else v) for k, v in raw_item.items()}
+        if isinstance(item.get("tags"), list):
+            item["tags"] = [_utf8(t) for t in item["tags"] if isinstance(t, str) and t]
+        item["source"], item["ref"] = _utf8(src.strip()), _utf8(ref.strip())
+        item["score"] = _rank_num(item.get("score"))
+        item["comments"] = _rank_num(item.get("comments"))
         key = (item["source"], item["ref"])
         if key in seen:
             continue
@@ -165,7 +205,7 @@ def scan(days: int = 2, topics: Sequence[str] | None = None, max_items: int = 10
     for name in ("hn", "lobsters", "github", "arxiv"):
         group = [i for i in fresh if i["source"] == name and not i.get("about_me")]
         if name == "hn":
-            group.sort(key=lambda i: (-(i.get("score") or 0), -(i.get("comments") or 0)))
+            group.sort(key=lambda i: (-_rank_num(i.get("score")), -_rank_num(i.get("comments"))))
         out["heard"][name] = [brief(i) for i in group[:max_items]]
     out["watching"] = watching
     out["repeats_left_out"] = len(items) - len(fresh)
