@@ -74,8 +74,18 @@ class OAuth1:
         decoded before it is re-encoded, so a value that arrived encoded is
         not encoded twice."""
         parts = urllib.parse.urlsplit(url)
+        scheme = parts.scheme.lower()
+        host = (parts.hostname or "").lower()
+        if ":" in host:
+            host = f"[{host}]"
+        port = parts.port
+        if port is not None and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
+            netloc = f"{host}:{port}"
+        else:
+            netloc = host
+        path = parts.path or "/"
         query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
-        bare = urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+        bare = urllib.parse.urlunsplit((scheme, netloc, path, "", ""))
         params = sorted(
             (percent_encode(name), percent_encode(value))
             for name, value in itertools.chain(query, form, self._oauth_params(nonce, timestamp))

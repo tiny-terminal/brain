@@ -227,20 +227,23 @@ class XApi:
         url = self._base + path
         if query:
             url += "?" + "&".join(f"{percent_encode(k)}={percent_encode(v)}" for k, v in query)
-        if token:
-            authorization = f"Bearer {token}"
-        elif not user and self._bearer:
-            authorization = f"Bearer {self._bearer}"
-        else:
-            authorization = self._oauth.header(method, url)
-        headers = {"authorization": authorization, "user-agent": "teeny-hands-x"}
         data = None
+        content_type = None
         if body is not None:
             data = json.dumps(body).encode()
-            headers["content-type"] = "application/json"
-        request = urllib.request.Request(url, data=data, headers=headers, method=method)
+            content_type = "application/json"
         failure: XError | None = None
         try:
+            if token:
+                authorization = f"Bearer {token}"
+            elif not user and self._bearer:
+                authorization = f"Bearer {self._bearer}"
+            else:
+                authorization = self._oauth.header(method, url)
+            headers = {"authorization": authorization, "user-agent": "teeny-hands-x"}
+            if content_type is not None:
+                headers["content-type"] = content_type
+            request = urllib.request.Request(url, data=data, headers=headers, method=method)
             with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
                 text = response.read()
         except urllib.error.HTTPError as exc:

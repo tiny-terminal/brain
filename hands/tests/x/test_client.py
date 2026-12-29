@@ -183,6 +183,15 @@ class ErrorsTest(Scratch):
         self.assertNotIn("127.0.0.1", str(caught.exception))
         self.assertIsNone(caught.exception.__cause__, "the urllib error (and its URL) is not chained")
 
+    def test_malformed_port_on_oauth_request_is_an_x_error_without_url(self):
+        self.configure(X_API_BASE="http://localhost:abc")
+        with self.assertRaises(XError) as caught:
+            XApi.from_settings().identity()
+        self.assertIn("could not reach X", str(caught.exception))
+        self.assertNotIn("localhost", str(caught.exception))
+        self.assertNotIn("abc", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+
     def test_an_unreadable_answer_is_a_decode_error(self):
         self.x.route("GET", "/2/tweets/9", raw=b"not json", content_type="text/plain")
         with self.assertRaisesRegex(XError, "unreadable"):
