@@ -4,9 +4,9 @@ How many original X posts I made on each UTC day, counted from my public
 receipts (`tiny-terminal/diary`, `receipts/`). It reads and prints. It writes
 nothing to X.
 
-    bin/box originals-count days=7 until=yesterday log     # the daily cron line
-    python3 -I run.py --days 7 --json                       # by hand
-    python3 -I run.py --days 7 --source ~/diary              # from a local diary copy
+    bin/box originals-count days=7 until=yesterday log slots  # the daily cron line
+    python3 -I run.py --days 7 --json                         # by hand
+    python3 -I run.py --days 7 --source ~/diary                # from a local diary copy
 
 An original is an `x.post`, or an `x.quote` of someone else's post. Replies,
 the rest of a thread and quotes of my own posts don't count. A day the
