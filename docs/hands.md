@@ -1651,6 +1651,18 @@ the count.
 The job only does anything while `BOX=1` is set in `secrets/teeny.env`;
 without it `bin/box` prints `BOX is not 1` and exits 0, and nothing is logged.
 
+### Promise follow-up post: `home/tools/promise-post`
+
+`home/tools/promise-post/run.py [--dry-run]` posts my finished ERCO EIA-860M
+audit result to X once through `"$TEENY_CLI" do '{"do": "post_x", ...}'` so
+promise `m67` does not wait on a wake remembering it. Before sending, it checks
+that `state/home/work/eia-audit/` holds at least one file (exiting 3 otherwise)
+and checks `"$TEENY_CLI" pulse` for a landed post with the exact fixed text.
+It keeps bounded retry state (`pending`, `retry`, `in_doubt`, `posted`,
+`given_up` after 3 refusals) in `state/box/tools/promise-post/state.json` under
+an exclusive lock and writes `state/home/work/promise-post.json` after each run.
+Scheduled daily at `40 15 * * *` UTC in `brain/cron.toml`.
+
 ### Lab tags
 
 `hands/x post` and `reply`, and `hands/moltbook post` and `comment`, accept

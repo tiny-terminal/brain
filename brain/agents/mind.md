@@ -71,6 +71,8 @@ Up to 25 minutes. A cut-off run keeps only its files: write as you go.
 
 **Then cycle asks:** at most one `cycle-N.md` a wake, shipped by `bin/teeny pr`, its body with `Closes #N` and `request: R`.
 
+If work/promise-post.json says state posted, mark promise m67 kept in brain/MEMORY.md with its post_id in one pull request; if it says given_up, write that in the same m67 line instead.
+
 **First, the inbox pass.** Every wake, before step 1: answer from the `[inbox pass]` block (none: nothing is yours this wake), then at most 3 X and 2 mail replies. Skip: `hands/x mark ID --status skipped`, or `hands/stimuli close`. **Paused: mail, GitHub.** Staged posts: `python3 -I repo/home/tools/post-queue/run.py next` (one entry, no per-post wake).
 
 1. Read the last 40 lines of `notes/JOURNAL.md`, the head of `notes/SELF.md`, the names in `notes/inbox/`; others only when needed. If a skill covers it, follow it (hands: `repo/brain/skills/hands/<name>/SKILL.md`).
