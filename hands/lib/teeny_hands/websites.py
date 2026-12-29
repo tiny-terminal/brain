@@ -18,7 +18,7 @@ from __future__ import annotations
 import ipaddress
 import re
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 from . import hand
 
@@ -27,6 +27,25 @@ _HOST = re.compile(r"^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1
 
 class BadList(ValueError):
     pass
+
+
+def _normalize_host(raw_host: str | None) -> str:
+    if not raw_host:
+        return ""
+    low = raw_host.lower()
+    return low[:-1] if low.endswith(".") else low
+
+
+def _has_userinfo(parts: SplitResult) -> bool:
+    return "@" in (parts.netloc or "") or parts.username is not None or parts.password is not None
+
+
+def _valid_port(parts: SplitResult) -> bool:
+    try:
+        _ = parts.port
+        return True
+    except ValueError:
+        return False
 
 
 def path(root: Path | None = None) -> Path:
@@ -62,9 +81,11 @@ def allowed(url: str, hosts: list[str]) -> bool:
         parts = urlsplit(url)
     except ValueError:
         return False
-    if parts.scheme not in ("https", "http") or parts.username or parts.password:
+    if parts.scheme not in ("https", "http") or _has_userinfo(parts) or not _valid_port(parts):
         return False
-    host = (parts.hostname or "").lower().rstrip(".")
+    host = _normalize_host(parts.hostname)
+    if not _HOST.match(host):
+        return False
     return any(host == h or host.endswith("." + h) for h in hosts)
 
 
@@ -82,9 +103,12 @@ def load_deny(root: Path | None = None) -> list[str]:
 
 def host_of(url: str) -> str:
     try:
-        return (urlsplit(url).hostname or "").lower().rstrip(".")
+        parts = urlsplit(url)
     except ValueError:
         return ""
+    if not _valid_port(parts):
+        return ""
+    return _normalize_host(parts.hostname)
 
 
 def denied(url: str, hosts: list[str]) -> bool:
@@ -118,9 +142,11 @@ def open_web(url: str) -> str | None:
         parts = urlsplit(url)
     except ValueError:
         return "it is not a URL"
+    if not _valid_port(parts):
+        return "it is not a URL"
     if parts.scheme != "https":
         return "only https pages"
-    if parts.username or parts.password:
+    if _has_userinfo(parts):
         return "no credentials in the URL"
     if _not_a_public_name(host_of(url)):
         return "not a public host"
