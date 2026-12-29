@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import re
 import urllib.error
 import urllib.request
 from typing import Any, Callable, Iterable
@@ -34,13 +36,23 @@ FINALIZED = {"commitment": "finalized"}
 SLOT_SECONDS = 0.4
 #: How far getBlocks is asked to look in one call.
 WINDOW = 1000
+MAX_RPC_BYTES = 4 * 1024 * 1024
+_SEED_HEX = re.compile(r"[0-9a-fA-F]{64}")
 
 
 def seed_hash(round_id: int, blockhash: str) -> str:
-    return hashlib.sha256(f"{int(round_id)}:{blockhash}".encode()).hexdigest()
+    if isinstance(round_id, bool) or not isinstance(round_id, int) or round_id < 0:
+        raise hand.HandError("round_id must be a non-negative integer")
+    if not isinstance(blockhash, str) or not blockhash.strip():
+        raise hand.HandError("blockhash must be a non-empty string")
+    return hashlib.sha256(f"{round_id}:{blockhash}".encode()).hexdigest()
 
 
 def draw_key(seed_hex: str, handle: str) -> str:
+    if not isinstance(seed_hex, str) or not _SEED_HEX.fullmatch(seed_hex):
+        raise hand.HandError("seed_hex must be a 64-character hex string")
+    if not isinstance(handle, str) or not handle:
+        raise hand.HandError("handle must be a non-empty string")
     return hashlib.sha256(bytes.fromhex(seed_hex) + handle.lower().encode()).hexdigest()
 
 
@@ -66,12 +78,17 @@ def _http(method: str, params: list[Any]) -> Any:
     request = urllib.request.Request(url, data=body, headers={"content-type": "application/json"}, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=solana.TIMEOUT_SECONDS) as response:
-            payload = json.loads(response.read() or b"{}")
+            raw = response.read(MAX_RPC_BYTES + 1)
+            if len(raw) > MAX_RPC_BYTES:
+                raise hand.HandError(f"{method}: the giveaway RPC response exceeded {MAX_RPC_BYTES} bytes")
+            payload = json.loads(raw or b"{}")
     except urllib.error.HTTPError as exc:
         raise hand.HandError(f"{method}: the giveaway RPC answered HTTP {exc.code}") from None
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
         raise hand.HandError(f"{method}: the giveaway RPC could not be reached") from None
-    if payload.get("error"):
+    if not isinstance(payload, dict):
+        raise hand.HandError(f"{method}: the giveaway RPC sent something unreadable")
+    if payload.get("error") is not None:
         error = payload["error"]
         raise solana.RpcError(f"{method}: {error.get('message', error) if isinstance(error, dict) else error}")
     return payload.get("result")
@@ -81,14 +98,28 @@ def _http(method: str, params: list[Any]) -> Any:
 rpc: Callable[[str, list[Any]], Any] = _http
 
 
+def _blocks(start: int, end: int) -> list[int]:
+    raw = rpc("getBlocks", [start, end, FINALIZED])
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise hand.HandError("the giveaway RPC sent an unreadable block list")
+    out: list[int] = []
+    for item in raw:
+        if isinstance(item, bool) or not isinstance(item, int) or item < start or item > end:
+            raise hand.HandError("the giveaway RPC sent an invalid slot in getBlocks")
+        out.append(item)
+    return out
+
+
 def _produced_from(start: int, tip: int) -> int | None:
     """The first produced (finalized) slot at or after `start`, up to `tip`."""
     at = start
     while at <= tip:
         end = min(at + WINDOW, tip)
-        blocks = rpc("getBlocks", [at, end, FINALIZED]) or []
+        blocks = _blocks(at, end)
         if blocks:
-            return int(min(blocks))
+            return min(blocks)
         at = end + 1
     return None
 
@@ -104,16 +135,16 @@ def _last_produced(start: int, end: int) -> int | None:
     at = end
     while at >= start:
         low = max(at - WINDOW, start)
-        blocks = rpc("getBlocks", [low, at, FINALIZED]) or []
+        blocks = _blocks(low, at)
         if blocks:
-            return int(max(blocks))
+            return max(blocks)
         at = low - 1
     return None
 
 
 def _time(slot: int) -> int:
     value = rpc("getBlockTime", [slot])
-    if not isinstance(value, int):
+    if isinstance(value, bool) or not isinstance(value, int):
         raise hand.HandError(f"the giveaway RPC has no block time for slot {slot}")
     return value
 
@@ -121,10 +152,12 @@ def _time(slot: int) -> int:
 def seed_slot(deadline: float) -> dict[str, Any]:
     """{slot, blockhash}: the first finalized slot with a block time at or
     after `deadline`. Refused (rule `seed_not_final`) until one exists."""
+    if isinstance(deadline, bool) or not isinstance(deadline, (int, float)) or not math.isfinite(deadline):
+        raise hand.HandError("deadline must be a finite timestamp")
     tip = rpc("getSlot", [FINALIZED])
-    if not isinstance(tip, int):
+    if isinstance(tip, bool) or not isinstance(tip, int) or tip < 0:
         raise hand.HandError("the giveaway RPC did not say its finalized slot")
-    recent = rpc("getBlocks", [max(0, tip - WINDOW), tip, FINALIZED]) or []
+    recent = _blocks(max(0, tip - WINDOW), tip)
     if not recent:
         raise hand.HandError("the giveaway RPC has no finalized block near its tip")
     tip_slot = int(max(recent))
