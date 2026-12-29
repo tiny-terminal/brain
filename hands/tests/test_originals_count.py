@@ -716,13 +716,28 @@ class SlotsTest(Base):
     def test_concurrent_clean_and_unknown_runs_preserve_recorded_quiet_day(self):
         self._write_catchup_only_three_days()
         unknown_pulse = lambda: {"status": "ok", "jobs": []}
-        entered_lock = threading.Event()
+        clean_in_critical = threading.Event()
+        unknown_waiting_for_lock = threading.Event()
+        unknown_acquired_lock = threading.Event()
         release_clean = threading.Event()
+        orig_lock = oc._locked_quiet_state
         orig_load = oc.load_quiet_days
+        clean_tid: list[int] = []
+
+        @contextlib.contextmanager
+        def instrumented_lock(path):
+            is_unknown = bool(clean_tid) and threading.get_ident() != clean_tid[0]
+            if is_unknown:
+                unknown_waiting_for_lock.set()
+            with orig_lock(path):
+                if is_unknown:
+                    unknown_acquired_lock.set()
+                yield
 
         def gated_load(path, today):
-            entered_lock.set()
-            release_clean.wait(timeout=5)
+            if clean_tid and threading.get_ident() == clean_tid[0]:
+                clean_in_critical.set()
+                release_clean.wait(timeout=5)
             return orig_load(path, today)
 
         codes: list[int] = []
@@ -730,6 +745,7 @@ class SlotsTest(Base):
 
         def clean_worker():
             try:
+                clean_tid.append(threading.get_ident())
                 rc = oc.main(
                     ["days=3", "until=yesterday", "slots", "--source", str(self.diary.root)],
                     now=self.DEC28,
@@ -741,7 +757,7 @@ class SlotsTest(Base):
 
         def unknown_worker():
             try:
-                entered_lock.wait(timeout=5)
+                clean_in_critical.wait(timeout=5)
                 rc = oc.main(
                     ["days=3", "until=yesterday", "slots", "--source", str(self.diary.root)],
                     now=self.DEC28,
@@ -752,16 +768,18 @@ class SlotsTest(Base):
                 errors.append(exc)
 
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            with mock.patch.object(oc, "load_quiet_days", side_effect=gated_load):
+            with mock.patch.object(oc, "_locked_quiet_state", side_effect=instrumented_lock), \
+                    mock.patch.object(oc, "load_quiet_days", side_effect=gated_load):
                 t_clean = threading.Thread(target=clean_worker)
                 t_unknown = threading.Thread(target=unknown_worker)
                 t_clean.start()
                 t_unknown.start()
-                self.assertTrue(entered_lock.wait(timeout=5))
-                # Let unknown_worker block on the quiet-state lock while clean_worker still holds it.
-                import time as _time
-                _time.sleep(0.05)
+                self.assertTrue(clean_in_critical.wait(timeout=5))
+                self.assertTrue(unknown_waiting_for_lock.wait(timeout=5))
+                # Unknown worker must remain blocked on the lock while clean worker holds it.
+                self.assertFalse(unknown_acquired_lock.wait(timeout=0.05))
                 release_clean.set()
+                self.assertTrue(unknown_acquired_lock.wait(timeout=5))
                 t_clean.join(timeout=10)
                 t_unknown.join(timeout=10)
         self.assertEqual(errors, [])
