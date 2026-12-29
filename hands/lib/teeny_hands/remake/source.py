@@ -17,6 +17,7 @@ folder root, state/media/<root>/ (`remake`), one folder per video.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -80,15 +81,21 @@ def checked_fetch(got: Any, video_id: str) -> Json:
     if not isinstance(got, dict) or not isinstance(got.get("fetch_id"), str) or not _FETCH_ID.fullmatch(got["fetch_id"]):
         raise bad("no fetch id")
     files, shots, source, excerpt = got.get("files"), got.get("shots"), got.get("source"), got.get("excerpt")
-    if not isinstance(files, list) or not all(isinstance(f, str) and _NAME.fullmatch(f) for f in files) or "source.mp4" not in files:
+    if not isinstance(files, list) or not all(isinstance(f, str) and _NAME.fullmatch(f) for f in files) \
+            or len(set(files)) != len(files) or "source.mp4" not in files:
         raise bad("its files")
     if not isinstance(shots, list) or not 1 <= len(shots) <= MAX_SHOTS:
         raise bad("its shots")
     for n, shot in enumerate(shots, 1):
+        start = shot.get("start") if isinstance(shot, dict) else None
         if not isinstance(shot, dict) or shot.get("n") != n or isinstance(shot.get("n"), bool) \
+                or (start is not None and not number(start, 0, 3600)) \
                 or not number(shot.get("seconds"), 0.01, 60) or shot.get("frame") != f"shot-{n}.jpg" \
                 or shot["frame"] not in files:
             raise bad(f"shot {n}")
+    allowed_files = {"source.mp4", "audio.m4a", *(s["frame"] for s in shots)}
+    if not set(files) <= allowed_files:
+        raise bad("its files")
     if not isinstance(source, dict) or source.get("video_id") != video_id:
         raise bad("it is not the video asked for")
     if not isinstance(excerpt, dict) or not number(excerpt.get("start"), 0, 3600) or not number(excerpt.get("seconds"), 0.01, 120):
@@ -98,23 +105,48 @@ def checked_fetch(got: Any, video_id: str) -> Json:
     return got
 
 
+def _metric(value: Any) -> int | float | None:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:
+        return None
+    return value if finite and value >= 0 else None
+
+
 def source_fields(got: Json, url: str) -> Json:
     source = got["source"]
-    out: Json = {"source": source.get("source") if source.get("source") in CODES else None,
-                 "video_id": source["video_id"], "url": source["url"] if source_of(source.get("url")) else url}
+    kind = source.get("source") if source.get("source") in CODES else None
+    expected_host = kind or source_of(url)
+    candidate_url = source.get("url")
+    chosen_url = candidate_url if source_of(candidate_url) and (expected_host is None or source_of(candidate_url) == expected_host) else url
+    out: Json = {"source": kind, "video_id": source["video_id"], "url": chosen_url}
     for key, cap in SOURCE_CAPS.items():
         out[key] = clean_text(source.get(key), cap) or None
     for key in ("seconds", "views", "age_limit", "width", "height"):
-        value = source.get(key)
-        out[key] = value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+        out[key] = _metric(source.get(key))
     out["live"] = source.get("live") is True
     return out
 
 
 def magic(name: str, data: bytes) -> bool:
     if name.endswith(".jpg"):
-        return data[:3] == b"\xff\xd8\xff"
-    return data[4:8] == b"ftyp"
+        return len(data) >= 4 and data[:3] == b"\xff\xd8\xff"
+    if len(data) < 16 or data[4:8] != b"ftyp":
+        return False
+    raw_size = int.from_bytes(data[:4], "big")
+    header = 8
+    if raw_size == 1:
+        if len(data) < 24:
+            return False
+        box_size = int.from_bytes(data[8:16], "big")
+        header = 16
+    elif raw_size == 0:
+        box_size = len(data)
+    else:
+        box_size = raw_size
+    return header + 8 <= box_size <= len(data)
 
 
 def pull(ingest: Any, got: Json, folder: Path) -> dict[str, bytes]:
@@ -181,10 +213,16 @@ def sweep(root: str, keep_hours: int) -> None:
     """Removes the folders under state/media/<root>/ (and staging leftovers)
     not touched for `keep_hours`. The files' own times are real, so the real
     clock is the one to read."""
+    if isinstance(keep_hours, bool) or not isinstance(keep_hours, (int, float)) or not math.isfinite(keep_hours) or keep_hours <= 0:
+        return
     cutoff = time.time() - keep_hours * 3600
     for entry in media_dir(root).iterdir():
         try:
-            if entry.is_dir() and entry.stat().st_mtime < cutoff:
+            if entry.lstat().st_mtime >= cutoff:
+                continue
+            if entry.is_symlink():
+                entry.unlink(missing_ok=True)
+            elif entry.is_dir():
                 shutil.rmtree(entry, ignore_errors=True)
         except OSError:
             pass
@@ -194,11 +232,14 @@ def keep(final: Path, answer_name: str, answer: Json, staging: Path | None, read
     """What is left on disk in `final`: a usable answer, its media moved whole
     out of staging beside `answer_name`; an unusable one, only its answer (no
     media); one that could not be read, nothing."""
+    if not (answer["usable"] and staging is not None) and not readable:
+        shutil.rmtree(final, ignore_errors=True)
+        return
+    encoded = json.dumps(answer, ensure_ascii=False, allow_nan=False).encode("utf-8")
     shutil.rmtree(final, ignore_errors=True)
     if answer["usable"] and staging is not None:
+        (staging / answer_name).write_bytes(encoded)
         os.replace(staging, final)
-    elif readable:
-        final.mkdir(parents=True)
     else:
-        return
-    (final / answer_name).write_text(json.dumps(answer, ensure_ascii=False), encoding="utf-8")
+        final.mkdir(parents=True)
+        (final / answer_name).write_bytes(encoded)
