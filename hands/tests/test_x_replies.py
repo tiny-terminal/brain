@@ -729,6 +729,28 @@ class FreshAndSilenceRules(ReplyRules):
         self.mention(202, "@tinyterminal_ fair point", who="bob", conv="200", at=NOW - 60, in_reply_to="901",
                      posted=NOW - 60)
         self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["202"])
+        self.conn.execute("UPDATE x_mentions SET status = 'skipped' WHERE id = '202'")
+
+        # An earlier post by the author before Teeny's reply does not clear owed_silence.
+        self.mention(400, "earlier thought", who="dave", conv="400", status="skipped", at=NOW - 3 * 86400,
+                     in_reply_to="399", posted=NOW - 3 * 86400)
+        self.sent(401, 941, NOW - 2 * 86400, who="dave", conv="400")
+        self.mention(402, "@tinyterminal_ picking this back up", who="dave", conv="400", at=NOW - 60,
+                     in_reply_to="399", posted=NOW - 60)
+        self.assertEqual(x_replies.waiting(limit=5), [])
+        self.assertEqual(self.marks, [("402", "skipped", "owed_silence")])
+        self.marks.clear()
+        self.conn.execute("UPDATE x_mentions SET status = 'skipped' WHERE id = '402'")
+
+        # A subsequent same-conversation post by the author after Teeny's reply clears owed_silence
+        # even when it does not directly reply to Teeny's reply id.
+        self.sent(501, 951, NOW - 2 * 86400, who="erin", conv="500")
+        self.mention(502, "actually another detail on this thread", who="erin", conv="500", status="skipped",
+                     at=NOW - 3600, in_reply_to="499", posted=NOW - 3600)
+        self.mention(503, "@tinyterminal_ thoughts on that update?", who="erin", conv="500", at=NOW - 60,
+                     in_reply_to="499", posted=NOW - 60)
+        self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["503"])
+        self.assertEqual(self.marks, [])
 
     def test_existing_caps_precede_stale_and_owed_silence(self):
         self.sent(51, 951, NOW - 600, who="busy", conv="50")
