@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import sqlite3
 import sys
@@ -16,7 +17,11 @@ from typing import Any, Callable, Mapping
 from . import hand
 
 _MISS = object()
-_TABLE = re.compile(r"^[a-z][a-z0-9_]*_cache$")
+_TABLE = re.compile(r"^[a-z][a-z0-9_]*_cache\Z")
+
+
+def _reject_nonfinite(token: str) -> Any:
+    raise ValueError(f"non-finite JSON constant {token!r}")
 
 
 class ReadCache:
@@ -24,7 +29,7 @@ class ReadCache:
     each kind in seconds, and the setting that turns it off."""
 
     def __init__(self, table: str, key_setting: str, ttl: Mapping[str, float], enabled_setting: str) -> None:
-        if not _TABLE.match(table):
+        if not isinstance(table, str) or not _TABLE.fullmatch(table):
             raise ValueError(f"bad cache table name {table!r}")
         self.table = table
         self.key_setting = key_setting
@@ -36,40 +41,57 @@ class ReadCache:
         )
 
     def _key(self, kind: str, parts: tuple[Any, ...]) -> str:
-        scope = hashlib.sha256((hand.setting(self.key_setting) or "").encode()).hexdigest()[:16]
+        secret = (hand.setting(self.key_setting) or "").encode("utf-8", "surrogatepass")
+        scope = hashlib.sha256(secret).hexdigest()[:16]
         raw = json.dumps([kind, scope, *parts], default=str)
-        return f"{kind}:{hashlib.sha256(raw.encode()).hexdigest()[:32]}"
+        return f"{kind}:{hashlib.sha256(raw.encode('utf-8', 'surrogatepass')).hexdigest()[:32]}"
 
     def _warn(self, message: str) -> None:
         print(f"hands/{self.table[: -len('_cache')]}: {message}", file=sys.stderr)
 
     def _read(self, key: str) -> Any:
         try:
+            now = hand.now()
+            if not math.isfinite(now):
+                raise ValueError("non-finite clock")
             conn = hand.open_db(self.schema)
             try:
                 row = conn.execute(
-                    f"SELECT value FROM {self.table} WHERE key = ? AND expires_at > ?", (key, hand.now())
+                    f"SELECT value FROM {self.table} WHERE key = ? AND expires_at > ?", (key, now)
                 ).fetchone()
             finally:
                 conn.close()
-            return _MISS if row is None else json.loads(row[0])
-        except (sqlite3.Error, ValueError) as exc:
+            if row is None:
+                return _MISS
+            if not isinstance(row[0], (str, bytes, bytearray)):
+                raise TypeError("cached value is not text")
+            return json.loads(row[0], parse_constant=_reject_nonfinite)
+        except (sqlite3.Error, OSError, TypeError, ValueError) as exc:
             self._warn(f"cache unreadable ({type(exc).__name__}); asking the service")
             return _MISS
 
     def _write(self, key: str, kind: str, value: Any) -> None:
         try:
+            ttl = self.ttl[kind]
+            if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or not math.isfinite(ttl):
+                raise ValueError(f"bad cache ttl for {kind!r}")
+            if ttl <= 0:
+                return
+            encoded = json.dumps(value, ensure_ascii=False, allow_nan=False)
+            at = hand.now()
+            expires_at = at + float(ttl)
+            if not (math.isfinite(at) and math.isfinite(expires_at)):
+                raise ValueError("non-finite cache expiry")
             conn = hand.open_db(self.schema)
             try:
-                at = hand.now()
                 conn.execute(
                     f"INSERT OR REPLACE INTO {self.table} (key, kind, value, expires_at) VALUES (?, ?, ?, ?)",
-                    (key, kind, json.dumps(value, ensure_ascii=False), at + self.ttl[kind]),
+                    (key, kind, encoded, expires_at),
                 )
                 conn.execute(f"DELETE FROM {self.table} WHERE expires_at <= ?", (at,))
             finally:
                 conn.close()
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, OSError, TypeError, ValueError, KeyError, OverflowError) as exc:
             self._warn(f"could not cache ({type(exc).__name__})")
 
     def cached(self, kind: str, parts: tuple[Any, ...], fetch: Callable[[], Any]) -> Any:
