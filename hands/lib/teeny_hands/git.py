@@ -23,10 +23,12 @@ repository under state/ and reports git's version and who it committed as.
 
 from __future__ import annotations
 
+import math
 import os
 import shutil
 import subprocess
 import tempfile
+import urllib.parse
 from pathlib import Path
 
 from . import hand
@@ -37,10 +39,30 @@ ASKPASS = Path(__file__).resolve().parent / "gh" / "askpass"
 TIMEOUT_SECONDS = 120.0
 
 
+def _clean_ident(value: str | None, default: str) -> str:
+    if not value:
+        return default
+    cleaned = "".join(ch for ch in value if ch >= " " and ch != "").strip()
+    return cleaned or default
+
+
+def _redact(text: str, token: str | None) -> str:
+    if not token:
+        return text
+    out = text.replace(token, "***")
+    encoded = urllib.parse.quote(token, safe="")
+    if encoded != token:
+        out = out.replace(encoded, "***")
+    return out
+
+
 def identity() -> tuple[str, str]:
     """Who Teeny commits as. secrets/teeny.env wins; the environment never
     does (hand.setting), so a job cannot commit as somebody else."""
-    return hand.setting("GIT_NAME") or DEFAULT_NAME, hand.setting("GIT_EMAIL") or DEFAULT_EMAIL
+    return (
+        _clean_ident(hand.setting("GIT_NAME"), DEFAULT_NAME),
+        _clean_ident(hand.setting("GIT_EMAIL"), DEFAULT_EMAIL),
+    )
 
 
 def env(token: str | None = None, user: str | None = None) -> dict[str, str]:
@@ -70,6 +92,12 @@ def run(cwd: Path | None, *args: str, token: str | None = None, user: str | None
         index_file: Path | None = None) -> subprocess.CompletedProcess:
     """One git command, sealed off from the box. Raises HandError (token
     redacted) when it fails and `check` is set."""
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
+        raise hand.HandError("git timeout must be a positive finite number")
+    if cwd is not None:
+        cwd_path = Path(cwd)
+        if not cwd_path.exists() or not cwd_path.is_dir():
+            raise hand.HandError(_redact(f"git working directory is missing: {cwd_path}", token))
     argv = ["git", "-c", "credential.helper=", "-c", "core.hooksPath=" + os.devnull,
             "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args]
     environment = env(token, user)
@@ -82,12 +110,13 @@ def run(cwd: Path | None, *args: str, token: str | None = None, user: str | None
         raise hand.HandError("git is not installed") from None
     except subprocess.TimeoutExpired:
         raise hand.HandError(f"git took over {int(timeout)} s") from None
+    except OSError as exc:
+        raise hand.HandError(_redact(f"git could not start: {exc.strerror or type(exc).__name__}", token)) from None
     if check and done.returncode != 0:
         detail = done.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or [""]
-        message = detail[0][:300]
-        if token:
-            message = message.replace(token, "***")
-        raise hand.HandError(f"git {args[0]} failed: {message}")
+        message = _redact(detail[0], token)[:300]
+        subcommand = _redact(str(args[0]), token) if args else "command"
+        raise hand.HandError(f"git {subcommand} failed: {message}")
     return done
 
 
@@ -107,7 +136,9 @@ def check() -> dict:
         (scratch / "check.txt").write_text("teeny\n")
         run(scratch, "add", "-A")
         run(scratch, "commit", "-q", "-m", "check")
-        who = text(scratch, "log", "-1", "--format=%an%x00%ae").strip().split("\0")
+        parts = text(scratch, "log", "-1", "--format=%an%x00%ae").strip().split("\0", 1)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-    return {"version": version, "name": who[0], "email": who[1]}
+    if len(parts) != 2:
+        raise hand.HandError("git check could not read commit author")
+    return {"version": version, "name": parts[0], "email": parts[1]}
