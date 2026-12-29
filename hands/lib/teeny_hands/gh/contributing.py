@@ -91,9 +91,10 @@ _REQ = re.compile(
     re.IGNORECASE,
 )
 # A pointer to where the rules live, not a rule itself.
+_TARGET_PATH = r"(?<![\w.-])/?(?:\./|\.[A-Za-z0-9_-]+/|[A-Za-z0-9_])[\w./-]*\.(?:md|txt)\b"
 _PTR = re.compile(
     r"\b(?:see|see also|refer to|reference[sd]?|described in|defined in|documented in|"
-    r"read|follow|details? in|rules? in|per)\b[^.!?]{0,200}?\b[\w./-]+\.(?:md|txt)\b",
+    r"read|follow|details? in|rules? in|per)\b[^.!?]{0,200}?" + _TARGET_PATH,
     re.IGNORECASE,
 )
 # A sentence describing a project's own internal AI-assisted process: the
@@ -183,19 +184,45 @@ def assess(files: dict[str, str]) -> dict:
                 continue
             reads = _classify(sentence)
             evidence.append({"file": path, "sentence": sentence[:300], "reads": reads})
-    # Resolve pointers against the files the gate actually read.
+    # Resolve pointers against the files the gate actually read (including
+    # dot-prefixed `.github/...` paths, case variants, multi-target sentences,
+    # and multi-hop pointer chains).
+    def _match_paths(raw_name: str, source_file: str) -> list[str]:
+        name = raw_name
+        while name.startswith(("./", "/")):
+            name = name[2:] if name.startswith("./") else name[1:]
+        low = name.lower()
+        if not low:
+            return []
+        hits = []
+        for path in files:
+            p_low = path.lower()
+            if path != source_file and (p_low == low or p_low.endswith("/" + low)):
+                hits.append(path)
+        return hits
+
+    pointer_targets: list[tuple[dict, list[str]]] = []
     for item in evidence:
         if item["reads"] != "pointer":
             continue
-        target = re.search(r"\b([\w./-]+\.(?:md|txt))\b", item["sentence"], re.IGNORECASE)
-        if not target:
-            continue
-        name = target.group(1).lstrip("./")
-        for path in files:
-            if path != item["file"] and (path == name or path.endswith("/" + name)):
-                if _file_verdict(files, path) == "forbids":
-                    item["reads"] = "forbids"
-                break
+        targets: list[str] = []
+        for m in re.finditer(_TARGET_PATH, item["sentence"], re.IGNORECASE):
+            for path in _match_paths(m.group(0), item["file"]):
+                if path not in targets:
+                    targets.append(path)
+        pointer_targets.append((item, targets))
+
+    forbids_files = {path for path in files if _file_verdict(files, path) == "forbids"}
+    for _ in range(len(files) + 1):
+        changed = False
+        for item, targets in pointer_targets:
+            if item["reads"] != "forbids" and any(t in forbids_files for t in targets):
+                item["reads"] = "forbids"
+                if item["file"] not in forbids_files:
+                    forbids_files.add(item["file"])
+                changed = True
+        if not changed:
+            break
     if not evidence:
         verdict = "silent"
     elif any(item["reads"] == "forbids" for item in evidence):
