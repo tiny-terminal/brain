@@ -56,7 +56,7 @@ MIN_GAP_DAYS = 6
 MIN_OPTIONS, MAX_OPTIONS = 2, 4
 TEXT_MAX = 280
 #: A reply's vote: after any leading @handles, a number first.
-_VOTE = re.compile(r"^(?:@\w+[\s,:]*)*(?:vote\s*[:#]?\s*)?#?([1-9])(?!\d)", re.IGNORECASE)
+_VOTE = re.compile(r"\A(?:@[A-Za-z0-9_]+[\s,:]+)*(?:vote\s*[:#]?\s*)?#?([1-9])(?![0-9])", re.IGNORECASE)
 
 
 def db() -> sqlite3.Connection:
@@ -84,7 +84,7 @@ def count(conn: sqlite3.Connection, vote: Mapping[str, Any]) -> Json:
     if _has(conn, "x_mentions"):
         rows = conn.execute(
             "SELECT author_id, author_username, text, seen_at, status FROM x_mentions"
-            " WHERE conversation_id = ? AND id != ? AND seen_at >= ? AND seen_at <= ? ORDER BY seen_at",
+            " WHERE conversation_id = ? AND id != ? AND seen_at >= ? AND seen_at <= ? ORDER BY seen_at, rowid",
             (vote["post_id"], vote["post_id"], vote["opened_at"], vote["closes_at"]),
         ).fetchall()
         live = [r for r in rows if r["status"] not in ("unscreened", "held", "skipped")]
@@ -98,10 +98,11 @@ def count(conn: sqlite3.Connection, vote: Mapping[str, Any]) -> Json:
             name = str(r["author_username"] or "").strip().lower()
             if aid and name:
                 owners.setdefault(name, set()).add(aid)
+        my_ids = owners.get(me, set())
         for r in live:
             aid = str(r["author_id"] or "").strip()
             name = str(r["author_username"] or "").strip().lower()
-            if name == me:
+            if name == me or (len(my_ids) == 1 and aid in my_ids):
                 continue
             if aid:
                 who = aid
