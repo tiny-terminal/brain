@@ -867,6 +867,11 @@ and the rehearsal hold it as they hold the mind. What it prints is left in
 the mind's inbox as `notes/inbox/tool-<name>.md`, marked as data, and each
 run is one line in `state/box/ledger.jsonl`.
 
+The hourly `job-failures` tool (`home/tools/job-failures/run.py`) writes
+`state/home/work/job-failures.json` from `bin/teeny pulse`, listing failing
+`mine` and `pinned` cron jobs (`new`, `ongoing`, `recovered`) separately from
+removed `ghosts` so a wake can open at most one issue per newly failing job id.
+
 It is off until the operator sets `BOX=1` in `secrets/teeny.env`; off, a job
 that names a tool does nothing and is not an error. `BOX_TIMEOUT_SECS`
 (240, at most 270) is one run's limit: the core gives a cron shell call

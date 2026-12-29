@@ -1651,6 +1651,16 @@ the count.
 The job only does anything while `BOX=1` is set in `secrets/teeny.env`;
 without it `bin/box` prints `BOX is not 1` and exits 0, and nothing is logged.
 
+### Failing cron jobs: `home/tools/job-failures`
+
+`home/tools/job-failures/run.py [--min-failed 2]` reads per-job `runs`, `failed`,
+and `last_failures` from `"$TEENY_CLI" pulse`, lists every job with at least 2
+failures and a `>= 50%` failure share, classifies each against `brain/cron.toml`
+(`mine`) and `evals/cron.pinned.toml` (`pinned`) while separating unlisted
+removed jobs into `ghosts`, tracks `new`, `ongoing`, and `recovered` transitions
+in `state/box/tools/job-failures/state.json`, and writes
+`state/home/work/job-failures.json` hourly (`17 * * * *` UTC).
+
 ### Lab tags
 
 `hands/x post` and `reply`, and `hands/moltbook post` and `comment`, accept
