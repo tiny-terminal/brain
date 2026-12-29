@@ -17,6 +17,7 @@ Under DRY_RUN `seed` only says what it would add (`would_add`).
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sqlite3
@@ -65,7 +66,7 @@ LAST_BEATS = 3
 DUE_DAYS = 3
 #: The most storylines that may be active at once (the plan's four to six).
 MAX_ACTIVE = 6
-KEY = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
+KEY = re.compile(r"\A[a-z][a-z0-9-]{1,31}\Z")
 SURFACES = ("x", "moltbook", "reddit", "telegram", "web")
 TEXT_CHARS = 4000
 FIELD_CHARS = 500
@@ -84,10 +85,24 @@ def _brain() -> Path:
     return Path(os.environ.get("OPENHUMAN_WORKSPACE") or hand.root() / "brain")
 
 
+def _clean_utf8(value: str, name: str) -> str:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise hand.HandError(f"{name} is not valid UTF-8") from exc
+    return value
+
+
 def iso(at: float | None) -> str | None:
-    if at is None:
+    if at is None or isinstance(at, bool):
         return None
-    return datetime.fromtimestamp(float(at), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        ts = float(at)
+        if not math.isfinite(ts):
+            return None
+        return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
 
 
 def _text(body: Mapping[str, Any], name: str, limit: int, required: bool = False) -> str | None:
@@ -98,6 +113,7 @@ def _text(body: Mapping[str, Any], name: str, limit: int, required: bool = False
         return None
     if not isinstance(value, str):
         raise hand.HandError(f"{name} is a string")
+    _clean_utf8(value, name)
     value = value.strip()
     if len(value) > limit:
         raise hand.HandError(f"{name} is over {limit} characters")
@@ -115,18 +131,33 @@ def seeds(path: Path | None = None) -> list[Json]:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise hand.HandError(f"no seed file at {path}") from exc
+    except (OSError, UnicodeDecodeError) as exc:
+        raise hand.HandError(f"cannot read {path.name}: {exc}") from exc
     except tomllib.TOMLDecodeError as exc:
         raise hand.HandError(f"{path.name} is not TOML: {exc}") from exc
+    raw_items = data.get("storyline")
+    if raw_items is None:
+        raw_items = []
+    elif not isinstance(raw_items, list):
+        raise hand.HandError(f"{path.name}: storyline must be an array of tables")
     out = []
-    for item in data.get("storyline") or []:
+    for item in raw_items:
         if not isinstance(item, dict):
             raise hand.HandError(f"{path.name}: a storyline is a table")
         key = item.get("key")
-        if not isinstance(key, str) or not KEY.match(key):
+        if not isinstance(key, str) or not KEY.fullmatch(key):
             raise hand.HandError(f"{path.name}: bad storyline key {key!r}")
         for field in ("title", "premise", "open_question"):
-            if not isinstance(item.get(field), str) or not item[field].strip():
+            val = item.get(field)
+            if not isinstance(val, str) or not val.strip():
                 raise hand.HandError(f"{path.name}: {key} needs a {field}")
+            _clean_utf8(val, f"{path.name}: {key}.{field}")
+        for opt in ("state", "next"):
+            val = item.get(opt)
+            if val is not None:
+                if not isinstance(val, str):
+                    raise hand.HandError(f"{path.name}: {key}.{opt} must be a string")
+                _clean_utf8(val, f"{path.name}: {key}.{opt}")
         out.append(item)
     if len({i["key"] for i in out}) != len(out):
         raise hand.HandError(f"{path.name}: a key is used twice")
@@ -176,9 +207,10 @@ def seed() -> Json:
 
 def _beat(row: sqlite3.Row) -> Json:
     try:
-        refs = json.loads(row["refs"] or "[]")
-    except ValueError:
-        refs = []
+        parsed = json.loads(row["refs"] or "[]")
+    except (ValueError, TypeError, RecursionError):
+        parsed = []
+    refs = list(parsed) if isinstance(parsed, list) else []
     return {"id": row["id"], "storyline": row["storyline"], "at": iso(row["at"]), "post_id": row["post_id"],
             "surface": row["surface"], "format": row["format"], "shape": row["shape"], "text": row["text"],
             "open_question": row["open_question"], "refs": refs}
@@ -215,6 +247,8 @@ def due(days: int = DUE_DAYS, conn: sqlite3.Connection | None = None) -> Json:
     """Active storylines whose open question has waited more than DAYS days
     with no beat since, the longest wait first. A storyline never told at
     all is due at once."""
+    if isinstance(days, bool) or not isinstance(days, (int, float)) or not math.isfinite(days) or days <= 0:
+        raise hand.HandError("days must be a positive finite number")
     own = conn is None
     conn = conn or db()
     try:
@@ -244,6 +278,8 @@ def _refs(value: Any) -> list[str]:
         return []
     if not isinstance(value, list) or not all(isinstance(r, str) and r.strip() for r in value):
         raise hand.HandError("refs is a list of desk sources (strings)")
+    for r in value:
+        _clean_utf8(r, "refs")
     refs = list(dict.fromkeys(r.strip() for r in value))
     if len(refs) > MAX_REFS or any(len(r) > REF_CHARS for r in refs):
         raise hand.HandError(f"refs: at most {MAX_REFS}, each up to {REF_CHARS} characters")
