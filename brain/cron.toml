@@ -513,3 +513,10 @@ catch_up = true
 schedule = "30 9 * * *"
 tz = "UTC"
 command = "bin/box originals-count days=7 until=yesterday log"
+
+# Collect landed X originals from pulse into state/home/work/embryo-keepers.jsonl
+# once a day as training candidates for the embryo fine-tune.
+[jobs.keepers]
+schedule = "30 5 * * *"
+tz = "UTC"
+command = "bin/box keepers"

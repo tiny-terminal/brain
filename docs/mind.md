@@ -883,6 +883,19 @@ the guard wherever it runs. Those change only by a pull request a person
 merges, until the keys sit behind something that enforces the guard for
 them.
 
+### Embryo training candidates: `home/tools/keepers`
+
+`bin/box keepers` runs daily at `05:30` UTC (`[jobs.keepers]` in
+`brain/cron.toml`) to collect Teeny's own landed X originals from
+`"$TEENY_CLI" pulse` as candidate training rows for the `embryo` fine-tune.
+For each unseen entry on surface `x` of kind `post` whose text is present in
+pulse, it appends one JSON line to `state/home/work/embryo-keepers.jsonl`
+with `id`, `landed_at`, `text`, `likes`, `reposts` and `impressions` (the
+reach fields are copied when pulse carries them and `null` otherwise), then
+records the post id atomically in `state/box/tools/keepers/seen.json`.
+Originals listed without text are counted in `missing_text` and left unseen
+so a later run can pick them up.
+
 ## Who talks to it
 
 - **The operator**: `deploy/tell.sh --mind "..."` leaves
