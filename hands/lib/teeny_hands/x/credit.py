@@ -23,6 +23,7 @@ pointless calls, and X still says no by itself.
 
 from __future__ import annotations
 
+import math
 import secrets
 import sqlite3
 import sys
@@ -54,8 +55,28 @@ CREATE TABLE IF NOT EXISTS x_credit_pause (
 _BROKEN = (sqlite3.Error, OSError)
 
 
+def _finite(value: Any, default: float = 0.0) -> float:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        out = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return out if math.isfinite(out) else default
+
+
+def _strikes(value: Any) -> int:
+    if isinstance(value, bool) or value is None:
+        return 1
+    try:
+        n = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 1
+    return max(1, min(n, 1000))
+
+
 def _wait(strikes: int) -> float:
-    return min(MAX_WAIT, FIRST_WAIT * 2 ** min(max(strikes, 1) - 1, 10))
+    return min(MAX_WAIT, FIRST_WAIT * 2 ** min(max(_strikes(strikes), 1) - 1, 10))
 
 
 def _row(conn: sqlite3.Connection) -> Any:
@@ -64,7 +85,9 @@ def _row(conn: sqlite3.Connection) -> Any:
 
 def _next_at(row: Any, now: float) -> float:
     """When the next try is: the wait's end, or the end of the probe under way."""
-    return row["until"] if row["until"] > now else max(now, row["probe_until"])
+    until = _finite(row["until"], 0.0)
+    probe_until = _finite(row["probe_until"], 0.0)
+    return until if until > now else max(now, probe_until)
 
 
 def paused() -> float | None:
@@ -133,12 +156,13 @@ def probed(token: str, status: int | None) -> float | None:
                 row = _row(conn)
                 if row is None:
                     return None
-                if row["probe"] != token:
+                if (not isinstance(token, str) or not token or row["probe"] != token
+                        or _finite(row["probe_until"], 0.0) <= now):
                     return max(now + 1, _next_at(row, now))
                 if status == 200:
                     conn.execute("DELETE FROM x_credit_pause WHERE id = 1")
                     return None
-                strikes = row["strikes"] + (status == 402)
+                strikes = _strikes(row["strikes"]) + (1 if status == 402 else 0)
                 until = now + (_wait(strikes) if status == 402 else FIRST_WAIT)
                 conn.execute("UPDATE x_credit_pause SET strikes = ?, until = ?, probe = NULL, probe_until = 0 WHERE id = 1",
                              (strikes, until))
@@ -170,7 +194,11 @@ def ran_out() -> float:
 
 
 def iso(at: float) -> str:
-    return datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    safe = _finite(at, hand.now())
+    try:
+        return datetime.fromtimestamp(safe, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (OverflowError, OSError, ValueError):
+        return datetime.fromtimestamp(max(0.0, _finite(hand.now(), 0.0)), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _warn(exc: BaseException) -> None:
