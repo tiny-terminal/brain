@@ -107,11 +107,18 @@ def _iso(at: float) -> str:
 def _api_path(url: Any, gh: GitHubApi) -> str | None:
     """An API URL GitHub handed back, as a path on the client's own base:
     never a request to a host the notification named."""
-    if not isinstance(url, str) or not url:
+    if not isinstance(url, str) or not url or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url):
         return None
-    base = urllib.parse.urlparse(gh._base)  # noqa: SLF001 - the client's own base, read only
-    got = urllib.parse.urlparse(url)
-    if (got.scheme, got.netloc) != (base.scheme, base.netloc):
+    try:
+        base = urllib.parse.urlsplit(gh._base)  # noqa: SLF001 - the client's own base, read only
+        got = urllib.parse.urlsplit(url)
+        base_port = base.port
+        got_port = got.port
+    except ValueError:
+        return None
+    if got.username is not None or got.password is not None or got.query or got.fragment:
+        return None
+    if (got.scheme.lower(), (got.hostname or "").lower(), got_port) != (base.scheme.lower(), (base.hostname or "").lower(), base_port):
         return None
     path = got.path
     prefix = base.path.rstrip("/")
@@ -119,10 +126,16 @@ def _api_path(url: Any, gh: GitHubApi) -> str | None:
         if not path.startswith(prefix + "/"):
             return None
         path = path[len(prefix):]
-    return path if path.startswith("/repos/") else None
+    if not path.startswith("/repos/"):
+        return None
+    decoded = urllib.parse.unquote(path)
+    if "\x00" in decoded or "\\" in decoded or any(seg in (".", "..") for seg in path.split("/")) or any(seg in (".", "..") for seg in decoded.split("/")):
+        return None
+    return path
 
 
 _NUMBER = re.compile(r"/(?:issues|pulls)/(\d+)$")
+_STAR_REPO = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}\Z")
 _COMMENT = re.compile(r"/(issues|pulls)/comments/(\d+)$")
 
 
@@ -141,10 +154,11 @@ def _skip_reason(repo_owner: str, note: Mapping[str, Any], author: str | None) -
         return f"a {subject.get('type') or 'subject'} notification"
     if not is_own(repo_owner) and note.get("reason") != "mention":
         return "someone else's repository, and not a mention"
-    if author and is_own(author):
-        return "Teeny's own words"
-    if author and author.lower().endswith("[bot]"):
-        return "a bot"
+    if isinstance(author, str) and author:
+        if is_own(author):
+            return "Teeny's own words"
+        if author.lower().endswith("[bot]"):
+            return "a bot"
     return None
 
 
@@ -182,7 +196,8 @@ def _one(gh: GitHubApi, conn: sqlite3.Connection, note: Mapping[str, Any], count
                 raise
             got = {}
         item = got if isinstance(got, Mapping) else {}
-    author = (item.get("user") or {}).get("login") if isinstance(item.get("user"), Mapping) else None
+    raw_author = (item.get("user") or {}).get("login") if isinstance(item.get("user"), Mapping) else None
+    author = raw_author if isinstance(raw_author, str) and raw_author else None
     skip = skip or _skip_reason(owner, note, author)
     title = str(subject.get("title") or "")[:300]
     words = str(item.get("body") or "")[:TEXT_CHARS]
@@ -197,11 +212,13 @@ def _one(gh: GitHubApi, conn: sqlite3.Connection, note: Mapping[str, Any], count
             else:
                 status = "offered"
     with hand.transaction(conn):
-        conn.execute(
+        cursor = conn.execute(
             "INSERT OR IGNORE INTO gh_notifications (key, thread_id, repo, number, kind, author, status, note, hold_id, at)"
             " VALUES (?,?,?,?,?,?,?,?,?,?)",
             (key, str(note.get("id") or ""), repo, number, kind, author, status, why, hold_id, hand.now()),
         )
+    if cursor.rowcount == 0:
+        return
     counts[status] += 1
     if status == "offered":
         who = f"@{author}" if author else "someone"
@@ -238,9 +255,11 @@ def stars(gh: GitHubApi, conn: sqlite3.Connection) -> int:
         if not isinstance(repo, Mapping) or repo.get("fork") or not isinstance(repo.get("full_name"), str):
             continue
         count = repo.get("stargazers_count")
-        if not isinstance(count, int):
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
             continue
         full = repo["full_name"]
+        if not _STAR_REPO.match(full) or full.split("/", 1)[1] in (".", ".."):
+            continue
         row = conn.execute("SELECT stars FROM gh_stars WHERE repo IN (?, ?) ORDER BY at DESC", recorded_slugs(full)).fetchone()
         with hand.transaction(conn):
             conn.execute("INSERT INTO gh_stars (repo, stars, at) VALUES (?, ?, ?)"
@@ -284,6 +303,8 @@ def ingest(gh: GitHubApi | None = None) -> Json:
 
 
 def recent(limit: int = 20) -> Json:
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+        raise hand.HandError("limit must be an integer between 1 and 1000")
     conn = db()
     try:
         rows = conn.execute("SELECT key, repo, number, kind, author, status, note, at FROM gh_notifications"
