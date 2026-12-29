@@ -149,15 +149,29 @@ def cluster(env: Mapping[str, str]) -> str:
     return value
 
 
+_MAX_DOLLAR_EXPONENT = 12
+
+
 def dollars_to_micro(raw: object, what: str) -> int:
     """A decimal dollar amount ("12.5") as whole micro-dollars. At most six
     decimals; never a float on the way."""
+    if isinstance(raw, bool):
+        raise CapsError(f"{what} is not a number")
+    text = str(raw).strip()
+    if "_" in text:
+        raise CapsError(f"{what} is not a number")
     try:
-        value = Decimal(str(raw).strip())
+        value = Decimal(text)
     except (InvalidOperation, ValueError):
         raise CapsError(f"{what} is not a number") from None
     if not value.is_finite():
         raise CapsError(f"{what} is not a number")
+    if value != 0:
+        adj = value.adjusted()
+        if adj > _MAX_DOLLAR_EXPONENT:
+            raise CapsError(f"{what} is out of range")
+        if adj < -6:
+            raise CapsError(f"{what} has more than 6 decimals")
     micro = value * MICRO
     if micro != micro.to_integral_value():
         raise CapsError(f"{what} has more than 6 decimals")
@@ -182,9 +196,15 @@ def _loss_bps(env: Mapping[str, str]) -> int:
     raw = (env.get(CONVERT_LOSS_BPS) or "").strip()
     if not raw:
         return DEFAULT_LOSS_BPS
-    if not (raw.isascii() and raw.isdigit()) or not 0 < int(raw) <= MAX_LOSS_BPS:
+    if not (raw.isascii() and raw.isdigit()):
         raise CapsError(f"{CONVERT_LOSS_BPS} is a whole number of basis points, 1..{MAX_LOSS_BPS}")
-    return int(raw)
+    stripped = raw.lstrip("0") or "0"
+    if len(stripped) > len(str(MAX_LOSS_BPS)):
+        raise CapsError(f"{CONVERT_LOSS_BPS} is a whole number of basis points, 1..{MAX_LOSS_BPS}")
+    val = int(stripped)
+    if not 0 < val <= MAX_LOSS_BPS:
+        raise CapsError(f"{CONVERT_LOSS_BPS} is a whole number of basis points, 1..{MAX_LOSS_BPS}")
+    return val
 
 
 def provider_for(the_caps: Caps, kind: str) -> str:
