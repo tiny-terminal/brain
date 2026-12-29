@@ -112,7 +112,7 @@ def _amount(env: Mapping[str, str], key: str, scale: int, required: bool = False
     if value > CEILINGS[key]:
         raise SettingsError(f"{key} is above its ceiling of {CEILINGS[key]}")
     units = value * scale
-    if units != units.to_integral_value():
+    if not units.is_finite() or units <= 0 or units != units.to_integral_value():
         raise SettingsError(f"{key} has too many decimals")
     return int(units)
 
@@ -122,9 +122,15 @@ def _whole(env: Mapping[str, str], spec: tuple[str, int, int, int]) -> int:
     raw = _raw(env, key)
     if not raw:
         return default
-    if not (raw.isascii() and raw.isdigit()) or not low <= int(raw) <= high:
+    if not (raw.isascii() and raw.isdigit()):
         raise SettingsError(f"{key} is a whole number, {low}..{high}")
-    return int(raw)
+    try:
+        value = int(raw)
+    except ValueError:
+        raise SettingsError(f"{key} is a whole number, {low}..{high}") from None
+    if not low <= value <= high:
+        raise SettingsError(f"{key} is a whole number, {low}..{high}")
+    return value
 
 
 def fund_on(env: Mapping[str, str]) -> bool:

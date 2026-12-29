@@ -328,3 +328,13 @@ class FundTest(Scratch):
         self.assertEqual(len(out["runs"]), 1)
         self.assertEqual(out["topped_up_24h_usd"], "4.5")
         self.assertEqual(self.moved()[-1:], ["openhuman.web3_bridge_execute"])
+
+    def test_settings_reject_decimal_underflow_and_oversized_whole_strings(self):
+        from teeny_hands.x402 import settings
+
+        for key in ("X402_EXA_MAX_USD", "X402_FIRECRAWL_MAX_USD", "X402_FUND_KEEP_ETH_USD", "X402_FUND_KEEP_SOL"):
+            with self.assertRaises(settings.SettingsError, msg=key):
+                settings.check({key: "1e-999999999"})
+        for key in ("X402_FUND_COOLDOWN_MIN", "X402_TEXT_CHARS"):
+            with self.assertRaises(settings.SettingsError, msg=key):
+                settings.check({key: "1" * 5000})
