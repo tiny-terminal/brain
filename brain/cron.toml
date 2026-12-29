@@ -513,3 +513,11 @@ catch_up = true
 schedule = "30 9 * * *"
 tz = "UTC"
 command = "bin/box originals-count days=7 until=yesterday log"
+
+# Keep the cleaned X follower series current and put each new snapshot beside
+# the originals that landed since the preceding snapshot. The daily stats
+# snapshot is normally unchanged, so an hourly run appends at most one row.
+[jobs.followers-true]
+schedule = "20 * * * *"
+tz = "UTC"
+command = "bin/box followers-true record"

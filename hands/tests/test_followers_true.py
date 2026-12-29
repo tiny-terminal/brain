@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -71,6 +72,116 @@ class FollowersTrueTest(unittest.TestCase):
 
     def lines(self):
         return [json.loads(l) for l in self.state.read_text().splitlines()] if self.state.exists() else []
+
+    # --- originals beside each reading ------------------------------------------------
+
+    def add_posts(self, *posts):
+        answer = json.loads((self.dir / "pulse.json").read_text())
+        answer["x_posts"] = list(posts)
+        self.pulse(answer)
+
+    def test_originals_between_two_snapshots_are_attached_to_the_second_row(self):
+        first = self.record(333)
+        self.assertIsNone(first["originals_since_last"])
+        self.reading(334)
+        gm = {"id": "42", "kind": "post", "posted_at": "2026-12-01T12:00:00Z", "text": "gm"}
+        before = {"id": "41", "kind": "post", "posted_at": "2026-12-01T00:15:00Z", "text": "before"}
+        after = {"id": "43", "kind": "post", "posted_at": "2026-12-02T00:16:00Z", "text": "after"}
+        self.add_posts(after, gm, before)
+        code, second = self.run_tool("record")
+        self.assertEqual(code, 0, second)
+        self.assertEqual(second["originals_since_last"], [gm])
+        self.assertEqual(self.lines()[-1]["originals_since_last"], [gm])
+
+    def test_replies_never_appear_in_originals_since_last(self):
+        self.record(333)
+        self.reading(334)
+        self.add_posts({"id": "50", "kind": "reply", "posted_at": "2026-12-01T12:00:00Z", "text": "reply"},
+                       {"id": "51", "kind": "quote", "posted_at": "2026-12-01T13:00:00Z", "text": "quote"})
+        code, out = self.run_tool("record")
+        self.assertEqual(code, 0, out)
+        self.assertEqual([post["id"] for post in out["originals_since_last"]], ["51"])
+
+    def test_failed_post_read_is_null_and_the_next_window_is_not_backfilled(self):
+        self.record(333)
+        self.reading(334)
+        self.add_posts({"id": "60", "kind": "post", "posted_at": "2026-12-01T12:00:00Z", "text": "lost"})
+        (self.dir / "pulse.json").write_text("not json")
+        # Keep the follower reading valid while only the second pulse fails.
+        self.cli.write_text("""#!/bin/sh
+n=$(cat "$FAKE_DIR/calls" 2>/dev/null || echo 0)
+n=$((n+1)); echo "$n" > "$FAKE_DIR/calls"
+if [ "$n" -eq 1 ]; then cat "$FAKE_DIR/pulse.json"; else exit 1; fi
+""")
+        self.cli.chmod(0o755)
+        answer = {"status": "ok", "audience": [{"metric": "x.followers", "value": 334,
+                                                 "read_at": "2026-12-02T00:15:00Z"}]}
+        self.pulse(answer)
+        out = self.record(334)
+        self.assertIsNone(out["originals_since_last"])
+        self.cli.write_text(FAKE_CLI)
+        self.cli.chmod(0o755)
+        self.reading(335)
+        self.add_posts({"id": "60", "kind": "post", "posted_at": "2026-12-01T12:00:00Z", "text": "lost"})
+        code, out = self.run_tool("record")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["originals_since_last"], [])
+
+    def test_post_read_timeout_preserves_the_follower_row_with_null_originals(self):
+        self.record(333)
+        self.reading(334)
+        self.cli.write_text("""#!/bin/sh
+n=$(cat "$FAKE_DIR/calls" 2>/dev/null || echo 0)
+n=$((n+1)); echo "$n" > "$FAKE_DIR/calls"
+if [ "$n" -eq 1 ]; then cat "$FAKE_DIR/pulse.json"; else sleep 2; fi
+""")
+        self.cli.chmod(0o755)
+        out = self.record(334)
+        self.assertEqual(out["accepted"], 334)
+        self.assertIsNone(out["originals_since_last"])
+
+    def test_malformed_last_line_does_not_guess_an_originals_window(self):
+        self.record(333)
+        with self.state.open("a") as fh:
+            fh.write("{not json\n")
+        self.reading(334)
+        self.add_posts({"id": "70", "kind": "post", "posted_at": "2026-12-02T00:00:00Z", "text": "gm"})
+        out = self.record(334)
+        self.assertIsNone(out["originals_since_last"])
+
+    def test_unchanged_snapshot_does_not_read_posts_or_append(self):
+        self.record(333)
+        before = self.state.read_text()
+        self.cli.write_text("#!/bin/sh\nexit 1\n")
+        self.cli.chmod(0o755)
+        # read_raw still needs the same snapshot; only the second call fails.
+        self.cli.write_text("""#!/bin/sh
+n=$(cat "$FAKE_DIR/calls" 2>/dev/null || echo 0)
+n=$((n+1)); echo "$n" > "$FAKE_DIR/calls"
+if [ "$n" -eq 1 ]; then cat "$FAKE_DIR/pulse.json"; else exit 1; fi
+""")
+        self.cli.chmod(0o755)
+        code, out = self.run_tool("record")
+        self.assertEqual(code, 0)
+        self.assertEqual(out["verdict"], "unchanged")
+        self.assertNotIn("originals_since_last", out)
+        self.assertEqual(self.state.read_text(), before)
+
+    def test_stats_output_is_unchanged_by_originals(self):
+        self.record(333)
+        self.reading(334)
+        self.add_posts({"id": "80", "kind": "post", "posted_at": "2026-12-01T12:00:00Z", "text": "gm"})
+        code, out = self.run_tool("record")
+        self.assertEqual(code, 0, out)
+        code, out = self.run_tool("stats", "--days", "3650")
+        self.assertEqual(code, 0)
+        self.assertEqual(set(out), {"first", "last", "delta", "readings", "rejected", "max_step"})
+        self.assertEqual((out["first"], out["last"], out["delta"], out["readings"]), (333, 334, 1, 2))
+
+    def test_cron_schedules_hourly_record(self):
+        jobs = tomllib.loads((REPO / "brain" / "cron.toml").read_text())["jobs"]
+        self.assertEqual(jobs["followers-true"]["command"], "bin/box followers-true record")
+        self.assertEqual(jobs["followers-true"]["schedule"], "20 * * * *")
 
     # --- the filter -------------------------------------------------------------------
 

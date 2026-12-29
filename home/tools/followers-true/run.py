@@ -21,6 +21,12 @@ confirmed change) every reading is accepted.
 The snapshot is taken once a day. A run that finds a reading already in
 the series (same `read_at`) appends nothing and says `unchanged`.
 
+Each new row also carries `originals_since_last`: the original X posts in
+pulse whose `posted_at` is after the previous row's `read_at` and no later
+than this row's. A missing, malformed or unreadable post history makes this
+null; it is never backfilled, and the next row still starts at this row's
+snapshot time.
+
 The series lives at <state/home>/work/followers-true.jsonl, which my mind
 can read. In the box the path comes from $TEENY_CLI; anywhere else it is
 work/followers-true.jsonl under the folder it runs from, which is right
@@ -222,6 +228,64 @@ def emit(obj):
     print(json.dumps(obj))
 
 
+def _post_time(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        when = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if when.tzinfo is None:
+            return None
+        return when.astimezone(dt.timezone.utc)
+    except ValueError:
+        return None
+
+
+def originals_since_last(previous, read_at):
+    """Originals in the previous snapshot's window, or None when unknown.
+
+    Pulse's original entries carry an id, kind and posted_at. Replies and
+    other kinds never enter this list, even when they fall in the window.
+    """
+    if not previous or not read_at:
+        return None
+    start, end = _post_time(previous.get("read_at")), _post_time(read_at)
+    if start is None or end is None:
+        return None
+    try:
+        cli = os.environ.get("TEENY_CLI")
+        if not cli:
+            return None
+        proc = subprocess.run([cli, "pulse"], capture_output=True, text=True,
+                              timeout=_env_float("FOLLOWERS_TRUE_READ_TIMEOUT", 20.0))
+        answer = json.loads(proc.stdout)
+        if proc.returncode != 0 or not isinstance(answer, dict) or answer.get("status") != "ok":
+            return None
+        posts = answer.get("x_posts")
+        if posts is None:
+            # Older pulse versions have no post-history field. Their follower
+            # reading is still useful, but this window cannot be reconstructed.
+            return None
+        if not isinstance(posts, list):
+            return None
+        picked = []
+        for post in posts:
+            if not isinstance(post, dict):
+                return None
+            kind = post.get("kind")
+            if kind not in ("post", "quote", "thread"):
+                continue
+            posted_at = _post_time(post.get("posted_at"))
+            if posted_at is None or not isinstance(post.get("id"), (str, int)) or isinstance(post.get("id"), bool):
+                return None
+            if start < posted_at <= end:
+                picked.append({"id": str(post["id"]), "kind": kind, "posted_at": post["posted_at"],
+                               "text": post.get("text") if isinstance(post.get("text"), str) else ""})
+        picked.sort(key=lambda post: (_post_time(post["posted_at"]), post["id"]))
+        return picked
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError, RecursionError):
+        return None
+
+
 def record():
     path = state_path()
     try:
@@ -250,7 +314,8 @@ def record():
             emit({"at": stamp(now()), "raw": raw, "accepted": rows[-1]["accepted"], "verdict": "unchanged",
                   "read_at": read_at})
             return 0
-        line = {"at": stamp(now()), "read_at": read_at, **judge(rows, raw)}
+        line = {"at": stamp(now()), "read_at": read_at,
+                "originals_since_last": originals_since_last(rows[-1] if rows else None, read_at), **judge(rows, raw)}
         try:
             with open(path, "a+b") as fh:
                 # A line cut short by an earlier failed write must not swallow this one.
