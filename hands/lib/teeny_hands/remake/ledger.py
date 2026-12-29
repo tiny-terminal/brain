@@ -54,6 +54,21 @@ CREATE INDEX IF NOT EXISTS remake_studies_at ON remake_studies (at);
 
 #: Columns added since remake_studies was first made, for a table made before them.
 _COLUMNS = {"kind": "TEXT NOT NULL DEFAULT 'study'"}
+_MIN_I64 = -(1 << 63)
+_MAX_I64 = (1 << 63) - 1
+_FINISH_INT_FIELDS = frozenset({"ok", "usable", "asks", "tokens_in", "tokens_out", "cost_micro"})
+_FINISH_FIELDS = _FINISH_INT_FIELDS | frozenset({"stage", "reason"})
+_SOURCE_CODES = {"youtube": "yt", "tiktok": "tt", "instagram": "ig"}
+
+
+def _valid_i64(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and _MIN_I64 <= value <= _MAX_I64
+
+
+def _clamp_i64(value: Any) -> int | None:
+    if value is None or isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return max(_MIN_I64, min(value, _MAX_I64))
 
 
 def _db() -> sqlite3.Connection:
@@ -73,12 +88,19 @@ def seen(video_id: str) -> bool:
 
 def seen_any(video_ids: list[str]) -> set[str]:
     """Which of `video_ids` were already made (one read)."""
+    wanted = [v for v in dict.fromkeys(v for v in video_ids if isinstance(v, str) and v)]
+    if not wanted:
+        return set()
     conn = _db()
     try:
-        have = {r[0] for r in conn.execute("SELECT video_id FROM remake_sources")}
+        have: set[str] = set()
+        for start in range(0, len(wanted), 500):
+            chunk = wanted[start : start + 500]
+            marks = ", ".join("?" for _ in chunk)
+            have.update(r[0] for r in conn.execute(f"SELECT video_id FROM remake_sources WHERE video_id IN ({marks})", chunk))
+        return have
     finally:
         conn.close()
-    return have & set(video_ids)
 
 
 def mark_used(video_id: str, source: str, url: str, title: str | None = None, study_id: str | None = None) -> bool:
@@ -108,14 +130,17 @@ def used_today(conn: sqlite3.Connection | None = None, kind: str = "study") -> i
 def claim(study_id: str, model: str, limit: int, kind: str = "study") -> int | None:
     """Today's call of `kind` claimed as a `pending` row under the study
     lock, or None when the day's `limit` for that kind is used up."""
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        raise hand.HandError("study daily limit must be an integer")
     with hand.lock("remake-study", timeout=60):
         conn = _db()
         try:
-            if used_today(conn, kind) >= limit:
-                return None
-            return conn.execute(
-                "INSERT INTO remake_studies (at, study_id, model, kind, stage, ok) VALUES (?, ?, ?, ?, 'pending', 0)",
-                (iso(hand.now()), study_id, model, kind)).lastrowid
+            with hand.transaction(conn):
+                if limit <= 0 or used_today(conn, kind) >= limit:
+                    return None
+                return conn.execute(
+                    "INSERT INTO remake_studies (at, study_id, model, kind, stage, ok) VALUES (?, ?, ?, ?, 'pending', 0)",
+                    (iso(hand.now()), study_id, model, kind)).lastrowid
         finally:
             conn.close()
 
@@ -124,11 +149,24 @@ def finish(row_id: int, **fields: Any) -> None:
     """The claimed row updated with what happened (stage, ok, usable, reason,
     asks, tokens_in, tokens_out, cost_micro). A ledger that cannot be written
     loses the record, never the study."""
+    unknown = set(fields) - _FINISH_FIELDS
+    if unknown:
+        raise ValueError(f"unknown remake_studies columns: {sorted(unknown)}")
+    if not fields or not _valid_i64(row_id):
+        return
+    clean: dict[str, Any] = {}
+    for key, val in fields.items():
+        if key in _FINISH_INT_FIELDS:
+            clean[key] = _clamp_i64(val)
+        elif val is not None:
+            clean[key] = str(val)
+        else:
+            clean[key] = None
     try:
         conn = _db()
         try:
-            sets = ", ".join(f"{k} = ?" for k in fields)
-            conn.execute(f"UPDATE remake_studies SET {sets} WHERE id = ?", (*fields.values(), row_id))
+            sets = ", ".join(f"{k} = ?" for k in clean)
+            conn.execute(f"UPDATE remake_studies SET {sets} WHERE id = ?", (*clean.values(), row_id))
         finally:
             conn.close()
     except (sqlite3.Error, OSError):
@@ -137,6 +175,8 @@ def finish(row_id: int, **fields: Any) -> None:
 
 def release(row_id: int) -> None:
     """The claim given back: the study never asked the model."""
+    if not _valid_i64(row_id):
+        return
     try:
         conn = _db()
         try:
@@ -169,7 +209,8 @@ def record_use(body: Any) -> dict[str, Any]:
     if title is not None and not isinstance(title, str):
         raise hand.HandError("title is a string")
     study_id = body.get("study_id")
-    if study_id is not None and (not isinstance(study_id, str) or not _STUDY_ID.fullmatch(study_id)):
+    if study_id is not None and (not isinstance(study_id, str) or not _STUDY_ID.fullmatch(study_id)
+                                 or not study_id.startswith(f"{_SOURCE_CODES[source]}-")):
         raise hand.HandError("study_id is a study id from `study`")
     mark = {"video_id": video_id, "source": source, "url": url, "title": clean_text(title, 300) or None,
             "study_id": study_id}
