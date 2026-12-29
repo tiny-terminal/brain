@@ -467,16 +467,17 @@ def _is_owed_silence(conn: Any, mid: str, conv: str, who: str, parent: Any) -> b
     if parent and str(parent) == latest_reply_id:
         return False
     other_rows = conn.execute(
-        "SELECT post, created_at, seen_at FROM x_mentions"
-        " WHERE conversation_id = ? AND lower(author_username) = ? AND id != ?",
+        "SELECT conversation_id, post, created_at, seen_at FROM x_mentions"
+        " WHERE (conversation_id = ? OR conversation_id IS NULL) AND lower(author_username) = ? AND id != ?",
         (conv, who, mid),
     ).fetchall()
     for r in other_rows:
-        if _post_field(r[0], "inReplyToId") == latest_reply_id:
+        if _post_field(r[1], "inReplyToId") == latest_reply_id:
             return False
-        ts = _parse_ts(r[1], r[2])
-        if ts is not None and ts > latest_ts:
-            return False
+        if str(r[0] or "") == conv:
+            ts = _parse_ts(r[2], r[3])
+            if ts is not None and ts > latest_ts:
+                return False
     return True
 
 
@@ -488,9 +489,9 @@ def skip_reason(conn: Any, mention: Mapping[str, Any]) -> str | None:
     conv = str(mention.get("conversation_id") or "")
     parent = mention.get("in_reply_to") or _post_field(mention.get("post"), "inReplyToId")
     who = str(mention.get("author_username") or "").lower()
-    is_theirs = bool(who) and their_thread(conn, mid, conv, parent)
+    is_theirs = their_thread(conn, mid, conv, parent)
     now = hand.now()
-    if is_theirs:
+    if is_theirs and who:
         per_day = _int_setting(THEIR_THREAD_PER_AUTHOR_DAY)
         if per_day and their_threads_today(conn, who) >= per_day:
             return f"{DAILY_PER_ACCOUNT}: already answered @{who} in someone else's thread today"

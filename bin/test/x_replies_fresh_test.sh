@@ -10,6 +10,8 @@ mkdir -p "$scratch/secrets"
 printf 'MIND=1\n' >"$scratch/secrets/teeny.env"
 
 PYTHONPATH="$repo/bin/lib:$repo/hands/lib" TEENY_ROOT="$scratch" TEENY_NOW=1795000000 python3 - <<'PY'
+import contextlib
+import io
 import json
 import os
 import sqlite3
@@ -121,24 +123,42 @@ add_mention("103", "alice", "100", NOW - 200 * 60, in_reply_to="99", created_at=
 got = [m["id"] for m in x_replies.waiting(limit=5)]
 cases.append(("bad_cand_ts_falls_back", got == ["103"] and marks == [], f"got={got} marks={marks}"))
 
-# 7. missing conversation_id skips neither new check
+# 7. missing conversation_id falls back; missing author still gets stale_thread
 reset()
 res = x_replies.skip_reason(conn, {"id": "301", "author_username": "alice", "conversation_id": None, "in_reply_to": "99", "created_at": ts_iso(NOW - 200 * 60)})
-cases.append(("missing_conv_id_falls_back", res is None, f"res={res}"))
+add_mention("100", "rooter", "100", NOW - 25 * 3600, status="skipped")
+res_no_who = x_replies.skip_reason(conn, {"id": "302", "author_username": "", "conversation_id": "100", "in_reply_to": "99", "created_at": ts_iso(NOW - 200 * 60)})
+cases.append(("missing_conv_and_missing_who", res is None and res_no_who == "stale_thread", f"res={res} res_no_who={res_no_who}"))
 
-# 8. ledger error logs warning and falls back without crash
+# 8. direct answer with NULL conversation_id clears owed_silence
+reset()
+add_mention("210", "bob", "210", NOW - 2 * 86400, in_reply_to="209", status="replied")
+add_reply("210", "960", NOW - 2 * 86400 + 30)
+add_mention("211", "bob", None, NOW - 60, in_reply_to="960", status="replied")
+add_mention("212", "bob", "210", NOW - 10, in_reply_to="209")
+got = [m["id"] for m in x_replies.waiting(limit=5)]
+cases.append(("null_conv_direct_answer_clears_owed", got == ["212"], f"got={got}"))
+
+# 9. ledger error executes query, logs warning, and falls back without crash
 class BrokenConn:
+    def __init__(self):
+        self.queries = 0
+
     def execute(self, sql, params=()):
         if "FROM x_posts" in sql or "FROM x_mentions" in sql or "FROM x_replies" in sql:
+            self.queries += 1
             raise sqlite3.OperationalError("boom")
         return conn.execute(sql, params)
 
-res_err = x_replies.skip_reason(BrokenConn(), {"id": "401", "author_username": "alice", "conversation_id": None, "created_at": ts_iso(NOW - 60)})
-res_err2 = x_replies.skip_reason(
-    type("C", (), {"execute": lambda *a, **kw: (_ for _ in ()).throw(sqlite3.OperationalError("boom"))})(),
-    {"id": "402", "author_username": "", "conversation_id": "400", "created_at": ts_iso(NOW - 200 * 60)},
-)
-cases.append(("ledger_error_no_crash", res_err is None and res_err2 is None, f"res_err={res_err} res_err2={res_err2}"))
+broken = BrokenConn()
+err_buf = io.StringIO()
+with contextlib.redirect_stderr(err_buf):
+    res_err = x_replies.skip_reason(broken, {"id": "401", "author_username": "alice", "conversation_id": "400", "created_at": ts_iso(NOW - 60)})
+cases.append((
+    "ledger_error_logs_and_falls_back",
+    res_err is None and broken.queries > 0 and "conversation skip rules unavailable" in err_buf.getvalue(),
+    f"res_err={res_err} queries={broken.queries} stderr={err_buf.getvalue()!r}",
+))
 
 failed = 0
 for name, ok, info in cases:

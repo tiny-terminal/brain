@@ -6,6 +6,8 @@ The case behind it, 2026-11-28: the mind answered "why do you always call me
 Ricky, Teeny ? it's Tri…" from a 90-character excerpt, without the rest of
 the sentence or the reply it had sent the same person the day before."""
 
+import contextlib
+import io
 import json
 import os
 import sys
@@ -769,17 +771,39 @@ class FreshAndSilenceRules(ReplyRules):
         self.conn.execute("UPDATE x_mentions SET status = 'offered', created_at = 'not-a-timestamp' WHERE id = '102'")
         self.conn.commit()
         self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["102"])
+        self.conn.execute("UPDATE x_mentions SET status = 'skipped' WHERE id = '102'")
+
+        self.assertEqual(x_replies.skip_reason(
+            self.conn, {"id": "500", "author_username": "", "conversation_id": "100", "in_reply_to": "99",
+                        "seen_at": NOW - 200 * 60}), "stale_thread")
+
+        self.sent(210, 910, NOW - 2 * 86400, who="bob", conv="210")
+        self.mention(211, "@tinyterminal_ yep", who="bob", conv=None, status="replied", in_reply_to="910",
+                     at=NOW - 60, posted=NOW - 60)
+        self.mention(212, "@tinyterminal_ follow-up", who="bob", conv="210", at=NOW - 10, in_reply_to="209",
+                     posted=NOW - 10)
+        self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["212"])
 
         self.assertIsNone(x_replies.skip_reason(
             self.conn, {"id": "501", "author_username": "alice", "conversation_id": None, "in_reply_to": "99",
                         "seen_at": NOW - 200 * 60}))
 
         class Broken:
+            def __init__(self):
+                self.queries = 0
+
             def execute(self, sql, params=()):
+                self.queries += 1
                 raise RuntimeError("db error")
 
-        self.assertIsNone(x_replies.skip_reason(
-            Broken(), {"id": "502", "author_username": "", "conversation_id": "500", "seen_at": NOW - 200 * 60}))
+        broken = Broken()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            res = x_replies.skip_reason(
+                broken, {"id": "502", "author_username": "alice", "conversation_id": "500", "seen_at": NOW - 200 * 60})
+        self.assertIsNone(res)
+        self.assertGreater(broken.queries, 0)
+        self.assertIn("conversation skip rules unavailable", err.getvalue())
 
 
 if __name__ == "__main__":
