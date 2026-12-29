@@ -38,6 +38,7 @@ model on the other side would read it.
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import Any, Mapping
 
 from .. import hand
@@ -57,6 +58,7 @@ ALL_MERGES_PER_DAY = 12
 ALL_SELF_MERGES_PER_DAY = 12
 ALL_MAX_PER_DAY = 48
 MERGE_METHODS = ("merge", "squash", "rebase")
+_HEAD_SHA = re.compile(r"\A[0-9a-f]{40}\Z")
 
 _HEADLINES = {
     "blocked": "blocked: the babysitter will not merge this, approved or not.",
@@ -77,17 +79,32 @@ def _body(body: Any, required: tuple[str, ...], optional: tuple[str, ...] = ()) 
     for key in required:
         if key not in body:
             raise hand.HandError(f'"{key}" is required')
+    if "repo" in required and not isinstance(body.get("repo"), str):
+        raise hand.HandError('"repo" must be OWNER/REPO')
     number = body.get("number")
     if "number" in required and (isinstance(number, bool) or not isinstance(number, int) or number < 1):
         raise hand.HandError('"number" must be a pull request number')
     return dict(body)
 
 
+def _pr_number(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise hand.HandError('"number" must be a pull request number')
+    return value
+
+
+def _findings(result: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    raw = result.get("findings")
+    if not isinstance(raw, (list, tuple)):
+        return []
+    return [f for f in raw if isinstance(f, Mapping) and isinstance(f.get("rule"), str) and f["rule"]]
+
+
 # --- what the audit says, as labels and words -----------------------------------------------
 
 
 def labels_for(result: Mapping[str, Any]) -> list[str]:
-    rules = {str(f["rule"]) for f in result.get("findings", [])}
+    rules = {str(f["rule"]) for f in _findings(result)}
     labels = [LABEL_PREFIX + str(result["verdict"]).replace("_", "-")]
     if result.get("injections"):
         labels.append("prompt-injection")
@@ -107,7 +124,7 @@ def hold_regressed(result: Mapping[str, Any], api: PullsApi) -> Json | None:
     or not triage (BABYSIT) is on. None when there is nothing to hold."""
     if not evalgate.regressed(dict(result)):
         return None
-    repo, number, sha = str(result["repo"]), int(result["number"]), result.get("head_sha")
+    repo, number, sha = str(result["repo"]), _pr_number(result.get("number")), result.get("head_sha")
     out: Json = {"repo": repo, "number": number, "held": "eval_regressed"}
     if hand.dry_run():
         return {**out, "dry_run": True}
@@ -137,21 +154,24 @@ def report(result: Mapping[str, Any]) -> str:
     elif result.get("self_merge"):
         lines.append(f"no person approved this head: Teeny's evolve pull request, `{policy.EVAL_CONTEXT}` passed "
                      "at this head and nothing else is flagged (`BABYSIT_SELF_MERGE`, the `self-merge` rung, L5)")
-    if result.get("approved_by"):
-        lines.append("approved at this head by " + ", ".join(f"`{who}`" for who in result["approved_by"]))
-    findings = [f for f in result.get("findings", []) if f.get("severity") != "note"]
-    notes = [f for f in result.get("findings", []) if f.get("severity") == "note"]
+    approved = result.get("approved_by")
+    approvers = [who for who in approved if isinstance(who, str) and who] if isinstance(approved, (list, tuple)) else []
+    if approvers:
+        lines.append("approved at this head by " + ", ".join(f"`{who}`" for who in approvers))
+    all_findings = _findings(result)
+    findings = [f for f in all_findings if f.get("severity") != "note"]
+    notes = [f for f in all_findings if f.get("severity") == "note"]
     if findings:
         lines += ["", "| severity | rule | where |", "|---|---|---|"]
         for f in findings:
-            lines.append(f"| {f['severity']} | `{f['rule']}` | `{f['where']}` |")
+            lines.append(f"| {f.get('severity') or 'unknown'} | `{f['rule']}` | `{f.get('where') or '?'}` |")
     if notes:
         lines += ["", "notes: " + ", ".join(f"`{f['rule']}`" for f in notes)]
     if result.get("injections"):
         lines += ["", f"{result['injections']} prompt-injection pattern(s) found and logged. "
                       "the babysitter does not quote them; an operator reads the pull request itself."]
     lines += ["", "_automated audit by hands/babysit: code reads it, code merges it, by rules only the operator changes._"]
-    return "\n".join(lines)
+    return "\n".join(lines).encode("utf-8", "replace").decode("utf-8").encode("utf-8", "replace").decode("utf-8")
 
 
 # --- triage -----------------------------------------------------------------------------------
@@ -164,12 +184,13 @@ def _switch(name: str, what: str) -> None:
 
 def triage_result(result: Mapping[str, Any], api: PullsApi) -> Json:
     """Labels and the comment for an audit already made."""
-    repo, number, sha = str(result["repo"]), int(result["number"]), result.get("head_sha")
+    repo, number, sha = str(result["repo"]), _pr_number(result.get("number")), result.get("head_sha")
     if result.get("verdict") == "closed":
         return {"repo": repo, "number": number, "skipped": "closed"}
     owner, name, _ = policy.watched(repo)
     want = labels_for(result)
-    have = [str(label) for label in result.get("labels", [])]
+    raw_labels = result.get("labels")
+    have = [label for label in raw_labels if isinstance(label, str) and label] if isinstance(raw_labels, (list, tuple)) else []
     stale = [label for label in have if label.startswith(LABEL_PREFIX) and label not in want]
     add = [label for label in want if label not in have]
     key = f"{sha}:{result['verdict']}"
@@ -187,7 +208,7 @@ def triage_result(result: Mapping[str, Any], api: PullsApi) -> Json:
     out.update(labelled=add, unlabelled=stale)
     if not commented:
         text = report(result)
-        held_key = f"{key}:{hashlib.sha256(text.encode()).hexdigest()[:16]}"
+        held_key = f"{key}:{hashlib.sha256(text.encode('utf-8', 'replace')).hexdigest()[:16]}"
         if ledger.acted("comment_held", repo, number, held_key):
             # The guard said no to these words at this head already, and its
             # hold waits for the operator: asking again only adds a hold.
@@ -200,8 +221,9 @@ def triage_result(result: Mapping[str, Any], api: PullsApi) -> Json:
                 ledger.record_action("comment_held", repo, number, held_key, reason=refused.reason,
                                      hold_id=refused.detail.get("hold_id"), category=refused.detail.get("category"))
             raise
-        ledger.record_action("comment", repo, number, key, url=posted.get("html_url"))
-        out["commented"] = posted.get("html_url")
+        url = posted.get("html_url") if isinstance(posted, Mapping) else None
+        ledger.record_action("comment", repo, number, key, url=url)
+        out["commented"] = url
     return out
 
 
@@ -240,8 +262,8 @@ def self_merges_per_day() -> int:
 def merge(body: Any, api: PullsApi | None = None) -> Json:
     body = _body(body, ("repo", "number", "head_sha"))
     owner, name, repo = policy.watched(str(body["repo"]))
-    number, sha = int(body["number"]), body["head_sha"]
-    if not isinstance(sha, str) or len(sha) != 40:
+    number, sha = _pr_number(body["number"]), body["head_sha"]
+    if not isinstance(sha, str) or not _HEAD_SHA.fullmatch(sha):
         raise hand.HandError('"head_sha" must be the full 40-character head the caller audited')
     _switch("BABYSIT_MERGE", "merging")
     method = (hand.setting("BABYSIT_MERGE_METHOD", "merge") or "merge").lower()
@@ -273,6 +295,7 @@ def merge(body: Any, api: PullsApi | None = None) -> Json:
             return {"dry_run": True, "would_merge": repo, "number": number, "head_sha": sha, "method": method,
                     "approved_by": result["approved_by"], "self_merge": self_merge, "would_deploy": self_merge}
         merged = api.merge(owner, name, number, sha, method)
+        merged = merged if isinstance(merged, Mapping) else {}
         if merged.get("merged"):
             ledger.record_action("self_merge" if self_merge else "merge", repo, number, sha,
                                  merge_sha=merged.get("sha"), method=method, approved_by=result["approved_by"],
@@ -292,6 +315,8 @@ def sweep(max_results: int = 20, api: PullsApi | None = None) -> Json:
     pull request's error does not stop the rest. Then the pending deploy of
     a self-merge, last of all: its restart ends this process's container,
     and every row is written by then."""
+    if isinstance(max_results, bool) or not isinstance(max_results, int) or max_results < 1:
+        raise hand.HandError('"max_results" must be a positive integer')
     api = api or PullsApi()
     # The last deploy judged first (BABYSIT_SELF_MERGE_ALL; rollback.py), so a
     # bad one holds this run's merges of what it changed.
