@@ -14,7 +14,7 @@ owned by an account Teeny's token cannot act as).
 
 from __future__ import annotations
 
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from .client import GitHubError, split_repo
 
@@ -27,32 +27,45 @@ def can_administer(api: Any, repo: str) -> bool | None:
     None when the question could not be asked."""
     owner, name = split_repo(repo)
     try:
-        api.call("GET", _PROBE.format(owner=owner, name=name))
+        got = api.call("GET", _PROBE.format(owner=owner, name=name))
     except GitHubError as exc:
-        # GitHub answers 403 (and 429) for a spent rate limit too, which says
-        # nothing about what the token may do.
-        if exc.status == 429 or "rate limit" in str(exc).lower():
+        # GitHub answers 403 (and 429) for a spent rate limit or abuse
+        # detection block too, which says nothing about what the token may do.
+        msg = str(exc).lower()
+        if exc.status == 429 or "rate limit" in msg or "abuse detection" in msg:
             return None
         return False if exc.status in (401, 403, 404) else None
-    return True
+    return True if isinstance(got, Mapping) else None
 
 
 def check(api: Any, repos: Iterable[str]) -> tuple[str, str]:
     """(`ok` | `warn`, why) over every repository the babysitter merges into."""
-    repos = list(repos)
-    if not repos:
+    if isinstance(repos, (str, bytes, bytearray)):
+        raise TypeError("repos must be an iterable of OWNER/REPO strings, not a bare string")
+    unique: list[str] = []
+    seen: set[tuple[str, str]] = set()
+    for raw in repos:
+        owner, name = split_repo(raw)
+        key = (owner.lower(), name.lower())
+        if key not in seen:
+            seen.add(key)
+            unique.append(f"{owner}/{name}")
+    if not unique:
         return "ok", "no repository is watched: nothing to administer"
     admin, unknown = [], []
-    for repo in repos:
+    for repo in unique:
         got = can_administer(api, repo)
         if got:
             admin.append(repo)
         elif got is None:
             unknown.append(repo)
     if admin:
-        return "warn", (f"Teeny's token can administer {', '.join(admin)}: it could edit the ruleset that makes "
-                        "the frozen check binding. Use a fine-grained token without Administration or Workflows, "
-                        "on a repository Teeny's account does not own (docs/roadmap.md, G5)")
+        message = (f"Teeny's token can administer {', '.join(admin)}: it could edit the ruleset that makes "
+                   "the frozen check binding. Use a fine-grained token without Administration or Workflows, "
+                   "on a repository Teeny's account does not own (docs/roadmap.md, G5)")
+        if unknown:
+            message += f"; could not ask GitHub about {', '.join(unknown)}"
+        return "warn", message
     if unknown:
         return "warn", f"could not ask GitHub about {', '.join(unknown)}"
-    return "ok", f"the token cannot administer {', '.join(repos)}"
+    return "ok", f"the token cannot administer {', '.join(unique)}"
