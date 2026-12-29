@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from urllib.parse import quote, unquote
 from typing import Any
 
 from .. import hand
@@ -19,10 +20,11 @@ MAX_ANSWER = 256 * 1024
 _PATH_BREAK = re.compile(r"[/_.~-]+")
 
 
-def _service(name: str) -> services.Service:
+def _service(name: Any) -> services.Service:
     listed = services.configured()
-    if name not in listed:
-        raise hand.Refused(f"no service {name[:40]!r} in evals/services.toml; the services are "
+    if not isinstance(name, str) or name not in listed:
+        shown = name[:40] if isinstance(name, str) else repr(name)[:40]
+        raise hand.Refused(f"no service {shown!r} in evals/services.toml; the services are "
                            f"{', '.join(sorted(listed)) or 'none'}", rule="service")
     return listed[name]
 
@@ -46,8 +48,11 @@ def _send(svc: services.Service, call: request.Call, key: str) -> Json:
             raise hand.Refused(message, rule="rate_limited", status=429, retry_after=exc.retry_after) from None
         raise hand.HandError(message, status=exc.status) from None
     text = json.dumps(parsed, ensure_ascii=False)
-    if key in text:
-        raise hand.Refused(f"{svc.name}'s answer carries the key; it is not passed on", rule="key")
+    if key:
+        escaped_key = json.dumps(key, ensure_ascii=False)[1:-1]
+        quoted_key = quote(key, safe="")
+        if key in text or (escaped_key and escaped_key in text) or (quoted_key and quoted_key in text):
+            raise hand.Refused(f"{svc.name}'s answer carries the key; it is not passed on", rule="key")
     size = len(text.encode())
     if size > MAX_ANSWER:
         raise hand.Refused(f"{svc.name} answered {size} bytes of JSON; at most 256 KiB is passed on. Ask for "
@@ -72,8 +77,13 @@ def guard(svc: services.Service, call: request.Call) -> None:
     context = {"service": svc.name, "method": call.method, "path": call.path, "surface": svc.surface,
                "post_kind": "call"}
     words = " ".join(word for word in _PATH_BREAK.split(call.path) if word)
+    decoded_path = unquote(unquote(call.path))
+    decoded_words = " ".join(word for word in _PATH_BREAK.split(decoded_path) if word)
+    path_checks = [("the path", words)]
+    if decoded_words and decoded_words != words:
+        path_checks.append(("the path", decoded_words))
     said = "\n".join(text for text in call.texts if text)
-    for what, text in (("the path", words), ("it", said)):
+    for what, text in (*path_checks, ("it", said)):
         if not text:
             continue
         result = gate.gate_outbound(text, dict(context))
