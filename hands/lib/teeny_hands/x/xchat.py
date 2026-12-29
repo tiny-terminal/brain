@@ -25,12 +25,14 @@ and its tests, run without it; a test hands `Session` a stand-in.
 from __future__ import annotations
 
 import base64
+import re
 from typing import Any, Callable, Mapping, Sequence
 
 from .. import hand
 
 KEY_FILE = "xchat.env"
 PUBLIC_KEY_FIELDS = "public_key_version,public_key,signing_public_key,identity_public_key_signature"
+_SAFE_PATH_ID = re.compile(r"^[A-Za-z0-9_-]+\Z")
 
 Json = dict[str, Any]
 
@@ -38,9 +40,11 @@ Json = dict[str, Any]
 def _key_file() -> Mapping[str, str]:
     path = hand.secrets_dir() / KEY_FILE
     try:
-        return hand._parse_env_file(path.read_text())
+        return hand._parse_env_file(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
+    except (OSError, UnicodeDecodeError):
+        raise hand.HandError("secrets/xchat.env could not be read") from None
 
 
 def configured() -> bool:
@@ -89,17 +93,20 @@ class Session:
         blob, version = values.get("XCHAT_KEYS_B64"), values.get("XCHAT_SIGNING_KEY_VERSION")
         if not blob or not version:
             raise hand.HandError("XCHAT_KEYS_B64 and XCHAT_SIGNING_KEY_VERSION are not set in secrets/xchat.env")
+        keys = bytearray()
         try:
-            keys = bytearray(base64.b64decode(blob, validate=True))
-        except ValueError:
-            raise hand.HandError("XCHAT_KEYS_B64 in secrets/xchat.env is not base64") from None
-        chat = sdk.Chat()
-        try:
-            chat.import_keys(sdk.ImportKeysParams(bytes(keys), signing_key_version=version))
-        except Exception:  # noqa: BLE001 - the SDK's error could describe the keys
-            raise hand.HandError("the XChat keys in secrets/xchat.env would not import") from None
+            try:
+                keys = bytearray(base64.b64decode(blob, validate=True))
+            except ValueError:
+                raise hand.HandError("XCHAT_KEYS_B64 in secrets/xchat.env is not base64") from None
+            try:
+                chat = sdk.Chat()
+                chat.import_keys(sdk.ImportKeysParams(bytes(keys), signing_key_version=version))
+            except Exception:  # noqa: BLE001 - the SDK's error could describe the keys
+                raise hand.HandError("the XChat keys in secrets/xchat.env would not import") from None
         finally:
-            keys[:] = b"\x00" * len(keys)
+            if keys:
+                keys[:] = b"\x00" * len(keys)
         chat.set_identity(sdk.SetIdentityParams(self.me_id, version))
         chat.set_resolve_public_keys(lambda ids: dict(fetch_public_keys([str(i) for i in ids])))
         chat.set_reject_unverified(True)
@@ -118,6 +125,8 @@ class Session:
         `conversation_key_change_event`); they go first, so each message's key
         is known. Key changes, receipts and anything that did not decrypt or
         verify are left out."""
+        if isinstance(key_events, (str, bytes)) or isinstance(encoded_events, (str, bytes)):
+            raise hand.HandError("XChat event batches must be sequences of event strings, not a bare string")
         events = [e for e in (*key_events, *encoded_events) if isinstance(e, str) and e]
         if not events:
             return []
@@ -125,31 +134,43 @@ class Session:
             result = self._chat.decrypt_events(self._params("DecryptEventsParams", events))
         except Exception as exc:  # noqa: BLE001 - never pass the SDK's text on
             raise hand.HandError(f"the XChat events would not decrypt ({type(exc).__name__})") from None
+        raw_events = result.get("events") if isinstance(result, Mapping) else None
         out = []
-        for item in (result or {}).get("events") or []:
+        for item in raw_events if isinstance(raw_events, list) else []:
             event = item.get("event") if isinstance(item, Mapping) else None
             if not isinstance(event, Mapping) or event.get("type") != "Message" or event.get("verified") is not True:
+                continue
+            raw_id = event.get("id")
+            raw_cid = event.get("conversation_id")
+            raw_sender = event.get("sender_id")
+            if raw_id is None or raw_cid is None or raw_sender is None or isinstance(raw_id, bool):
+                continue
+            msg_id, conv_id, sender_id = str(raw_id).strip(), str(raw_cid).strip(), str(raw_sender).strip()
+            if not msg_id or not conv_id or not sender_id:
                 continue
             content = event.get("content")
             text = content.get("text") if isinstance(content, Mapping) else None
             if not isinstance(text, str) or not text.strip():
                 continue  # a picture or a sticker alone: nothing to read yet
+            seq = str(event.get("sequence_id") or "")
             out.append({
-                "id": str(event.get("id")),
-                "sequence_id": str(event.get("sequence_id") or ""),
-                "conversation_id": str(event.get("conversation_id") or ""),
-                "sender_id": str(event.get("sender_id") or ""),
+                "id": msg_id,
+                "sequence_id": seq,
+                "conversation_id": conv_id,
+                "sender_id": sender_id,
                 "created_at_msec": event.get("created_at_msec"),
                 "text": text,
                 "encoded": item.get("original_b64"),
             })
-        out.sort(key=lambda m: int(m["sequence_id"]) if m["sequence_id"].isdigit() else 0)
+        out.sort(key=lambda m: int(m["sequence_id"]) if m["sequence_id"].isascii() and m["sequence_id"].isdigit() else 0)
         return out
 
     def reply(self, conversation_id: str, text: str, reply_to: str | None, key_events: Sequence[str]) -> Json:
         """The body of `POST /2/chat/conversations/{id}/messages` for `text`,
         a reply quoting the event `reply_to` (its encoded form) when given.
         The SDK mints the message id; a retry must resend this same body."""
+        if isinstance(key_events, (str, bytes)):
+            raise hand.HandError("XChat key_events must be a sequence of event strings")
         try:
             if reply_to:
                 payload = self._chat.encrypt_reply(self._params(
@@ -168,4 +189,9 @@ class Session:
 
 def path_id(conversation_id: str) -> str:
     """A conversation id as the API's path takes it (`a:b` is written `a-b`)."""
-    return str(conversation_id).replace(":", "-")
+    cleaned = str(conversation_id).strip().replace(":", "-")
+    if not cleaned:
+        return ""
+    if not _SAFE_PATH_ID.fullmatch(cleaned):
+        raise hand.HandError("invalid XChat conversation id")
+    return cleaned
