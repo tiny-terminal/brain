@@ -50,14 +50,23 @@ POOL = 40
 _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
 #: An email address: scrub takes URLs, IP addresses and key-like strings,
 #: but an email is an address too and must not leave the hand.
-_EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+_URL = re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
+_EMAIL = re.compile(r"(?<![\w.%+-])[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
 #: An IPv6 literal: scrub takes out a dotted-quad host, but a coloned
 #: address sailed through verbatim. Full form is eight hex groups; the
 #: compressed form must hold "::" with hex on at least one side, so a clock
 #: time (12:34:56) or a scope separator (std::vector) never matches.
-_IPV6 = re.compile(r"\b(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}\b"
-                   r"|\b(?:[0-9A-Fa-f]{1,4}:)*[0-9A-Fa-f]{1,4}::(?:[0-9A-Fa-f]{1,4}:)*[0-9A-Fa-f]{0,4}(?![0-9A-Za-z])"
-                   r"|(?<![0-9A-Za-z_])::[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*\b")
+_IPV6_BODY = (r"(?:\b(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}\b"
+              r"|\b(?:[0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{1,4}::(?:[0-9A-Fa-f]{1,4}:){0,5}[0-9A-Fa-f]{0,4}(?![0-9A-Za-z])"
+              r"|(?<![0-9A-Za-z_])::[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,6}\b)")
+_IPV6 = re.compile(_IPV6_BODY)
+#: An IPv6 literal with an RFC 6874 zone identifier (e.g. fe80::1%eth0):
+#: scrub eats the bare address first and leaves "%eth0" behind, so take the
+#: zoned literal out before scrub runs (leaving URL brackets untouched).
+_IPV6_EMBEDDED_BODY = (r"(?:(?:[0-9A-Fa-f]{1,4}:){6}"
+                       r"|\b(?:[0-9A-Fa-f]{1,4}:){0,4}[0-9A-Fa-f]{1,4}::(?:[0-9A-Fa-f]{1,4}:){0,4}"
+                       r"|(?<![0-9A-Za-z_])::(?:[0-9A-Fa-f]{1,4}:){0,5})(?:\d{1,3}\.){3}\d{1,3}")
+_IPV6_ZONED = re.compile(r"(?<!://\[)(?:" + _IPV6_EMBEDDED_BODY + r"|" + _IPV6_BODY + r")%[0-9A-Za-z_-]+(?:\.[0-9A-Za-z_-]+)*")
 #: An IPv6 literal with an embedded dotted quad (RFC 4291 section 2.2):
 #: six hex groups then a dotted quad. scrub eats the quad first, so _IPV6
 #: never sees the whole address and the six groups leak; take it out
@@ -82,16 +91,22 @@ class _Text(html.parser.HTMLParser):
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
         self._skip = 0
+        self._a_stack: list[bool] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == "br":
             self.parts.append("\n")
-        elif tag == "a" and "quotelink" in (dict(attrs).get("class") or ""):
-            self._skip += 1
+        elif tag == "a":
+            classes = (dict(attrs).get("class") or "").lower().split()
+            is_quote = "quotelink" in classes
+            self._a_stack.append(is_quote)
+            if is_quote:
+                self._skip += 1
 
     def handle_endtag(self, tag: str) -> None:
-        if tag == "a" and self._skip:
-            self._skip -= 1
+        if tag == "a" and self._a_stack:
+            if self._a_stack.pop():
+                self._skip -= 1
 
     def handle_data(self, data: str) -> None:
         if not self._skip:
@@ -107,7 +122,7 @@ def plain(value: Any) -> str:
     parser.feed(value)
     parser.close()
     text = _REPLY_LINK.sub("", "".join(parser.parts))
-    lines = [_IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", line), 10_000))) for line in text.split("\n")]
+    lines = [_IPV6.sub("[host]", _EMAIL.sub("[address]", scrub(_EMBEDDED.sub("[host]", _IPV6_ZONED.sub("[host]", _EMAIL.sub("[address]", _URL.sub("[url]", line)))), 10_000))) for line in text.split("\n")]
     out: list[str] = []
     for line in lines:
         if line or (out and out[-1]):
@@ -229,7 +244,7 @@ def catalog(board: Any, max_results: int, api: RestApi | None = None) -> Json:
     dropped = Dropped()
     shaped = [s for s in (_shape(name, t, dropped) for t in raw_catalog(name, api)) if s]
     shaped.sort(key=lambda s: -s["replies"])
-    return {"board": name, "threads": shaped[:max_results], "dropped": dropped.json(), "untrusted": True}
+    return {"board": name, "threads": shaped[:max(0, max_results)], "dropped": dropped.json(), "untrusted": True}
 
 
 def thread(board: Any, no: Any, max_posts: int, api: RestApi | None = None) -> Json:
@@ -254,7 +269,8 @@ def thread(board: Any, no: Any, max_posts: int, api: RestApi | None = None) -> J
         if not clean(f"{subject}\n{text}"):
             dropped.screened += 1
             continue
-        entry: Json = {"no": post.get("no"), "op": post.get("resto") == 0}
+        resto = post.get("resto")
+        entry: Json = {"no": post.get("no"), "op": not isinstance(resto, bool) and resto == 0}
         if subject:
             entry["subject"] = subject
         entry["text"] = text
@@ -293,7 +309,7 @@ def sparks(boards_value: str | None, max_results: int, seed: str | None = None, 
             continue
         shaped = [s for s in (_shape(name, t, dropped) for t in threads) if s]
         shaped.sort(key=lambda s: -s["replies"])
-        pool.extend(shaped[:per_board])
+        pool.extend(shaped[:max(0, per_board)])
     if not pool and unavailable:
         raise hand.HandError("no board could be read: " + "; ".join(unavailable))
     picked: list[Json] = []
