@@ -13,6 +13,7 @@ python3 -I repo/home/tools/post-queue/run.py next
 python3 -I repo/home/tools/post-queue/run.py refused <id> gap|cap|voice|other
 python3 -I repo/home/tools/post-queue/run.py sent <id>
 python3 -I repo/home/tools/post-queue/run.py stats --days 7
+python3 -I repo/home/tools/post-queue/run.py status
 
 # Optional metadata; old positional commands and queue rows still work:
 python3 -I repo/home/tools/post-queue/run.py add notes/release.md 0 2026-12-05T00:00:00Z --kind release --ready 2026-12-04T00:00:00Z
@@ -57,9 +58,16 @@ shell and the tests.
   Legacy entries without events still load. `--since` retains the old
   status-count view for entries added since then.
 
+- `status` expires past-due entries, leaves the queue untouched otherwise,
+  and prints (and writes to `state/home/work/post-queue-status.json`) queue
+  depth, counts by state, oldest due age in hours, the `next` pick without
+  consuming it, and whether each entry's reference resolves to a file under
+  `state/home/`.
+
 The queue file is `work/post-queue.jsonl` in my home folder
 (`<state/home>/work/post-queue.jsonl` when run through the box), or the
 path in `--queue` / `POST_QUEUE_FILE`.
 
 Times are ISO 8601 UTC (`2026-12-03T06:00:00Z`). Exit 0 on success, 1 on
-a usage error, 2 when the queue file cannot be read.
+a usage error, 2 when the queue file cannot be read or is malformed, 3 when
+`status` cannot write its work file.

@@ -10,6 +10,7 @@ goes through the existing broker, guard, posting rules and caps.
     python3 run.py refused <id> [--reason gap|cap|voice|other]
     python3 run.py sent <id>
     python3 run.py stats [--since <time> | --days N]
+    python3 run.py status [--now <time>]
 
 `add` also accepts `--kind release|show|news|thought` (default `thought`),
 `--ready <time>` and `--expires <time>`. Old positional arguments and old
@@ -51,8 +52,15 @@ Rules (issue #839):
   events after a no-slot carry, and `longest_ready_to_posted_seconds` is
   the longest completed wait. Legacy entries without events still load.
 
+- `status` reports queue depth, counts per state (`due`, `queued`, `waiting`,
+  `needs-rewrite`, `parked`, `refused`, `sent`, `expired`), oldest due age in
+  hours, the `next` pick without consuming it, and how many draft references
+  fail to resolve inside `state/home/`. It writes the same JSON to
+  `state/home/work/post-queue-status.json`.
+
 Exit codes: 0 on success, 1 on a usage error (unknown id, bad reason, bad
-time), 2 when the queue file cannot be read.
+time), 2 when the queue file cannot be read or is malformed, 3 when `status`
+cannot write its work file.
 """
 import contextlib
 import datetime
@@ -69,6 +77,9 @@ REASONS = ("gap", "cap", "voice", "other")
 KINDS = ("release", "show", "news", "thought")
 RESULTS = ("posted", "carried", "expired", "refused")
 ACTIVE_STATUSES = ("queued", "waiting")
+STATUS_WORK_NAME = "post-queue-status.json"
+STATUS_STATES = ("due", "queued", "waiting", "needs-rewrite", "parked", "refused", "sent", "expired")
+DEPTH_EXCLUDED_STATES = ("sent", "expired", "parked")
 
 
 def parse_time(text):
@@ -106,6 +117,73 @@ def default_queue_path():
     else:
         base = "work"
     return os.path.join(base, "post-queue.jsonl")
+
+
+def mind_home_dir(queue_path):
+    """The mind's home directory (`state/home/`) used to resolve draft refs."""
+    cli = os.environ.get("TEENY_CLI")
+    if cli:
+        return os.path.normpath(os.path.join(os.path.dirname(cli), ".."))
+    qdir = os.path.dirname(os.path.abspath(queue_path))
+    if os.path.basename(qdir) == "work":
+        return os.path.dirname(qdir)
+    return qdir
+
+
+def status_work_path(queue_path):
+    """Where `status` writes post-queue-status.json (`state/home/work/`)."""
+    cli = os.environ.get("TEENY_CLI")
+    if cli:
+        base = os.path.normpath(os.path.join(os.path.dirname(cli), "..", "work"))
+    else:
+        base = os.path.dirname(os.path.abspath(queue_path))
+    return os.path.join(base, STATUS_WORK_NAME)
+
+
+def ref_resolves(ref, home_dir):
+    """True when `ref` names an existing regular file strictly inside `home_dir`.
+    Never traverses or reads outside `home_dir`."""
+    if not isinstance(ref, str) or not ref.strip() or "\x00" in ref:
+        return False
+    if ref.startswith(("/", "\\")) or os.path.isabs(ref):
+        return False
+    if os.path.splitdrive(ref)[0]:
+        return False
+    raw_parts = ref.replace("\\", "/").split("/")
+    if any(part == ".." for part in raw_parts):
+        return False
+    parts = [part for part in raw_parts if part and part != "."]
+    if not parts:
+        return False
+    try:
+        home_real = os.path.realpath(home_dir)
+        cur = home_real
+        for part in parts:
+            cur = os.path.join(cur, part)
+            if os.path.islink(cur):
+                target = os.path.realpath(cur)
+                if os.path.commonpath([home_real, target]) != home_real or target == home_real:
+                    return False
+        final = os.path.realpath(cur)
+        if os.path.commonpath([home_real, final]) != home_real or final == home_real:
+            return False
+        return os.path.isfile(final)
+    except (OSError, ValueError):
+        return False
+
+
+def _write_status_file(path, payload):
+    parent = os.path.dirname(path) or "."
+    os.makedirs(parent, exist_ok=True)
+    tmp = os.path.join(parent, f".{os.path.basename(path)}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps(payload, sort_keys=True) + "\n")
+        os.replace(tmp, path)
+    except (OSError, ValueError):
+        with contextlib.suppress(OSError, ValueError):
+            os.unlink(tmp)
+        raise
 
 
 def _is_entry(row):
@@ -542,12 +620,112 @@ def cmd_stats(flags, pos, at):
     return 0
 
 
+def _validate_status_entry(entry):
+    ref = entry.get("ref")
+    if not isinstance(ref, str) or not ref.strip():
+        return False
+    has_added = "added" in entry and entry["added"] is not None
+    has_ready = "ready" in entry and entry["ready"] is not None
+    added_dt = parse_time(entry["added"]) if has_added else None
+    ready_dt = parse_time(entry["ready"]) if has_ready else None
+    if has_added and added_dt is None:
+        return False
+    if has_ready and ready_dt is None:
+        return False
+    return (ready_dt or added_dt) is not None
+
+
+def cmd_status(flags, pos, at):
+    if len(pos) > 1 or ("now" in flags and pos):
+        return fail("usage: status [--now <time>]")
+    if pos and parse_time(pos[0]) is None and not flags.get("now"):
+        return fail(f"bad time {pos[0]!r}")
+    when = parse_time(flags.get("now") or (pos[0] if pos else None)) or at
+    path = flags.get("queue") or os.environ.get("POST_QUEUE_FILE") or default_queue_path()
+    work_path = status_work_path(path)
+    by_state = dict.fromkeys(STATUS_STATES, 0)
+
+    if not os.path.exists(path):
+        report = {
+            "depth": 0,
+            "by_state": by_state,
+            "oldest_due_age_h": None,
+            "next": None,
+            "unresolved": 0,
+            "entries": [],
+            "queue_file": "missing",
+            "generated": fmt_time(when),
+        }
+        try:
+            _write_status_file(work_path, report)
+        except (OSError, ValueError) as e:
+            print(f"post-queue: cannot write {work_path}: {e}", file=sys.stderr)
+            return 3
+        print(json.dumps(report, sort_keys=True))
+        return 0
+
+    try:
+        entries = load_queue(path)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 2
+    for entry in entries:
+        if not _validate_status_entry(entry):
+            print(f"post-queue: malformed entry in {path}: missing reference or time", file=sys.stderr)
+            return 2
+
+    expired_changed = close_expired(entries, when)
+    home_dir = mind_home_dir(path)
+    entry_rows = []
+    due_ages = []
+    for entry in entries:
+        state = "due" if is_due(entry, when) else (entry.get("status") or "unknown")
+        by_state[state] = by_state.get(state, 0) + 1
+        origin = parse_time(entry.get("ready")) or parse_time(entry.get("added"))
+        age_h = round(max(0.0, (when - origin).total_seconds() / 3600.0), 1)
+        resolves = ref_resolves(entry["ref"], home_dir)
+        entry_rows.append({
+            "ref": entry["ref"],
+            "state": state,
+            "age_h": age_h,
+            "resolves": resolves,
+        })
+        if state == "due":
+            due_ages.append(age_h)
+
+    due = [e for e in entries if is_due(e, when)]
+    due.sort(key=lambda e: next_score(e, when))
+    depth = sum(1 for row in entry_rows if row["state"] not in DEPTH_EXCLUDED_STATES)
+    unresolved = sum(1 for row in entry_rows if not row["resolves"])
+    report = {
+        "depth": depth,
+        "by_state": by_state,
+        "oldest_due_age_h": max(due_ages) if due_ages else None,
+        "next": due[0]["ref"] if due else None,
+        "unresolved": unresolved,
+        "entries": entry_rows,
+        "generated": fmt_time(when),
+    }
+
+    try:
+        _write_status_file(work_path, report)
+    except (OSError, ValueError) as e:
+        print(f"post-queue: cannot write {work_path}: {e}", file=sys.stderr)
+        return 3
+
+    if expired_changed:
+        save_queue(path, entries)
+
+    print(json.dumps(report, sort_keys=True))
+    return 0
+
+
 COMMANDS = {
     "add": cmd_add,
     "next": cmd_next,
     "refused": cmd_refused,
     "sent": cmd_sent,
     "stats": cmd_stats,
+    "status": cmd_status,
 }
 
 
@@ -558,7 +736,7 @@ def main(argv=None):
     except ValueError as e:
         return fail(str(e))
     if not pos or pos[0] not in COMMANDS:
-        print("usage: post-queue <add|next|refused|sent|stats> ...", file=sys.stderr)
+        print("usage: post-queue <add|next|refused|sent|stats|status> ...", file=sys.stderr)
         return 1
     command = pos[0]
     at = parse_time(flags.get("now"))

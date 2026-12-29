@@ -8,12 +8,18 @@ clock.
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import importlib.util
 import io
 import json
+import os
 import tempfile
+import threading
+import time
+import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 TOOL = REPO / "home" / "tools" / "post-queue" / "run.py"
@@ -548,6 +554,247 @@ class PostQueueTest(unittest.TestCase):
         self.assertIn("python3 -I repo/home/tools/post-queue/run.py next", text)
         self.assertNotIn("bin/box post-queue", text)
         self.assertIn("voice-data-gate", text)
+
+
+class PostQueueStatusTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name) / "home"
+        (self.home / "bin").mkdir(parents=True)
+        (self.home / "work").mkdir(parents=True)
+        (self.home / "notes").mkdir(parents=True)
+        self.queue = self.home / "work" / "post-queue.jsonl"
+        self.work_status = self.home / "work" / "post-queue-status.json"
+        self._env = mock.patch.dict(
+            os.environ,
+            {"TEENY_CLI": str(self.home / "bin" / "teeny")},
+            clear=False,
+        )
+        self._env.start()
+        self.addCleanup(self._env.stop)
+
+    def run_tool(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = post_queue.main(["--queue", str(self.queue), *argv])
+        text = out.getvalue()
+        return code, (json.loads(text) if text.strip() else None), err.getvalue()
+
+    def write_rows(self, rows):
+        with self.queue.open("w", encoding="utf-8") as fh:
+            for row in rows:
+                fh.write((row if isinstance(row, str) else json.dumps(row, sort_keys=True)) + "\n")
+
+    def test_due_parked_and_sent_counts_depth_and_work_file(self):
+        (self.home / "notes" / "due.md").write_text("draft due\n", encoding="utf-8")
+        (self.home / "notes" / "parked.md").write_text("draft parked\n", encoding="utf-8")
+        (self.home / "notes" / "sent.md").write_text("draft sent\n", encoding="utf-8")
+        due_row = post_queue.new_entry("notes/due.md", 0, None, post_queue.parse_time(T0))
+        parked_row = post_queue.new_entry("notes/parked.md", 0, None, post_queue.parse_time(T0))
+        parked_row["status"] = "parked"
+        sent_row = post_queue.new_entry("notes/sent.md", 0, None, post_queue.parse_time(T0))
+        sent_row["status"] = "sent"
+        self.write_rows([due_row, parked_row, sent_row])
+
+        now = "2026-12-04T23:30:00Z"  # 41.5 hours after T0 (2026-12-03T06:00:00Z)
+        code, data, err = self.run_tool("status", "--now", now)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data["depth"], 1)
+        self.assertEqual(data["by_state"]["due"], 1)
+        self.assertEqual(data["by_state"]["parked"], 1)
+        self.assertEqual(data["by_state"]["sent"], 1)
+        self.assertEqual(data["by_state"]["expired"], 0)
+        self.assertEqual(data["oldest_due_age_h"], 41.5)
+        self.assertEqual(data["next"], "notes/due.md")
+        self.assertEqual(data["unresolved"], 0)
+        self.assertEqual(data["generated"], now)
+        self.assertNotIn("queue_file", data)
+        written = json.loads(self.work_status.read_text(encoding="utf-8"))
+        self.assertEqual(written, data)
+
+    def test_status_leaves_queue_byte_for_byte_unchanged_and_closes_expired(self):
+        (self.home / "notes" / "live.md").write_text("ok\n", encoding="utf-8")
+        live = post_queue.new_entry("notes/live.md", 0, post_queue.parse_time(T4), post_queue.parse_time(T0))
+        self.write_rows([live])
+        before_bytes = self.queue.read_bytes()
+
+        code, data, err = self.run_tool("status", "--now", T1)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.queue.read_bytes(), before_bytes)
+        self.assertEqual(data["depth"], 1)
+
+        # Once expiry passes, close_expired marks the entry expired before counting.
+        code2, data2, err2 = self.run_tool("status", "--now", T4)
+        self.assertEqual(code2, 0, err2)
+        self.assertEqual(data2["depth"], 0)
+        self.assertEqual(data2["by_state"]["due"], 0)
+        self.assertEqual(data2["by_state"]["expired"], 1)
+        self.assertIsNone(data2["next"])
+        self.assertIsNone(data2["oldest_due_age_h"])
+        reloaded = post_queue.load_queue(str(self.queue))
+        self.assertEqual(reloaded[0]["status"], "expired")
+
+    def test_missing_reference_under_home_is_counted_unresolved(self):
+        (self.home / "notes" / "present.md").write_text("ok\n", encoding="utf-8")
+        e1 = post_queue.new_entry("notes/present.md", 0, None, post_queue.parse_time(T0))
+        e2 = post_queue.new_entry("notes/missing.md", 0, None, post_queue.parse_time(T1))
+        e3 = post_queue.new_entry("notes", 0, None, post_queue.parse_time(T1))  # directory, not a file
+        self.write_rows([e1, e2, e3])
+
+        code, data, err = self.run_tool("status", "--now", T2)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data["unresolved"], 2)
+        by_ref = {row["ref"]: row for row in data["entries"]}
+        self.assertIs(by_ref["notes/present.md"]["resolves"], True)
+        self.assertIs(by_ref["notes/missing.md"]["resolves"], False)
+        self.assertIs(by_ref["notes"]["resolves"], False)
+
+    def test_reference_outside_home_reports_unresolved_without_reading_outside(self):
+        outside = Path(self.tmp.name) / "secret.txt"
+        outside.write_text("do not read\n", encoding="utf-8")
+        refs = [
+            "../secret.txt",
+            str(outside),
+            "/etc/passwd",
+            "notes/../../secret.txt",
+        ]
+        entries = [post_queue.new_entry(ref, 0, None, post_queue.parse_time(T0)) for ref in refs]
+        self.write_rows(entries)
+
+        code, data, err = self.run_tool("status", "--now", T1)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data["unresolved"], len(refs))
+        self.assertTrue(all(row["resolves"] is False for row in data["entries"]))
+
+        # Verify ref_resolves rejects outside references before touching os.path.isfile.
+        with mock.patch.object(post_queue.os.path, "isfile", side_effect=AssertionError("must not stat outside")):
+            for ref in ("../secret.txt", "/etc/passwd", "notes/../../secret.txt"):
+                self.assertIs(post_queue.ref_resolves(ref, str(self.home)), False)
+
+        # Escaping symlink inside state/home/ must also resolve False.
+        escape_link = self.home / "notes" / "escape.md"
+        try:
+            escape_link.symlink_to(outside)
+        except OSError:
+            pass
+        else:
+            self.assertIs(post_queue.ref_resolves("notes/escape.md", str(self.home)), False)
+
+    def test_missing_queue_file_reports_missing_and_empty_queue_omits_missing_flag(self):
+        self.assertFalse(self.queue.exists())
+        code, data, err = self.run_tool("status", "--now", T1)
+        self.assertEqual(code, 0, err)
+        self.assertFalse(self.queue.exists())
+        self.assertEqual(data["queue_file"], "missing")
+        self.assertEqual(data["depth"], 0)
+        self.assertEqual(data["unresolved"], 0)
+        self.assertIsNone(data["next"])
+        self.assertIsNone(data["oldest_due_age_h"])
+        self.assertEqual(data["entries"], [])
+        self.assertTrue(all(v == 0 for v in data["by_state"].values()))
+        self.assertEqual(json.loads(self.work_status.read_text(encoding="utf-8")), data)
+
+        # An existing empty queue is distinct from a missing queue file.
+        self.queue.write_text("", encoding="utf-8")
+        code2, data2, err2 = self.run_tool("status", "--now", T1)
+        self.assertEqual(code2, 0, err2)
+        self.assertNotIn("queue_file", data2)
+        self.assertEqual(data2["depth"], 0)
+
+    def test_malformed_queue_or_missing_ref_or_time_exits_2_and_keeps_previous_work_file(self):
+        previous = {"depth": 99, "generated": T0}
+        self.work_status.write_text(json.dumps(previous) + "\n", encoding="utf-8")
+        previous_bytes = self.work_status.read_bytes()
+
+        cases = [
+            "not valid json",
+            json.dumps({"id": "a1", "added": T0, "status": "queued"}),  # missing ref
+            json.dumps({"id": "a2", "ref": "notes/a.md", "status": "queued"}),  # missing time
+            json.dumps({"id": "a3", "ref": "notes/a.md", "added": "not-a-time", "status": "queued"}),
+        ]
+        for raw in cases:
+            with self.subTest(raw=raw):
+                self.write_rows([raw])
+                code, data, err = self.run_tool("status", "--now", T1)
+                self.assertEqual(code, 2)
+                self.assertIsNone(data)
+                self.assertTrue(err.strip())
+                self.assertEqual(self.work_status.read_bytes(), previous_bytes)
+
+    def test_status_waits_for_existing_queue_lock(self):
+        (self.home / "notes" / "after-lock.md").write_text("ok\n", encoding="utf-8")
+        lock_path = str(self.queue) + ".lock"
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+
+        result: dict[str, object] = {}
+
+        def run_status():
+            result["out"] = self.run_tool("status", "--now", T2)
+
+        worker = threading.Thread(target=run_status)
+        worker.start()
+        time.sleep(0.08)
+        self.assertTrue(worker.is_alive())
+
+        # Finish writing the queue before releasing the lock; status must see this row.
+        row = post_queue.new_entry("notes/after-lock.md", 0, None, post_queue.parse_time(T0))
+        self.write_rows([row])
+        os.close(fd)
+        worker.join(timeout=5)
+        self.assertFalse(worker.is_alive())
+        code, data, err = result["out"]
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data["depth"], 1)
+        self.assertEqual(data["next"], "notes/after-lock.md")
+
+    def test_unwritable_work_file_exits_3_and_leaves_queue_untouched(self):
+        # Include an already-expired entry so we also prove the queue file is
+        # not rewritten if writing post-queue-status.json fails.
+        expiring = post_queue.new_entry("notes/exp.md", 0, post_queue.parse_time(T1), post_queue.parse_time(T0))
+        self.write_rows([expiring])
+        before_bytes = self.queue.read_bytes()
+        self.work_status.mkdir()
+
+        code, data, err = self.run_tool("status", "--now", T2)
+        self.assertEqual(code, 3)
+        self.assertIsNone(data)
+        self.assertIn("cannot write", err)
+        self.assertEqual(self.queue.read_bytes(), before_bytes)
+
+    def test_next_pick_matches_cmd_next_priority_and_depth_counts_non_terminal_states(self):
+        old_thought = post_queue.new_entry("notes/old.md", 10, None, post_queue.parse_time(T0))
+        release = post_queue.new_entry("notes/rel.md", 0, None, post_queue.parse_time(T1), kind="release")
+        future = post_queue.new_entry("notes/future.md", 0, None, post_queue.parse_time(T0), ready=post_queue.parse_time(T3))
+        rewrite = post_queue.new_entry("notes/rewrite.md", 0, None, post_queue.parse_time(T0))
+        rewrite["status"] = "needs-rewrite"
+        self.write_rows([old_thought, release, future, rewrite])
+
+        code, data, err = self.run_tool("status", "--now", T2)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data["next"], "notes/rel.md")
+        self.assertEqual(data["by_state"]["due"], 2)
+        self.assertEqual(data["by_state"]["queued"], 1)
+        self.assertEqual(data["by_state"]["needs-rewrite"], 1)
+        self.assertEqual(data["depth"], 4)
+
+    def test_status_rejects_bad_arguments(self):
+        for bad in (["status", "not-a-time"], ["status", "--now", T1, T2], ["status", T1, T2]):
+            with self.subTest(bad=bad):
+                code, data, err = self.run_tool(*bad)
+                self.assertEqual(code, 1)
+                self.assertIsNone(data)
+                self.assertTrue(err.strip())
+
+    def test_cron_schedules_post_queue_status_daily(self):
+        jobs = tomllib.loads((REPO / "brain" / "cron.toml").read_text(encoding="utf-8"))["jobs"]
+        self.assertIn("post-queue-status", jobs)
+        job = jobs["post-queue-status"]
+        self.assertTrue(job.get("enabled", True))
+        self.assertEqual(job["schedule"], "40 9 * * *")
+        self.assertEqual(job.get("tz", "UTC"), "UTC")
+        self.assertEqual(job["command"], "bin/box post-queue status")
 
 
 if __name__ == "__main__":

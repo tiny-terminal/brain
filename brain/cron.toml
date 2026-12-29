@@ -513,3 +513,11 @@ catch_up = true
 schedule = "30 9 * * *"
 tz = "UTC"
 command = "bin/box originals-count days=7 until=yesterday log"
+
+# My staged original post queue status (home/tools/post-queue status), written
+# to state/home/work/post-queue-status.json so code reports queue depth,
+# oldest due age, next pick and unresolved references before anyone drains it.
+[jobs.post-queue-status]
+schedule = "40 9 * * *"
+tz = "UTC"
+command = "bin/box post-queue status"
