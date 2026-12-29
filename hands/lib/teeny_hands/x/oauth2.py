@@ -23,7 +23,10 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
+import http.client
 import json
+import math
 import os
 import secrets as _random
 import sqlite3
@@ -79,11 +82,19 @@ def _seal(name: str, value: Mapping[str, Any]) -> bytes:
 
 def _open(name: str, sealed: bytes) -> Json:
     aead = _aead()
+    if len(sealed) < 12:
+        raise hand.HandError("the sealed X token would not open (X_DM_SEAL_KEY changed?): run hands/x dm-connect")
     try:
         plain = aead.decrypt(sealed[:12], sealed[12:], name.encode())
     except Exception:  # noqa: BLE001 - InvalidTag: another key, or tampered
         raise hand.HandError("the sealed X token would not open (X_DM_SEAL_KEY changed?): run hands/x dm-connect") from None
-    return json.loads(plain)
+    try:
+        parsed = json.loads(plain)
+    except (ValueError, UnicodeDecodeError):
+        raise hand.HandError("the sealed X token was unreadable: run hands/x dm-connect") from None
+    if not isinstance(parsed, dict):
+        raise hand.HandError("the sealed X token was unreadable: run hands/x dm-connect")
+    return parsed
 
 
 def _client() -> tuple[str, str]:
@@ -95,27 +106,43 @@ def _basic() -> str:
     return "Basic " + base64.b64encode(f"{client_id}:{secret}".encode()).decode()
 
 
+MAX_TOKEN_RESPONSE = 1_048_576
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:  # noqa: D401 - urllib's hook
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def _post(url: str, form: Mapping[str, str], authorization: str) -> tuple[int, Json]:
     data = urllib.parse.urlencode(dict(form)).encode()
-    request = urllib.request.Request(url, data=data, method="POST", headers={
-        "authorization": authorization, "content-type": "application/x-www-form-urlencoded",
-        "user-agent": "teeny-hands-x"})
     status, text = 0, b""
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-            status, text = response.status, response.read()
+        request = urllib.request.Request(url, data=data, method="POST", headers={
+            "authorization": authorization, "content-type": "application/x-www-form-urlencoded",
+            "user-agent": "teeny-hands-x"})
+        with _OPENER.open(request, timeout=TIMEOUT_SECONDS) as response:
+            status = response.status
+            text = response.read(MAX_TOKEN_RESPONSE + 1)
     except urllib.error.HTTPError as exc:
         status = exc.code
         try:
-            text = exc.read()
-        except OSError:
+            text = exc.read(MAX_TOKEN_RESPONSE + 1)
+        except (OSError, http.client.HTTPException):
             text = b""
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+        finally:
+            exc.close()
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
         reason = type(getattr(exc, "reason", exc)).__name__
         raise hand.HandError(f"could not reach X for a token ({reason})") from None
+    if len(text) > MAX_TOKEN_RESPONSE:
+        raise hand.HandError(f"X's token answer exceeded {MAX_TOKEN_RESPONSE} bytes")
     try:
         parsed = json.loads(text or b"{}")
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
         parsed = {}
     return status, parsed if isinstance(parsed, dict) else {}
 
@@ -147,8 +174,15 @@ def _take(conn: sqlite3.Connection, answer: Json, what: str) -> Json:
     access, refresh = answer.get("access_token"), answer.get("refresh_token")
     if not isinstance(access, str) or not access:
         raise hand.HandError(f"X's {what} answer had no access token")
-    expires_in = answer.get("expires_in")
-    expires_in = float(expires_in) if isinstance(expires_in, (int, float)) and expires_in > 0 else 7200.0
+    raw_expires = answer.get("expires_in")
+    expires_in = 7200.0
+    if isinstance(raw_expires, (int, float)) and not isinstance(raw_expires, bool):
+        try:
+            secs = float(raw_expires)
+        except OverflowError:
+            secs = math.nan
+        if math.isfinite(secs) and secs > 0:
+            expires_in = secs
     pair = {"access": access, "refresh": refresh if isinstance(refresh, str) and refresh else ""}
     _store(conn, "token", pair, hand.now() + expires_in)
     return pair
@@ -205,9 +239,13 @@ def callback(returned_url: str, post: Post | None = None) -> Json:
     if row is None or row["expires_at"] < hand.now():
         raise hand.Refused("no authorization is waiting (or it is over 15 minutes old): run hands/x dm-connect")
     pending = _open("pending", row["sealed"])
-    query = urllib.parse.parse_qs(urllib.parse.urlsplit(returned_url.strip()).query)
+    try:
+        parts = urllib.parse.urlsplit(returned_url.strip())
+    except ValueError:
+        raise hand.Refused("that address has no code, or is not the authorization hands/x started") from None
+    query = urllib.parse.parse_qs(parts.query)
     code, state = (query.get("code") or [""])[0], (query.get("state") or [""])[0]
-    if not code or state != pending["state"]:
+    if not code or not hmac.compare_digest(state.encode("utf-8"), pending["state"].encode("utf-8")):
         raise hand.Refused("that address has no code, or is not the authorization hands/x started")
     status, answer = post(TOKEN_URL, {"grant_type": "authorization_code", "code": code,
                                       "redirect_uri": pending["redirect_uri"], "code_verifier": pending["verifier"],
