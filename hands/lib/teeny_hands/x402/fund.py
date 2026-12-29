@@ -123,15 +123,27 @@ def _load() -> tuple[settings.Fund, Any]:
 def _held(balance: Mapping[str, Any], chain: str, asset: str) -> int | None:
     """Atomic units of `asset` on `chain` from wallet.reads.balance(), or None
     when that read failed."""
+    if not isinstance(balance, Mapping):
+        return None
     if chain == "solana":
         entry = balance.get("sol" if asset == "SOL" else "usdc")
     else:
-        network = ((balance.get("evm") or {}).get("networks") or {}).get(chain) or {}
-        entry = network.get(asset.lower())
-    try:
-        return int(entry["raw"]) if isinstance(entry, Mapping) else None
-    except (KeyError, TypeError, ValueError):
+        evm = balance.get("evm")
+        networks = evm.get("networks") if isinstance(evm, Mapping) else None
+        network = networks.get(chain) if isinstance(networks, Mapping) else None
+        entry = network.get(asset.lower()) if isinstance(network, Mapping) else None
+    if not isinstance(entry, Mapping):
         return None
+    raw = entry.get("raw")
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw if raw >= 0 else None
+    if isinstance(raw, str):
+        text = raw.strip()
+        if text.isascii() and text.isdigit():
+            return int(text)
+    return None
 
 
 def _keep(asset: str, found: settings.Fund, the_caps: Any) -> int:
@@ -176,9 +188,11 @@ def _pick(balance: Mapping[str, Any], need: int, found: settings.Fund, the_caps:
     """The first source that covers `need`, else the one that covers most."""
     from ..wallet import caps
 
+    if need <= 0:
+        return None
     best: Json | None = None
     for chain, asset, how in SOURCES:
-        if asset == "ETH" and the_caps.eth_usd_micro is None:
+        if asset == "ETH" and (the_caps.eth_usd_micro is None or the_caps.eth_usd_micro <= 0):
             continue  # no ETH moves without WALLET_ETH_USD
         held = _held(balance, chain, asset)
         if not held:
@@ -347,6 +361,8 @@ def _conversion_after(before: int, pick: Mapping[str, Any]) -> Any:
 
 
 def runs(max_rows: int) -> list[Json]:
+    if isinstance(max_rows, bool) or not isinstance(max_rows, int) or max_rows < 1 or max_rows > 1000:
+        raise hand.HandError("max_rows must be an integer between 1 and 1000")
     conn = db()
     try:
         rows = conn.execute("SELECT * FROM x402_fund_runs ORDER BY id DESC LIMIT ?", (max_rows,)).fetchall()
@@ -388,6 +404,8 @@ def status() -> Json:
 
 
 def log(max_rows: int) -> Json:
+    if isinstance(max_rows, bool) or not isinstance(max_rows, int) or max_rows < 1 or max_rows > 1000:
+        raise hand.HandError("max_rows must be an integer between 1 and 1000")
     from ..wallet import x402 as wallet_x402
 
     return {"requests": wallet_x402.log(max_rows)["requests"], "fund_runs": runs(max_rows)}
