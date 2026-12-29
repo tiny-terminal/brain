@@ -152,6 +152,7 @@ from teeny_hands import hand, requests, workarounds  # noqa: E402
 from teeny_hands.build import diaryclone, mindclone  # noqa: E402
 
 import cron_policy  # noqa: E402
+import cycle  # noqa: E402
 import mind_home  # noqa: E402
 import operator_notes  # noqa: E402
 import outbox  # noqa: E402
@@ -740,6 +741,119 @@ MAX_PR_UPDATES = 20
 #: frozen paths, which only the operator lands.
 DEFAULT_FROZEN_PRS = 1
 MAX_FROZEN_PRS = 3
+FROZEN_GATE_TIMEOUT_SECS = 15.0
+
+
+class _FrozenGateRefused(Exception):
+    """Refusal when a buildable evolve:cycle ask is claimable and no non-frozen PR
+    has been opened today (MIND_FROZEN_GATE)."""
+
+    def __init__(self, pick: int, waiting: list[int], hint: str) -> None:
+        super().__init__(hint)
+        self.pick = pick
+        self.waiting = waiting
+        self.hint = hint
+
+
+def _frozen_gate_on() -> bool:
+    raw = hand.setting("MIND_FROZEN_GATE")
+    if raw is None or raw.strip() in ("", "1"):
+        return True
+    if raw.strip() == "0":
+        return False
+    print(f"[broker] invalid MIND_FROZEN_GATE={raw!r}; treating as 1", file=sys.stderr)
+    return True
+
+
+def _cycle_gh(args: list[str]) -> str:
+    gh_bin = (os.environ.get("TEENY_GH_BIN") or "").strip()
+    api_base = hand.setting("GITHUB_API_BASE")
+    if not gh_bin and api_base and api_base.rstrip("/") != "https://api.github.com":
+        from teeny_hands.gh.client import GitHubApi
+
+        api = GitHubApi.from_settings()
+        found = api.call(
+            "GET",
+            f"/repos/{cycle.REPO}/issues",
+            query=(("state", "open"), ("labels", "evolve:cycle"), ("per_page", "100")),
+        )
+        if not isinstance(found, list):
+            return "[]"
+        rows = []
+        for item in found:
+            if not isinstance(item, dict) or "pull_request" in item:
+                continue
+            rows.append({
+                "number": item.get("number"),
+                "title": item.get("title", ""),
+                "labels": item.get("labels") or [],
+                "assignees": item.get("assignees") or [],
+                "createdAt": item.get("createdAt") or item.get("created_at"),
+                "comments": item.get("comments") if isinstance(item.get("comments"), list) else [],
+                "closedByPullRequestsReferences": item.get("closedByPullRequestsReferences") or [],
+            })
+        return json.dumps(rows)
+    env = dict(os.environ)
+    token = hand.setting("GITHUB_TOKEN")
+    if token and not env.get("GH_TOKEN"):
+        env["GH_TOKEN"] = token
+    proc = subprocess.run(
+        [gh_bin or "gh", *args],
+        capture_output=True,
+        text=True,
+        timeout=FROZEN_GATE_TIMEOUT_SECS,
+        env=env,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"gh {' '.join(args[:2])}: {proc.stderr.strip()[:300]}")
+    return proc.stdout
+
+
+def _read_claimable_cycle_issues() -> list[int]:
+    got: list[Any] = []
+
+    def work() -> None:
+        try:
+            got.append(cycle.open_cycle_issues(_cycle_gh))
+        except BaseException as exc:  # noqa: BLE001
+            got.append(exc)
+
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+    worker.join(max(FROZEN_GATE_TIMEOUT_SECS, 0.0))
+    if not got:
+        raise TimeoutError(f"open_cycle_issues exceeded {FROZEN_GATE_TIMEOUT_SECS:g}s")
+    if isinstance(got[0], BaseException):
+        raise got[0]
+    issues = got[0]
+    if not isinstance(issues, list):
+        raise ValueError("open_cycle_issues did not return a list")
+    now = hand.now()
+    me = (hand.setting("GITHUB_USER") or "tiny-terminal").lstrip("@") or "tiny-terminal"
+    claimable_rows: list[tuple[int, int]] = []
+    for issue in issues:
+        if not isinstance(issue, dict):
+            continue
+        num = issue.get("number")
+        if not isinstance(num, int) or isinstance(num, bool) or num <= 0:
+            continue
+        if cycle.claimable(issue, now, me) is not None:
+            continue
+        labels = {
+            lbl.get("name")
+            for lbl in (issue.get("labels") or [])
+            if isinstance(lbl, dict)
+        }
+        priority = 0 if "good first issue" in labels else 1
+        claimable_rows.append((priority, num))
+    claimable_rows.sort()
+    seen: set[int] = set()
+    ordered: list[int] = []
+    for _, num in claimable_rows:
+        if num not in seen:
+            seen.add(num)
+            ordered.append(num)
+    return ordered
 
 
 def _prs_path(frozen: bool = False) -> Path:
@@ -858,6 +972,33 @@ def pr(body: Json, entry: Json) -> Json:
         if kind == "open" and _prs_today()["count"] >= limit:
             raise hand.Refused(f"today's {limit} pull request(s) from your clone are spent (MIND_PRS_PER_DAY)")
         if kind == "frozen":
+            if not _frozen_gate_on():
+                checked["gate_reason"] = "disabled"
+            else:
+                nonfrozen: int | None = None
+                try:
+                    nonfrozen = int(_prs_today(frozen=False)["count"])
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[broker] frozen gate could not read non-frozen PR count: {exc}", file=sys.stderr)
+                    checked["gate_reason"] = "read_failed"
+                if nonfrozen is not None:
+                    if nonfrozen > 0:
+                        checked["gate_reason"] = "nonfrozen_today"
+                    else:
+                        try:
+                            waiting = _read_claimable_cycle_issues()
+                        except Exception as exc:  # noqa: BLE001
+                            print(f"[broker] frozen gate could not read cycle issues: {exc}", file=sys.stderr)
+                            checked["gate_reason"] = "read_failed"
+                        else:
+                            if waiting:
+                                pick = waiting[0]
+                                hint = (
+                                    f"open a PR for #{pick} first; a frozen draft is allowed "
+                                    "after one non-frozen PR today"
+                                )
+                                raise _FrozenGateRefused(pick, waiting, hint)
+                            checked["gate_reason"] = "none_claimable"
             if frozen_limit == 0:
                 raise hand.Refused("drafts for a person are off (MIND_FROZEN_PRS_PER_DAY=0)")
             if _prs_today(frozen=True)["count"] >= frozen_limit:
@@ -872,6 +1013,16 @@ def pr(body: Json, entry: Json) -> Json:
         text = _closes(asked, text).rstrip() + "\n\n" + ASK_LINE.format(id=asked)
     try:
         out = mindclone.ship(body.get("branch"), body.get("title"), text, allow=allow, pr=body.get("pr"))
+    except _FrozenGateRefused as gate:
+        return {
+            "status": "refused",
+            "ok": False,
+            "refused": "buildable_ask_waiting",
+            "reason": gate.hint,
+            "pick": gate.pick,
+            "waiting": gate.waiting,
+            "hint": gate.hint,
+        }
     except hand.Refused as exc:
         if asked is not None and exc.detail.get("rule") in ("frozen", "fence") and not hand.dry_run():
             # Only a person can land a frozen path: the ask waits on one. A
@@ -887,6 +1038,9 @@ def pr(body: Json, entry: Json) -> Json:
         else:
             _count_pr(frozen=bool(out.get("frozen")))
         out["request"] = _in_pr(asked, out, body)
+    if "gate_reason" in checked:
+        out["gate"] = "open"
+        out["gate_reason"] = checked["gate_reason"]
     return {"status": "ok", **out}
 
 

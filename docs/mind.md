@@ -547,6 +547,17 @@ person instead:
   a UTC day, counted in `state/broker/frozen-prs-opened.json`, apart from
   `MIND_PRS_PER_DAY`, which must still be on and not spent. Spent or off,
   the change is refused as before, the refusal saying why;
+- `MIND_FROZEN_GATE` (default `1`, `0` turns it off; any other value logs a
+  warning and acts as `1`) refuses a frozen draft with
+  `refused: "buildable_ask_waiting"` (naming `pick`, `waiting` ranked
+  `good first issue` first then oldest, and `hint`) while at least one open
+  `evolve:cycle` issue is claimable (`cycle.open_cycle_issues` and
+  `cycle.claimable`, respecting `CLAIM_HOURS`) and no non-frozen PR has been
+  opened this UTC day, without marking the named ask `needs_person`. It fails
+  open (`gate: "open"`, `gate_reason: "read_failed"`) if the issue or PR-count
+  read errors or exceeds 15 seconds, and records `none_claimable`,
+  `nonfrozen_today` or `disabled` when it allows a draft ahead of the
+  `MIND_FROZEN_PRS_PER_DAY` cap;
 - the babysitter never merges a `teeny/frozen-*` branch, whoever approved it
   (`frozen_branch`, a block in `babysit/audit.py`), and its agent never works
   one. CI's `frozen` job stays red on it on purpose. A person lands it by
