@@ -29,19 +29,42 @@ here answers the person who asked.
 from __future__ import annotations
 
 import argparse
+import re
+from typing import Any, Mapping
 
 from . import hand
 from . import requests, votes
 
+_ASCII_INT = re.compile(r"\A-?[0-9]+\Z")
+
 
 def _bounded(low: int, high: int, what: str):
     def parse(value: str) -> int:
+        if not _ASCII_INT.fullmatch(value):
+            raise argparse.ArgumentTypeError(f"{what} must be an ASCII integer")
         number = int(value)
         if not low <= number <= high:
             raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
         return number
 
     return parse
+
+
+def _settle(_: argparse.Namespace, body: Any):
+    if not isinstance(body, Mapping):
+        raise hand.HandError("stdin must be a JSON object: {id, outcome, why, pr?}")
+    unknown = sorted(set(body) - {"id", "outcome", "why", "pr"})
+    if unknown:
+        raise hand.HandError(f"unknown field(s) in the body: {', '.join(unknown)}")
+    raw_id = body.get("id")
+    if raw_id is None or isinstance(raw_id, bool):
+        raise hand.HandError("id must be a positive integer")
+    if isinstance(raw_id, str):
+        if not _ASCII_INT.fullmatch(raw_id) or not 1 <= int(raw_id) <= 2**62:
+            raise hand.HandError("id must be a positive integer")
+    elif not isinstance(raw_id, int) or not 1 <= raw_id <= 2**62:
+        raise hand.HandError("id must be a positive integer")
+    return requests.outcome(raw_id, body.get("outcome"), body.get("why"), body.get("pr"), by="operator")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -63,6 +86,7 @@ def parser() -> argparse.ArgumentParser:
     verb("skip", lambda a, body: requests.skip(body), "skip a pending request (JSON on stdin)", body=True)
     verb("vote", lambda a, _: votes.current(), "the weekly vote and its count")
     verb("vote-open", lambda a, body: votes.open_vote(body), "post a weekly vote (JSON on stdin)", body=True)
+
     def price_list(a, _):
         from .wallet import sales
 
@@ -71,15 +95,7 @@ def parser() -> argparse.ArgumentParser:
     verb("prices", price_list, "what a paid build request costs, and how to pay")
     verb("self", lambda a, body: requests.self_note(body),
          "a change to itself, as a note for the agentic mind (JSON on stdin: text)", body=True)
-    def settle(a, body):
-        if not isinstance(body, dict):
-            raise hand.HandError("stdin must be a JSON object: {id, outcome, why, pr?}")
-        unknown = sorted(set(body) - {"id", "outcome", "why", "pr"})
-        if unknown:
-            raise hand.HandError(f"unknown field(s) in the body: {', '.join(unknown)}")
-        return requests.outcome(body.get("id"), body.get("outcome"), body.get("why"), body.get("pr"), by="operator")
-
-    verb("outcome", settle, "what became of an ask, as the operator (JSON on stdin)", body=True)
+    verb("outcome", _settle, "what became of an ask, as the operator (JSON on stdin)", body=True)
     days = _bounded(0, 3650, "--days")
     verb("waiting", lambda a, _: {"waiting": requests.waiting(a.days * 86400)},
          "asks with no outcome yet").add_argument("--days", type=days, default=2)
