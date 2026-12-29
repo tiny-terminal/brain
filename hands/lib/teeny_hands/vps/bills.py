@@ -84,6 +84,8 @@ def limits() -> Json:
         raise hand.HandError(f"evals/prices.toml: {exc}") from None
     if min(out.values()) <= 0:
         raise hand.HandError("evals/prices.toml: the bill limits are above zero")
+    if out["per_bill"] > out["per_month"]:
+        raise hand.HandError("evals/prices.toml: max_per_bill_usd is above max_per_month_usd")
     return out
 
 
@@ -93,13 +95,20 @@ def add(provider: str, invoice: str, usd: str, chain: str, pay_to: str, due: str
 
     if provider not in client.PROVIDERS:
         raise hand.Refused(f"--provider is one of {', '.join(client.PROVIDERS)}", rule="provider")
-    if not INVOICE_ID.fullmatch(invoice or ""):
+    if not isinstance(invoice, str) or not INVOICE_ID.fullmatch(invoice):
         raise hand.Refused("an invoice id is 1-64 letters, digits, dots, dashes or underscores", rule="invoice")
     if chain not in chains.CHAINS:
         raise hand.Refused(f"--chain is one of {', '.join(chains.CHAINS)}", rule="chain")
+    if not isinstance(due, str) or not isinstance(pay_to, str):
+        raise hand.Refused("--usd is dollars and --due a date (YYYY-MM-DD)", rule="invoice")
     try:
         micro = caps.dollars_to_micro(usd, "--usd")
-        when = _dt.datetime.fromisoformat(due).replace(tzinfo=_dt.timezone.utc).timestamp()
+        parsed_due = _dt.datetime.fromisoformat(due)
+        when = (
+            parsed_due
+            if parsed_due.tzinfo is not None
+            else parsed_due.replace(tzinfo=_dt.timezone.utc)
+        ).timestamp()
     except (caps.CapsError, ValueError):
         raise hand.Refused("--usd is dollars and --due a date (YYYY-MM-DD)", rule="invoice") from None
     if micro <= 0:
@@ -148,7 +157,7 @@ def payable(conn: sqlite3.Connection, ref: str, to: str, chain: str, asset: str,
 
     if not hand.flag("VPS_PAY_BILLS", False):
         raise hand.Refused("paying bills is off: VPS_PAY_BILLS=1 in secrets/teeny.env", rule="off")
-    found = re.fullmatch(r"vps:([a-z]+):([A-Za-z0-9._-]{1,64})", ref)
+    found = re.fullmatch(r"vps:([a-z]+):([A-Za-z0-9._-]{1,64})", ref) if isinstance(ref, str) else None
     try:
         row = conn.execute("SELECT * FROM vps_invoices WHERE provider = ? AND invoice = ?", found.groups()).fetchone() if found else None
     except sqlite3.OperationalError:
@@ -157,7 +166,7 @@ def payable(conn: sqlite3.Connection, ref: str, to: str, chain: str, asset: str,
         raise hand.Refused("that is not a server invoice that is due", rule="bill")
     if row["chain"] != chain or not chains.same_address(chain, row["pay_to"], to):
         raise hand.Refused("a bill is paid to the address on its invoice, on its chain, only", rule="bill_address")
-    if asset != "USDC" or int(row["usd_micro"]) != raw:
+    if asset != "USDC" or isinstance(raw, bool) or int(row["usd_micro"]) != raw:
         raise hand.Refused("a bill is its invoice's exact amount in USDC", rule="bill_amount")
     if wallet_store.vendor_by_address(conn, to, chain) is None:
         raise hand.Refused("the invoice's address is no longer an allowlisted vendor", rule="vendor")
