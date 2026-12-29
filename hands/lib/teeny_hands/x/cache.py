@@ -27,7 +27,7 @@ import sqlite3
 import sys
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, Mapping
 
 from .. import hand
 from . import open_db, twitr
@@ -83,9 +83,13 @@ class Ttl:
         return getattr(self, kind)
 
 
+def _utf8(text: str) -> str:
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 def digest(text: str) -> str:
     """The first 24 hex characters of the SHA-256 of `text`."""
-    return hashlib.sha256(text.encode()).hexdigest()[:24]
+    return hashlib.sha256(_utf8(text).encode("utf-8")).hexdigest()[:24]
 
 
 def _compact(value: Any) -> str:
@@ -144,6 +148,11 @@ class CachedReads:
             self._conn = open_db(_SCHEMA)
         return self._conn
 
+    def close(self) -> None:
+        if self._conn is not None:
+            self._conn.close()
+            self._conn = None
+
     def _read(self, key: str) -> Any:
         try:
             row = self._store().execute(
@@ -156,27 +165,30 @@ class CachedReads:
             return _MISS
         try:
             return json.loads(row[0])
-        except ValueError:
+        except (TypeError, ValueError, RecursionError):
             return _MISS
 
     def _write(self, key: str, kind: str, value: Any) -> None:
         stored_at = hand.now()
         try:
+            ttl = self._ttl.of(kind)
+            encoded = json.dumps(value, ensure_ascii=True)
             conn = self._store()
             conn.execute(
                 "INSERT OR REPLACE INTO x_cache (key, kind, value, stored_at, expires_at) VALUES (?, ?, ?, ?, ?)",
-                (key, kind, json.dumps(value, ensure_ascii=False), stored_at, stored_at + self._ttl.of(kind)),
+                (_utf8(key), kind, encoded, stored_at, stored_at + ttl),
             )
             # The table keeps itself small: what has expired is never a hit.
             conn.execute("DELETE FROM x_cache WHERE expires_at <= ?", (stored_at,))
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, AttributeError, TypeError, ValueError) as exc:
             _warn(f"x cache: could not write ({type(exc).__name__})")
 
     def _remember(self, posts: list[Json]) -> None:
         """Every post a list brings back is a post already paid for; keeping
         each under its own key is what makes the next `get_post` free."""
-        for post in posts:
-            self._write(f"post:{post['id']}", "post", post)
+        for post in posts if isinstance(posts, list) else []:
+            if isinstance(post, Mapping) and isinstance(post.get("id"), str) and post["id"]:
+                self._write(f"post:{post['id']}", "post", post)
 
     @contextlib.contextmanager
     def _flight(self, key: str) -> Iterator[None]:
@@ -277,7 +289,7 @@ class CachedReads:
                 wanted = [i for i in wanted if found[i] is _MISS]
                 for start in range(0, len(wanted), MAX_USER_IDS):
                     chunk = wanted[start:start + MAX_USER_IDS]
-                    returned = {u["id"]: u for u in self._x.users_by_ids(chunk)}
+                    returned = {u["id"]: u for u in (self._x.users_by_ids(chunk) or []) if isinstance(u, Mapping) and isinstance(u.get("id"), str) and u["id"]}
                     for user_id in chunk:
                         user = returned.get(user_id)
                         if user is None:
@@ -310,7 +322,10 @@ def remember(posts: list[Json]) -> None:
     if not posts or not hand.flag("X_CACHE_ENABLED", True):
         return
     store = CachedReads(None, Ttl.from_settings())  # type: ignore[arg-type]
-    store._remember([p for p in posts if p.get("id")])
+    try:
+        store._remember([p for p in posts if isinstance(p, Mapping) and p.get("id")])
+    finally:
+        store.close()
 
 
 def _warn(message: str) -> None:
