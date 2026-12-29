@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -319,6 +320,9 @@ def sweep(max_age: float) -> None:
     for name in policy.stale(_entries(CUTS), now, max_age):
         shutil.rmtree(os.path.join(CUTS, name), ignore_errors=True)
     for name in policy.stale(_entries(BEDS, "teeny-"), now, max_age):
+        match = re.fullmatch(r"teeny-(.+)-bed\.[^./]+", name)
+        if match and (sm.state.get_task(match.group(1)) or {}):
+            continue
         try:
             os.remove(os.path.join(BEDS, name))
         except OSError:
