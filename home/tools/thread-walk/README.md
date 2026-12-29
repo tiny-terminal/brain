@@ -31,6 +31,7 @@ With no args it reads `<state/home>/work/thread-walk.json`
 ({"threads": [...], "find": [["label", "uuid"], ...], "sort": "new",
 "json": "..."}); missing there, it falls back to the config.json shipped
 beside the tool; bad JSON, it exits with a message saying where it looked.
+A `json` path under `work/` is written to that same `<state/home>/work/`.
 `find=label,uuid` adds a target without editing the file. The
 shipped defaults under the tool folder cover the open set as of 2026-11-25;
 copy to work/ to override. A `--config <path>` flag exists for standalone

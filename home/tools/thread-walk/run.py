@@ -29,7 +29,7 @@ claims are void and the run exits nonzero, so a scheduled check cannot look
 successful through a broker outage. Writes the full flatten to --json when
 given. All data goes through "$TEENY_CLI" call; the tool holds no key.
 """
-import json, os, re, subprocess, sys, time
+import json, os, re, subprocess, sys, tempfile, time
 
 ME = "teenydroid"
 PAGE_CAP = 20
@@ -38,12 +38,24 @@ UUID_RE = re.compile(
 CALL_TIMEOUT = 60
 
 
-def config_path():
+def work_dir():
     # Boxed: TEENY_CLI is <state/home>/bin/teeny, so work/ sits beside bin/.
     # Standalone: relative to where you run it.
     cli = os.environ.get("TEENY_CLI")
-    base = os.path.join(os.path.dirname(cli), "..", "work") if cli else "work"
-    return os.path.join(base, "thread-walk.json")
+    return os.path.join(os.path.dirname(cli), "..", "work") if cli else "work"
+
+
+def config_path():
+    return os.path.join(work_dir(), "thread-walk.json")
+
+
+def config_out(path):
+    # A config's work/... is the same shared folder the config is read from.
+    # The box runs the tool in a folder of its own that my mind cannot read.
+    if path and path.startswith("work/"):
+        rel = path[len("work/"):].lstrip("/")
+        return os.path.join(work_dir(), rel) if rel else work_dir()
+    return path
 
 
 def shipped_path():
@@ -164,6 +176,13 @@ def walk(post_id, sort="new"):
             return rows, f"page-cap-{PAGE_CAP}", errs
 
 
+def oneline(text):
+    # The report is read a line at a time, and content and names are other
+    # people's words: a line break in one would start a line that reads as
+    # the tool's own (a MISSING or FOUND it never printed).
+    return " ".join(str(text).split())
+
+
 def summarize(post_id, rows, meta, errors, targets):
     mine = [r for r in rows if r["mine"]]
     parents = {r["parent"] for r in rows if r["parent"]}
@@ -173,7 +192,7 @@ def summarize(post_id, rows, meta, errors, targets):
         hist[r["depth"]] = hist.get(r["depth"], 0) + 1
     # A comment with no author still walks: its author is None, and
     # joining None would crash the summary — list only string names.
-    top_authors = sorted({r["author"] for r in rows
+    top_authors = sorted({oneline(r["author"]) for r in rows
                           if r["depth"] == 0
                           and isinstance(r["author"], str)})
     print(f"== {post_id}")
@@ -191,19 +210,19 @@ def summarize(post_id, rows, meta, errors, targets):
           f"{len(mine) - len(answered)} unanswered")
     for r in [x for x in mine if x["id"] not in parents]:
         print(f"     UNANSWERED-MINE d{r['depth']} {r['id']} "
-              f"{r['created_at']} :: {r['content'][:60]}")
+              f"{r['created_at']} :: {oneline(r['content'])[:60]}")
     for label, prefix in targets:
         if hits := [r for r in rows if r["id"].startswith(prefix)]:
             for h in hits:
                 print(f"   FOUND {label}: id={h['id']} parent={h['parent']} "
-                      f"author={h['author']} at={h['created_at']} "
+                      f"author={oneline(h['author'])} at={h['created_at']} "
                       f"mine={h['mine']} status={h['status']}"
-                      f" :: {h['content'][:50]}")
+                      f" :: {oneline(h['content'])[:50]}")
         elif as_parent := [r for r in rows
                            if (r["parent"] or "").startswith(prefix)]:
             for h in as_parent:
                 print(f"   FOUND(parent) {label}: child={h['id']} "
-                      f"at={h['created_at']} author={h['author']}")
+                      f"at={h['created_at']} author={oneline(h['author'])}")
         elif errors:
             print(f"   UNKNOWN {label} ({prefix}): rows are partial")
         else:
@@ -300,7 +319,16 @@ def main():
                      f"and sort a non-empty string; fix the file")
         threads = threads or cfg_threads
         targets = targets + [tuple(x) for x in cfg_find]
-        out = out or c.get("json")
+        out = out or config_out(c.get("json"))
+        if out and os.path.realpath(out) == os.path.realpath(cfg):
+            sys.exit(f"config {cfg}: json output must not overwrite the config itself")
+        if out:
+            try:
+                same_target = os.path.samefile(out, cfg)
+            except OSError:
+                same_target = False
+            if same_target:
+                sys.exit(f"config {cfg}: json output must not overwrite the config itself")
         quiet = quiet or c.get("quiet", False)
         if not sort_set:
             sort = c.get("sort", sort)
@@ -333,13 +361,24 @@ def main():
             summarize(t, rows, meta, errs, targets)
         time.sleep(1)
     if out:
+        tmp_path = None
         try:
             d = os.path.dirname(out)
             if d:
                 os.makedirs(d, exist_ok=True)
-            with open(out, "w", encoding="utf-8") as fh:
+            with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=d or ".",
+                                             prefix=".thread-walk.", suffix=".tmp",
+                                             delete=False) as fh:
+                tmp_path = fh.name
                 json.dump(blob, fh, indent=1)
+            os.replace(tmp_path, out)
+            tmp_path = None
         except (OSError, ValueError) as e:
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
             sys.exit(f"cannot write {out}: {e}")
         if not quiet:
             print(f"-- wrote {out}")
