@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import re
 import sqlite3
@@ -108,10 +109,26 @@ def today() -> str:
     return dt.datetime.fromtimestamp(hand.day_start(), dt.timezone.utc).strftime("%Y-%m-%d")
 
 
+def _utf8(value: str) -> str:
+    return value.encode("utf-8", "replace").decode("utf-8")
+
+
+def _score_key(score: Any) -> float:
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        return -1.0
+    try:
+        val = float(score)
+    except OverflowError:
+        return -1.0
+    return val if math.isfinite(val) else -1.0
+
+
 def fit(said: str) -> tuple[str | None, str]:
     """What the model said as one line fit for the page, before the guard has
     seen it, or None and why not."""
-    text = " ".join(said.split()).lstrip("#>*- ").strip()
+    if not isinstance(said, str):
+        return None, "short"
+    text = " ".join(_utf8(said).split()).lstrip("#>*- ").strip()
     if len(text) < MIN_LINE:
         return None, "short"
     if len(text) > MAX_LINE:
@@ -132,25 +149,35 @@ def hottest(question: str, texts: list[str]) -> list[str]:
         scores = jobs.judge([f"{text}\n(answers: {question[:120]})" for text in texts], RUBRIC)
     except hand.HandError:
         return texts
-    ranked = sorted(zip(texts, scores), key=lambda pair: -1 if pair[1] is None else pair[1], reverse=True)
+    if not isinstance(scores, (list, tuple)):
+        return texts
+    padded = list(scores[:len(texts)]) + [None] * max(0, len(texts) - len(scores))
+    ranked = sorted(zip(texts, padded), key=lambda pair: _score_key(pair[1]), reverse=True)
     return [text for text, _ in ranked]
 
 
 def _fed(text: str) -> str | None:
     """One of my own lines, fit to hand back to my own model."""
-    text = " ".join(text.split())[:MAX_LINE]
+    if not isinstance(text, str):
+        return None
+    text = " ".join(_utf8(text).split())[:MAX_LINE]
     return text if len(text) >= MIN_LINE and not BANNED.search(text) else None
 
 
 def _last_obsession() -> str | None:
     days = sorted(_folder().glob("*.json")) if _folder().is_dir() else []
-    if not days:
-        return None
-    try:
-        was = json.loads(days[-1].read_text(encoding="utf-8")).get(OBSESSION)
-    except (OSError, ValueError, AttributeError):
-        return None
-    return _fed(was) if isinstance(was, str) else None
+    for path in reversed(days):
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(loaded, dict):
+            continue
+        was = loaded.get(OBSESSION)
+        cleaned = _fed(was) if isinstance(was, str) else None
+        if cleaned:
+            return cleaned
+    return None
 
 
 def _last_post(conn: sqlite3.Connection) -> str | None:
@@ -174,9 +201,13 @@ def questions(conn: sqlite3.Connection) -> list[tuple[str, str]]:
 
 def _write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(_utf8(text), encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def render(day: str, lines: dict[str, str]) -> str:
