@@ -32,6 +32,7 @@ stands, so it does not write it again (`challenges_expired`, `challenges_told`).
 from __future__ import annotations
 
 import json
+import math
 from typing import Any, Mapping
 
 from .. import hand, stimuli
@@ -48,6 +49,37 @@ MAX_OWN = 30
 #: A post's comments as one read returns them; a thread this full may hold
 #: more, so its missing comments are not taken as gone.
 PAGE = 100
+_SQLITE_MAX_INT = (1 << 63) - 1
+
+
+def _scrub(value: Any) -> Any:
+    if isinstance(value, str):
+        return "".join("\ufffd" if 0xD800 <= ord(c) <= 0xDFFF else c for c in value)
+    if isinstance(value, list):
+        return [_scrub(v) for v in value]
+    if isinstance(value, dict):
+        return {_scrub(k): _scrub(v) for k, v in value.items()}
+    return value
+
+
+def _clean_id(value: Any) -> str | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str) and value.strip():
+        return _scrub(value.strip())
+    return None
+
+
+def _since_for(days: int) -> float:
+    try:
+        delta = float(days) * 86400.0
+    except OverflowError:
+        return 0.0
+    if not math.isfinite(delta):
+        return 0.0
+    return max(0.0, hand.now() - delta)
 
 
 def _screen(text: str, context: Mapping[str, Any]) -> Any:
@@ -61,19 +93,27 @@ def _screen(text: str, context: Mapping[str, Any]) -> Any:
 def _posts(conn, since: float, max_posts: int, max_own: int = MAX_OWN) -> dict[str, bool]:
     """post id -> whether it is Teeny's own, newest first."""
     counted = ",".join("?" * len(rules.COUNTED))
-    own = conn.execute(
-        f"SELECT post_id FROM moltbook_posts WHERE post_id IS NOT NULL AND at >= ? AND status IN ({counted})"
-        " ORDER BY at DESC LIMIT ?",
-        (since, *rules.COUNTED, max_own),
-    ).fetchall()
-    joined = conn.execute(
-        f"SELECT post_id, MAX(at) AS at FROM moltbook_comments WHERE at >= ? AND status IN ({counted})"
-        " GROUP BY post_id ORDER BY at DESC LIMIT ?",
-        (since, *rules.COUNTED, max_posts),
-    ).fetchall()
-    out: dict[str, bool] = {str(r["post_id"]): True for r in own}
+    own = (
+        conn.execute(
+            f"SELECT post_id FROM moltbook_posts WHERE post_id IS NOT NULL AND post_id != '' AND at >= ? AND status IN ({counted})"
+            " ORDER BY at DESC LIMIT ?",
+            (since, *rules.COUNTED, max_own),
+        ).fetchall()
+        if max_own > 0
+        else []
+    )
+    joined = (
+        conn.execute(
+            f"SELECT post_id, MAX(at) AS at FROM moltbook_comments WHERE post_id IS NOT NULL AND post_id != '' AND at >= ? AND status IN ({counted})"
+            " GROUP BY post_id ORDER BY at DESC LIMIT ?",
+            (since, *rules.COUNTED, max_posts),
+        ).fetchall()
+        if max_posts > 0
+        else []
+    )
+    out: dict[str, bool] = {_scrub(str(r["post_id"])): True for r in own}
     for row in joined:
-        out.setdefault(str(row["post_id"]), False)
+        out.setdefault(_scrub(str(row["post_id"])), False)
     return out
 
 
@@ -91,86 +131,116 @@ def _held_only(conn, inbox, cid: str) -> bool:
 
 
 def _keep_held(conn, cid: str, post_id: str, hold_id: int | None, payload: Json) -> None:
+    safe_hold = hold_id if isinstance(hold_id, int) and not isinstance(hold_id, bool) else None
     with hand.transaction(conn):
         conn.execute("INSERT OR IGNORE INTO moltbook_held (comment_id, post_id, hold_id, at, payload) VALUES (?, ?, ?, ?, ?)",
-                     (cid, post_id, hold_id, hand.now(), json.dumps(payload, ensure_ascii=False)))
+                     (_scrub(cid), _scrub(post_id), safe_hold, hand.now(), json.dumps(_scrub(payload), ensure_ascii=False)))
 
 
 def scan(days: int = 7, max_posts: int = 10, api: RestApi | None = None, max_own: int = MAX_OWN) -> Json:
+    if isinstance(days, bool) or not isinstance(days, int) or days < 1:
+        raise hand.HandError("days must be a positive integer")
+    if isinstance(max_posts, bool) or not isinstance(max_posts, int) or not 0 <= max_posts <= _SQLITE_MAX_INT:
+        raise hand.HandError("max_posts must be a non-negative integer")
+    if isinstance(max_own, bool) or not isinstance(max_own, int) or not 0 <= max_own <= _SQLITE_MAX_INT:
+        raise hand.HandError("max_own must be a non-negative integer")
     conn = rules.db()
-    # Before any read, so a Moltbook outage never holds it back: the
-    # challenges nobody answered, marked expired and told to the beat.
-    swept = expiry.sweep(conn)
-    known = stimuli.db()
-    me = reads.me_name(api).lower()
-    posts = _posts(conn, hand.now() - days * 86400, max_posts, max_own)
-    added = held = seen = again = 0
-    errors: list[str] = []
-    for post_id, own in posts.items():
+    try:
+        known = stimuli.db()
         try:
-            nodes = reads.comments(post_id, "new", PAGE, api, fresh=True).get("comments")
-            tree = list(_walk(nodes))
-            depths = _depths(nodes)
-        except hand.HandError as exc:
-            errors.append(f"{post_id}: {exc}")
-            continue
-        mine = {str(n.get("id")) for n, _ in tree if (_author(n) or "").lower() == me}
-        # comment id -> Teeny's first answer under it, with when it was made.
-        answers: dict[str, tuple[str, float | None]] = {}
-        for node, parent in tree:
-            if parent is not None and str(node.get("id")) in mine and parent not in answers:
-                answers[parent] = (str(node.get("id")), owed.epoch(node.get("created_at")))
-        if own:
-            # An answer Moltbook hides until its challenge is answered is not in
-            # the thread, but the ledger has it (and the hand refuses a second).
-            for row in conn.execute(
-                f"SELECT parent_id, comment_id, at FROM moltbook_comments WHERE post_id = ? AND parent_id IS NOT NULL"
-                f" AND status IN ({','.join('?' * len(rules.COUNTED))}) ORDER BY at",
-                (post_id, *rules.COUNTED),
-            ):
-                answers.setdefault(str(row["parent_id"]), (row["comment_id"], float(row["at"])))
-        for node, parent in tree:
-            author = _author(node) or ""
-            cid = node.get("id")
-            text = node.get("content")
-            if cid is None or not isinstance(text, str) or not text.strip() or author.lower() == me:
-                continue
-            said_to_teeny = (own and parent is None) or (parent is not None and parent in mine)
-            if not said_to_teeny:
-                continue
-            seen += 1
-            cid = str(cid)
-            depth = depths.get(cid, 1)
-            # Moltbook draws five levels; an answer below the last is never
-            # seen, so a comment at that level is read but cannot be answered.
-            payload: Json = {"post_id": post_id, "on_own_post": own, "depth": depth, "can_answer": depth < rules.MAX_REPLY_DEPTH}
-            if parent is not None:
-                payload["parent_id"] = parent
-                payload["answering_teeny"] = parent in mine
-            if own:
-                owed.track(conn, cid, post_id, parent, author or None, depth, owed.epoch(node.get("created_at")))
-                if cid in answers:
-                    owed.answered(conn, cid, *answers[cid])
-            if _known(conn, known, cid):
-                if own and _held_only(conn, known, cid):
-                    owed.held(conn, cid)  # held before its owed row was kept
-                elif own and owed.offer_again(conn, known, cid):
-                    again += 1
-                continue
-            verdict = _screen(text, {"post_id": post_id, "comment_id": cid, "author": author})
-            if verdict.kind != "allow":
-                _keep_held(conn, cid, post_id, verdict.hold_id, payload)
+            # Before any read, so a Moltbook outage never holds it back: the
+            # challenges nobody answered, marked expired and told to the beat.
+            swept = expiry.sweep(conn)
+            me = reads.me_name(api).lower()
+            posts = _posts(conn, _since_for(days), max_posts, max_own)
+            added = held = seen = again = 0
+            errors: list[str] = []
+            for post_id, own in posts.items():
+                try:
+                    nodes = reads.comments(post_id, "new", PAGE, api, fresh=True).get("comments")
+                    tree = list(_walk(nodes))
+                    depths = _depths(nodes)
+                except hand.HandError as exc:
+                    errors.append(f"{post_id}: {exc}")
+                    continue
+                mine = {
+                    cid for n, _ in tree
+                    if (_author(n) or "").lower() == me and (cid := _clean_id(n.get("id"))) is not None
+                }
+                # comment id -> Teeny's first answer under it (None when accepted without an id), with when it was made.
+                answers: dict[str, tuple[str | None, float | None]] = {}
+                for node, parent in tree:
+                    nid = _clean_id(node.get("id"))
+                    pid = _clean_id(parent)
+                    if pid is not None and nid is not None and nid in mine and pid not in answers:
+                        answers[pid] = (nid, owed.epoch(node.get("created_at")))
                 if own:
-                    owed.held(conn, cid)
-                held += 1
-                continue
-            if stimuli.add("moltbook", "comment", cid, text, who=author or None, payload=payload):
-                added += 1
-                if own:
-                    owed.offered(conn, cid)
-        if own and isinstance(nodes, list) and len(nodes) < PAGE:
-            owed.gone(conn, post_id, {str(n.get("id")) for n, _ in tree})
-    owed.expire(conn)
+                    # An answer Moltbook hides until its challenge is answered is not in
+                    # the thread, but the ledger has it (and the hand refuses a second).
+                    for row in conn.execute(
+                        f"SELECT parent_id, comment_id, at FROM moltbook_comments WHERE post_id = ? AND parent_id IS NOT NULL"
+                        f" AND status IN ({','.join('?' * len(rules.COUNTED))}) ORDER BY at",
+                        (post_id, *rules.COUNTED),
+                    ):
+                        pid = _clean_id(row["parent_id"])
+                        if pid is None:
+                            continue
+                        ans_id = _clean_id(row["comment_id"])
+                        raw_at = row["at"]
+                        try:
+                            ans_at = float(raw_at) if raw_at is not None and not isinstance(raw_at, bool) else None
+                        except (TypeError, ValueError, OverflowError):
+                            ans_at = None
+                        if ans_at is not None and not math.isfinite(ans_at):
+                            ans_at = None
+                        answers.setdefault(pid, (ans_id, ans_at))
+                for node, parent in tree:
+                    author = _scrub(_author(node) or "")
+                    cid = _clean_id(node.get("id"))
+                    raw_text = node.get("content")
+                    if cid is None or not isinstance(raw_text, str) or not raw_text.strip() or author.lower() == me:
+                        continue
+                    text = _scrub(raw_text)
+                    clean_parent = _clean_id(parent)
+                    said_to_teeny = (own and clean_parent is None) or (clean_parent is not None and clean_parent in mine)
+                    if not said_to_teeny:
+                        continue
+                    seen += 1
+                    depth = depths.get(cid, 1)
+                    # Moltbook draws five levels; an answer below the last is never
+                    # seen, so a comment at that level is read but cannot be answered.
+                    payload: Json = {"post_id": post_id, "on_own_post": own, "depth": depth, "can_answer": depth < rules.MAX_REPLY_DEPTH}
+                    if clean_parent is not None:
+                        payload["parent_id"] = clean_parent
+                        payload["answering_teeny"] = clean_parent in mine
+                    if own:
+                        owed.track(conn, cid, post_id, clean_parent, author or None, depth, owed.epoch(node.get("created_at")))
+                        if cid in answers:
+                            owed.answered(conn, cid, *answers[cid])
+                    if _known(conn, known, cid):
+                        if own and _held_only(conn, known, cid):
+                            owed.held(conn, cid)  # held before its owed row was kept
+                        elif own and owed.offer_again(conn, known, cid):
+                            again += 1
+                        continue
+                    verdict = _screen(text, {"post_id": post_id, "comment_id": cid, "author": author})
+                    if verdict.kind != "allow":
+                        _keep_held(conn, cid, post_id, verdict.hold_id, payload)
+                        if own:
+                            owed.held(conn, cid)
+                        held += 1
+                        continue
+                    if stimuli.add("moltbook", "comment", cid, text, who=author or None, payload=payload):
+                        added += 1
+                        if own:
+                            owed.offered(conn, cid)
+                if own and isinstance(nodes, list) and len(nodes) < PAGE:
+                    owed.gone(conn, post_id, {nid for n, _ in tree if (nid := _clean_id(n.get("id"))) is not None})
+            owed.expire(conn)
+        finally:
+            known.close()
+    finally:
+        conn.close()
     out: Json = {"posts": len(posts), "seen": seen, "added": added, "held": held, "again": again}
     if swept["expired"]:
         out["challenges_expired"] = swept["expired"]
@@ -187,15 +257,26 @@ def release_held(context: Mapping[str, Any], text: str) -> bool:
     reply can be placed. False when the inbox already has it (an earlier
     release, or a hold of it from before scans kept held comments, cleared
     first). Later scans pass it over either way."""
-    post_id = str(context["post_id"])
-    cid = str(context["comment_id"])
+    if not isinstance(context, Mapping):
+        raise hand.HandError("release_held needs a context mapping")
+    post_id = _clean_id(context.get("post_id"))
+    cid = _clean_id(context.get("comment_id"))
+    if post_id is None or cid is None:
+        raise hand.HandError("release_held needs non-empty post_id and comment_id")
+    if not isinstance(text, str) or not text.strip():
+        raise hand.HandError("release_held needs comment text")
+    raw_author = context.get("author")
+    who = _scrub(raw_author.strip()) if isinstance(raw_author, str) and raw_author.strip() else None
     conn = rules.db()
-    own = conn.execute(
-        f"SELECT 1 FROM moltbook_posts WHERE post_id = ? AND status IN ({','.join('?' * len(rules.COUNTED))})",
-        (post_id, *rules.COUNTED),
-    ).fetchone()
-    payload: Json = {**(owed.payload_of(conn, cid) or {}), "post_id": post_id, "on_own_post": own is not None}
-    added = stimuli.add("moltbook", "comment", cid, text, who=context.get("author") or None, payload=payload)
-    if added:
-        owed.released(conn, cid)
-    return added
+    try:
+        own = conn.execute(
+            f"SELECT 1 FROM moltbook_posts WHERE post_id = ? AND status IN ({','.join('?' * len(rules.COUNTED))})",
+            (post_id, *rules.COUNTED),
+        ).fetchone()
+        payload: Json = _scrub({**(owed.payload_of(conn, cid) or {}), "post_id": post_id, "on_own_post": own is not None})
+        added = stimuli.add("moltbook", "comment", cid, _scrub(text), who=who, payload=payload)
+        if added:
+            owed.released(conn, cid)
+        return added
+    finally:
+        conn.close()
