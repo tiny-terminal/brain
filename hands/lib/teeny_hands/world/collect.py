@@ -37,6 +37,7 @@ and nothing calls a verb that acts.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sqlite3
@@ -108,8 +109,13 @@ def _stats_latest(conn: sqlite3.Connection, date: str, wanted: tuple[tuple[str, 
             "SELECT value FROM stats WHERE source = ? AND metric = ? AND date <= ? ORDER BY date DESC LIMIT 1",
             (source, metric, date),
         ).fetchone()
-        if row is not None:
-            out[f"{source}.{metric}"] = float(row["value"])
+        if row is not None and row["value"] is not None:
+            try:
+                val = float(row["value"])
+            except (TypeError, ValueError):
+                val = math.nan
+            if math.isfinite(val):
+                out[f"{source}.{metric}"] = val
     return out
 
 
@@ -159,10 +165,11 @@ def first_contact(conn: sqlite3.Connection, surface: str, who: str, first_at: fl
             return "unknown"
         if not _has_table(conn, "mail_sent"):
             return "theirs"
-        row = conn.execute(
-            "SELECT 1 FROM mail_sent WHERE lower(to_addr) LIKE ? AND at < ? LIMIT 1", (f"%{found.group(0).lower()}%", first_at)
-        ).fetchone()
-        return "teenys" if row else "theirs"
+        target = found.group(0).lower()
+        for row in conn.execute("SELECT to_addr FROM mail_sent WHERE to_addr IS NOT NULL AND at < ?", (first_at,)):
+            if any(addr.lower() == target for addr in _EMAIL.findall(str(row["to_addr"]))):
+                return "teenys"
+        return "theirs"
     return "unknown"
 
 
@@ -442,7 +449,23 @@ def _shift(date: str, days: int) -> str:
     return (datetime.strptime(date, "%Y-%m-%d") - timedelta(days=days)).strftime("%Y-%m-%d")
 
 
+def _detail_dict(raw: Any) -> Json:
+    if not isinstance(raw, str) or not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _check_days(days: int) -> None:
+    if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 36500:
+        raise hand.HandError("days must be 1..36500")
+
+
 def report(days: int) -> Json:
+    _check_days(days)
     conn = db()
     try:
         latest = conn.execute("SELECT max(date) AS d FROM world_scores").fetchone()["d"]
@@ -457,8 +480,14 @@ def report(days: int) -> Json:
         rows: dict[str, list[tuple[str, float, int]]] = {}
         latest_detail: dict[str, Json] = {}
         for row in conn.execute("SELECT date, component, value, detail FROM world_scores WHERE date <= ? ORDER BY date", (latest,)):
-            detail = json.loads(row["detail"] or "{}")
-            rows.setdefault(row["component"], []).append((row["date"], float(row["value"]), _version(detail)))
+            try:
+                val = float(row["value"])
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(val):
+                continue
+            detail = _detail_dict(row["detail"])
+            rows.setdefault(row["component"], []).append((row["date"], val, _version(detail)))
             latest_detail[row["component"]] = {"date": row["date"], **detail}
     finally:
         conn.close()
@@ -571,6 +600,7 @@ def _reach_line(split: Json) -> str:
 
 
 def history(days: int) -> Json:
+    _check_days(days)
     conn = db()
     try:
         latest = conn.execute("SELECT max(date) AS d FROM world_scores").fetchone()["d"]
@@ -584,9 +614,15 @@ def history(days: int) -> Json:
         conn.close()
     by_date: dict[str, Json] = {}
     for row in rows:
+        try:
+            val = float(row["value"])
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(val):
+            continue
         day = by_date.setdefault(row["date"], {"date": row["date"], "values": {}, "parts": {}})
-        detail = json.loads(row["detail"] or "{}")
-        day["values"][row["component"]] = _num(row["value"])
+        detail = _detail_dict(row["detail"])
+        day["values"][row["component"]] = _num(val)
         day["parts"][row["component"]] = detail.get("parts", {})
         if _version(detail) != 1:
             day.setdefault("versions", {})[row["component"]] = _version(detail)
