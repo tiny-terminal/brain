@@ -34,8 +34,8 @@ from .. import hand
 
 KEY_FILE = "keychain.env"
 KEY_NAME = "KEYCHAIN_KEY"
-_SITE = re.compile(r"^(?=.{3,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
-_HANDLE = re.compile(r"^[A-Za-z0-9._@+-]{1,100}$")
+_SITE = re.compile(r"\A(?=.{3,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
+_HANDLE = re.compile(r"\A[A-Za-z0-9._@+-]{1,100}\Z")
 #: A generated password: long, from letters, digits and a few symbols most
 #: sites accept, with at least one of each kind.
 PASSWORD_LENGTH = 24
@@ -63,27 +63,35 @@ def path() -> Path:
 def _db() -> sqlite3.Connection:
     target = path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    fresh = not target.exists()
+    fd = os.open(target, os.O_CREAT | os.O_RDWR, 0o600)
+    os.close(fd)
+    os.chmod(target, 0o600)
     conn = sqlite3.connect(target, timeout=30)
-    conn.row_factory = sqlite3.Row
-    if fresh:
-        os.chmod(target, 0o600)
-    conn.executescript(SCHEMA)
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.executescript(SCHEMA)
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
 def site(value: Any) -> str:
-    text = str(value or "").strip().lower().rstrip(".")
+    if not isinstance(value, str) or "\n" in value or "\r" in value:
+        raise hand.HandError("--site is a site's domain, like example.com")
+    text = value.strip().lower().rstrip(".")
     if text.startswith("www."):
         text = text[4:]
-    if not _SITE.match(text):
+    if not _SITE.fullmatch(text):
         raise hand.HandError("--site is a site's domain, like example.com")
     return text
 
 
 def handle(value: Any) -> str:
-    text = str(value or "").strip()
-    if not _HANDLE.match(text):
+    if not isinstance(value, str) or "\n" in value or "\r" in value:
+        raise hand.HandError("--handle is the user name or address on that site (letters, digits, . _ @ + -)")
+    text = value.strip()
+    if not _HANDLE.fullmatch(text):
         raise hand.HandError("--handle is the user name or address on that site (letters, digits, . _ @ + -)")
     return text
 
@@ -93,9 +101,11 @@ def _key() -> bytes:
     (a model's shell must not be able to hand one in)."""
     file = hand.secrets_dir() / KEY_FILE
     try:
-        values = hand._parse_env_file(file.read_text())  # noqa: SLF001 - the hands' one env-file reader
+        values = hand._parse_env_file(file.read_text(encoding="utf-8"))  # noqa: SLF001 - the hands' one env-file reader
     except OSError as exc:
         raise hand.HandError(f"no keychain key: secrets/{KEY_FILE} cannot be read ({exc.strerror})") from exc
+    except UnicodeDecodeError as exc:
+        raise hand.HandError(f"no keychain key: secrets/{KEY_FILE} is not UTF-8") from exc
     raw = values.get(KEY_NAME, "").strip()
     try:
         key = base64.b64decode(raw, validate=True)
@@ -183,6 +193,9 @@ def _open(site_: str, handle_: str | None) -> tuple[str, str]:
 def secret_for(host: str, handle_: str | None = None) -> str:
     """The password of the account on the site `host` is, or is under: the
     longest stored site that matches. For the browser's fill only."""
+    if not isinstance(host, str) or not host.strip():
+        raise hand.HandError("--host is a site's host name")
+    checked_handle = handle(handle_) if handle_ is not None else None
     host = host.strip().lower().rstrip(".")
     conn = _db()
     try:
@@ -192,7 +205,7 @@ def secret_for(host: str, handle_: str | None = None) -> str:
     matching = sorted((s for s in sites if host == s or host.endswith("." + s)), key=len, reverse=True)
     if not matching:
         raise hand.Refused(f"no password for {host}", rule="unknown", site=host)
-    return _open(matching[0], handle_)[1]
+    return _open(matching[0], checked_handle)[1]
 
 
 #: Second-level labels under which a site is one label deeper (example.co.uk).
@@ -203,7 +216,12 @@ def site_of(host: str) -> str:
     """The site a page host belongs to: its registrable name, roughly (the
     last two labels, three under a country's `co.`/`com.` and the like), so
     a login page on accounts.example.com fills the example.com password."""
-    labels = host.strip().lower().rstrip(".").split(".")
+    if not isinstance(host, str) or not host.strip():
+        raise hand.HandError("--host is a site's host name")
+    cleaned = host.strip().lower().rstrip(".")
+    if cleaned.startswith("www."):
+        cleaned = cleaned[4:]
+    labels = cleaned.split(".")
     keep = 3 if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in _TWO_LEVEL else 2
     return ".".join(labels[-keep:])
 
