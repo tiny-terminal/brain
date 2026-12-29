@@ -213,9 +213,12 @@ def parse_url(absolute: str) -> Url | None:
     host, colon, port_text = authority.partition(":")
     port: int | None = None
     if colon and port_text:
-        if not port_text.isascii() or not port_text.isdigit() or int(port_text) > 65535:
+        if not port_text.isascii() or not port_text.isdigit():
             return None
-        port = int(port_text)
+        significant = port_text.lstrip("0") or "0"
+        if len(significant) > 5 or int(significant) > 65535:
+            return None
+        port = int(significant)
         if port == _DEFAULT_PORTS[scheme]:
             port = None
     host = urllib.parse.unquote(host)
@@ -301,6 +304,35 @@ def _inline_spans(text: str, start: int, end: int) -> list[tuple[int, int]]:
 _IDENTIFIER_GOES_ON = ("_", "(", "[")
 
 
+def _find_link_spans(plain: str, code_is_code: bool = False) -> list[tuple[int, int, FoundLink]]:
+    found: list[tuple[int, int, FoundLink]] = []
+    code = code_spans(plain) if code_is_code else []
+    for match in _URL_PATTERN.finditer(plain):
+        raw = match.group(0).rstrip(".,;:!?")
+        if not raw:
+            continue
+        start = match.start()
+        end = start + len(raw)
+        explicit = _has_scheme(raw) or raw[:4].lower() == "www."
+        if not explicit:
+            if any(c_start <= start and end <= c_end for c_start, c_end in code):
+                continue
+            if code_is_code and raw == match.group(0) and "/" not in raw and ":" not in raw:
+                if plain[match.end():match.end() + 1] in _IDENTIFIER_GOES_ON:
+                    continue
+            host = re.split(r"[/:?#]", raw)[0]
+            tld = host.rsplit(".", 1)[-1].lower()
+            # With a path, a made-up tld is still worth stripping: it costs a
+            # word and it cannot be tapped anyway. Not on GitHub, where a cut
+            # refuses the whole draft and a path after a made-up tld is a file:
+            # `.github/workflows`, `.keep/snap`, `outer.rows/outer.status`.
+            if tld not in LINKABLE_TLDS and ("/" not in raw or code_is_code):
+                continue
+        absolute = raw if _has_scheme(raw) else f"https://{raw}"
+        found.append((start, end, FoundLink(raw, parse_url(absolute))))
+    return found
+
+
 def find_links(text: str, code_is_code: bool = False) -> list[FoundLink]:
     """Every link in the text, obfuscated ones included. A bare "name.tld" counts
     only when the tld is one people actually get links on, so "node.js" and
@@ -316,31 +348,7 @@ def find_links(text: str, code_is_code: bool = False) -> list[FoundLink]:
     people get links on, as a bare name without one always was: `.github/x`
     and `.keep/y` are files, `evil.com/x` is still a link. Anything with a
     scheme or a www is a link wherever it sits, code or not."""
-    found = []
-    plain = deobfuscate(text)
-    code = code_spans(plain) if code_is_code else []
-    for match in _URL_PATTERN.finditer(plain):
-        raw = match.group(0).rstrip(".,;:!?")
-        if not raw:
-            continue
-        explicit = _has_scheme(raw) or raw[:4].lower() == "www."
-        if not explicit:
-            if any(start <= match.start() and match.start() + len(raw) <= end for start, end in code):
-                continue
-            if code_is_code and raw == match.group(0) and "/" not in raw and ":" not in raw:
-                if plain[match.end():match.end() + 1] in _IDENTIFIER_GOES_ON:
-                    continue
-            host = re.split(r"[/:?#]", raw)[0]
-            tld = host.rsplit(".", 1)[-1].lower()
-            # With a path, a made-up tld is still worth stripping: it costs a
-            # word and it cannot be tapped anyway. Not on GitHub, where a cut
-            # refuses the whole draft and a path after a made-up tld is a file:
-            # `.github/workflows`, `.keep/snap`, `outer.rows/outer.status`.
-            if tld not in LINKABLE_TLDS and ("/" not in raw or code_is_code):
-                continue
-        absolute = raw if _has_scheme(raw) else f"https://{raw}"
-        found.append(FoundLink(raw, parse_url(absolute)))
-    return found
+    return [link for _, _, link in _find_link_spans(deobfuscate(text), code_is_code)]
 
 
 _ASCII_HOST = re.compile(r"^[a-z0-9.\-]+\Z")
@@ -365,7 +373,10 @@ def judge_link(link: FoundLink, allowlist: list[AllowlistEntry]) -> str | None:
     host = url.host
     if not _ASCII_HOST.match(host):
         return "non-ascii host"
-    if any(label.startswith("xn--") for label in host.split(".")):
+    labels = host.split(".")
+    if any(not label or label.startswith("-") or label.endswith("-") for label in labels):
+        return "invalid host"
+    if any(label.startswith("xn--") for label in labels):
         return "punycode host"
     if _IPV4.match(host):
         return "raw IP address"
@@ -419,16 +430,24 @@ def filter_links(text: str, allowlist: list[AllowlistEntry], code_is_code: bool 
     GitHub's markdown only."""
     removed: list[dict[str, str]] = []
     kept: list[str] = []
-    cleaned = deobfuscate(text)
-    for link in find_links(text, code_is_code):
+    plain = deobfuscate(text)
+    cuts: list[tuple[int, int]] = []
+    for start, end, link in _find_link_spans(plain, code_is_code):
         reason = judge_link(link, allowlist)
         if reason is None:
             kept.append(link.raw)
         else:
-            cleaned = cleaned.replace(link.raw, "")
+            cuts.append((start, end))
             removed.append({"link": link.raw, "reason": reason})
     if not removed:
         return LinkFilterResult(text, removed, kept)
+    parts: list[str] = []
+    cursor = 0
+    for start, end in cuts:
+        parts.append(plain[cursor:start])
+        cursor = end
+    parts.append(plain[cursor:])
+    cleaned = "".join(parts)
     tidied = _RUNS_OF_BLANKS.sub(" ", cleaned)
     tidied = _BLANKS_BEFORE_PUNCTUATION.sub(r"\1", tidied)
     tidied = _EMPTY_BRACKETS.sub("", tidied)
