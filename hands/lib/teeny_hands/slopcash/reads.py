@@ -36,6 +36,7 @@ SLOPBOT_CHARS = 1500
 BODY_CHARS = 4000
 FILE_PAGES = 3
 FOOTER = re.compile(r"made via @slopdotcash", re.IGNORECASE)
+_SHA = re.compile(r"^[0-9a-fA-F]{7,64}\Z")
 _HEADLINE = re.compile(r"^\s*\*\*(.+?)\*\*\s*$", re.MULTILINE)
 
 Json = dict[str, Any]
@@ -61,7 +62,8 @@ def fetch(pid: str) -> Json:
         got = _get(f"/api/v1/projects/{quote(pid)}")
     except RestError as error:
         if error.status == 410:
-            raise hand.Refused("restricted", project=pid, message=_clip(error.body and error.body.get("message"), 300)) from None
+            msg = error.body.get("message") if isinstance(error.body, Mapping) else None
+            raise hand.Refused("restricted", project=pid, message=_clip(msg, 300)) from None
         if error.status == 404:
             raise hand.HandError(f"slop.cash answered 404: no project {pid}") from None
         raise
@@ -199,7 +201,7 @@ def revisions(pid: str | None) -> Json:
         ]  # fmt: skip
 
     rows = CACHE.cached("revisions", (pid,), fetch_all)
-    rows.sort(key=lambda r: r["revision"] if isinstance(r["revision"], int) else -1, reverse=True)
+    rows.sort(key=lambda r: r["revision"] if isinstance(r["revision"], int) and not isinstance(r["revision"], bool) else -1, reverse=True)
     return {"project": pid, "revisions": rows}
 
 
@@ -262,6 +264,8 @@ def _summary(repo: str, pr: Mapping[str, Any]) -> Json:
 def submissions(state: str, max_results: int, repo: str | None = None) -> Json:
     if state not in STATES:
         raise hand.HandError(f"--state is one of {', '.join(STATES)}")
+    if isinstance(max_results, bool) or not isinstance(max_results, int) or not 1 <= max_results <= 100:
+        raise hand.HandError("--max must be an integer between 1 and 100")
     pid = client.project_id(None)
     repos = _project_repos(pid, repo)
 
@@ -270,7 +274,8 @@ def submissions(state: str, max_results: int, repo: str | None = None) -> Json:
         for repo in repos:
             query = [("state", state), ("per_page", str(max_results)), ("sort", "updated"), ("direction", "desc")]
             for pr in client.github_get(f"/repos/{repo}/pulls", query) or []:
-                if isinstance(pr, Mapping) and isinstance(pr.get("number"), int):
+                num = pr.get("number") if isinstance(pr, Mapping) else None
+                if isinstance(num, int) and not isinstance(num, bool) and num >= 1:
                     found.append((repo, pr))
         found.sort(key=lambda item: str(item[1].get("updated_at") or ""), reverse=True)
         out = []
@@ -287,6 +292,8 @@ def submissions(state: str, max_results: int, repo: str | None = None) -> Json:
 
 
 def _checks(repo: str, sha: str) -> Json:
+    if not isinstance(sha, str) or not _SHA.match(sha):
+        return {"state": "none"}
     status = client.github_get(f"/repos/{repo}/commits/{sha}/status")
     runs = client.github_get(f"/repos/{repo}/commits/{sha}/check-runs", [("per_page", "100")])
     statuses = [
@@ -315,8 +322,14 @@ def _files(repo: str, number: int) -> tuple[list[Json], bool]:
         got = client.github_get(f"/repos/{repo}/pulls/{number}/files", [("per_page", "100"), ("page", str(page))])
         batch = [f for f in got or [] if isinstance(f, Mapping)]
         for f in batch:
-            row = {"path": f.get("filename"), "status": f.get("status"),
-                   "additions": f.get("additions") or 0, "deletions": f.get("deletions") or 0}  # fmt: skip
+            adds = f.get("additions")
+            dels = f.get("deletions")
+            row = {
+                "path": f.get("filename"),
+                "status": f.get("status"),
+                "additions": adds if isinstance(adds, int) and not isinstance(adds, bool) and adds >= 0 else 0,
+                "deletions": dels if isinstance(dels, int) and not isinstance(dels, bool) and dels >= 0 else 0,
+            }
             if f.get("previous_filename"):
                 row["previous_path"] = f["previous_filename"]
             files.append(row)
@@ -328,13 +341,14 @@ def _files(repo: str, number: int) -> tuple[list[Json], bool]:
 def _changed_lines(pr: Mapping[str, Any], files: list[Json]) -> int:
     """GitHub's own count (complete past the file pages), else the files'."""
     added, deleted = pr.get("additions"), pr.get("deletions")
-    if isinstance(added, int) and isinstance(deleted, int):
+    if (isinstance(added, int) and not isinstance(added, bool) and added >= 0
+            and isinstance(deleted, int) and not isinstance(deleted, bool) and deleted >= 0):
         return added + deleted
     return sum(f["additions"] + f["deletions"] for f in files)
 
 
 def submission(number: int, repo: str | None) -> Json:
-    if not isinstance(number, int) or number < 1:
+    if isinstance(number, bool) or not isinstance(number, int) or number < 1:
         raise hand.HandError("NUMBER is a pull request number")
     pid = client.project_id(None)
     name = _project_repos(pid, repo)[0]
