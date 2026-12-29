@@ -80,6 +80,34 @@ CREATE INDEX IF NOT EXISTS babysit_actions_verb_at ON babysit_actions (verb, at)
 """
 
 
+_MIN_I64 = -(1 << 63)
+_MAX_I64 = (1 << 63) - 1
+
+
+def _valid_i64(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and _MIN_I64 <= value <= _MAX_I64
+
+
+def _load_dict(raw: Any, fallback: dict[str, Any] | None = None) -> dict[str, Any]:
+    if not isinstance(raw, str) or not raw:
+        return dict(fallback) if fallback else {}
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError, RecursionError):
+        return dict(fallback) if fallback else {}
+    return dict(parsed) if isinstance(parsed, dict) else (dict(fallback) if fallback else {})
+
+
+def _load_list(raw: Any) -> list[Any]:
+    if not isinstance(raw, str) or not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return []
+    return parsed if isinstance(parsed, list) else []
+
+
 def connect():
     return hand.open_db(SCHEMA)
 
@@ -131,6 +159,8 @@ def record_action(verb: str, repo: str, number: int, head_sha: str | None, **det
 
 def acted(verb: str, repo: str, number: int, head_sha: str | None) -> bool:
     """Whether `verb` already happened on this pull request at this head."""
+    if not _valid_i64(number):
+        return False
     conn = connect()
     try:
         row = conn.execute(
@@ -145,11 +175,13 @@ def acted(verb: str, repo: str, number: int, head_sha: str | None) -> bool:
 def sitter_decision(repo: str, number: int, head_sha: str | None) -> str | None:
     """What the babysitter's agent last decided on this pull request at this
     head: `merge`, `wait`, `close`, or None."""
+    if not _valid_i64(number):
+        return None
     conn = connect()
     try:
         row = conn.execute(
             "SELECT verb FROM babysit_actions WHERE verb IN ('sitter_merge', 'sitter_wait', 'sitter_close')"
-            " AND repo IN (?, ?) AND number = ? AND head_sha = ? ORDER BY id DESC LIMIT 1",
+            " AND repo IN (?, ?) AND number = ? AND head_sha IS ? ORDER BY id DESC LIMIT 1",
             (*recorded_slugs(repo), number, head_sha)).fetchone()
         return row["verb"].removeprefix("sitter_") if row else None
     finally:
@@ -158,18 +190,22 @@ def sitter_decision(repo: str, number: int, head_sha: str | None) -> str | None:
 
 def sitter_rows(repo: str, number: int) -> list[dict[str, Any]]:
     """Every `sitter_*` row of a pull request, newest first."""
+    if not _valid_i64(number):
+        return []
     conn = connect()
     try:
         rows = conn.execute(
             "SELECT at, verb, head_sha, detail FROM babysit_actions WHERE substr(verb, 1, 7) = 'sitter_'"
             " AND repo IN (?, ?) AND number = ? ORDER BY id DESC", (*recorded_slugs(repo), number)).fetchall()
-        return [{**dict(row), "detail": json.loads(row["detail"] or "{}")} for row in rows]
+        return [{**dict(row), "detail": _load_dict(row["detail"], {"paths_cut": True} if row["verb"] == "deploy_bad" else None)} for row in rows]
     finally:
         conn.close()
 
 
 def count_since(verbs: str | tuple[str, ...], since: float) -> int:
     verbs = (verbs,) if isinstance(verbs, str) else tuple(verbs)
+    if not verbs:
+        return 0
     conn = connect()
     try:
         marks = ", ".join("?" for _ in verbs)
@@ -183,24 +219,31 @@ def actions_since(verbs: str | tuple[str, ...], since: float) -> list[dict[str, 
     """The `babysit_actions` rows of `verbs` at or after `since`, newest
     first, each with its detail read back."""
     verbs = (verbs,) if isinstance(verbs, str) else tuple(verbs)
+    if not verbs:
+        return []
     conn = connect()
     try:
         marks = ", ".join("?" for _ in verbs)
         rows = conn.execute(f"SELECT id, at, verb, repo, number, head_sha, detail FROM babysit_actions"
                             f" WHERE verb IN ({marks}) AND at >= ? ORDER BY at DESC, id DESC", (*verbs, since)).fetchall()
-        return [{**dict(row), "repo": current_slug(row["repo"]), "detail": json.loads(row["detail"] or "{}")}
+        return [{**dict(row), "repo": current_slug(row["repo"]), "detail": _load_dict(row["detail"], {"paths_cut": True} if row["verb"] == "deploy_bad" else None)}
                 for row in rows]
     finally:
         conn.close()
 
 
 def injections(days: int, max_rows: int) -> list[dict[str, Any]]:
+    if isinstance(days, bool) or not isinstance(days, (int, float)) or days <= 0:
+        return []
+    if isinstance(max_rows, bool) or not isinstance(max_rows, int) or max_rows <= 0:
+        return []
+    cap = min(max_rows, _MAX_I64)
     conn = connect()
     try:
         rows = conn.execute(
             "SELECT at, repo, number, head_sha, who, tier, rule, location, digest FROM babysit_injections"
             " WHERE at >= ? ORDER BY at DESC, id DESC LIMIT ?",
-            (hand.now() - days * 86400, max_rows),
+            (hand.now() - days * 86400, cap),
         ).fetchall()
         return [dict(row) for row in rows]
     finally:
@@ -208,13 +251,16 @@ def injections(days: int, max_rows: int) -> list[dict[str, Any]]:
 
 
 def audits(max_rows: int) -> list[dict[str, Any]]:
+    if isinstance(max_rows, bool) or not isinstance(max_rows, int) or max_rows <= 0:
+        return []
+    cap = min(max_rows, _MAX_I64)
     conn = connect()
     try:
         rows = conn.execute(
             "SELECT id, at, repo, number, head_sha, author, tier, verdict, findings FROM babysit_audits"
             " ORDER BY at DESC, id DESC LIMIT ?",
-            (max_rows,),
+            (cap,),
         ).fetchall()
-        return [{**dict(row), "findings": json.loads(row["findings"])} for row in rows]
+        return [{**dict(row), "findings": _load_list(row["findings"])} for row in rows]
     finally:
         conn.close()
