@@ -27,8 +27,12 @@ told twice.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import math
 import os
+import re
+import tempfile
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -52,10 +56,24 @@ def _relative(path: Path) -> str:
     return str(path.resolve().relative_to(hand.root().resolve()))
 
 
+_NAME = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
+
+
+def _utf8(text: str) -> str:
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 def _write(path: Path, payload: Mapping[str, Any]) -> None:
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
-    os.replace(tmp, path)
+    rendered = _utf8(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(rendered)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 def run(name: str, settle: Callable[[Any], Mapping[str, Any]], claim: Callable[[bool], Mapping[str, Any]],
@@ -66,6 +84,8 @@ def run(name: str, settle: Callable[[Any], Mapping[str, Any]], claim: Callable[[
     report, so its claim is still the agent's to resume. `present`, when
     given, rewrites the offer into what the agent is shown (paths relative
     to its own root, for an agent rooted below the checkout)."""
+    if not isinstance(name, str) or not _NAME.fullmatch(name):
+        raise hand.HandError("invalid desk name")
     desk = folder()
     offer_path, report_path = desk / f"{name}.json", desk / f"{name}-done.json"
     rejected_path = desk / f"{name}-done.rejected.json"
@@ -75,18 +95,28 @@ def run(name: str, settle: Callable[[Any], Mapping[str, Any]], claim: Callable[[
     discarded: str | None = None
     if report_path.exists() and _nothing_to_report(name, offer_path, report_path):
         report_path.unlink()
-        discarded = f"{report_path.name} named no {OFFERED[name]} and none was offered"
+        discarded = f"{report_path.name} named no {OFFERED.get(name, name)} and none was offered"
     elif report_path.exists():
         try:
-            report = json.loads(report_path.read_text())
-            settled = dict(settle(report))
-            report_path.unlink()
-            rejected_path.unlink(missing_ok=True)
-            reason_path.unlink(missing_ok=True)
-        except (ValueError, hand.Refused, hand.HandError) as exc:
-            rejected = exc.reason if isinstance(exc, hand.Refused) else str(exc)
+            raw_report = report_path.read_text(encoding="utf-8")
+            report = json.loads(raw_report)
+            if not isinstance(report, Mapping):
+                raise ValueError("desk report must be a JSON object")
+        except (OSError, ValueError, RecursionError) as exc:
+            rejected = str(exc)
             os.replace(report_path, rejected_path)
             _write(reason_path, {"reason": rejected})
+        else:
+            try:
+                settled = dict(settle(report))
+            except (ValueError, RecursionError, hand.Refused, hand.HandError) as exc:
+                rejected = exc.reason if isinstance(exc, hand.Refused) else str(exc)
+                os.replace(report_path, rejected_path)
+                _write(reason_path, {"reason": rejected})
+            else:
+                report_path.unlink()
+                rejected_path.unlink(missing_ok=True)
+                reason_path.unlink(missing_ok=True)
     if rejected is None and not rejected_path.exists():
         # A reason with no refused report beside it is about an earlier job.
         # The agent lists this folder, and on 2026-11-22 the (since retired) builder took a
@@ -126,21 +156,54 @@ def _cron_store() -> Any:
     return module
 
 
+def _finite_number(value: Any) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return False
+
+
+def _seq_num(value: Any) -> int:
+    if isinstance(value, bool) or value is None:
+        return 0
+    if isinstance(value, str) and len(value.strip()) > 100:
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def last_run(job: str, since: float) -> str | None:
     """What the newest ended run of the cron job JOB that started at or after
     SINCE said, whole: the agent's final message. None when there is none, or
     the core's cron history cannot be read. Read-only, as bin/crons reads it."""
+    if not _finite_number(since):
+        return None
+    try:
+        since_ms = since * 1000 if isinstance(since, int) else int(since * 1000)
+    except (OverflowError, ValueError):
+        return None
     store = _cron_store()
     try:
-        ids = {j["id"] for j in store.jobs() if j.get("name") == job}
-        runs = store.runs()
+        ids = {str(j["id"]) for j in (store.jobs() or []) if isinstance(j, Mapping) and "id" in j and j.get("name") == job}
+        runs = store.runs() or []
     except store.Unavailable:
         return None
-    ended = [r for r in runs if str(r.get("job_id")) in ids and isinstance(r.get("started_ms"), (int, float))
-             and r["started_ms"] >= int(since * 1000) and r.get("finished_ms") is not None]
+    ended = [
+        r for r in runs
+        if isinstance(r, Mapping)
+        and str(r.get("job_id")) in ids
+        and _finite_number(r.get("started_ms"))
+        and r["started_ms"] >= since_ms
+        and r.get("finished_ms") is not None
+    ]
     if not ended:
         return None
-    newest = max(ended, key=lambda r: r.get("seq") or 0)
+    newest = max(ended, key=lambda r: (_seq_num(r.get("seq")), r["started_ms"]))
     said = str(newest.get("output") or "").strip()
     return said or None
 
@@ -155,7 +218,7 @@ def _nothing_to_report(name: str, offer_path: Path, report_path: Path) -> bool:
     try:
         offer = json.loads(offer_path.read_text())
         report = json.loads(report_path.read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return False
     if not isinstance(offer, dict) or not isinstance(report, dict):
         return False
