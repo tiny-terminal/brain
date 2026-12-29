@@ -18,11 +18,17 @@ and counts.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from typing import Any
 
 from .. import hand
 from .services import MAX_READS_PER_DAY, MAX_WRITES_PER_DAY, Service
+
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
+_SQLITE_I64_MIN = -(1 << 63)
+_SQLITE_I64_MAX = (1 << 63) - 1
+KINDS = ("read", "write")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS call_log (
@@ -54,8 +60,21 @@ DEFAULT_READS_PER_DAY = 500
 DEFAULT_WRITES_PER_DAY = 50
 
 
+def _scrub(value: str) -> str:
+    return _SURROGATE.sub("\ufffd", value)
+
+
+def _opt_str(value: Any, cap: int | None = None) -> str | None:
+    if not isinstance(value, str):
+        return None
+    clean = _scrub(value)
+    return clean[:cap] if cap is not None else clean
+
+
 def limit(svc: Service, kind: str) -> tuple[str, int]:
     """The setting that caps KIND ("read" or "write") on SVC, and its value."""
+    if kind not in KINDS:
+        raise ValueError(f"unknown call kind: {kind!r}")
     if kind == "read":
         return svc.reads_setting, hand.number(svc.reads_setting, DEFAULT_READS_PER_DAY, 0, MAX_READS_PER_DAY)
     return svc.writes_setting, hand.number(svc.writes_setting, DEFAULT_WRITES_PER_DAY, 0, MAX_WRITES_PER_DAY)
@@ -63,7 +82,7 @@ def limit(svc: Service, kind: str) -> tuple[str, int]:
 
 def _sent_today(conn: sqlite3.Connection, svc: Service, kind: str) -> int:
     row = conn.execute("SELECT COUNT(*) FROM call_log WHERE service = ? AND kind = ? AND sent = 1 AND at >= ?",
-                       (svc.name, kind, hand.day_start())).fetchone()
+                       (_scrub(svc.name), kind, hand.day_start())).fetchone()
     return int(row[0])
 
 
@@ -89,12 +108,15 @@ def check(svc: Service, kind: str) -> None:
 
 def reserve(svc: Service, kind: str, method: str, path: str) -> int:
     """Counts one call as sent, under the cap, and answers its row."""
+    clean_method = _opt_str(method)
+    clean_path = _opt_str(path)
     conn = db()
     try:
         with hand.transaction(conn):
             _check(conn, svc, kind)
             cur = conn.execute("INSERT INTO call_log (at, service, method, path, kind, sent, outcome) "
-                               "VALUES (?, ?, ?, ?, ?, 1, 'sending')", (hand.now(), svc.name, method, path, kind))
+                               "VALUES (?, ?, ?, ?, ?, 1, 'sending')",
+                               (hand.now(), _scrub(svc.name), clean_method, clean_path, kind))
             return int(cur.lastrowid)
     finally:
         conn.close()
@@ -103,17 +125,26 @@ def reserve(svc: Service, kind: str, method: str, path: str) -> int:
 def record(row: dict[str, Any], outcome: str, detail: str | None = None, status: int | None = None) -> None:
     """ROW's outcome: the row reserve wrote when it has an `id`, else a new
     row for a call that was never sent."""
-    detail = detail[:DETAIL_CHARS] if detail else None
-    status = status if isinstance(status, int) and not isinstance(status, bool) else None
+    if not isinstance(row, dict):
+        row = {}
+    clean_outcome = _scrub(outcome if isinstance(outcome, str) else str(outcome or "error"))
+    clean_detail = _scrub(detail if isinstance(detail, str) else str(detail))[:DETAIL_CHARS] if detail not in (None, "") else None
+    clean_status = (status if isinstance(status, int) and not isinstance(status, bool)
+                    and _SQLITE_I64_MIN <= status <= _SQLITE_I64_MAX else None)
+    row_id = row.get("id")
+    valid_id = isinstance(row_id, int) and not isinstance(row_id, bool) and 0 < row_id <= _SQLITE_I64_MAX
     conn = db()
     try:
-        if row.get("id") is not None:
+        if valid_id:
             conn.execute("UPDATE call_log SET outcome = ?, status = ?, detail = ? WHERE id = ?",
-                         (outcome, status, detail, row["id"]))
+                         (clean_outcome, clean_status, clean_detail, row_id))
         else:
+            raw_service = row.get("service")
+            service = _scrub(raw_service if isinstance(raw_service, str) and raw_service else str(raw_service or "?"))[:SERVICE_CHARS]
+            kind = row.get("kind") if row.get("kind") in KINDS else None
             conn.execute("INSERT INTO call_log (at, service, method, path, kind, sent, outcome, status, detail) "
                          "VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)",
-                         (hand.now(), str(row.get("service") or "?")[:SERVICE_CHARS], row.get("method"),
-                          row.get("path"), row.get("kind"), outcome, status, detail))
+                         (hand.now(), service, _opt_str(row.get("method")),
+                          _opt_str(row.get("path")), kind, clean_outcome, clean_status, clean_detail))
     finally:
         conn.close()
