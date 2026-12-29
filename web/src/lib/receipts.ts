@@ -9,23 +9,11 @@
 
 import { listTree, readRaw } from './github'
 
-export const DIARY_REPO = process.env.DIARY_REPO ?? 'tiny-terminal/diary'
-export const DIARY_REPO_URL = `https://github.com/${DIARY_REPO}`
-
-const REVALIDATE = 600
-
-export interface Receipt {
-  seq: number
-  at: string
-  kind: string
-  /** Where anyone can check it; undefined for a commitment-only receipt (mail, Telegram). */
-  url?: string
-}
-
+const DEFAULT_DIARY_REPO = 'tiny-terminal/diary'
 const X_ID = /^\d{1,25}$/
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/
 const MOLTBOOK_NAME = /^[a-z0-9_-]{1,40}$/
-const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[A-Za-z0-9._-]{1,100}$/
+const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}\/[A-Za-z0-9._-]{1,100}$/
 const SHA = /^[0-9a-f]{7,40}$/
 const SOLANA_SIG = /^[1-9A-HJ-NP-Za-km-z]{64,90}$/
 const ISO_AT = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/
@@ -41,6 +29,24 @@ function safeRepo(value: unknown): string | undefined {
   const name = value.slice(value.indexOf('/') + 1)
   if (name === '.' || name === '..' || /\.git$/i.test(name)) return undefined
   return value
+}
+
+export function resolveDiaryRepo(raw: unknown = process.env.DIARY_REPO): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : undefined
+  return safeRepo(trimmed) ?? DEFAULT_DIARY_REPO
+}
+
+export const DIARY_REPO = resolveDiaryRepo()
+export const DIARY_REPO_URL = `https://github.com/${DIARY_REPO}`
+
+const REVALIDATE = 600
+
+export interface Receipt {
+  seq: number
+  at: string
+  kind: string
+  /** Where anyone can check it; undefined for a commitment-only receipt (mail, Telegram). */
+  url?: string
 }
 
 /** The public link for one receipt's ref. Every field is checked again here: the repository is public input. */
@@ -100,7 +106,7 @@ export function receiptUrl(kind: string, ref: Record<string, unknown>): string |
       // One round file is published again at each status, so the link is its
       // history: every version a receipt's sha256 can be checked against.
       const id = n('id')
-      return id ? `${DIARY_REPO_URL}/commits/main/giveaways/drop-${id}.json` : undefined
+      return id ? `https://github.com/${resolveDiaryRepo()}/commits/main/giveaways/drop-${id}.json` : undefined
     }
     case 'github.push':
     case 'build.shipped': {
@@ -189,18 +195,21 @@ export interface Assembled {
 /** The chain head plus the text of the newest day files (newest first), as the site shows them. */
 export function assemble(head: number, files: string[], latest: number): Assembled {
   const safeHead = Number.isFinite(head) ? Math.max(0, Math.floor(head)) : 0
-  const receipts = files.flatMap((text) => parseReceipts(text))
-  if (!receipts.length) return { head: safeHead, latest: [], tally: [] }
+  const bySeq = new Map<number, Receipt>()
+  for (const text of files) {
+    for (const r of parseReceipts(text)) {
+      if (!bySeq.has(r.seq)) bySeq.set(r.seq, r)
+    }
+  }
+  if (!bySeq.size) return { head: safeHead, latest: [], tally: [] }
+  const receipts = [...bySeq.values()].sort((a, b) => b.seq - a.seq)
   const counts = new Map<string, number>()
   for (const r of receipts) counts.set(r.kind, (counts.get(r.kind) ?? 0) + 1)
   const tally = [...counts.entries()]
     .map(([kind, count]) => ({ kind, count }))
     .sort((a, b) => b.count - a.count || a.kind.localeCompare(b.kind))
   const oldest = receipts[receipts.length - 1]
-  let maxSeq = safeHead
-  for (const r of receipts) {
-    if (r.seq > maxSeq) maxSeq = r.seq
-  }
+  const maxSeq = Math.max(safeHead, receipts[0].seq)
   const limit = Number.isFinite(latest) ? Math.max(0, Math.floor(latest)) : 0
   return {
     head: maxSeq,
@@ -222,9 +231,10 @@ export type Receipts =
  * read is unavailable, never zero.
  */
 export async function loadReceipts(options: { latest?: number; days?: number } = {}): Promise<Receipts> {
-  const url = `${DIARY_REPO_URL}/tree/main/receipts`
+  const diaryRepo = resolveDiaryRepo()
+  const url = `https://github.com/${diaryRepo}/tree/main/receipts`
   const unavailable: Receipts = { source: 'unavailable', url, latest: [], tally: [] }
-  const headRead = await readRaw(DIARY_REPO, 'head.json', REVALIDATE)
+  const headRead = await readRaw(diaryRepo, 'head.json', REVALIDATE)
   if (headRead.status === 'unavailable') return unavailable
   let head = 0
   if (headRead.status === 'ok') {
@@ -242,10 +252,10 @@ export async function loadReceipts(options: { latest?: number; days?: number } =
     ? 14
     : (Number.isFinite(options.days) ? Math.max(0, Math.floor(options.days)) : 0)
   if (dayLimit === 0) return { source: 'live', url, ...assemble(head, [], options.latest ?? 5) }
-  const listing = await listTree(DIARY_REPO, 'receipts', REVALIDATE)
+  const listing = await listTree(diaryRepo, 'receipts', REVALIDATE)
   const paths = listing.status === 'ok' ? receiptFiles(listing.paths).slice(0, dayLimit) : []
   const texts = await Promise.all(paths.map(async (path) => {
-    const read = await readRaw(DIARY_REPO, path, REVALIDATE)
+    const read = await readRaw(diaryRepo, path, REVALIDATE)
     return read.status === 'ok' ? read.text : null
   }))
   // A file in the middle that failed to read would make the tally lie about
