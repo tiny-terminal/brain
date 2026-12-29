@@ -168,6 +168,24 @@ class SubmissionsTest(Scratch):
         self.configure(GITHUB_TOKEN=GITHUB_TOKEN, GITHUB_API_BASE="https://api.github.com")
         self.assertEqual(reads.client.github_token(), GITHUB_TOKEN)
 
+    def test_client_rejects_trailing_newlines_and_query_or_malformed_bases(self):
+        with self.assertRaises(hand.HandError):
+            reads.client.login("teenydroid\n")
+        with self.assertRaises(hand.HandError):
+            reads.client.login(123)  # type: ignore[arg-type]
+        with self.assertRaises(hand.HandError):
+            reads.client.repo("tiny-terminal/brain\n")
+        for bad_base in (
+            "https://slop.cash?x=1",
+            "https://slop.cash?",
+            "https://slop.cash#frag",
+            "https://slop.cash#",
+            "https://[::1",
+        ):
+            self.configure(SLOPCASH_API_BASE=bad_base)
+            with self.assertRaises(hand.HandError, msg=bad_base):
+                reads.client.api_base()
+
 
 class SubmissionTest(Scratch):
     def setUp(self):
