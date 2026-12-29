@@ -22,14 +22,19 @@ mind's way), the flags winning. Operator verbs (O) are for a person at the box.
 from __future__ import annotations
 
 import argparse
+import re
 from typing import Any, Mapping
 
 from .. import hand
 from . import account, actions, reads
 
+_ASCII_INT = re.compile(r"\A-?[0-9]+\Z")
+
 
 def _bounded(low: int, high: int, what: str):
     def parse(value: str) -> int:
+        if not _ASCII_INT.fullmatch(value):
+            raise argparse.ArgumentTypeError(f"{what} must be an ASCII integer")
         number = int(value)
         if not low <= number <= high:
             raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
@@ -43,14 +48,26 @@ def _merged(body: Any, **flags: Any) -> dict[str, Any]:
     if body is not None and not isinstance(body, Mapping):
         raise hand.HandError("stdin must be a JSON object")
     out = dict(body or {})
-    out.update({k: v for k, v in flags.items() if v not in (None, [], "")})
+    for k, v in flags.items():
+        if v is None or v == [] or (isinstance(v, str) and not v.strip()):
+            continue
+        out[k] = v
     return out
 
 
 def _upvote(args: argparse.Namespace, body: Any) -> Mapping[str, Any]:
     if args.permalink:
-        return actions.upvote(_merged(body, targets=list(args.permalink)))
+        cleaned = [p for p in args.permalink if isinstance(p, str) and p.strip()]
+        if len(cleaned) != len(args.permalink):
+            raise hand.HandError("permalink must be non-empty")
+        return actions.upvote(_merged(body, targets=cleaned))
     return actions.upvote(body)
+
+
+def _signup(args: argparse.Namespace, _: Any) -> Mapping[str, Any]:
+    if not isinstance(args.username, str) or not args.username.strip():
+        raise hand.HandError("username must be non-empty")
+    return account.signup(args.username.strip())
 
 
 def parser() -> argparse.ArgumentParser:
@@ -91,7 +108,7 @@ def parser() -> argparse.ArgumentParser:
     verb("subscribe", lambda a, b: actions.subscribe(_merged(b, subreddit=a.subreddit)),
          "join a subreddit", body=True).add_argument("subreddit", nargs="?", default=None, metavar="SUBREDDIT")
 
-    verb("signup", lambda a, _: account.signup(a.username), "Teeny signs itself up (operator)").add_argument(
+    verb("signup", _signup, "Teeny signs itself up (operator)").add_argument(
         "--username", default=account.USERNAMES[0])
     verb("profile", lambda a, _: account.profile(), "set the display name and the AI bio (operator)")
     return root
