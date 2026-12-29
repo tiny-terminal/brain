@@ -158,12 +158,20 @@ def _normalize_seps(value):
     return value
 
 
+def _ends_with_dir(norm_path):
+    """True when a normalized path has a trailing '/' or '.' component, which
+    requires the target to be a directory rather than a regular file."""
+    return norm_path.endswith("/") or norm_path.split("/")[-1] == "."
+
+
 def _split_symlink_target(target, home_real):
-    """Split one raw symlink target into ('abs'|'rel', segments) without
-    following any further links. Absolute targets outside home_real return None."""
+    """Split one raw symlink target into ('abs'|'rel', segments, trailing_dir)
+    without following any further links. Absolute targets outside home_real
+    return None."""
     if not target or "\x00" in target:
         return None
     t_norm = _normalize_seps(target)
+    trailing_dir = _ends_with_dir(t_norm)
     if t_norm.startswith("/") or os.path.isabs(target) or os.path.splitdrive(target)[0]:
         h_norm = _normalize_seps(home_real).rstrip("/")
         prefix = h_norm + "/"
@@ -174,9 +182,9 @@ def _split_symlink_target(target, home_real):
             return None
         rel_suffix = t_norm[len(prefix):]
         segs = [part for part in rel_suffix.split("/") if part and part != "."]
-        return ("abs", segs)
+        return ("abs", segs, trailing_dir)
     segs = [part for part in t_norm.split("/") if part and part != "."]
-    return ("rel", segs)
+    return ("rel", segs, trailing_dir)
 
 
 def ref_resolves(ref, home_dir):
@@ -190,6 +198,8 @@ def ref_resolves(ref, home_dir):
     if ref_norm.startswith("/") or os.path.isabs(ref):
         return False
     if os.path.splitdrive(ref)[0]:
+        return False
+    if _ends_with_dir(ref_norm):
         return False
     raw_parts = ref_norm.split("/")
     if any(part == ".." for part in raw_parts):
@@ -232,7 +242,7 @@ def ref_resolves(ref, home_dir):
                             parsed = _split_symlink_target(os.readlink(part, dir_fd=dir_fds[-1]), home_real)
                             if parsed is None:
                                 return False
-                            kind, segs = parsed
+                            kind, segs, _ = parsed
                             if kind == "abs":
                                 while len(dir_fds) > 1:
                                     os.close(dir_fds.pop())
@@ -248,11 +258,11 @@ def ref_resolves(ref, home_dir):
                             parsed = _split_symlink_target(os.readlink(part, dir_fd=dir_fds[-1]), home_real)
                             if parsed is None:
                                 return False
-                            kind, segs = parsed
+                            kind, segs, trailing_dir = parsed
                             if kind == "abs":
                                 while len(dir_fds) > 1:
                                     os.close(dir_fds.pop())
-                            if not segs:
+                            if trailing_dir or not segs:
                                 return False
                             pending = segs
                         else:
@@ -286,10 +296,10 @@ def ref_resolves(ref, home_dir):
                 parsed = _split_symlink_target(os.readlink(cur), home_real)
                 if parsed is None:
                     return False
-                kind, segs = parsed
+                kind, segs, trailing_dir = parsed
                 if kind == "abs":
                     rel_stack.clear()
-                if not pending and not segs:
+                if not pending and (trailing_dir or not segs):
                     return False
                 pending = segs + pending
             elif pending:

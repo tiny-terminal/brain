@@ -705,7 +705,15 @@ class PostQueueStatusTest(unittest.TestCase):
                 mock.patch.object(post_queue.os, "name", "posix"):
             self.assertEqual(
                 post_queue._split_symlink_target(r"sub\draft.md", "/tmp/home"),
-                ("rel", [r"sub\draft.md"]),
+                ("rel", [r"sub\draft.md"], False),
+            )
+            self.assertEqual(
+                post_queue._split_symlink_target("draft.md/", "/tmp/home"),
+                ("rel", ["draft.md"], True),
+            )
+            self.assertEqual(
+                post_queue._split_symlink_target("draft.md/.", "/tmp/home"),
+                ("rel", ["draft.md"], True),
             )
         if os.altsep is None:
             sub_dir = self.home / "notes" / "sub"
@@ -717,11 +725,36 @@ class PostQueueStatusTest(unittest.TestCase):
             (self.home / "notes" / r"sub\draft.md").write_text("literal\n", encoding="utf-8")
             self.assertIs(post_queue.ref_resolves("notes/bslash.md", str(self.home)), True)
 
+        # Terminal directory semantics: a ref or final symlink ending in '/' or
+        # '/.' denotes a directory, never a regular file, while an intermediate
+        # directory symlink with a trailing slash still resolves files under it.
+        (self.home / "notes" / "draft.md").write_text("ok\n", encoding="utf-8")
+        self.assertIs(post_queue.ref_resolves("notes/draft.md", str(self.home)), True)
+        self.assertIs(post_queue.ref_resolves("notes/./draft.md", str(self.home)), True)
+        self.assertIs(post_queue.ref_resolves("notes/draft.md/", str(self.home)), False)
+        self.assertIs(post_queue.ref_resolves("notes/draft.md/.", str(self.home)), False)
+        dir_sub = self.home / "notes" / "nested_sub"
+        dir_sub.mkdir(exist_ok=True)
+        (dir_sub / "ok.md").write_text("ok\n", encoding="utf-8")
+        slash_link = self.home / "notes" / "file_trailing_slash.md"
+        dot_link = self.home / "notes" / "file_trailing_dot.md"
+        dir_slash_link = self.home / "notes" / "dir_trailing_slash"
+        try:
+            slash_link.symlink_to("draft.md/")
+            dot_link.symlink_to("draft.md/.")
+            dir_slash_link.symlink_to("nested_sub/", target_is_directory=True)
+        except OSError:
+            pass
+        else:
+            self.assertIs(post_queue.ref_resolves("notes/file_trailing_slash.md", str(self.home)), False)
+            self.assertIs(post_queue.ref_resolves("notes/file_trailing_dot.md", str(self.home)), False)
+            self.assertIs(post_queue.ref_resolves("notes/dir_trailing_slash/ok.md", str(self.home)), True)
+
         # Also exercise _split_symlink_target directly so detour detection is
         # tested even on environments without symlink creation privileges.
         home_real = os.path.realpath(str(self.home))
         self.assertIsNone(post_queue._split_symlink_target(str(outside_dir / "back"), home_real))
-        self.assertEqual(post_queue._split_symlink_target("../../outside/back", home_real), ("rel", ["..", "..", "outside", "back"]))
+        self.assertEqual(post_queue._split_symlink_target("../../outside/back", home_real), ("rel", ["..", "..", "outside", "back"], False))
 
     def test_missing_queue_file_reports_missing_and_empty_queue_omits_missing_flag(self):
         self.assertFalse(self.queue.exists())
