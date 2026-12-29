@@ -17,6 +17,7 @@ not take the bounty hand's word for anything.
 
 from __future__ import annotations
 
+import math
 import re
 import sqlite3
 from typing import Any
@@ -66,14 +67,20 @@ CREATE INDEX IF NOT EXISTS bounty_entries_bounty ON bounty_entries (bounty_id, c
 HOUR = 3600.0
 
 
+def _bounty_id(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise hand.HandError("bounty_id must be a positive integer")
+    return value
+
+
 def tag(bounty_id: int) -> str:
     """What every post about the bounty carries, so the hand can find it."""
-    return f"bounty #{bounty_id}"
+    return f"bounty #{_bounty_id(bounty_id)}"
 
 
 def tag_pattern(bounty_id: int) -> re.Pattern[str]:
     """The tag, not a longer number that starts with it (#3 is not #30)."""
-    return re.compile(r"\bbounty\s*#" + str(int(bounty_id)) + r"(?!\d)", re.IGNORECASE)
+    return re.compile(r"\bbounty\s*#" + str(_bounty_id(bounty_id)) + r"(?!\d)", re.IGNORECASE)
 
 
 def challenge_hours() -> int:
@@ -83,34 +90,43 @@ def challenge_hours() -> int:
 
 
 def get(conn: sqlite3.Connection, bounty_id: int) -> sqlite3.Row | None:
+    if isinstance(bounty_id, bool) or not isinstance(bounty_id, int) or bounty_id <= 0:
+        return None
     return conn.execute("SELECT * FROM bounties WHERE id = ?", (bounty_id,)).fetchone()
 
 
 def payable(conn: sqlite3.Connection, ref: str, to: str, asset: str, raw: int) -> dict[str, Any]:
     """Whether a `bounty` payment of `raw` `asset` to `to` for bounty `ref`
     may go out now. Refused with rule `bounty` and the reason otherwise."""
-    if not re.fullmatch(r"[1-9][0-9]{0,9}", ref or ""):
+    if not isinstance(ref, str) or not re.fullmatch(r"[1-9][0-9]{0,9}", ref):
         raise hand.Refused("a bounty payment's ref is the bounty's id", rule="bounty")
-    row = get(conn, int(ref))
+    try:
+        row = get(conn, int(ref))
+    except sqlite3.OperationalError as exc:
+        if str(exc) != "no such table: bounties":
+            raise
+        row = None
     if row is None:
         raise hand.Refused(f"there is no bounty {ref}", rule="bounty")
     if row["status"] in ("paid", "in_doubt") or row["payment_id"] is not None:
         raise hand.Refused(f"bounty {ref} has already been paid (or may have been)", rule="bounty", status=row["status"])
     if row["winner_entry_id"] is None:
         raise hand.Refused(f"bounty {ref} has no winner yet", rule="bounty")
-    if row["public_at"] is None:
+    public_at = row["public_at"]
+    if public_at is None or isinstance(public_at, bool) or not isinstance(public_at, (int, float)) or not math.isfinite(public_at):
         raise hand.Refused(f"the winner of bounty {ref} has not been announced in public yet", rule="bounty")
-    due = row["public_at"] + challenge_hours() * HOUR
-    if hand.now() < due:
+    due = public_at + challenge_hours() * HOUR
+    now = hand.now()
+    if now < due:
         raise hand.Refused(
             f"bounty {ref}'s winner has been public for less than {challenge_hours()} hours",
             rule="challenge_window",
-            wait_seconds=int(due - hand.now()) + 1,
+            wait_seconds=int(due - now) + 1,
         )
     if not row["claim_address"]:
         raise hand.Refused(f"the winner of bounty {ref} has not claimed it with an address", rule="bounty")
-    if to != row["claim_address"]:
+    if not isinstance(to, str) or to != row["claim_address"]:
         raise hand.Refused("that is not the address the winner claimed with", rule="claimed_address")
-    if asset != "USDC" or raw != row["prize_raw"]:
+    if asset != "USDC" or isinstance(raw, bool) or not isinstance(raw, int) or raw != row["prize_raw"]:
         raise hand.Refused(f"bounty {ref}'s prize is exactly {row['prize_raw']} USDC atomic units", rule="prize")
     return {"bounty_id": row["id"], "title": row["title"]}
