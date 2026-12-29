@@ -9,10 +9,13 @@ import io
 import json
 import os
 import stat
+import subprocess
 import tempfile
+import threading
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 TOOL = REPO / "home" / "tools" / "originals-count" / "run.py"
@@ -50,13 +53,13 @@ class Base(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.diary = Diary(Path(self.tmp.name) / "diary")
 
-    def run_tool(self, *argv, now=NOW, read=None):
+    def run_tool(self, *argv, now=NOW, read=None, pulse=None):
         out, err = io.StringIO(), io.StringIO()
         args = list(argv)
         if read is None and not any(a.startswith(("source", "--source")) for a in args):
             args += ["--source", str(self.diary.root)]
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = oc.main(args, now=now, read=read)
+            code = oc.main(args, now=now, read=read, pulse=pulse)
         text = out.getvalue().strip()
         return code, (json.loads(text) if text else None), err.getvalue()
 
@@ -420,11 +423,272 @@ class LogTest(Base):
 
 
 
+class SlotsTest(Base):
+    GM_WINDOW = (13, 14)
+    CATCHUP_WINDOW = (17, 18)
+    DEC28 = dt.datetime(2026, 12, 28, 9, 30, tzinfo=dt.timezone.utc)
+
+    def setUp(self):
+        super().setUp()
+        self.box = Path(self.tmp.name) / "box" / "tools" / "originals-count"
+        self.home = Path(self.tmp.name) / "home"
+        (self.home / "bin").mkdir(parents=True)
+        self.box.mkdir(parents=True)
+        self._env = mock.patch.dict(
+            os.environ,
+            {
+                "TEENY_CLI": str(self.home / "bin" / "teeny"),
+                "TEENY_BOX": "originals-count",
+                "HOME": str(self.box),
+            },
+            clear=False,
+        )
+        self._env.start()
+        self.addCleanup(self._env.stop)
+
+    def _write_catchup_only_three_days(self):
+        self.diary.write("2026-12-28", [
+            receipt(1, "2026-12-25T17:00:00Z", "x.post", id="501"),
+            receipt(2, "2026-12-26T17:00:00Z", "x.post", id="502"),
+            receipt(3, "2026-12-27T17:00:00Z", "x.post", id="503"),
+            receipt(4, "2026-12-28T08:00:00Z", "github.comment", id=1),
+        ], head=4)
+
+    def _clean_pulse(self, job_name="gm"):
+        return lambda: {"status": "ok", "jobs": [{"job": job_name, "runs": 1, "failed": 0}]}
+
+    def test_window_constants_match_gm_and_catchup_hours(self):
+        self.assertEqual(oc.GM_WINDOW, self.GM_WINDOW)
+        self.assertEqual(oc.CATCHUP_WINDOW, self.CATCHUP_WINDOW)
+
+    def test_catchup_only_days_with_clean_gm_receipt_records_quiet_ok(self):
+        self._write_catchup_only_three_days()
+        code, out, err = self.run_tool(
+            "days=3", "until=yesterday", "log", "slots",
+            now=self.DEC28, pulse=self._clean_pulse("teeny.gm"),
+        )
+        self.assertEqual(code, 0, err)
+        slots = out["slots"]
+        self.assertEqual(slots["yesterday_gm_receipt"], "clean")
+        self.assertEqual(slots["quiet_ok"], ["2026-12-27"])
+        self.assertEqual(slots["new_quiet_ok"], ["2026-12-27"])
+        self.assertEqual(slots["skipped_rows"], 0)
+        self.assertEqual(slots["days"], [
+            {"date": "2026-12-25", "gm_window": 0, "catchup_window": 1, "other": 0, "gm_empty": True},
+            {"date": "2026-12-26", "gm_window": 0, "catchup_window": 1, "other": 0, "gm_empty": True},
+            {"date": "2026-12-27", "gm_window": 0, "catchup_window": 1, "other": 0, "gm_empty": True},
+        ])
+        work_data = json.loads((self.home / "work" / "originals-slots.json").read_text(encoding="utf-8"))
+        self.assertEqual(work_data, slots)
+        quiet_data = json.loads((self.box / "quiet-days.json").read_text(encoding="utf-8"))
+        self.assertEqual(quiet_data, {"quiet_ok": ["2026-12-27"]})
+        log_lines = (self.home / "work" / "originals-count.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(json.loads(log_lines[-1])["slots"], slots)
+
+    def test_second_run_keeps_quiet_ok_without_repeating_new_quiet_ok(self):
+        self._write_catchup_only_three_days()
+        code1, out1, _ = self.run_tool(
+            "days=3", "until=yesterday", "slots",
+            now=self.DEC28, pulse=self._clean_pulse("gm"),
+        )
+        code2, out2, _ = self.run_tool(
+            "days=3", "until=yesterday", "slots",
+            now=self.DEC28, pulse=self._clean_pulse("gm"),
+        )
+        self.assertEqual((code1, code2), (0, 0))
+        self.assertEqual(out1["slots"]["new_quiet_ok"], ["2026-12-27"])
+        self.assertEqual(out2["slots"]["quiet_ok"], ["2026-12-27"])
+        self.assertEqual(out2["slots"]["new_quiet_ok"], [])
+        quiet_data = json.loads((self.box / "quiet-days.json").read_text(encoding="utf-8"))
+        self.assertEqual(quiet_data["quiet_ok"], ["2026-12-27"])
+
+    def test_gm_window_original_is_not_gm_empty_and_records_no_quiet_ok(self):
+        self.diary.write("2026-12-28", [
+            receipt(1, "2026-12-27T12:59:59Z", "x.post", id="601"),
+            receipt(2, "2026-12-27T13:20:00Z", "x.post", id="602"),
+            receipt(3, "2026-12-27T14:00:00Z", "x.post", id="603"),
+            receipt(4, "2026-12-28T08:00:00Z", "github.comment", id=1),
+        ], head=4)
+        code, out, _ = self.run_tool(
+            "days=1", "until=yesterday", "slots",
+            now=self.DEC28, pulse=self._clean_pulse(),
+        )
+        self.assertEqual(code, 0)
+        slots = out["slots"]
+        self.assertEqual(slots["days"], [
+            {"date": "2026-12-27", "gm_window": 1, "catchup_window": 0, "other": 2, "gm_empty": False},
+        ])
+        self.assertEqual(slots["quiet_ok"], [])
+        self.assertEqual(slots["new_quiet_ok"], [])
+
+    def test_pulse_failures_timeouts_missing_gm_and_zero_runs_are_unknown(self):
+        self._write_catchup_only_three_days()
+        cases = [
+            ("timeout", mock.Mock(side_effect=subprocess.TimeoutExpired(["teeny", "pulse"], 30))),
+            ("nonzero_exit", mock.Mock(return_value=subprocess.CompletedProcess(["teeny", "pulse"], 1, b"", b"err"))),
+            ("bad_json", mock.Mock(return_value=subprocess.CompletedProcess(["teeny", "pulse"], 0, b"not-json", b""))),
+            ("refused", mock.Mock(return_value=subprocess.CompletedProcess(
+                ["teeny", "pulse"], 0, json.dumps({"status": "refused"}).encode(), b""))),
+            ("missing_gm", mock.Mock(return_value=subprocess.CompletedProcess(
+                ["teeny", "pulse"], 0, json.dumps({"status": "ok", "jobs": [{"job": "heartbeat", "runs": 5, "failed": 0}]}).encode(), b""))),
+            ("zero_runs", mock.Mock(return_value=subprocess.CompletedProcess(
+                ["teeny", "pulse"], 0, json.dumps({"status": "ok", "jobs": [{"job": "gm", "runs": 0, "failed": 0}]}).encode(), b""))),
+        ]
+        for label, fake_run in cases:
+            with self.subTest(case=label):
+                with mock.patch.object(oc.subprocess, "run", fake_run):
+                    code, out, _ = self.run_tool("days=3", "until=yesterday", "log", "slots", now=self.DEC28)
+                self.assertEqual(code, 0)
+                self.assertEqual(out["total"], 3)
+                self.assertEqual(out["slots"]["yesterday_gm_receipt"], "unknown")
+                self.assertEqual(out["slots"]["quiet_ok"], [])
+                self.assertEqual(out["slots"]["new_quiet_ok"], [])
+
+        failed_pulse = lambda: {"status": "ok", "jobs": [{"job": "gm", "runs": 1, "failed": 1}]}
+        code, out, _ = self.run_tool("days=3", "until=yesterday", "slots", now=self.DEC28, pulse=failed_pulse)
+        self.assertEqual(code, 0)
+        self.assertEqual(out["slots"]["yesterday_gm_receipt"], "failed")
+        self.assertEqual(out["slots"]["quiet_ok"], [])
+
+    def test_original_with_unreadable_time_counts_in_skipped_rows_only(self):
+        bad_original = receipt(2, "not-a-time", "x.post", id="702")
+        bad_reply = receipt(3, "not-a-time", "x.reply", id="703", in_reply_to="999")
+        self.diary.write("2026-12-28", [
+            receipt(1, "2026-12-27T17:00:00Z", "x.post", id="701"),
+            bad_original,
+            bad_reply,
+            receipt(4, "2026-12-28T08:00:00Z", "github.comment", id=1),
+        ], head=4)
+        code_plain, out_plain, _ = self.run_tool("days=1", "until=yesterday", now=self.DEC28)
+        code_slots, out_slots, _ = self.run_tool(
+            "days=1", "until=yesterday", "slots", now=self.DEC28, pulse=self._clean_pulse(),
+        )
+        self.assertEqual((code_plain, code_slots), (0, 0))
+        self.assertEqual(out_slots["total"], out_plain["total"])
+        self.assertEqual(out_slots["days"], out_plain["days"])
+        self.assertEqual(out_slots["skipped"], 2)
+        self.assertEqual(out_slots["slots"]["skipped_rows"], 1)
+
+    def test_corrupt_quiet_days_is_moved_aside_and_sets_seen_reset(self):
+        self._write_catchup_only_three_days()
+        qfile = self.box / "quiet-days.json"
+        qfile.write_text("{corrupt json", encoding="utf-8")
+        code, out, _ = self.run_tool(
+            "days=3", "until=yesterday", "slots", now=self.DEC28, pulse=self._clean_pulse(),
+        )
+        self.assertEqual(code, 0)
+        self.assertIs(out["slots"]["seen_reset"], True)
+        self.assertEqual((self.box / "quiet-days.json.bad").read_text(encoding="utf-8"), "{corrupt json")
+        self.assertEqual(json.loads(qfile.read_text(encoding="utf-8")), {"quiet_ok": ["2026-12-27"]})
+
+    def test_quiet_days_prunes_entries_older_than_30_days(self):
+        self._write_catchup_only_three_days()
+        qfile = self.box / "quiet-days.json"
+        qfile.write_text(json.dumps({"quiet_ok": ["2026-11-27", "2026-11-28", "2026-12-25"]}), encoding="utf-8")
+        code, out, _ = self.run_tool(
+            "days=3", "until=yesterday", "slots", now=self.DEC28, pulse=self._clean_pulse(),
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(out["slots"]["quiet_ok"], ["2026-11-28", "2026-12-25", "2026-12-27"])
+        self.assertEqual(out["slots"]["new_quiet_ok"], ["2026-12-27"])
+
+    def test_without_slots_output_and_log_are_byte_for_byte_unchanged(self):
+        self._write_catchup_only_three_days()
+        pulse_mock = mock.Mock(side_effect=AssertionError("pulse must not be called without slots"))
+        out_buf = io.StringIO()
+        with contextlib.redirect_stdout(out_buf):
+            code = oc.main(
+                ["days=3", "until=yesterday", "log", "--source", str(self.diary.root)],
+                now=self.DEC28,
+                pulse=pulse_mock,
+            )
+        self.assertEqual(code, 0)
+        pulse_mock.assert_not_called()
+        parsed = json.loads(out_buf.getvalue())
+        self.assertNotIn("slots", parsed)
+        self.assertFalse((self.home / "work" / "originals-slots.json").exists())
+        self.assertFalse((self.box / "quiet-days.json").exists())
+        log_line = (self.home / "work" / "originals-count.jsonl").read_text(encoding="utf-8").strip()
+        self.assertEqual(log_line, out_buf.getvalue().strip())
+
+    def test_concurrent_runs_write_valid_json_without_duplicate_dates(self):
+        self._write_catchup_only_three_days()
+        barrier = threading.Barrier(2)
+        codes: list[int] = []
+        errors: list[BaseException] = []
+
+        def worker():
+            try:
+                barrier.wait(timeout=5)
+                rc = oc.main(
+                    ["days=3", "until=yesterday", "slots", "--source", str(self.diary.root)],
+                    now=self.DEC28,
+                    pulse=self._clean_pulse(),
+                )
+                codes.append(rc)
+            except BaseException as exc:  # pragma: no cover - surfaced by assertEqual below
+                errors.append(exc)
+
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            threads = [threading.Thread(target=worker) for _ in range(2)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=10)
+        self.assertEqual(errors, [])
+        self.assertEqual(codes, [0, 0])
+        quiet_data = json.loads((self.box / "quiet-days.json").read_text(encoding="utf-8"))
+        self.assertEqual(quiet_data["quiet_ok"], ["2026-12-27"])
+        slots_data = json.loads((self.home / "work" / "originals-slots.json").read_text(encoding="utf-8"))
+        self.assertEqual(slots_data["quiet_ok"], ["2026-12-27"])
+        self.assertEqual([p.name for p in self.box.iterdir() if p.name.endswith(".tmp")], [])
+        self.assertEqual([p.name for p in (self.home / "work").iterdir() if p.name.endswith(".tmp")], [])
+
+    def test_unwritable_work_or_quiet_days_exits_2_after_writing_log(self):
+        self._write_catchup_only_three_days()
+        # Block originals-slots.json by placing a directory at its target path.
+        work_target = self.home / "work" / "originals-slots.json"
+        work_target.mkdir(parents=True)
+        code, out, err = self.run_tool(
+            "days=3", "until=yesterday", "log", "slots", now=self.DEC28, pulse=self._clean_pulse(),
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("slots", out)
+        self.assertIn("could not write", err)
+        log_lines = (self.home / "work" / "originals-count.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(log_lines), 1)
+        self.assertIn("slots", json.loads(log_lines[0]))
+
+        # Block quiet-days.json by placing a directory at its target path.
+        work_target.rmdir()
+        quiet_target = self.box / "quiet-days.json"
+        if quiet_target.exists():
+            quiet_target.unlink()
+        quiet_target.mkdir()
+        code2, out2, err2 = self.run_tool(
+            "days=3", "until=yesterday", "log", "slots", now=self.DEC28, pulse=self._clean_pulse(),
+        )
+        self.assertEqual(code2, 2)
+        self.assertIn("slots", out2)
+        self.assertIn("could not", err2)
+        self.assertTrue(quiet_target.is_dir())
+        log_lines = (self.home / "work" / "originals-count.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(log_lines), 2)
+
+    def test_slots_rejects_value_and_swallowed_flag(self):
+        for bad in (["slots=1"], ["--slots=true"], ["--days", "--slots"]):
+            with self.subTest(bad=bad):
+                code, out, err = self.run_tool(*bad, now=self.DEC28)
+                self.assertEqual(code, 2)
+                self.assertIsNone(out)
+                self.assertIn("usage:", err)
+
+
 class CronTest(unittest.TestCase):
     def test_cron_job_runs_the_tool_after_the_morning_receipts(self):
         jobs = tomllib.loads((REPO / "brain" / "cron.toml").read_text())["jobs"]
         job = jobs["originals-count"]
-        self.assertEqual(job["command"], "bin/box originals-count days=7 until=yesterday log")
+        self.assertEqual(job["command"], "bin/box originals-count days=7 until=yesterday log slots")
         self.assertEqual(job.get("tz"), "UTC")
         self.assertEqual(job["schedule"], "30 9 * * *")
 

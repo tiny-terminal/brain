@@ -512,4 +512,4 @@ catch_up = true
 [jobs.originals-count]
 schedule = "30 9 * * *"
 tz = "UTC"
-command = "bin/box originals-count days=7 until=yesterday log"
+command = "bin/box originals-count days=7 until=yesterday log slots"
