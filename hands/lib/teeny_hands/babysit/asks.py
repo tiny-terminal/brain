@@ -31,21 +31,57 @@ Json = dict[str, Any]
 REASON_CHARS = 300
 
 
+def _clean_words(text: str) -> str:
+    cleaned = "".join(ch for ch in " ".join(text.split()) if ch.isprintable() and not (0xD800 <= ord(ch) <= 0xDFFF))
+    return cleaned.strip()
+
+
+def _login(value: Any) -> str | None:
+    if isinstance(value, dict):
+        value = value.get("login")
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
+def _pr_number(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():
+        num = int(value.strip())
+        return num if num > 0 else None
+    return None
+
+
+def _filenames(api: PullsApi, owner: str, name: str, number: int) -> list[str | None]:
+    items = api.files(owner, name, number)[0]
+    return [f.get("filename") for f in items if isinstance(f, dict)]
+
+
 def _reason(api: PullsApi, owner: str, name: str, number: int) -> str:
     """The closer and what they last said on the pull request, as their
     words; or who closed it, with no comment."""
     try:
-        closer = api.closed_by(owner, name, number)
+        closer = _login(api.closed_by(owner, name, number))
     except GitHubError:
         closer = None
-    said = [c for c in api.comments(owner, name, number) if c.get("kind") == "comment" and c.get("body", "").strip()]
-    theirs = [c for c in said if closer and c.get("user") == closer]
+    said = [
+        c for c in api.comments(owner, name, number)
+        if isinstance(c, dict) and c.get("kind") == "comment" and isinstance(c.get("body"), str) and _clean_words(c["body"])
+    ]
+    theirs = [
+        c for c in said
+        if closer and isinstance(_login(c.get("user")), str) and _login(c.get("user")).lower() == closer.lower()  # type: ignore[union-attr]
+    ]
     if not theirs and not closer:
-        theirs = [c for c in said if not (isinstance(c.get("user"), str) and is_own(c["user"]))]
+        theirs = [c for c in said if not (isinstance(_login(c.get("user")), str) and is_own(_login(c.get("user"))))]  # type: ignore[arg-type]
     who = closer or "someone"
     if not theirs:
         return f"closed unmerged by {who}, with no comment"
-    words = " ".join(theirs[-1]["body"].split())
+    words = _clean_words(theirs[-1]["body"])
     if len(words) > REASON_CHARS:
         words = words[: REASON_CHARS - 3].rstrip() + "..."
     return f"closed unmerged by {who}, who last said (their words): \"{words}\""
@@ -58,13 +94,16 @@ def _hand_fixes(api: PullsApi, owner: str, name: str, stand_ins: list[Json]) -> 
     keys = {a["id"]: a["key"] for a in stand_ins}
     fixes: dict[int, int] = {}
     for pr in api.merged_pulls(owner, name):
-        wanted = [i for i in workarounds.named_asks(pr.get("body")) if i in keys and i not in fixes]
-        if not wanted or not isinstance(pr.get("number"), int):
+        if not isinstance(pr, dict):
             continue
-        files = [f.get("filename") for f in api.files(owner, name, pr["number"])[0]]
+        wanted = [i for i in workarounds.named_asks(pr.get("body")) if i in keys and i not in fixes]
+        number = _pr_number(pr.get("number"))
+        if not wanted or number is None:
+            continue
+        files = _filenames(api, owner, name, number)
         for i in wanted:
             if workarounds.touches_hand(files, keys[i]):
-                fixes[i] = pr["number"]
+                fixes[i] = number
     return fixes
 
 
@@ -74,11 +113,10 @@ def _ended(api: PullsApi, owner: str, name: str, ask: Json, pr: Json, number: in
     hand; otherwise it waits on a person again (requests.release_pr)."""
     stand_in = ask.get("key") if ask.get("source") == requests.WORKAROUND else None
     if pr.get("merged") or pr.get("merged_at"):
-        if stand_in and not workarounds.touches_hand([f.get("filename") for f in api.files(owner, name, number)[0]],
-                                                     stand_in):
+        if stand_in and not workarounds.touches_hand(_filenames(api, owner, name, number), stand_in):
             return requests.release_pr(ask["id"], f"pull request #{number} merged without changing hands/"
                                        f"{stand_in.split(':', 1)[0]}; the hand fix is still owed")
-        by = pr.get("merged_by")
+        by = _login(pr.get("merged_by"))
         return requests.outcome(ask["id"], "merged", f"pull request #{number} merged" + (f" by {by}" if by else ""),
                                 pr=number, by="babysitter")
     if pr.get("state") != "closed":
@@ -122,15 +160,19 @@ def settle(api: PullsApi | None = None) -> Json | None:
     drafts = [{"id": a["id"], "source": requests.WORKAROUND, "pr": a["pr"]} for a in stand_ins
               if a["status"] == "needs_person" and a["pr"]]
     for ask in watched + drafts:
-        if ask["id"] in done_ids:
+        if not isinstance(ask, dict) or ask.get("id") in done_ids:
             continue
-        number = int(ask["pr"])
+        number = _pr_number(ask.get("pr"))
+        if number is None:
+            errors.append({"id": ask.get("id"), "pr": ask.get("pr"), "error": "invalid pull request number"})
+            continue
         ask = {**ask, "key": keys.get(ask["id"])}
         try:
             pr = api.pull(owner, name, number)
-            done = _ended(api, owner, name, ask, pr, number) if pr is not None else None
+            done = _ended(api, owner, name, ask, pr, number) if isinstance(pr, dict) else None
             if done is not None:
                 settled.append({"id": ask["id"], "pr": number, "status": done["status"]})
+                done_ids.add(ask["id"])
         except (GitHubError, hand.HandError, hand.Refused) as exc:
             errors.append({"id": ask["id"], "pr": number, "error": str(exc)[:200]})
     out: Json = {}
