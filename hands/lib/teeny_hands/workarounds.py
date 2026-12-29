@@ -180,7 +180,7 @@ def _text(fd: int, *path: str) -> str | None:
 def _tool(text: str | None, name: str) -> StandIn | None:
     try:
         value = json.loads(text) if text else None
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if isinstance(value, dict) and isinstance(value.get(FIELD), str):
         return parse(f"{FIELD}: {value[FIELD]}", "tool", name)
@@ -213,7 +213,8 @@ def scan() -> list[StandIn]:
     merged = hand.root() / "home" / "tools"
     for path in sorted(merged.glob("*/config.json")) if merged.is_dir() else []:
         try:
-            got = _tool(path.read_text(encoding="utf-8")[:MAX_BYTES], path.parent.name)
+            with path.open("rb") as fh:
+                got = _tool(fh.read(MAX_BYTES).decode("utf-8", "replace"), path.parent.name)
         except OSError:
             got = None
         if got:
