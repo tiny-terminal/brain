@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import urllib.error
 import urllib.parse
@@ -69,6 +70,10 @@ def _folder() -> Path:
     return folder
 
 
+def _clean_name(name: Any) -> str:
+    return " ".join(name.split())[:MAX_NAME] if isinstance(name, str) else ""
+
+
 def _key(name: str) -> str:
     return hashlib.sha256(" ".join(name.casefold().split()).encode()).hexdigest()[:20]
 
@@ -85,9 +90,22 @@ def _extension(data: bytes) -> str | None:
 
 def _is_human(item: str) -> bool:
     entity = json.loads(_get(f"{ENTITY}{urllib.parse.quote(item)}.json", JSON_MAX_BYTES))
-    claims = ((entity.get("entities") or {}).get(item) or {}).get("claims") or {}
-    kinds = {((c.get("mainsnak") or {}).get("datavalue") or {}).get("value", {}).get("id")
-             for c in claims.get("P31") or [] if isinstance(c, dict)}
+    if not isinstance(entity, dict):
+        return False
+    entities = entity.get("entities")
+    subject = entities.get(item) if isinstance(entities, dict) else None
+    claims = subject.get("claims") if isinstance(subject, dict) else None
+    p31 = claims.get("P31") if isinstance(claims, dict) else None
+    kinds: set[str] = set()
+    for c in p31 if isinstance(p31, list) else []:
+        if not isinstance(c, dict):
+            continue
+        mainsnak = c.get("mainsnak")
+        datavalue = mainsnak.get("datavalue") if isinstance(mainsnak, dict) else None
+        val = datavalue.get("value") if isinstance(datavalue, dict) else None
+        qid = val.get("id") if isinstance(val, dict) else None
+        if isinstance(qid, str):
+            kinds.add(qid)
     return HUMAN in kinds
 
 
@@ -116,7 +134,8 @@ def _look_up(name: str) -> Json:
     # host turns away automated fetches of full-size originals (429).
     failed = False
     for field in ("thumbnail", "originalimage"):
-        source = (page.get(field) or {}).get("source")
+        slot = page.get(field)
+        source = slot.get("source") if isinstance(slot, dict) else None
         if not (isinstance(source, str) and urllib.parse.urlsplit(source).scheme == "https"
                 and urllib.parse.urlsplit(source).hostname in PHOTO_HOSTS):
             continue
@@ -135,21 +154,29 @@ def _look_up(name: str) -> Json:
 def portrait(name: str) -> Json:
     """{name, title, path} when NAME is a public figure with a photo, else
     {name, why}. Cached: a miss that was not a failed lookup is kept too."""
-    name = " ".join(str(name).split())[:MAX_NAME]
+    name = _clean_name(name)
     if not name:
-        return {"name": name, "why": "is no name"}
+        return {"name": "", "why": "is no name"}
     note = _folder() / f"{_key(name)}.json"
     now = hand.now()
     if note.is_file():
         try:
-            kept = json.loads(note.read_text())
+            kept = json.loads(note.read_text(encoding="utf-8"))
         except ValueError:
             kept = None
-        if isinstance(kept, dict) and now - float(kept.get("at") or 0) < CACHE_DAYS * 86400:
-            if kept.get("why"):
+        raw_at = kept.get("at") if isinstance(kept, dict) else None
+        try:
+            at = float(raw_at) if not isinstance(raw_at, bool) and isinstance(raw_at, (int, float, str)) else None
+        except (ValueError, OverflowError):
+            at = None
+        if isinstance(kept, dict) and at is not None and math.isfinite(at) and now - at < CACHE_DAYS * 86400:
+            if isinstance(kept.get("why"), str) and kept["why"]:
                 return {"name": name, "why": kept["why"]}
-            if kept.get("file") and (_folder() / kept["file"]).is_file():
-                return {"name": name, "title": kept.get("title") or name, "path": _folder() / kept["file"]}
+            cached_file = kept.get("file")
+            if (isinstance(cached_file, str) and cached_file and "/" not in cached_file
+                    and "\\" not in cached_file and cached_file not in (".", "..")
+                    and (_folder() / cached_file).is_file()):
+                return {"name": name, "title": kept.get("title") or name, "path": _folder() / cached_file}
     found = _look_up(name)
     if found.get("why"):
         if not found.get("retry"):
@@ -163,19 +190,33 @@ def portrait(name: str) -> Json:
 
 def stylised(name: str) -> Path | None:
     """NAME's stylised portrait, if one was made; kept for good."""
-    for path in sorted(_folder().glob(f"{_key(' '.join(str(name).split())[:MAX_NAME])}-stylised.*")):
-        if _extension(path.read_bytes()[:16]):
+    clean = _clean_name(name)
+    if not clean:
+        return None
+    for path in sorted(_folder().glob(f"{_key(clean)}-stylised.*")):
+        if not path.name.endswith(".part") and _extension(path.read_bytes()[:16]):
             return path
     return None
 
 
 def keep_stylised(name: str, data: bytes) -> Path:
     """Keep DATA (an image) as NAME's stylised portrait."""
+    clean = _clean_name(name)
+    if not clean:
+        raise ValueError("a stylised portrait needs a name")
     ext = _extension(data)
     if not ext:
         raise ValueError("a stylised portrait must be an image")
-    path = _folder() / f"{_key(' '.join(str(name).split())[:MAX_NAME])}-stylised.{ext}"
+    key = _key(clean)
+    path = _folder() / f"{key}-stylised.{ext}"
     part = path.with_name(path.name + ".part")
-    part.write_bytes(data)
-    part.replace(path)
+    try:
+        part.write_bytes(data)
+        part.replace(path)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+    for other in _folder().glob(f"{key}-stylised.*"):
+        if other != path and not other.name.endswith(".part"):
+            other.unlink(missing_ok=True)
     return path
