@@ -186,6 +186,46 @@ describe("x402_fetch", () => {
     expect(requests).toHaveLength(1);
   });
 
+  it("refuses a name that resolves to an IPv4-compatible or non-normalised IPv6 loopback", async () => {
+    const h = makeHarness({ env: MAINNET });
+    await setupWallet(h);
+    for (const address of ["::7f00:1", "0:0:0:0:0:0:0:1", "0000:0000:0000:0000:0000:0000:7f00:0001", "::ffff:127.0.0.1", "0:0:0:0:0:ffff:a00:1", "fec0::1", "ff02::1"]) {
+      const methods = (await import("../../src/wallet/index.js")).createMethods({ fetch: h.net.fetch, resolve: async () => [address] });
+      await expect(methods.x402_fetch!({ url: URL_, maxAmountAtomic: 5 }, h.ctx), address).rejects.toThrow(/destination refused/);
+    }
+  });
+
+  it("clamps a server's maxTimeoutSeconds to a whole number of seconds instead of crashing or signing a past deadline", async () => {
+    const cases: Array<[number, number]> = [
+      [60.5, 60],
+      [45, 45],
+      [-5, 1],
+      [0, 1],
+      [1e9, 300],
+      [Number.NaN as number, 60],
+    ];
+    for (const [maxTimeoutSeconds, expected] of cases) {
+      const hExact = makeHarness({ env: MAINNET });
+      await setupWallet(hExact);
+      const exactSrv = server(hExact, [evmAccept({ maxTimeoutSeconds })]);
+      const exactOut = await fetch402(hExact);
+      expect(exactOut.status, `exact:${String(maxTimeoutSeconds)}`).toBe(200);
+      const exactHdr = JSON.parse(Buffer.from(exactSrv.requests[1]!.headers["payment-signature"]!, "base64").toString("utf8"));
+      const authorization = exactHdr.payload.authorization;
+      const exactWindow = Number(authorization.validBefore) - Number(authorization.validAfter) - 600;
+      expect(exactWindow, `exact:${String(maxTimeoutSeconds)}`).toBe(expected);
+
+      const hUpto = makeHarness({ env: MAINNET });
+      await setupWallet(hUpto);
+      const uptoSrv = server(hUpto, [uptoAccept({ maxTimeoutSeconds })]);
+      const uptoOut = await fetch402(hUpto);
+      expect(uptoOut.status, `upto:${String(maxTimeoutSeconds)}`).toBe(200);
+      const uptoHdr = JSON.parse(Buffer.from(uptoSrv.requests[1]!.headers["payment-signature"]!, "base64").toString("utf8"));
+      const uptoWindow = Number(uptoHdr.payload.permit2Authorization.deadline) - Math.floor(hUpto.clock.now / 1000);
+      expect(uptoWindow, `upto:${String(maxTimeoutSeconds)}`).toBe(expected);
+    }
+  });
+
   it("guards the destination and the request", async () => {
     const h = makeHarness({ env: MAINNET });
     await setupWallet(h);
@@ -193,6 +233,10 @@ describe("x402_fetch", () => {
     await expect(fetch402(h, { url: "https://localhost/x" })).rejects.toThrow(/destination refused/);
     await expect(fetch402(h, { url: "https://10.1.2.3/x" })).rejects.toThrow(/destination refused/);
     await expect(fetch402(h, { url: "https://[::1]/x" })).rejects.toThrow(/destination refused/);
+    // IPv4-compatible and zero-padded spellings of loopback and the v4-mapped hex form are private too
+    for (const host of ["[::7f00:1]", "[::127.0.0.1]", "[::a00:1]", "[::ffff:7f00:1]", "[::ffff:a9fe:a9fe]", "[::]", "[fe80::1]", "[fec0::1]", "[fd00::1]", "[ff02::1]"]) {
+      await expect(fetch402(h, { url: `https://${host}/x` }), host).rejects.toThrow(/destination refused/);
+    }
     await expect(fetch402(h, { url: "https://169.254.169.254/latest" })).rejects.toThrow(/destination refused/);
     h.env({});
     const rebound = makeHarness({ env: MAINNET });

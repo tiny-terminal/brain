@@ -135,6 +135,26 @@ export function parseParams(params: Params): FetchParams {
 
 // --- destination guard --------------------------------------------------------------
 
+/** The eight 16-bit groups of an IPv6 literal, however it is spelled (compressed, zero-padded, dotted IPv4 tail, zone id). */
+function ipv6Groups(address: string): number[] | undefined {
+  let text = address.toLowerCase();
+  const zone = text.indexOf("%");
+  if (zone !== -1) text = text.slice(0, zone);
+  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
+  if (dotted) {
+    const [a, b, c, d] = dotted.slice(1).map(Number) as [number, number, number, number];
+    text = `${text.slice(0, dotted.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return undefined;
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const missing = 8 - head.length - tail.length;
+  if (halves.length === 1 ? missing !== 0 : missing < 1) return undefined;
+  const groups = [...head, ...Array<string>(halves.length === 2 ? missing : 0).fill("0"), ...tail].map((g) => parseInt(g, 16));
+  return groups.length === 8 && groups.every((g) => Number.isInteger(g) && g >= 0 && g <= 0xffff) ? groups : undefined;
+}
+
 function privateAddress(address: string): boolean {
   const v = isIP(address);
   if (v === 4) {
@@ -145,10 +165,15 @@ function privateAddress(address: string): boolean {
     );
   }
   if (v === 6) {
-    const lower = address.toLowerCase();
-    if (lower === "::" || lower === "::1") return true;
-    if (lower.startsWith("::ffff:")) return privateAddress(lower.slice(7));
-    return /^f[cdef]/.test(lower) || lower.startsWith("fe8") || lower.startsWith("fe9") || lower.startsWith("fea") || lower.startsWith("feb");
+    const groups = ipv6Groups(address);
+    if (!groups) return true;
+    // ::/96 (unspecified, loopback, IPv4-compatible such as ::7f00:1, whichever way it is spelled) is never a public host.
+    if (groups.slice(0, 5).every((g) => g === 0)) {
+      if (groups[5] === 0) return true;
+      if (groups[5] === 0xffff) return privateAddress(`${groups[6]! >> 8}.${groups[6]! & 0xff}.${groups[7]! >> 8}.${groups[7]! & 0xff}`);
+    }
+    const first = groups[0]!;
+    return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80 || (first & 0xffc0) === 0xfec0 || (first & 0xff00) === 0xff00;
   }
   return true;
 }
@@ -368,6 +393,12 @@ const PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
 const UPTO_PERMIT2_PROXY = "0x4020A4f3b7b90ccA423B9fabCc0CE57C6C240002";
 const EIP2612_GAS_SPONSORING = "eip2612GasSponsoring";
 const MAX_AUTHORIZATION_SECS = 300;
+
+/** How long a payment authorization may live: a whole number of seconds from 1 to the cap, 60 when the server names none (or a bad one). */
+function authorizationSecs(requested: unknown): number {
+  const secs = typeof requested === "number" && Number.isFinite(requested) ? Math.floor(requested) : 60;
+  return Math.min(Math.max(secs, 1), MAX_AUTHORIZATION_SECS);
+}
 const ERC20_READS = parseAbi(["function allowance(address owner, address spender) view returns (uint256)", "function nonces(address owner) view returns (uint256)"]);
 
 const freshNonce = (): bigint => BigInt(`0x${randomBytes(32).toString("hex")}`);
@@ -407,7 +438,7 @@ async function uptoProof(
   const token = getAddress(accepted.asset);
   const to = getAddress(accepted.payTo);
   const facilitator = getAddress(extra.facilitatorAddress as string);
-  const deadline = BigInt(nowSecs + Math.min(Math.max(accepted.maxTimeoutSeconds ?? 60, 1), MAX_AUTHORIZATION_SECS));
+  const deadline = BigInt(nowSecs + authorizationSecs(accepted.maxTimeoutSeconds));
   const nonce = freshNonce();
   const amountText = (accepted.amount ?? accepted.maxAmountRequired ?? "").trim();
   const signature = await signer.signTypedData({
@@ -516,7 +547,7 @@ async function paymentHeader(rt: Runtime, ctx: CoreContext, challenge: Challenge
         expiresAtMs = built.deadlineSecs * 1000;
         return built.payload;
       }
-      const timeout = Math.min(accepted.maxTimeoutSeconds ?? 60, MAX_AUTHORIZATION_SECS);
+      const timeout = authorizationSecs(accepted.maxTimeoutSeconds);
       const authorization = {
         from: signer.address,
         to: getAddress(accepted.payTo),
