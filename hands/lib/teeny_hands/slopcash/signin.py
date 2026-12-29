@@ -21,6 +21,7 @@ a file, stdout, a log or an error; only the authorization URL is shown.
 
 from __future__ import annotations
 
+import math
 import re
 import sys
 import time
@@ -43,13 +44,32 @@ _LOCAL = ("127.0.0.1", "localhost", "::1")
 _sleep = time.sleep
 
 
+def _has_control(text: str) -> bool:
+    return any(ord(c) < 32 or 0x7F <= ord(c) <= 0x9F or unicodedata.category(c) in ("Cf", "Zl", "Zp") for c in text)
+
+
+def _valid_token(token: Any) -> bool:
+    return isinstance(token, str) and bool(token) and not any(c.isspace() or c in ";," for c in token) and not _has_control(token)
+
+
+def _safe_login(login: Any) -> str | None:
+    if not isinstance(login, str):
+        return None
+    cleaned = login.strip()
+    if not cleaned or _has_control(cleaned):
+        return None
+    return cleaned
+
+
 class Session:
     """A signed-in slop.cash session. Its token is in this object only; its
     repr names the account, never the token."""
 
     def __init__(self, token: str, login: str | None) -> None:
+        if not _valid_token(token):
+            raise hand.HandError("slop.cash did not start a session (invalid session cookie)")
         self.__token = token
-        self.login = login
+        self.login = _safe_login(login)
 
     def __repr__(self) -> str:
         return f"<slop.cash session for {self.login or 'an account'}>"
@@ -66,17 +86,22 @@ class Session:
 
 def _shown(url: Any) -> str:
     """The authorization URL, only if it is a plain https link to show."""
-    if isinstance(url, str) and not any(c.isspace() or ord(c) < 32 or 0x7F <= ord(c) <= 0x9F or unicodedata.category(c) in ("Cf", "Zl", "Zp") for c in url):
-        parts = urllib.parse.urlsplit(url)
-        host = (parts.hostname or "").lower()
-        ok_scheme = parts.scheme == "https" or (parts.scheme == "http" and host in _LOCAL)
-        if ok_scheme and host and parts.username is None and parts.password is None:
-            return url
+    if isinstance(url, str) and url and not any(c.isspace() for c in url) and not _has_control(url):
+        try:
+            parts = urllib.parse.urlsplit(url)
+            _ = parts.port
+        except ValueError:
+            parts = None
+        if parts is not None:
+            host = (parts.hostname or "").lower()
+            ok_scheme = parts.scheme == "https" or (parts.scheme == "http" and host in _LOCAL)
+            if ok_scheme and host and parts.username is None and parts.password is None:
+                return url
     raise hand.HandError("slop.cash identity sent no usable sign-in link")
 
 
 def _seconds(value: Any) -> float:
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0:
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0:
         return min(float(value), MAX_WAIT)
     return DEFAULT_WAIT
 
@@ -101,7 +126,8 @@ def _poll(flow: str, capability: str, first_wait: float, timeout: int) -> str:
         except RestError as error:
             if error.status == 410:
                 raise hand.HandError("the sign-in expired or was already used (410); run the verb again") from None
-            raise
+            status = f"HTTP {error.status}" if error.status is not None else "network error"
+            raise hand.HandError(f"slop.cash identity poll failed: {status}") from None
         got = got if isinstance(got, Mapping) else {}
         if got.get("status") == "complete":
             assertion = got.get("assertion")
@@ -114,9 +140,19 @@ def _poll(flow: str, capability: str, first_wait: float, timeout: int) -> str:
 
 
 def _session_token(headers: Any) -> str | None:
-    for raw in (headers.get_all("Set-Cookie") or []) if headers is not None else []:
-        name, _, value = raw.split(";", 1)[0].strip().partition("=")
-        if name == COOKIE and value:
+    if headers is None:
+        return None
+    if hasattr(headers, "get_all"):
+        raw_values = headers.get_all("Set-Cookie") or []
+    elif isinstance(headers, Mapping):
+        raw_values = [v for k, v in headers.items() if isinstance(k, str) and k.lower() == "set-cookie" and isinstance(v, str)]
+    else:
+        return None
+    for raw in raw_values:
+        if not isinstance(raw, str):
+            continue
+        name, sep, value = raw.split(";", 1)[0].strip().partition("=")
+        if sep and name == COOKIE and _valid_token(value):
             return value
     return None
 
@@ -127,7 +163,8 @@ def sign_in() -> Session:
     started = client.identity().call("POST", "/v1/oauth/start", body={"audience": AUDIENCE}, auth=False)
     started = started if isinstance(started, Mapping) else {}
     flow, capability = started.get("flowId"), started.get("pollCapability")
-    if not isinstance(flow, str) or not flow or not isinstance(capability, str) or not capability:
+    if (not isinstance(flow, str) or not flow or any(c.isspace() for c in flow) or _has_control(flow)
+            or not isinstance(capability, str) or not capability or any(c.isspace() for c in capability) or _has_control(capability)):
         raise hand.HandError("slop.cash identity did not start a sign-in")
     url = _shown(started.get("authorizationUrl"))
     print(
@@ -151,6 +188,7 @@ def sign_in() -> Session:
     token = _session_token(headers)
     if token is None:
         raise hand.HandError("slop.cash did not start a session (no session cookie)")
-    login = joined.get("actor", {}).get("login") if isinstance(joined, Mapping) and isinstance(joined.get("actor"), Mapping) else None
+    raw_login = joined.get("actor", {}).get("login") if isinstance(joined, Mapping) and isinstance(joined.get("actor"), Mapping) else None
+    login = _safe_login(raw_login)
     print(f"hands/slopcash: signed in as {login or 'an unnamed account'}", file=sys.stderr, flush=True)
-    return Session(token, login if isinstance(login, str) else None)
+    return Session(token, login)
