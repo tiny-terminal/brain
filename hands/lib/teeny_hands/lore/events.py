@@ -22,11 +22,12 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import sqlite3
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from .. import hand
 
@@ -41,14 +42,30 @@ def _brain() -> Path:
 
 
 def _when(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
     if isinstance(value, (int, float)):
-        return float(value)
-    if not isinstance(value, str) or not value:
+        try:
+            ts = float(value)
+        except OverflowError:
+            return None
+    elif isinstance(value, str) and value:
+        try:
+            parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=dt.timezone.utc)
+            ts = parsed.timestamp()
+        except (ValueError, OverflowError, OSError):
+            return None
+    else:
+        return None
+    if not math.isfinite(ts):
         return None
     try:
-        return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
-    except ValueError:
+        dt.datetime.fromtimestamp(ts, dt.timezone.utc)
+    except (OverflowError, OSError, ValueError):
         return None
+    return ts
 
 
 def _iso(at: float) -> str:
@@ -78,12 +95,12 @@ def generations(since: float) -> list[Json]:
     for entry in archive().values():
         gen = entry.get("gen")
         merged = _when(entry.get("merged_at"))
-        if not isinstance(gen, int) or merged is None or merged < since:
+        if isinstance(gen, bool) or not isinstance(gen, int) or gen < 0 or merged is None or merged < since:
             continue
         page = _brain() / "narrative" / "chronicle" / f"gen-{gen}.md"
         try:
             chronicle = page.read_text(encoding="utf-8")[:CHRONICLE_CHARS]
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             chronicle = None
         out.append({
             "kind": "generation",
@@ -112,7 +129,13 @@ def bounties_paid(since: float) -> list[Json]:
         return []
     finally:
         conn.close()
-    return [{"kind": "bounty_paid", "at": _iso(r["paid_at"]), "bounty_id": r["id"], "title": r["title"]} for r in rows]
+    out = []
+    for r in rows:
+        paid = _when(r["paid_at"])
+        if paid is None or paid < since:
+            continue
+        out.append({"kind": "bounty_paid", "at": _iso(paid), "bounty_id": r["id"], "title": r["title"]})
+    return out
 
 
 def merged_prs(days: int) -> list[Json]:
@@ -121,10 +144,18 @@ def merged_prs(days: int) -> list[Json]:
     from ..gh.client import is_own
 
     got = reads.activity(days)
+    merged = got.get("merged") if isinstance(got, Mapping) else None
+    if not isinstance(merged, list):
+        return []
     out = []
-    for item in got.get("merged") or []:
-        repo = item.get("repo") or ""
-        if not repo or is_own(repo.split("/", 1)[0]):
+    for item in merged:
+        if not isinstance(item, Mapping):
+            continue
+        repo = item.get("repo")
+        if not isinstance(repo, str) or "/" not in repo:
+            continue
+        owner, name = repo.split("/", 1)
+        if not owner or not name or is_own(owner):
             continue
         out.append({"kind": "merged_pr", "at": item.get("merged_at"), "repo": repo, "number": item.get("number"),
                     "title": item.get("title"), "html_url": item.get("html_url")})
@@ -132,6 +163,8 @@ def merged_prs(days: int) -> list[Json]:
 
 
 def recent(days: int = 1) -> Json:
+    if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 14:
+        raise hand.HandError("days must be a whole number from 1 to 14")
     since = hand.now() - days * 86400
     found: list[Json] = []
     unavailable: list[str] = []
