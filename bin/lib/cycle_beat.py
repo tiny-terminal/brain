@@ -37,7 +37,15 @@ def path(daily: bool) -> Path:
 
 def now() -> float:
     value = os.environ.get("EVOLVE_NOW")  # the tests' clock, as bin/lib/evolve.py's
-    return float(value) if value else dt.datetime.now(dt.timezone.utc).timestamp()
+    if not value:
+        return dt.datetime.now(dt.timezone.utc).timestamp()
+    try:
+        return float(value)
+    except ValueError:
+        parsed = _epoch(value)
+        if parsed is None:
+            raise ValueError(f"invalid EVOLVE_NOW: {value!r}")
+        return parsed
 
 
 def iso(at: float) -> str:
@@ -57,13 +65,14 @@ def write(daily: bool, record: Mapping[str, Any]) -> None:
     target = path(daily)
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps({"at": iso(now()), **record}, default=str))
+    tmp.write_text(json.dumps({**record, "at": iso(now())}, default=str))
     tmp.replace(target)
 
 
 def read_at(daily: bool) -> float | None:
     try:
-        return _epoch(json.loads(path(daily).read_text()).get("at"))
+        raw = json.loads(path(daily).read_text())
+        return _epoch(raw.get("at")) if isinstance(raw, dict) else None
     except (OSError, ValueError, AttributeError):
         return None
 
@@ -80,6 +89,8 @@ def alarm(at: float, live: bool = True) -> tuple[str, str]:
             never.append(name)
         elif at - seen > hours * HOUR:
             stale.append(f"{name} {round((at - seen) / HOUR, 1)} h old (over {hours} h)")
+        elif seen - at > HOUR:
+            stale.append(f"{name} {round((seen - at) / HOUR, 1)} h in the future (clock skew)")
     if (cycles_dir() / "STOP").exists():
         return "warn", "state/cycles/STOP holds the cycle" + (f"; {'; '.join(stale)}" if stale else "")
     if stale:
