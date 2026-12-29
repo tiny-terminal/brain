@@ -1,6 +1,123 @@
 #!/usr/bin/env -S python3 -I
 """hands/slopcash: Teeny's project on slop.cash (docs/hands.md)."""
-import os, sys
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib"))
-from teeny_hands.slopcash.cli import main
-sys.exit(main(sys.argv[1:]))
+from __future__ import annotations
+
+from collections.abc import Sequence
+import errno
+import os
+import select
+import sys
+
+_LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib")
+if _LIB not in sys.path:
+    sys.path.insert(0, _LIB)
+
+from teeny_hands.slopcash.cli import main  # noqa: E402
+
+_STDOUT_WRITE_ERRNOS = frozenset(
+    {errno.EPIPE, errno.EBADF, errno.ENOSPC, errno.EFBIG, errno.EDQUOT, errno.EIO}
+)
+
+
+def _stdout_fd_broken(stream: object) -> bool:
+    try:
+        fd = stream.fileno()  # type: ignore[attr-defined]
+    except (AttributeError, OSError, ValueError):
+        return False
+    if not isinstance(fd, int) or fd < 0:
+        return True
+    try:
+        os.fstat(fd)
+    except OSError:
+        return True
+    if hasattr(select, "poll"):
+        poller = select.poll()
+        poller.register(fd, select.POLLOUT)
+        for _, event in poller.poll(0):
+            if event & (select.POLLERR | select.POLLNVAL):
+                return True
+    return False
+
+
+def _silence_broken_stdout(stream: object, *, force: bool = False) -> None:
+    try:
+        fd = stream.fileno()  # type: ignore[attr-defined]
+    except (AttributeError, OSError, ValueError):
+        return
+    if not isinstance(fd, int) or fd < 0:
+        return
+    if not force and not _stdout_fd_broken(stream):
+        return
+    devnull = -1
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        if devnull != fd:
+            os.dup2(devnull, fd)
+    except OSError:
+        pass
+    finally:
+        if devnull >= 0 and devnull != fd:
+            try:
+                os.close(devnull)
+            except OSError:
+                pass
+
+
+def run(argv: Sequence[str] | None = None) -> int:
+    """Execute hands/slopcash safely with import, SIGINT, and broken-pipe guards."""
+    try:
+        out = sys.stdout
+        if out is None or getattr(out, "closed", False):
+            return 1
+        if _stdout_fd_broken(out):
+            _silence_broken_stdout(out, force=True)
+            return 1
+        if argv is None:
+            args = list(sys.argv[1:])
+        elif (
+            isinstance(argv, (str, bytes, bytearray, memoryview, range))
+            or not isinstance(argv, Sequence)
+            or not all(isinstance(a, str) for a in argv)
+        ):
+            return 1
+        else:
+            args = list(argv)
+        try:
+            code = int(main(args))
+        except SystemExit as exc:
+            code = 0 if exc.code is None else (exc.code if isinstance(exc.code, int) else 1)
+        except BrokenPipeError:
+            _silence_broken_stdout(out, force=True)
+            return 1
+        except OSError:
+            if getattr(out, "closed", False) or _stdout_fd_broken(out):
+                _silence_broken_stdout(out, force=True)
+                return 1
+            raise
+        if getattr(out, "closed", False):
+            return 1
+        try:
+            out.flush()
+        except BrokenPipeError:
+            _silence_broken_stdout(out, force=True)
+            return 1
+        except OSError as exc:
+            if exc.errno in _STDOUT_WRITE_ERRNOS or getattr(out, "closed", False) or _stdout_fd_broken(out):
+                _silence_broken_stdout(out, force=True)
+                return 1
+            raise
+        except ValueError:
+            if getattr(out, "closed", False) or _stdout_fd_broken(out):
+                _silence_broken_stdout(out, force=True)
+                return 1
+            raise
+        if _stdout_fd_broken(out):
+            _silence_broken_stdout(out, force=True)
+            return 1
+        return code
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(run())
