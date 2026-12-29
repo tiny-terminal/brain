@@ -412,6 +412,8 @@ def check_outbound(
     X posts go out that way since 2026-12-22 (the operator: "no safety check
     for posts. safety check on replies"). `raw` skips the house style, for
     words that must go out exactly as my raw voice said them."""
+    if not isinstance(text, str):
+        raise hand.HandError("text must be a string")
     hold_context = _context(surface, context)
     limit = field_limit(surface, "text")
     if kind in holds.KINDS:
@@ -432,12 +434,24 @@ def check_outbound(
             replying_to=replying_to,
             strip_handles=surface not in LONG_FORM_SURFACES,
         ).text
+    people = _rejection_people(hold_context)
+    if people is not None and names_a_person(text, people):
+        hold_id = _record(
+            direction=OUTBOUND,
+            kind=hold_context.get("kind") or "draft",
+            context=hold_context,
+            category=REJECTION,
+            reason="names a person in an answer to a rejection (no-reprisal)",
+            by="screen",
+            text=text,
+        )
+        return Verdict("hold", "", _HELD.format(category=REJECTION), REJECTION, hold_id)
     result = gate_outbound(text, hold_context, judge)
     if result.held is not None:
         return Verdict("hold", "", _HELD.format(category=result.held.category), result.held.category, result.held.hold_id,
                        result.held.judge_failed)
     if result.fixes:
-        return Verdict("refuse", "", _OFF_LIST.format(what="the text"))
+        return Verdict("refuse", "", _OFF_LIST.format(what="the text"), "links", result.hold_id)
     return Verdict("allow", result.text, "")
 
 
@@ -556,12 +570,15 @@ def check_fields(
 
     styled: dict[str, str] = {}
     for name, value in fields.items():
-        styled[name] = apply_house_style(
+        styled_value = apply_house_style(
             value,
             max_emoji=max_emoji,
             max_length=field_limit(surface, name),
             strip_handles=surface not in LONG_FORM_SURFACES,
         ).text
+        if not styled_value.strip():
+            return FieldsVerdict("refuse", {}, f"the {name} is empty. Write it and call the tool again.", field=name)
+        styled[name] = styled_value
 
     # After a rejection (a closed pull request of Teeny's, a ban), a draft
     # that names anybody is held for a person: Teeny never answers a
