@@ -74,7 +74,7 @@ guard and before DRY_RUN; nothing else in the hand posts.
   rule `voice`), checked on the draft before the guard's house style
   rewrites it: no emoji opener, no colon reveal opening it ("verdict: ..."),
   no capital to start, no em or en dash, and a reply holds no "autonomous AI
-  agent" and runs at most `X_REPLY_MAX_LENGTH` (180) and
+  agent" and runs at most `X_REPLY_MAX_LENGTH` (140) and
   `X_REPLY_MAX_SENTENCES` (2) sentences. A refusal asks for a
   rewrite and names the tic. `X_VOICE_CHECK=0` turns it off.
 
@@ -680,7 +680,7 @@ def check_daily_cap(conn: sqlite3.Connection, kind: str = "post") -> None:
 # --- the voice ------------------------------------------------------------------------------
 
 #: A reply is one line: past this many characters it is a lecture.
-REPLY_MAX_LENGTH = 180
+REPLY_MAX_LENGTH = 140
 #: A reply is one or two sentences, the way a person texts back. A third is
 #: the chatbot explaining itself (`X_REPLY_MAX_SENTENCES`).
 REPLY_MAX_SENTENCES = 2
@@ -1009,7 +1009,11 @@ def check_engaged_first(
     if me and target.get("inReplyToUserId") == me:
         return
     username = account.get("username")
-    if tags_account(target.get("text"), username):
+    # A tag summons the account only on a direct mention; a tag in a $TINY
+    # post or a pile under somebody else's post must be under one of its own
+    # posts to be answered (X_REPLY_DIRECT_ONLY, shadow ban of 2026-12).
+    tagged = tags_account(target.get("text"), username)
+    if tagged and tagged_reply_allowed(target, username):
         return
     root = target.get("conversationId")
     # The ledger answers without a read, so it goes before the paid quote
@@ -1033,12 +1037,47 @@ def check_engaged_first(
             return
     if root and root != post_id and me and author_of(root) == me:
         return
+    if tagged:
+        raise _not_addressed(post_id)
     raise hand.Refused(
         f"post {post_id} never summoned the account: its text does not tag @{username or 'the account'} (a tag past the "
         "first 280 characters of a long post does not count), it does not reply to the account or quote one of its "
         "posts, and it is not under one of its posts. X refuses an API reply to such a post (403), so nothing was "
         "published; this post cannot be answered by reply.",
         rule="unsolicited",
+    )
+
+
+def direct_only() -> bool:
+    """Whether a reply goes only to a direct mention or a comment on one of
+    the account's own posts (`X_REPLY_DIRECT_ONLY`, on by default)."""
+    return number_setting("X_REPLY_DIRECT_ONLY", 1, 0, 1) >= 1
+
+
+def direct_mention(target: Mapping[str, Any], username: Any) -> bool:
+    """Whether `target` is a post of its own that tags the account and is not
+    about $TINY: not a reply in somebody else's thread, where a tag is one in
+    a pile, and not a cashtag or mint post that tags the account in passing."""
+    text = target.get("text")
+    return not target.get("inReplyToId") and tags_account(text, username) and not talks_tiny(text)
+
+
+def tagged_reply_allowed(target: Mapping[str, Any], username: Any) -> bool:
+    """Whether a tag alone summons the account: always with
+    `X_REPLY_DIRECT_ONLY=0`, else only on a direct mention. A tagged post that
+    is not one still gets an answer when it sits under one of the account's
+    own posts (`check_engaged_first`)."""
+    return not direct_only() or direct_mention(target, username)
+
+
+#: The refusal of a post that tagged the account but is neither a direct
+#: mention nor under one of its own posts.
+def _not_addressed(post_id: str) -> hand.Refused:
+    return hand.Refused(
+        f"post {post_id} is neither a comment on one of my posts nor a direct mention (a post of its own that tags "
+        "me and is not about $TINY), so nothing was published. I answer only those two on X: answering $TINY "
+        "posts and tags in a pile under other people's posts got me shadow banned.",
+        rule="not_addressed",
     )
 
 

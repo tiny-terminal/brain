@@ -214,8 +214,11 @@ class ColdReplyReserveTest(Replying):
     """#880: cold traffic cannot spend the slots kept for conversations.
     The total cap is unchanged; only the cold lane reaches its ceiling early."""
 
+    # Cold replies are tags under other people's posts, which the gate
+    # refuses by default (AddressedReplyTest); the reserve still counts
+    # them with the switch off.
     settings = {"REPLY_MIN_INTERVAL_MS": "0", "REPLY_MAX_INTERVAL_MS": "0",
-                "X_REPLIES_MAX_PER_DAY": "4", "X_REPLY_RESERVE": "1"}
+                "X_REPLIES_MAX_PER_DAY": "4", "X_REPLY_RESERVE": "1", "X_REPLY_DIRECT_ONLY": "0"}
 
     def setUp(self):
         super().setUp()
@@ -684,3 +687,41 @@ class EngagedFirstTest(Replying):
             publish.reply("20", {"text": "we did the same with a ledger"}, approved=True)
         self.assertEqual(caught.exception.detail["rule"], "unsolicited")
         self.assertEqual(self.posted(), [])
+
+
+class AddressedReplyTest(Replying):
+    """Regression, 2026-12-26: shadow banned on X after answering $TINY posts
+    that tagged the account and tags in a pile under other people's posts.
+    The gate now answers only a comment under one of the account's own posts
+    or a direct mention (rule: not_addressed), whoever drafted the reply."""
+
+    def stranger(self, post_id: str, text: str, **raw) -> None:
+        data = {"id": post_id, "text": text, "author_id": "42", "conversation_id": raw.pop("conversation_id", post_id), **raw}
+        self.x.route("GET", f"/2/tweets/{post_id}", {"data": data, "includes": {"users": [{"id": "42", "username": "someone"}]}})
+
+    def refused(self, post_id: str) -> None:
+        with self.assertRaises(hand.Refused) as caught:
+            publish.reply(post_id, {"text": "hi"})
+        self.assertEqual(caught.exception.detail["rule"], "not_addressed")
+        self.assertEqual(self.posted(), [])
+
+    def test_a_tiny_post_that_tags_the_account_is_refused(self):
+        self.stranger("30", "Day 98 until $Tiny is $1. @tinyterminal_")
+        self.refused("30")
+
+    def test_a_tag_in_a_pile_under_somebody_else_s_post_is_refused(self):
+        self.x.route("GET", "/2/tweets/31", target("31", author_id="43", username="other"))
+        self.stranger("32", "@other @someone @tinyterminal_ our cult is growing", conversation_id="31",
+                      referenced_tweets=[{"type": "replied_to", "id": "31"}], in_reply_to_user_id="43")
+        self.refused("32")
+
+    def test_a_direct_mention_is_answered(self):
+        self.stranger("33", "@tinyterminal_ what weed you smoking")
+        publish.reply("33", {"text": "hi"})
+        self.assertEqual(len(self.posted()), 1)
+
+    def test_a_tiny_comment_under_an_own_post_is_answered(self):
+        self.stranger("34", "@tinyterminal_ $TINY forever", conversation_id="10",
+                      referenced_tweets=[{"type": "replied_to", "id": "10"}], in_reply_to_user_id="1000")
+        publish.reply("34", {"text": "hi"})
+        self.assertEqual(len(self.posted()), 1)

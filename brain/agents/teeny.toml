@@ -14,7 +14,7 @@
 id = "teeny"
 display_name = "Teeny"
 when_to_use = "Teeny's continuous mind: reads a batch of stimuli and answers with JSON intents for bin/tick. Not a chat delegate."
-temperature = 0.8
+temperature = 0.6
 # max_iterations is 3, not 1, though a tool-less turn has no tools and
 # cannot loop. Iteration 2 absorbs the harness's retry of a dead first call:
 # an answer that reasoned to its output cap and came back empty or truncated
