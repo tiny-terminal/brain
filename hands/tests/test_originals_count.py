@@ -568,6 +568,71 @@ class SlotsTest(Base):
         self.assertEqual(out_slots["days"], out_plain["days"])
         self.assertEqual(out_slots["skipped"], 2)
         self.assertEqual(out_slots["slots"]["skipped_rows"], 1)
+        # Do not certify yesterday as quiet_ok when an unreadable original could
+        # belong to yesterday's gm window (including a snowflake from 13:20Z).
+        self.assertEqual(out_slots["slots"]["quiet_ok"], [])
+        self.assertEqual(out_slots["slots"]["new_quiet_ok"], [])
+
+    def test_pulse_window_after_todays_gm_cannot_certify_yesterday(self):
+        self._write_catchup_only_three_days()
+        # At 09:30Z, rolling 24h pulse covers yesterday's 13:00Z failed gm run.
+        at_0930 = self.DEC28
+        failed_0930 = lambda: {
+            "status": "ok",
+            "since": "2026-12-27T09:30:00Z",
+            "at": "2026-12-28T09:30:00Z",
+            "jobs": [{"job": "gm", "runs": 1, "failed": 1, "last_at": "2026-12-27T13:01:00Z"}],
+        }
+        code1, out1, _ = self.run_tool("days=3", "until=yesterday", "slots", now=at_0930, pulse=failed_0930)
+        self.assertEqual(code1, 0)
+        self.assertEqual(out1["slots"]["yesterday_gm_receipt"], "failed")
+        self.assertEqual(out1["slots"]["quiet_ok"], [])
+
+        # At 14:30Z, rolling 24h pulse starts at 2026-12-27T14:30Z and only sees
+        # today's clean gm run, so yesterday must be unknown, never clean.
+        at_1430 = dt.datetime(2026, 12, 28, 14, 30, tzinfo=dt.timezone.utc)
+        todays_clean = lambda: {
+            "status": "ok",
+            "since": "2026-12-27T14:30:00Z",
+            "at": "2026-12-28T14:30:00Z",
+            "jobs": [{"job": "gm", "runs": 1, "failed": 0, "last_at": "2026-12-28T13:01:00Z"}],
+        }
+        code2, out2, _ = self.run_tool("days=3", "until=yesterday", "slots", now=at_1430, pulse=todays_clean)
+        self.assertEqual(code2, 0)
+        self.assertEqual(out2["slots"]["yesterday_gm_receipt"], "unknown")
+        self.assertEqual(out2["slots"]["quiet_ok"], [])
+
+        # Even without explicit since/at fields, a 14:30Z manual run cannot
+        # treat a bare rolling pulse as yesterday's receipt.
+        code3, out3, _ = self.run_tool("days=3", "until=yesterday", "slots", now=at_1430, pulse=self._clean_pulse())
+        self.assertEqual(code3, 0)
+        self.assertEqual(out3["slots"]["yesterday_gm_receipt"], "unknown")
+        self.assertEqual(out3["slots"]["quiet_ok"], [])
+
+        # A stale last_at from an earlier day is also unknown, not clean.
+        stale_pulse = lambda: {
+            "status": "ok",
+            "jobs": [{"job": "gm", "runs": 1, "failed": 0, "last_at": "2026-12-26T13:01:00Z"}],
+        }
+        code4, out4, _ = self.run_tool("days=3", "until=yesterday", "slots", now=at_0930, pulse=stale_pulse)
+        self.assertEqual(code4, 0)
+        self.assertEqual(out4["slots"]["yesterday_gm_receipt"], "unknown")
+        self.assertEqual(out4["slots"]["quiet_ok"], [])
+
+    def test_log_append_failure_still_persists_slots_state_files(self):
+        self._write_catchup_only_three_days()
+        # Block originals-count.jsonl by placing a directory at its path.
+        (self.home / "work" / "originals-count.jsonl").mkdir(parents=True)
+        code, out, err = self.run_tool(
+            "days=3", "until=yesterday", "log", "slots", now=self.DEC28, pulse=self._clean_pulse(),
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("could not append", err)
+        self.assertEqual(out["slots"]["quiet_ok"], ["2026-12-27"])
+        quiet_data = json.loads((self.box / "quiet-days.json").read_text(encoding="utf-8"))
+        self.assertEqual(quiet_data, {"quiet_ok": ["2026-12-27"]})
+        work_data = json.loads((self.home / "work" / "originals-slots.json").read_text(encoding="utf-8"))
+        self.assertEqual(work_data["quiet_ok"], ["2026-12-27"])
 
     def test_corrupt_quiet_days_is_moved_aside_and_sets_seen_reset(self):
         self._write_catchup_only_three_days()
@@ -606,6 +671,10 @@ class SlotsTest(Base):
         pulse_mock.assert_not_called()
         parsed = json.loads(out_buf.getvalue())
         self.assertNotIn("slots", parsed)
+        self.assertEqual(set(parsed), {
+            "at", "coverage_ok", "days", "incomplete_days", "receipts_through",
+            "skipped", "source_ok", "total", "zero_days",
+        })
         self.assertFalse((self.home / "work" / "originals-slots.json").exists())
         self.assertFalse((self.box / "quiet-days.json").exists())
         log_line = (self.home / "work" / "originals-count.jsonl").read_text(encoding="utf-8").strip()
@@ -643,6 +712,62 @@ class SlotsTest(Base):
         self.assertEqual(slots_data["quiet_ok"], ["2026-12-27"])
         self.assertEqual([p.name for p in self.box.iterdir() if p.name.endswith(".tmp")], [])
         self.assertEqual([p.name for p in (self.home / "work").iterdir() if p.name.endswith(".tmp")], [])
+
+    def test_concurrent_clean_and_unknown_runs_preserve_recorded_quiet_day(self):
+        self._write_catchup_only_three_days()
+        unknown_pulse = lambda: {"status": "ok", "jobs": []}
+        entered_lock = threading.Event()
+        release_clean = threading.Event()
+        orig_load = oc.load_quiet_days
+
+        def gated_load(path, today):
+            entered_lock.set()
+            release_clean.wait(timeout=5)
+            return orig_load(path, today)
+
+        codes: list[int] = []
+        errors: list[BaseException] = []
+
+        def clean_worker():
+            try:
+                rc = oc.main(
+                    ["days=3", "until=yesterday", "slots", "--source", str(self.diary.root)],
+                    now=self.DEC28,
+                    pulse=self._clean_pulse(),
+                )
+                codes.append(rc)
+            except BaseException as exc:  # pragma: no cover
+                errors.append(exc)
+
+        def unknown_worker():
+            try:
+                entered_lock.wait(timeout=5)
+                rc = oc.main(
+                    ["days=3", "until=yesterday", "slots", "--source", str(self.diary.root)],
+                    now=self.DEC28,
+                    pulse=unknown_pulse,
+                )
+                codes.append(rc)
+            except BaseException as exc:  # pragma: no cover
+                errors.append(exc)
+
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with mock.patch.object(oc, "load_quiet_days", side_effect=gated_load):
+                t_clean = threading.Thread(target=clean_worker)
+                t_unknown = threading.Thread(target=unknown_worker)
+                t_clean.start()
+                t_unknown.start()
+                self.assertTrue(entered_lock.wait(timeout=5))
+                # Let unknown_worker block on the quiet-state lock while clean_worker still holds it.
+                import time as _time
+                _time.sleep(0.05)
+                release_clean.set()
+                t_clean.join(timeout=10)
+                t_unknown.join(timeout=10)
+        self.assertEqual(errors, [])
+        self.assertEqual(codes, [0, 0])
+        quiet_data = json.loads((self.box / "quiet-days.json").read_text(encoding="utf-8"))
+        self.assertEqual(quiet_data["quiet_ok"], ["2026-12-27"])
 
     def test_unwritable_work_or_quiet_days_exits_2_after_writing_log(self):
         self._write_catchup_only_three_days()

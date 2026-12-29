@@ -60,6 +60,11 @@ import urllib.error
 import urllib.request
 import uuid
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows fallback outside POSIX
+    fcntl = None  # type: ignore[assignment]
+
 RAW = "https://raw.githubusercontent.com/tiny-terminal/diary/main/"
 TIMEOUT = 30
 MIN_DAYS, MAX_DAYS, DEFAULT_DAYS = 1, 30, 7
@@ -478,9 +483,11 @@ def slot_days(head_seq: int, lines: list[dict], start: dt.date, end: dt.date) ->
     return rows, skipped_originals
 
 
-def parse_gm_receipt(answer) -> str:
+def parse_gm_receipt(answer, now: dt.datetime | None = None) -> str:
     """Interpret a pulse payload's teeny.gm job entry as clean, failed or unknown.
-    Silence (0 runs, missing entry, or unreadable pulse) is never clean."""
+    Silence (0 runs, missing entry, or unreadable pulse) is never clean. When
+    NOW (or pulse timestamps) is available, require the pulse window to cover
+    yesterday's gm window without mixing in today's gm run."""
     if not isinstance(answer, dict):
         return "unknown"
     if "status" in answer and answer.get("status") != "ok":
@@ -488,6 +495,33 @@ def parse_gm_receipt(answer) -> str:
     jobs = answer.get("jobs")
     if not isinstance(jobs, list):
         return "unknown"
+
+    p_since = None
+    if "since" in answer and answer["since"] is not None:
+        p_since = parse_time(answer["since"])
+        if p_since is None:
+            return "unknown"
+    p_at = None
+    if "at" in answer and answer["at"] is not None:
+        p_at = parse_time(answer["at"])
+        if p_at is None:
+            return "unknown"
+
+    ref_now = now.astimezone(dt.timezone.utc) if now is not None else p_at
+    yesterday = None
+    y_gm_start = y_gm_end = t_gm_start = None
+    w_since = w_at = None
+    if ref_now is not None:
+        today = ref_now.date()
+        if today <= dt.date.min:
+            return "unknown"
+        yesterday = today - dt.timedelta(days=1)
+        y_gm_start = dt.datetime(yesterday.year, yesterday.month, yesterday.day, GM_WINDOW[0], 0, 0, tzinfo=dt.timezone.utc)
+        y_gm_end = dt.datetime(yesterday.year, yesterday.month, yesterday.day, GM_WINDOW[1], 0, 0, tzinfo=dt.timezone.utc)
+        t_gm_start = dt.datetime(today.year, today.month, today.day, GM_WINDOW[0], 0, 0, tzinfo=dt.timezone.utc)
+        w_at = p_at or ref_now
+        w_since = p_since or (w_at - dt.timedelta(hours=24))
+
     for row in jobs:
         if not isinstance(row, dict):
             continue
@@ -499,6 +533,25 @@ def parse_gm_receipt(answer) -> str:
         if (isinstance(runs, bool) or not isinstance(runs, int) or runs < 0
                 or isinstance(failed, bool) or not isinstance(failed, int) or failed < 0):
             return "unknown"
+        if yesterday is not None:
+            failures = row.get("last_failures")
+            if isinstance(failures, list):
+                for item in failures:
+                    if isinstance(item, dict):
+                        fat = parse_time(item.get("at"))
+                        if fat is not None and fat.date() == yesterday:
+                            return "failed"
+            last_at = None
+            if "last_at" in row and row["last_at"] is not None:
+                last_at = parse_time(row["last_at"])
+                if last_at is None or last_at.date() != yesterday:
+                    return "unknown"
+            assert w_since is not None and w_at is not None
+            assert y_gm_start is not None and y_gm_end is not None and t_gm_start is not None
+            if w_since > y_gm_start or w_at < y_gm_end:
+                return "unknown"
+            if w_at >= t_gm_start and (last_at is None or last_at.date() != yesterday):
+                return "unknown"
         if failed > 0:
             return "failed"
         if runs >= 1:
@@ -507,14 +560,14 @@ def parse_gm_receipt(answer) -> str:
     return "unknown"
 
 
-def read_gm_receipt(pulse=None) -> str:
+def read_gm_receipt(pulse=None, now: dt.datetime | None = None) -> str:
     """Read yesterday's teeny.gm receipt once from `$TEENY_CLI pulse` (default 1-day window)."""
     if pulse is not None:
         try:
             answer = pulse()
         except Exception:
             return "unknown"
-        return parse_gm_receipt(answer)
+        return parse_gm_receipt(answer, now=now)
     cli = (os.environ.get("TEENY_CLI") or "").strip()
     if not cli:
         return "unknown"
@@ -528,7 +581,7 @@ def read_gm_receipt(pulse=None) -> str:
         answer = json.loads(proc.stdout.decode("utf-8"))
     except (RecursionError, ValueError):
         return "unknown"
-    return parse_gm_receipt(answer)
+    return parse_gm_receipt(answer, now=now)
 
 
 def _valid_iso_date(value) -> dt.date | None:
@@ -622,6 +675,34 @@ def load_quiet_days(path: str, today: dt.date) -> tuple[list[str], bool]:
     return dates, False
 
 
+@contextlib.contextmanager
+def _locked_quiet_state(path: str):
+    """Hold an exclusive lock beside quiet-days.json for one read-modify-write."""
+    parent = os.path.dirname(path) or "."
+    os.makedirs(parent, exist_ok=True)
+    fd = os.open(path + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        else:  # pragma: no cover - Windows fallback when fcntl is absent
+            import msvcrt
+            os.lseek(fd, 0, os.SEEK_SET)
+            while True:
+                try:
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.01)
+        yield
+    finally:
+        if fcntl is None:  # pragma: no cover
+            import msvcrt
+            with contextlib.suppress(OSError):
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        os.close(fd)
+
+
 def build_slots(
     head_seq: int,
     lines: list[dict],
@@ -631,10 +712,13 @@ def build_slots(
     today: dt.date,
     quiet_path: str,
     pulse=None,
+    now: dt.datetime | None = None,
+    receipt: str | None = None,
 ) -> tuple[dict, list[str], str | None]:
     """Build the slots report and updated quiet_ok date list."""
     rows, skipped_rows = slot_days(head_seq, lines, start, end)
-    receipt = read_gm_receipt(pulse=pulse)
+    if receipt is None:
+        receipt = read_gm_receipt(pulse=pulse, now=now)
     reset_error = None
     try:
         existing, seen_reset = load_quiet_days(quiet_path, today)
@@ -648,7 +732,10 @@ def build_slots(
         day_complete = {d["date"]: bool(d.get("complete")) for d in count_out.get("days", [])}
         slot_by_date = {d["date"]: d for d in rows}
         y_slot = slot_by_date.get(yesterday)
-        if receipt == "clean" and day_complete.get(yesterday) and y_slot is not None and y_slot["gm_empty"]:
+        # Do not certify a quiet day when skipped_rows > 0: an original with an
+        # unreadable timestamp could belong to yesterday's gm window.
+        if (receipt == "clean" and day_complete.get(yesterday)
+                and y_slot is not None and y_slot["gm_empty"] and skipped_rows == 0):
             if yesterday not in quiet_set:
                 quiet_set.add(yesterday)
                 new_quiet.append(yesterday)
@@ -724,25 +811,46 @@ def main(argv: list[str], now: dt.datetime | None = None, read=None, pulse=None)
     except SourceError as exc:
         out = {"source_ok": False, "error": str(exc)}
         code = 3
-    slots_obj = None
-    quiet_ok: list[str] = []
-    quiet_path = None
-    slots_error = None
-    if opts["slots"] and out.get("source_ok") and head_seq is not None:
-        quiet_path = quiet_days_path()
-        slots_obj, quiet_ok, slots_error = build_slots(
-            head_seq, lines, out, start, end, today, quiet_path, pulse=pulse,
-        )
-        out["slots"] = slots_obj
-    out = {"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), **out}
-    print(json.dumps(out, sort_keys=True))
-    if opts["log"]:
+
+    if not (opts["slots"] and out.get("source_ok") and head_seq is not None):
+        out = {"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), **out}
+        print(json.dumps(out, sort_keys=True))
+        if opts["log"]:
+            try:
+                append_log(out)
+            except (OSError, ValueError) as exc:
+                print(f"originals-count: could not append to {log_path()}: {exc}", file=sys.stderr)
+                return code or 1
+        return code
+
+    # Read pulse outside the state lock so a slow broker call cannot block peers.
+    receipt = read_gm_receipt(pulse=pulse, now=now)
+    quiet_path = quiet_days_path()
+    with contextlib.ExitStack() as stack:
+        lock_error = None
         try:
-            append_log(out)
+            stack.enter_context(_locked_quiet_state(quiet_path))
         except (OSError, ValueError) as exc:
-            print(f"originals-count: could not append to {log_path()}: {exc}", file=sys.stderr)
-            return code or 1
-    if slots_obj is not None and quiet_path is not None:
+            lock_error = str(exc)
+
+        slots_obj, quiet_ok, slots_error = build_slots(
+            head_seq, lines, out, start, end, today, quiet_path,
+            now=now, receipt=receipt,
+        )
+        if lock_error is not None and slots_error is None:
+            slots_error = lock_error
+        out["slots"] = slots_obj
+        out = {"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), **out}
+        print(json.dumps(out, sort_keys=True))
+
+        log_failed = False
+        if opts["log"]:
+            try:
+                append_log(out)
+            except (OSError, ValueError) as exc:
+                print(f"originals-count: could not append to {log_path()}: {exc}", file=sys.stderr)
+                log_failed = True
+
         if slots_error is not None:
             print(f"originals-count: could not update {quiet_path}: {slots_error}", file=sys.stderr)
             return 2
@@ -752,6 +860,8 @@ def main(argv: list[str], now: dt.datetime | None = None, read=None, pulse=None)
         except (OSError, ValueError) as exc:
             print(f"originals-count: could not write slots files: {exc}", file=sys.stderr)
             return 2
+    if log_failed:
+        return code or 1
     return code
 
 

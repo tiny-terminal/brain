@@ -1655,18 +1655,22 @@ three UTC windows and checks whether yesterday's `gm` slot stayed quiet:
 - **catch-up window**: `17:00:00Z` to `17:59:59Z` UTC (`catchup_window`).
   All other UTC hours are counted under `other`.
 - **gm-empty**: a UTC day with zero originals in its gm window (`gm_empty: true`).
-- **quiet ok**: yesterday is complete and gm-empty while `$TEENY_CLI pulse`
-  (default 1-day window) reports `teeny.gm` as `clean` (at least 1 run and 0
-  failures). Failures report `failed`; 0 runs, a missing `teeny.gm` entry, or a
-  pulse error/timeout reports `unknown` (silence is never read as clean).
+- **quiet ok**: yesterday is complete, gm-empty with zero skipped original
+  timestamps (`skipped_rows: 0`), and `$TEENY_CLI pulse` (default 1-day window)
+  covers yesterday's gm window without mixing in today's run and reports
+  `teeny.gm` as `clean` (at least 1 run and 0 failures). Failures report
+  `failed`; 0 runs, a missing `teeny.gm` entry, a pulse window that no longer
+  establishes yesterday's status (such as a manual run after today's 13:00Z gm
+  window), or a pulse error/timeout reports `unknown` (silence is never read as
+  clean).
 
 Quiet-ok dates are kept in `state/box/tools/originals-count/quiet-days.json`
-(pruned after 30 days; a corrupt file is moved aside to `quiet-days.json.bad`
-with `seen_reset: true`). The `slots` object is added to stdout and to the
-`originals-count.jsonl` line, and written atomically to
-`state/home/work/originals-slots.json`. If either file cannot be written, the
-tool exits 2 after writing the log line. Without `slots`, stdout and the log
-line are unchanged.
+under an exclusive lock (pruned after 30 days; a corrupt file is moved aside to
+`quiet-days.json.bad` with `seen_reset: true`). The `slots` object is added to
+stdout and to the `originals-count.jsonl` line, and written atomically to
+`state/home/work/originals-slots.json` (attempted even if appending the log
+fails). If either state file cannot be written, the tool exits 2 after writing
+the log line. Without `slots`, stdout and the log line are unchanged.
 
 The job only does anything while `BOX=1` is set in `secrets/teeny.env`;
 without it `bin/box` prints `BOX is not 1` and exits 0, and nothing is logged.
