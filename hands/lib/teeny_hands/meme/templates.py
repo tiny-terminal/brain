@@ -33,6 +33,7 @@ overlay on a template with no picture slot, or a render too large is an
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import re
@@ -78,7 +79,11 @@ _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 def base_url() -> str:
-    return (hand.setting("MEMEGEN_URL") or DEFAULT_URL).rstrip("/")
+    url = (hand.setting("MEMEGEN_URL") or DEFAULT_URL).rstrip("/")
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise hand.HandError("MEMEGEN_URL must be an http or https URL", rule="service")
+    return url
 
 
 def _open(method: str, path: str, body: Any = None, timeout: float = 30.0,
@@ -89,7 +94,8 @@ def _open(method: str, path: str, body: Any = None, timeout: float = 30.0,
     headers = {"accept": "application/json, image/*", "user-agent": "teeny-hands-meme"}
     if data is not None:
         headers["content-type"] = "application/json"
-    request = urllib.request.Request(base_url() + path, data=data, headers=headers, method=method)
+    url = base_url()
+    request = urllib.request.Request(url + path, data=data, headers=headers, method=method)
     try:
         with _OPENER.open(request, timeout=timeout) as response:
             status, kind, raw = response.status, response.headers.get("content-type", ""), response.read(limit + 1)
@@ -99,8 +105,10 @@ def _open(method: str, path: str, body: Any = None, timeout: float = 30.0,
             raw = exc.read(limit + 1)
         except OSError:
             raw = b""
-    except (urllib.error.URLError, OSError, ValueError) as exc:
-        raise hand.HandError(f"the meme service is not reachable at {base_url()} "
+        finally:
+            exc.close()
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
+        raise hand.HandError(f"the meme service is not reachable at {url} "
                              f"({type(getattr(exc, 'reason', exc)).__name__}); is the memegen service up?",
                              rule="service") from None
     if len(raw) > limit:
@@ -113,6 +121,8 @@ def _json(method: str, path: str, body: Any = None) -> tuple[int, Any]:
     try:
         return status, json.loads(raw or b"null")
     except ValueError:
+        if status not in (200, 201):
+            return status, None
         raise hand.HandError(f"the meme service answered {status} with something that is not JSON") from None
 
 
@@ -155,6 +165,13 @@ def _all() -> list[Json]:
 def listing(query: str | None, limit: int) -> Json:
     """`templates`: the templates, compact, those matching `query` (every
     word in the id, name or keywords) first among none other."""
+    if query is not None:
+        if not isinstance(query, str):
+            raise hand.Refused("query must be a string", rule="query")
+        if any(0xD800 <= ord(c) <= 0xDFFF or not (c.isprintable() or c.isspace()) for c in query):
+            raise hand.Refused("query carries a control character", rule="query")
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise hand.Refused("--max must be a positive integer", rule="limit")
     found = _all()
     if query:
         words = [w for w in query.lower().split() if w]
@@ -199,6 +216,17 @@ def _lines(value: Any, want: int) -> list[str]:
     return lines
 
 
+def _safe_image_target(url: str) -> str:
+    if any(c.isspace() or not c.isprintable() or 0xD800 <= ord(c) <= 0xDFFF for c in url):
+        raise hand.HandError("the meme service answered an address that is not an image's")
+    parts = urllib.parse.urlsplit(url)
+    unquoted = urllib.parse.unquote(parts.path)
+    segments = [seg for seg in unquoted.split("/") if seg]
+    if not parts.path.startswith("/images/") or len(segments) < 2 or ".." in segments or "\\" in unquoted or "\x00" in unquoted:
+        raise hand.HandError("the meme service answered an address that is not an image's")
+    return parts.path + (f"?{parts.query}" if parts.query else "")
+
+
 def _render(meta: Json, lines: list[str], style: str | None) -> Any:
     body: Json = {"template_id": meta["id"], "text": lines, "extension": "png"}
     if style:
@@ -208,11 +236,8 @@ def _render(meta: Json, lines: list[str], style: str | None) -> Any:
         raise hand.Refused(f"there is no meme template {meta['id']!r}", rule="template")
     if status not in (200, 201) or not isinstance(made, dict) or not isinstance(made.get("url"), str):
         raise hand.HandError(f"the meme service answered {status} when asked for the meme")
-    parts = urllib.parse.urlsplit(made["url"])
-    if not parts.path.startswith("/images/"):
-        raise hand.HandError("the meme service answered an address that is not an image's")
-    status, kind, raw = _open("GET", parts.path + (f"?{parts.query}" if parts.query else ""), timeout=60.0,
-                              limit=MAX_RENDER_BYTES)
+    target = _safe_image_target(made["url"])
+    status, kind, raw = _open("GET", target, timeout=60.0, limit=MAX_RENDER_BYTES)
     if status == 415:
         raise hand.Refused("the meme service could not read the Teeny picture to paste in", rule="overlay")
     if status == 422:
@@ -241,6 +266,8 @@ def render(body: Any) -> Json:
         raise hand.Refused("template is a template id from `hands/meme templates`", rule="template")
     template_id = template_id.strip().lower()
     alt = assets.alt_text(body)
+    if alt is not None and any(0xD800 <= ord(c) <= 0xDFFF or not c.isprintable() for c in alt):
+        raise hand.Refused("alt carries a control character", rule="alt")
     style, overlay = None, None
     if body.get("teeny") is not None:
         style, overlay = overlay_url(body["teeny"])
@@ -249,14 +276,17 @@ def render(body: Any) -> Json:
     if overlay and meta["overlays"] < 1:
         raise hand.Refused(f"the template {template_id!r} has no place for a picture", rule="overlay")
     image, fetched = _render(meta, lines, style)
-    said = memes._quote(*[line for line in lines if line])
-    alt = alt or (f"the {meta['name'] or template_id} meme" + (" with Teeny pasted in" if overlay else "")
-                  + f", lettered {said}")[:assets.MAX_ALT]
-    detail = {"template": template_id, "name": meta["name"], "lines": lines, "overlay": overlay,
-              "service": MODEL, "fetched_bytes": fetched}
-    prompt = f"{template_id} template: {said}" + (f" with {overlay}" if overlay else "")
-    if hand.dry_run():
-        data, ext = fit.encode(image, "png")
-        return {"dry_run": True, "would_make": "meme", "prompt": prompt, "alt": alt, **detail,
-                "size": list(image.size), "bytes": len(data), "format": ext}
-    return memes._save("meme", prompt, image, "png", detail, alt, model=MODEL)
+    try:
+        said = memes._quote(*[line for line in lines if line])
+        alt = alt or (f"the {meta['name'] or template_id} meme" + (" with Teeny pasted in" if overlay else "")
+                      + f", lettered {said}")[:assets.MAX_ALT]
+        detail = {"template": template_id, "name": meta["name"], "lines": lines, "overlay": overlay,
+                  "service": MODEL, "fetched_bytes": fetched}
+        prompt = f"{template_id} template: {said}" + (f" with {overlay}" if overlay else "")
+        if hand.dry_run():
+            data, ext = fit.encode(image, "png")
+            return {"dry_run": True, "would_make": "meme", "prompt": prompt, "alt": alt, **detail,
+                    "size": list(image.size), "bytes": len(data), "format": ext}
+        return memes._save("meme", prompt, image, "png", detail, alt, model=MODEL)
+    finally:
+        image.close()
