@@ -18,9 +18,11 @@ to fix on X, not a reason to refuse a boot.
 
 from __future__ import annotations
 
+import math
 import re
 import sqlite3
 import time
+import urllib.request
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -44,32 +46,50 @@ STALE_DAYS = 8
 _AUTOMATED = re.compile(r"\b(automated|bot|ai agent|an ai|autonomous agent)\b", re.IGNORECASE)
 #: Any "run by @someone" when no operator handle is set.
 _RUN_BY = re.compile(r"\b(?:run|operated|managed|built|made|automated|maintained)\s+by\s+@([A-Za-z0-9_]{1,15})\b", re.IGNORECASE)
-_HANDLE = re.compile(r"^@?([A-Za-z0-9_]{1,15})$")
+_HANDLE = re.compile(r"^@?([A-Za-z0-9_]{1,15})\Z")
 
 
 def remember(conn: sqlite3.Connection, handle: str, user: Mapping[str, Any], at: float) -> None:
     """Keeps the account's profile as X just returned it: one row per handle."""
-    conn.executescript(SCHEMA)
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(float(at)):
+        raise ValueError("profile read_at must be a finite timestamp")
+    norm_handle = str(handle or "").strip().lstrip("@").lower()
+    if not norm_handle:
+        raise ValueError("profile handle cannot be empty")
+    raw_id = user.get("id")
+    raw_name = user.get("name")
+    conn.execute(SCHEMA.strip())
     conn.execute(
         "INSERT INTO x_profile (handle, user_id, name, description, read_at) VALUES (?, ?, ?, ?, ?)"
         " ON CONFLICT(handle) DO UPDATE SET user_id = excluded.user_id, name = excluded.name,"
         " description = excluded.description, read_at = excluded.read_at",
-        (handle.lstrip("@").lower(), user.get("id"), user.get("name"), str(user.get("description") or ""), at),
+        (
+            norm_handle,
+            None if raw_id is None else str(raw_id),
+            None if raw_name is None else str(raw_name),
+            str(user.get("description") or ""),
+            float(at),
+        ),
     )
 
 
 def disclosure(description: str, operator: str | None) -> tuple[bool, str]:
     """Does the bio say it is automated and who runs it? (ok, why)."""
-    if not _AUTOMATED.search(description or ""):
+    text = description if isinstance(description, str) else str(description or "")
+    if not _AUTOMATED.search(text):
         return False, "the bio does not say the account is automated (a bot, an AI agent)"
-    if operator:
-        named = re.search(rf"(?<![A-Za-z0-9_])@{re.escape(operator)}(?![A-Za-z0-9_])", description, re.IGNORECASE)
+    if operator is not None and str(operator).strip():
+        match = _HANDLE.fullmatch(str(operator).strip())
+        if not match:
+            return False, f"{OPERATOR} is not an X handle"
+        op = match.group(1)
+        named = re.search(rf"(?<![A-Za-z0-9_])@{re.escape(op)}(?![A-Za-z0-9_])", text, re.IGNORECASE)
         if not named:
-            return False, f"the bio does not name the operator @{operator}"
-        return True, f"the bio says it is automated and names @{operator}"
-    found = _RUN_BY.search(description)
+            return False, f"the bio does not name the operator @{op}"
+        return True, f"the bio says it is automated and names @{op}"
+    found = _RUN_BY.search(text)
     if not found:
-        return False, "the bio does not name who runs it (\"run by @handle\"), and X_OPERATOR_HANDLE is unset"
+        return False, 'the bio does not name who runs it ("run by @handle"), and X_OPERATOR_HANDLE is unset'
     return True, f"the bio says it is automated and run by @{found.group(1)} (set X_OPERATOR_HANDLE to pin who)"
 
 
@@ -80,26 +100,36 @@ def check(state_db: Path, settings: Mapping[str, str], now: float | None = None)
     if not all(settings.get(k) for k in keys):
         return "ok", "no X keys set: no account to check"
     handle = hand.x_handle(settings).lower()
-    operator_text = settings.get(OPERATOR) or ""
-    match = _HANDLE.match(operator_text.strip())
+    operator_raw = settings.get(OPERATOR) or ""
+    operator_text = operator_raw.strip()
+    match = _HANDLE.fullmatch(operator_text)
     operator = match.group(1) if match else None
-    if operator_text and not operator:
+    if operator_raw and not operator:
         return "warn", f"{OPERATOR} is not an X handle"
     row = None
-    if state_db.is_file():
+    db_path = Path(state_db)
+    if db_path.is_file():
         try:
-            conn = sqlite3.connect(f"file:{state_db}?mode=ro", uri=True)
+            uri = f"file:{urllib.request.pathname2url(str(db_path.resolve()))}?mode=ro"
+            conn = sqlite3.connect(uri, uri=True)
             try:
                 row = conn.execute("SELECT description, read_at FROM x_profile WHERE handle = ?", (handle,)).fetchone()
             finally:
                 conn.close()
-        except sqlite3.Error:
+        except (sqlite3.Error, OSError):
             row = None
     if row is None:
         return "warn", f"no cached profile for @{handle} yet (bin/stats-snapshot keeps it daily); the bio is unchecked"
     description, read_at = row
-    age_days = ((now if now is not None else time.time()) - float(read_at)) / 86400
-    ok, why = disclosure(description or "", operator)
+    clock = now if now is not None else time.time()
+    try:
+        ts = float(read_at)
+        age_days = (float(clock) - ts) / 86400
+    except (TypeError, ValueError, OverflowError):
+        age_days = float("nan")
+    if not math.isfinite(age_days):
+        return "warn", f"@{handle}: cached profile timestamp is unreadable; re-run bin/stats-snapshot"
+    ok, why = disclosure(description if isinstance(description, str) else str(description or ""), operator)
     label = "; the Automated label is not in the API: confirm it in X's settings"
     stale = f" (read {age_days:.0f} days ago: stale)" if age_days > STALE_DAYS else ""
     if not ok:
