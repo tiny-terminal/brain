@@ -42,6 +42,7 @@ the same way, beside the payments.
 
 from __future__ import annotations
 
+import math
 import sqlite3
 import time
 from typing import Any
@@ -161,6 +162,45 @@ CREATE TABLE IF NOT EXISTS x402_hosts (
 #: Rows that may have moved funds, so they count against the caps.
 COUNTED = ("pending", "paid", "in_doubt")
 STATUSES = ("pending", "paid", "in_doubt", "failed", "refused")
+ASSETS = ("SOL", "ETH", "USDC")
+PURPOSES = ("bounty", "vendor", "refund", "bill")
+CONVERSION_STATUSES = ("pending", "sent", "in_doubt", "failed", "refused")
+X402_STATUSES = ("pending", "paid", "free", "in_doubt", "failed", "refused")
+
+_BUY_COLUMNS = frozenset({
+    "created_at", "updated_at", "cluster", "status", "input_mint", "output_mint",
+    "usdc_raw", "usd_micro", "tiny_out_raw", "tiny_min_raw", "price_impact_bps",
+    "slippage_bps", "route", "since", "earned_micro", "spent_micro", "share",
+    "reason", "quote_id", "signature", "error",
+})
+_INSERTABLE = {
+    "wallet_conversions": frozenset({
+        "created_at", "updated_at", "kind", "from_chain", "from_asset",
+        "amount_raw", "usd_micro", "to_chain", "to_asset", "expected_raw",
+        "quote_id", "approval_tx", "signature", "order_id", "provider",
+        "tool", "recipient", "status", "error",
+    }),
+    "x402_requests": frozenset({
+        "created_at", "updated_at", "host", "url", "max_micro", "usd_micro",
+        "network", "recipient", "payment_id", "http_status", "status", "error",
+    }),
+}
+_ROW_STATUSES = {
+    "wallet_conversions": CONVERSION_STATUSES,
+    "x402_requests": X402_STATUSES,
+}
+
+
+def _since(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise hand.HandError(f"since must be a finite timestamp, got {value!r}")
+    return float(value)
+
+
+def _non_empty_str(name: str, value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise hand.HandError(f"{name} must be a non-empty string")
+    return value
 
 DAY = 86400.0
 WEEK = 7 * DAY
@@ -217,14 +257,21 @@ def _add_column(conn: sqlite3.Connection, table: str, column: str) -> None:
 
 def db() -> sqlite3.Connection:
     for attempt in range(20):
+        conn: sqlite3.Connection | None = None
         try:
             conn = hand.open_db(SCHEMA)
             _migrate(conn)
             return conn
         except sqlite3.OperationalError as exc:
+            if conn is not None:
+                conn.close()
             if "locked" not in str(exc) or attempt == 19:
                 raise
             time.sleep(0.05 * (attempt + 1))
+        except Exception:
+            if conn is not None:
+                conn.close()
+            raise
     raise AssertionError("unreachable")
 
 
@@ -243,9 +290,11 @@ def spent_since(conn: sqlite3.Connection, since: float, to_address: str | None =
     on every chain; an EVM address matches without case). Without an address
     the $TINY buys count too: a buy is money out of the wallet like any
     payment, it only goes to Teeny's own holding."""
+    since_val = _since(since)
     query = f"SELECT COALESCE(SUM(usd_micro), 0) FROM wallet_payments WHERE status IN ({_counted()}) AND created_at > ?"
-    params: list[Any] = [*COUNTED, since]
+    params: list[Any] = [*COUNTED, since_val]
     if to_address is not None:
+        to_address = _non_empty_str("to_address", to_address)
         if to_address.startswith("0x"):
             query += " AND lower(to_address) = lower(?)"
         else:
@@ -253,7 +302,7 @@ def spent_since(conn: sqlite3.Connection, since: float, to_address: str | None =
         params.append(to_address)
     total = int(conn.execute(query, params).fetchone()[0])
     if to_address is None:
-        total += bought_since(conn, since)
+        total += bought_since(conn, since_val)
     return total
 
 
@@ -264,11 +313,12 @@ BUY_STATUSES = ("skipped", "pending", "bought", "failed", "in_doubt")
 
 def bought_since(conn: sqlite3.Connection, since: float) -> int:
     """Micro-dollars in counted $TINY buys created after `since`."""
+    since_val = _since(since)
     marks = ",".join("?" * len(BUY_COUNTED))
     return int(
         conn.execute(
             f"SELECT COALESCE(SUM(usd_micro), 0) FROM wallet_tiny_buys WHERE status IN ({marks}) AND created_at > ?",
-            (*BUY_COUNTED, since),
+            (*BUY_COUNTED, since_val),
         ).fetchone()[0]
     )
 
@@ -282,6 +332,9 @@ def last_buy(conn: sqlite3.Connection) -> sqlite3.Row | None:
 
 
 def insert_buy(conn: sqlite3.Connection, **fields: Any) -> int:
+    unknown = set(fields) - _BUY_COLUMNS
+    if unknown:
+        raise hand.HandError(f"cannot set {', '.join(sorted(unknown))} on a buy")
     now = hand.now()
     row = {"created_at": now, "updated_at": now, **fields}
     if row.get("status") not in BUY_STATUSES:
@@ -292,6 +345,8 @@ def insert_buy(conn: sqlite3.Connection, **fields: Any) -> int:
 
 
 def update_buy(conn: sqlite3.Connection, buy_id: int, **fields: Any) -> None:
+    if not fields:
+        raise hand.HandError("no buy fields to update")
     allowed = {"status", "quote_id", "signature", "error"}
     if set(fields) - allowed:
         raise hand.HandError(f"cannot set {', '.join(sorted(set(fields) - allowed))} on a buy")
@@ -311,29 +366,37 @@ X402_COUNTED = ("pending", "paid", "in_doubt")
 
 
 def converted_since(conn: sqlite3.Connection, since: float) -> int:
+    since_val = _since(since)
     marks = ",".join("?" * len(CONVERSION_COUNTED))
     return int(conn.execute(
         f"SELECT COALESCE(SUM(usd_micro), 0) FROM wallet_conversions WHERE status IN ({marks}) AND created_at > ?",
-        (*CONVERSION_COUNTED, since),
+        (*CONVERSION_COUNTED, since_val),
     ).fetchone()[0])
 
 
 def x402_since(conn: sqlite3.Connection, since: float) -> int:
     """Micro-dollars of x402 requests after `since`: a pending or in-doubt
     one counts at its cap, a paid one at what it paid."""
+    since_val = _since(since)
     marks = ",".join("?" * len(X402_COUNTED))
     return int(conn.execute(
         f"SELECT COALESCE(SUM(CASE WHEN status = 'paid' THEN usd_micro ELSE max_micro END), 0) FROM x402_requests"
         f" WHERE status IN ({marks}) AND created_at > ?",
-        (*X402_COUNTED, since),
+        (*X402_COUNTED, since_val),
     ).fetchone()[0])
 
 
 def insert_row(conn: sqlite3.Connection, table: str, **fields: Any) -> int:
-    if table not in ("wallet_conversions", "x402_requests"):
+    allowed = _INSERTABLE.get(table)
+    if allowed is None:
         raise hand.HandError(f"no table {table}")
+    unknown = set(fields) - allowed
+    if unknown:
+        raise hand.HandError(f"cannot set {', '.join(sorted(unknown))} on {table}")
     now = hand.now()
     fields = {"created_at": now, "updated_at": now, "status": "pending", **fields}
+    if fields.get("status") not in _ROW_STATUSES[table]:
+        raise hand.HandError(f"unknown {table} status {fields.get('status')!r}")
     names = ", ".join(fields)
     cursor = conn.execute(f"INSERT INTO {table} ({names}) VALUES ({', '.join('?' * len(fields))})", tuple(fields.values()))
     return int(cursor.lastrowid)
@@ -347,8 +410,14 @@ _UPDATABLE = {
 
 def update_row(conn: sqlite3.Connection, table: str, row_id: int, **fields: Any) -> None:
     allowed = _UPDATABLE.get(table)
-    if allowed is None or set(fields) - allowed:
-        raise hand.HandError(f"cannot set {', '.join(sorted(set(fields) - (allowed or set())))} on {table}")
+    if allowed is None:
+        raise hand.HandError(f"no table {table}")
+    if not fields:
+        raise hand.HandError(f"no {table} fields to update")
+    if set(fields) - allowed:
+        raise hand.HandError(f"cannot set {', '.join(sorted(set(fields) - allowed))} on {table}")
+    if "status" in fields and fields["status"] not in _ROW_STATUSES[table]:
+        raise hand.HandError(f"unknown {table} status {fields['status']!r}")
     sets = ", ".join(f"{k} = ?" for k in fields)
     conn.execute(f"UPDATE {table} SET {sets}, updated_at = ? WHERE id = ?", (*fields.values(), hand.now(), row_id))
 
@@ -365,6 +434,18 @@ def insert_pending(
     conn: sqlite3.Connection, *, cluster: str, asset: str, amount_raw: int, usd_micro: int, to_address: str, purpose: str, ref: str,
     chain: str = "solana",
 ) -> int:
+    _non_empty_str("cluster", cluster)
+    _non_empty_str("chain", chain)
+    _non_empty_str("to_address", to_address)
+    _non_empty_str("ref", ref)
+    if asset not in ASSETS:
+        raise hand.HandError(f"unknown payment asset {asset!r}")
+    if purpose not in PURPOSES:
+        raise hand.HandError(f"unknown payment purpose {purpose!r}")
+    if isinstance(amount_raw, bool) or not isinstance(amount_raw, int) or amount_raw <= 0:
+        raise hand.HandError(f"amount_raw must be a positive integer, got {amount_raw!r}")
+    if isinstance(usd_micro, bool) or not isinstance(usd_micro, int) or usd_micro < 0:
+        raise hand.HandError(f"usd_micro must be a non-negative integer, got {usd_micro!r}")
     now = hand.now()
     cursor = conn.execute(
         "INSERT INTO wallet_payments (created_at, updated_at, cluster, chain, asset, amount_raw, usd_micro, to_address, purpose, ref, status)"
@@ -375,6 +456,8 @@ def insert_pending(
 
 
 def update(conn: sqlite3.Connection, payment_id: int, **fields: Any) -> None:
+    if not fields:
+        raise hand.HandError("no payment fields to update")
     allowed = {"status", "quote_id", "signature", "error"}
     if set(fields) - allowed:
         raise hand.HandError(f"cannot set {', '.join(sorted(set(fields) - allowed))} on a payment")
@@ -391,6 +474,10 @@ def payment(conn: sqlite3.Connection, payment_id: int) -> dict[str, Any] | None:
 def vendor_by_address(conn: sqlite3.Connection, address: str, chain: str | None = None) -> sqlite3.Row | None:
     """The vendor allowlisted at `address` (on `chain`, when given). An EVM
     address matches without case."""
+    if not isinstance(address, str) or not address.strip():
+        return None
+    if chain is not None and not isinstance(chain, str):
+        return None
     query = "SELECT name, address, chain, note FROM vendors WHERE "
     query += "lower(address) = lower(?)" if address.startswith("0x") else "address = ?"
     params: list[Any] = [address]
