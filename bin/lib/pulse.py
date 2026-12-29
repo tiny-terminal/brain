@@ -20,7 +20,9 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 import sqlite3
+import statistics
 import sys
 import tomllib
 from pathlib import Path
@@ -50,6 +52,11 @@ MIND_JOB, MIND_WAKES = "teeny.mind", ("mind.", "teeny.mind.")
 #: The audience numbers: the stats board's own, and GitHub's.
 AUDIENCE = (*board.AUDIENCE, ("github", "followers"), ("github", "stars"))
 NO_AUDIENCE = "no audience number recorded yet: the pinned stats-snapshot job (hands/stats snapshot) has not written one"
+#: The stored X checkpoint shown for every original in the pulse window.
+REACH_CHECKPOINT_H = 24
+REACH_COUNTERS = ("impressions", "likes", "reposts", "replies", "quotes")
+REACH_JOB = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+
 
 def _iso(ms: Any) -> str | None:
     if not isinstance(ms, (int, float)):
@@ -285,6 +292,113 @@ def inbox_passes(since: float) -> Json | None:
     return {"wakes_given_the_block": given, "wakes_that_skipped_it": len(owed), "last_skipped": owed[-MAX_FAILURES:][::-1]}
 
 
+def _reach_writers() -> dict[str, str]:
+    """X post id -> the cron job whose recorded action published it.
+
+    The beat's own writes have no cron job of their own. A malformed or
+    unreadable run log costs attribution only, never the reach reading.
+    """
+    out: dict[str, str] = {}
+
+    def read(path: Path):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                for line in fh:
+                    try:
+                        row = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(row, dict):
+                        yield row
+        except (OSError, UnicodeError):
+            return
+
+    for path in sorted((hand.state_dir() / "act").glob("*/runs.jsonl")):
+        job = f"teeny.{path.parent.name}"
+        if not REACH_JOB.fullmatch(job):
+            continue
+        for run in read(path):
+            for action in run.get("actions") or []:
+                if not isinstance(action, dict):
+                    continue
+                result = action.get("result")
+                if isinstance(result, dict) and result.get("id") is not None:
+                    out.setdefault(str(result["id"]), job)
+    for beat in read(hand.state_dir() / "tick" / "runs.jsonl"):
+        for result in beat.get("results") or []:
+            if not isinstance(result, dict) or result.get("do") not in ("post_x", "quote_x"):
+                continue
+            posted = result.get("result")
+            if isinstance(posted, dict) and posted.get("id") is not None:
+                out.setdefault(str(posted["id"]), "teeny.mind")
+    return out
+
+
+def reach(since: float, until: float) -> Json:
+    """Every original in the window and its stored 24h X counters.
+
+    This is a local, read-only view of rows the hourly metrics job already
+    collected. It never fetches X. A missing or unreadable ledger is an
+    empty, explained section rather than a failed pulse.
+    """
+    empty: Json = {"checkpoint_h": REACH_CHECKPOINT_H, "originals": [], "by_job": {}, "error": None}
+    path = hand.state_dir() / "hands.db"
+    if not path.is_file():
+        empty["error"] = "the X post ledger is unavailable"
+        return empty
+    conn = None
+    try:
+        conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
+        conn.row_factory = sqlite3.Row
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(x_posts)")}
+        wanted = {"id", "kind", "created_at", "format", "producer"}
+        if not wanted.issubset(cols):
+            empty["error"] = "the X post ledger lacks its post source columns"
+            return empty
+        rows = conn.execute(
+            "SELECT p.id, p.kind, p.created_at, p.format, p.producer, "
+            "       m.at AS measured_at, m.impressions, m.likes, m.reposts, m.replies, m.quotes "
+            "FROM x_posts p LEFT JOIN x_post_metrics m ON m.post_id = p.id AND m.checkpoint = ? "
+            "WHERE p.created_at >= ? AND p.created_at < ? AND p.kind IN ('post', 'thread', 'quote') "
+            "ORDER BY p.created_at DESC, p.id DESC",
+            (REACH_CHECKPOINT_H, since, until),
+        ).fetchall()
+    except (sqlite3.Error, OSError, ValueError):
+        empty["error"] = "the X post reach ledger could not be read"
+        return empty
+    finally:
+        if conn is not None:
+            conn.close()
+
+    writers = _reach_writers()
+    originals = []
+    grouped: dict[str, list[Json]] = {}
+    for row in rows:
+        source = str(row["format"] or row["producer"] or "").strip().lower()
+        if not REACH_JOB.fullmatch(source):
+            source = row["kind"] if row["kind"] == "quote" else "unlabelled"
+        job = writers.get(str(row["id"]), f"teeny.{source}")
+        # A stored checkpoint can itself have null counters (for example a
+        # post X no longer returns), so its row's presence, not its values,
+        # distinguishes it from a checkpoint not collected yet.
+        counted = row["measured_at"] is not None
+        h24 = {name: row[name] for name in REACH_COUNTERS} if counted else None
+        item = {"post_id": str(row["id"]), "kind": row["kind"], "job": job,
+                "posted_at": _iso(row["created_at"] * 1000), "h24": h24, "pending": h24 is None}
+        originals.append(item)
+        if h24 is not None:
+            grouped.setdefault(job, []).append(h24)
+    by_job = {}
+    for job in sorted(grouped):
+        metrics = grouped[job]
+        impressions = [m["impressions"] for m in metrics if isinstance(m["impressions"], (int, float))]
+        likes = [m["likes"] for m in metrics if isinstance(m["likes"], (int, float))]
+        by_job[job] = {"posts": len(metrics),
+                       "median_impressions": statistics.median(impressions) if impressions else None,
+                       "mean_likes": statistics.fmean(likes) if likes else None}
+    return {"checkpoint_h": REACH_CHECKPOINT_H, "originals": originals, "by_job": by_job, "error": None}
+
+
 def pulse(days: int = DEFAULT_DAYS) -> Json:
     now = hand.now()
     since = now - days * 86400
@@ -309,6 +423,7 @@ def pulse(days: int = DEFAULT_DAYS) -> Json:
         out["jobs_unreadable"] = "the core's cron store could not be read"
     else:
         out["jobs"] = listed
+    out["reach"] = reach(since, now)
     out["audience"] = audience()
     if not out["audience"]:
         out["audience_unread"] = NO_AUDIENCE
