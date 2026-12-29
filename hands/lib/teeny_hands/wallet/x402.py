@@ -68,12 +68,38 @@ CROSS_ORIGIN = (
 #: The tokens an x402 payment may settle in: USDC, wherever the wallet holds it.
 USDC_ASSETS = {a.lower() for a in (*caps.USDC_MINTS.values(), *(n.usdc["mainnet"] for n in chains.NETWORKS.values()))}
 _HOST = re.compile(r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
+_ATOMIC_DIGITS = re.compile(r"[0-9]+")
+_HEADER_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
+
+
+def _has_control(text: str) -> bool:
+    return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text)
+
+
+def _atomic_amount(raw: Any) -> int:
+    if isinstance(raw, bool):
+        return -1
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, str) and raw.isascii():
+        text = raw.strip()
+        if not _ATOMIC_DIGITS.fullmatch(text):
+            return -1
+        try:
+            return int(text)
+        except ValueError:
+            return -1
+    return -1
 
 
 def host_of(url: Any) -> str:
-    if not isinstance(url, str) or len(url) > 2000:
+    if not isinstance(url, str) or len(url) > 2000 or _has_control(url):
         raise hand.Refused("url is an https URL", rule="url")
-    parts = urllib.parse.urlsplit(url.strip())
+    try:
+        parts = urllib.parse.urlsplit(url.strip())
+        _ = parts.port
+    except ValueError:
+        raise hand.Refused("url is an https URL", rule="url") from None
     if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
         raise hand.Refused("url is an https URL, with no credentials in it", rule="url")
     host = parts.hostname.lower()
@@ -82,8 +108,10 @@ def host_of(url: Any) -> str:
     return host
 
 
-def _host_name(value: str) -> str:
-    host = (value or "").strip().lower().rstrip(".")
+def _host_name(value: Any) -> str:
+    if not isinstance(value, str):
+        raise hand.HandError("a host is a domain name, like api.example.com")
+    host = value.strip().lower().rstrip(".")
     if not _HOST.fullmatch(host):
         raise hand.HandError("a host is a domain name, like api.example.com")
     return host
@@ -98,13 +126,26 @@ def fetch(body: Any, core: Core = hand.core) -> dict[str, Any]:
     the_caps = load_caps()
     if the_caps.x402_request_micro is None or the_caps.x402_day_micro is None:
         raise hand.Refused(f"{caps.X402_PER_REQUEST} and {caps.X402_PER_DAY} are not set, so the wallet pays for no request", rule="caps")
-    url = str(body.get("url") or "").strip()
+    raw_url = body.get("url")
+    if not isinstance(raw_url, str) or _has_control(raw_url):
+        raise hand.Refused("url is an https URL", rule="url")
+    url = raw_url.strip()
     host = host_of(url)
-    method = str(body.get("method") or "GET").strip().upper()
+    raw_method = body.get("method")
+    if raw_method is None:
+        method = "GET"
+    elif isinstance(raw_method, str):
+        method = raw_method.strip().upper()
+    else:
+        raise hand.Refused("method is GET or POST", rule="fields")
     if method not in ("GET", "POST"):
         raise hand.Refused("method is GET or POST", rule="fields")
-    headers = body.get("headers") or {}
-    if not isinstance(headers, Mapping) or not all(isinstance(k, str) and isinstance(v, str) for k, v in headers.items()):
+    raw_headers = body.get("headers")
+    headers = {} if raw_headers is None else raw_headers
+    if not isinstance(headers, Mapping) or not all(
+        isinstance(k, str) and _HEADER_NAME.fullmatch(k) and isinstance(v, str) and not _has_control(v)
+        for k, v in headers.items()
+    ):
         raise hand.Refused("headers is an object of strings", rule="fields")
     payload = body.get("body")
     if payload is not None and (method != "POST" or not isinstance(payload, str)):
@@ -188,7 +229,8 @@ def _send(
     if not isinstance(result, Mapping):
         store.update_row(conn, "x402_requests", row_id, status="in_doubt", error="the core answered with nothing")
         raise hand.HandError(f"x402 request {row_id} is in doubt: the core answered with nothing")
-    status = result.get("status") if isinstance(result.get("status"), int) else None
+    raw_status = result.get("status")
+    status = raw_status if isinstance(raw_status, int) and not isinstance(raw_status, bool) else None
     payment = result.get("payment")
     out: dict[str, Any] = {
         "request_id": row_id,
@@ -200,14 +242,15 @@ def _send(
     }
     if isinstance(result.get("signedInAs"), str):
         out["signed_in_as"] = result["signedInAs"]
-    if not isinstance(payment, Mapping):
+    if payment is None:
         store.update_row(conn, "x402_requests", row_id, status="free", http_status=status)
         return out
-    try:
-        amount = int(payment.get("amountAtomic"))
-    except (TypeError, ValueError):
-        amount = -1
-    asset = str(payment.get("asset") or "").lower()
+    if not isinstance(payment, Mapping):
+        store.update_row(conn, "x402_requests", row_id, status="in_doubt", http_status=status, error="the core returned a malformed payment object")
+        raise hand.HandError(f"x402 request {row_id} is in doubt: the core returned a malformed payment object")
+    amount = _atomic_amount(payment.get("amountAtomic"))
+    raw_asset = payment.get("asset")
+    asset = raw_asset.lower() if isinstance(raw_asset, str) else ""
     fields = {
         "http_status": status,
         "network": str(payment.get("network") or "")[:80],
@@ -217,7 +260,7 @@ def _send(
     if not 0 <= amount <= cap or asset not in USDC_ASSETS:
         store.update_row(conn, "x402_requests", row_id, status="in_doubt", error="the payment was not USDC within the cap", **fields)
         raise hand.HandError(f"x402 request {row_id} is in doubt: the core reports a payment that is not USDC within ${caps.usd(cap)}")
-    settled = bool(payment.get("settled"))
+    settled = payment.get("settled") is True
     store.update_row(conn, "x402_requests", row_id, status="paid" if settled else "in_doubt", usd_micro=amount, **fields)
     out["paid"] = {"usd": caps.usd(amount), "settled": settled, "network": fields["network"], "recipient": fields["recipient"]}
     return out
@@ -232,6 +275,8 @@ def _cross_origin(error: str, url: str) -> bool:
 
 
 def log(max_rows: int) -> dict[str, Any]:
+    if isinstance(max_rows, bool) or not isinstance(max_rows, int) or not 1 <= max_rows <= 1000:
+        raise hand.HandError("max_rows must be an integer between 1 and 1000")
     conn = store.db()
     try:
         rows = conn.execute("SELECT * FROM x402_requests ORDER BY id DESC LIMIT ?", (max_rows,)).fetchall()
@@ -248,6 +293,8 @@ def log(max_rows: int) -> dict[str, Any]:
 
 def hosts_add(host: str, note: str | None) -> dict[str, Any]:
     name = _host_name(host)
+    if note is not None and not isinstance(note, str):
+        raise hand.HandError("note must be a string")
     conn = store.db()
     try:
         conn.execute(
