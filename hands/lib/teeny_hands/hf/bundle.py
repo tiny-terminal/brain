@@ -129,7 +129,7 @@ def check_adapter(config: Any, manifest: Any) -> tuple[str, int]:
     if base not in adapter_bases():
         raise hand.Refused("adapter_config.json's base_model_name_or_path must be one of "
                            f"{', '.join(adapter_bases())} (HF_ADAPTER_BASES)", rule="config")
-    if config.get("auto_mapping") or config.get("auto_map") or config.get("trust_remote_code"):
+    if "auto_mapping" in config or "auto_map" in config or config.get("trust_remote_code"):
         raise hand.Refused("adapter_config.json asks for remote code; a published adapter loads with none", rule="config")
     run = manifest.get("tinker_run") if isinstance(manifest, dict) else None
     if isinstance(run, bool) or not isinstance(run, int) or run < 1:
@@ -162,6 +162,8 @@ def _open_dir(parent: int, name: str) -> int:
 def open_path(parts: list[str]) -> int:
     """A read descriptor on state/home/<parts...> (a folder or a regular
     file), every step a real folder and the last a real file or folder."""
+    if not parts:
+        raise hand.Refused("not a plain relative path: ''", rule="path")
     fd = os.open(hand.state_dir(), os.O_RDONLY | os.O_DIRECTORY)
     try:
         for name in ["home", *parts[:-1]]:
@@ -283,17 +285,22 @@ def safetensors_params(path: Path) -> tuple[int, dict[str, str]]:
             raise hand.Refused(f"{path.name} has no readable safetensors header", rule="weights") from None
     if not isinstance(header, dict):
         raise hand.Refused(f"{path.name} has no readable safetensors header", rule="weights")
-    metadata = header.pop("__metadata__", {}) or {}
-    if not isinstance(metadata, dict) or not all(isinstance(v, str) for v in metadata.values()):
+    raw_meta = header.pop("__metadata__", None)
+    if raw_meta is None:
+        metadata = {}
+    elif not isinstance(raw_meta, dict) or not all(isinstance(v, str) for v in raw_meta.values()):
         raise hand.Refused(f"{path.name}'s metadata is not plain strings", rule="weights")
+    else:
+        metadata = raw_meta
     params, spans = 0, []
     for name, info in header.items():
         if not isinstance(info, dict) or info.get("dtype") not in DTYPES:
             raise hand.Refused(f"{path.name}: tensor {str(name)[:60]!r} has no allowed dtype", rule="weights")
         shape, offsets = info.get("shape"), info.get("data_offsets")
-        if (not isinstance(shape, list) or not all(isinstance(d, int) and d >= 0 for d in shape)
+        if (not isinstance(shape, list)
+                or not all(isinstance(d, int) and not isinstance(d, bool) and d >= 0 for d in shape)
                 or not isinstance(offsets, list) or len(offsets) != 2
-                or not all(isinstance(o, int) and o >= 0 for o in offsets)):
+                or not all(isinstance(o, int) and not isinstance(o, bool) and o >= 0 for o in offsets)):
             raise hand.Refused(f"{path.name}: tensor {str(name)[:60]!r} is malformed", rule="weights")
         count = 1
         for d in shape:
@@ -471,7 +478,7 @@ def check(staged: Path, names: list[str]) -> Checked:
     tokenizer_config = staged / "tokenizer_config.json"
     if tokenizer_config.exists():
         tok = _json(tokenizer_config)
-        if isinstance(tok, dict) and "auto_map" in tok:
+        if isinstance(tok, dict) and ("auto_map" in tok or tok.get("trust_remote_code")):
             raise hand.Refused("tokenizer_config.json asks for remote code (auto_map)", rule="config")
     got.option = check_card((staged / "README.md").read_text(encoding="utf-8"))
     if adapter and got.option != "fine-tuned":
