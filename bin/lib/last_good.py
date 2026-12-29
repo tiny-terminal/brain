@@ -59,7 +59,9 @@ def _read(path: Path) -> dict | None:
 
 
 def record(root: Path, state: Path, commit: str, gen: str | None = None) -> dict:
-    full = _git(root, "rev-parse", "--verify", f"{commit}^{{commit}}")
+    if not commit or commit.startswith("-"):
+        raise SystemExit(f"last-good: {commit} is not a commit in {root}")
+    full = _git(root, "rev-parse", "--verify", "--end-of-options", f"{commit}^{{commit}}")
     if full.returncode != 0:
         raise SystemExit(f"last-good: {commit} is not a commit in {root}")
     value = {"commit": full.stdout.strip(), "gen": gen, "at": iso()}
@@ -80,7 +82,7 @@ def fallback(root: Path, state: Path, reason: str) -> tuple[bool, str]:
     if head_sha == good["commit"]:
         return False, "the checkout is already at last-good"
     done = _read(state / "spine-fallback.json")
-    if done and done.get("to") == good["commit"]:
+    if done and done.get("to") == good["commit"] and done.get("from") == head_sha:
         return False, "already fell back to last-good once"
     dirty = _git(root, "status", "--porcelain", "--untracked-files=no")
     if dirty.returncode != 0 or dirty.stdout.strip():
@@ -94,7 +96,7 @@ def fallback(root: Path, state: Path, reason: str) -> tuple[bool, str]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) >= 4 and argv[0] == "record":
+    if len(argv) in (4, 5) and argv[0] == "record":
         print(json.dumps(record(Path(argv[1]), Path(argv[2]), argv[3], argv[4] if len(argv) > 4 else None)))
         return 0
     if len(argv) == 4 and argv[0] == "fallback":
