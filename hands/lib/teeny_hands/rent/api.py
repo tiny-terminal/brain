@@ -11,6 +11,7 @@ the tool's own code and short message.
 from __future__ import annotations
 
 import json
+import math
 import urllib.parse
 from typing import Any, Mapping
 
@@ -40,16 +41,43 @@ class Uncertain(hand.HandError):
 
 
 def base() -> str:
-    value = (hand.setting("RENTAHUMAN_API_BASE", API_BASE) or API_BASE).rstrip("/")
-    parts = urllib.parse.urlsplit(value)
-    if parts.scheme != "https" and (parts.hostname or "") not in _LOCAL:
+    value = (hand.setting("RENTAHUMAN_API_BASE", API_BASE) or API_BASE).strip().rstrip("/")
+    try:
+        parts = urllib.parse.urlsplit(value)
+        _ = parts.port
+    except ValueError:
+        raise hand.HandError("RENTAHUMAN_API_BASE must be https") from None
+    host = (parts.hostname or "").lower()
+    ok_scheme = parts.scheme == "https" or (parts.scheme == "http" and host in _LOCAL)
+    if (
+        not ok_scheme
+        or not host
+        or parts.username is not None
+        or parts.password is not None
+        or "?" in value
+        or "#" in value
+        or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+    ):
         raise hand.HandError("RENTAHUMAN_API_BASE must be https")
     return value
 
 
+def _retry_after(value: Any) -> float | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            seconds = float(value)
+        except OverflowError:
+            return None
+        if math.isfinite(seconds) and seconds >= 0:
+            return seconds
+    return None
+
+
 def _clip(text: Any, key: str) -> str:
-    out = str(text or "").replace(key, "[the key]").strip()
-    return out[:_MESSAGE_CHARS]
+    out = str(text or "").encode("utf-8", "replace").decode("utf-8")
+    if key:
+        out = out.replace(key, "[the key]")
+    return out.strip()[:_MESSAGE_CHARS]
 
 
 def _payload(result: Mapping[str, Any]) -> Any:
@@ -104,6 +132,6 @@ def tool(name: str, arguments: Mapping[str, Any] | None = None, *, write: bool =
         retry_safe = error.get("isRetrySafe")
         if code == "rate_limited":
             details = error.get("details") if isinstance(error.get("details"), Mapping) else {}
-            raise hand.Refused("RentAHuman says to slow down", retry_after=details.get("retryAfterSeconds"))
+            raise hand.Refused("RentAHuman says to slow down", retry_after=_retry_after(details.get("retryAfterSeconds")))
         raise ToolError(name, code, message, retry_safe if isinstance(retry_safe, bool) else None, error.get("details"))
     return payload
