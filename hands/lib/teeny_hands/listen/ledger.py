@@ -12,6 +12,7 @@ It writes only state/hands.db, so `DRY_RUN` does not apply (as hands/hn's
 from __future__ import annotations
 
 import json
+import math
 from typing import Any, Iterable, Mapping
 
 from .. import hand
@@ -44,11 +45,33 @@ def db():
     return hand.open_db(SCHEMA)
 
 
+_I64_MIN, _I64_MAX = -(1 << 63), (1 << 63) - 1
+
+
+def _clean_str(value: Any) -> str:
+    return str(value).encode("utf-8", "replace").decode("utf-8")
+
+
+def _sanitize_json(value: Any) -> Any:
+    if isinstance(value, str):
+        return _clean_str(value)
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, list):
+        return [x for v in value if (x := _sanitize_json(v)) is not None]
+    if isinstance(value, dict):
+        return {_clean_str(k): x for k, v in value.items() if (x := _sanitize_json(v)) is not None}
+    return value
+
+
 def _int(value: Any) -> int:
-    try:
-        return int(value or 0)
-    except (TypeError, ValueError):
+    if isinstance(value, bool) or value is None:
         return 0
+    try:
+        n = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return max(_I64_MIN, min(n, _I64_MAX))
 
 
 def record(items: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], float]:
@@ -61,20 +84,25 @@ def record(items: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], float]:
         with hand.transaction(conn):
             conn.execute("DELETE FROM listen_heard WHERE last_seen < ?", (now - KEEP_DAYS * 86400,))
             for item in items:
-                key = (str(item["source"]), str(item["ref"]))
-                extra = json.dumps({k: item[k] for k in _EXTRA if item.get(k) not in (None, "", [])},
-                                   ensure_ascii=False)
+                key = (_clean_str(item["source"]), _clean_str(item["ref"]))
+                raw_extra = _sanitize_json({k: item[k] for k in _EXTRA if item.get(k) not in (None, "", [])})
+                extra = json.dumps(raw_extra, ensure_ascii=False, allow_nan=False)
+                url = _clean_str(item["url"]) if item.get("url") is not None else None
+                link = _clean_str(item["link"]) if item.get("link") is not None else None
                 conn.execute(
                     "INSERT INTO listen_heard (source, ref, title, url, link, score, comments, extra, first_seen, last_seen)"
                     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                     " ON CONFLICT (source, ref) DO UPDATE SET title = excluded.title, url = excluded.url,"
                     " link = excluded.link, score = MAX(score, excluded.score),"
                     " comments = MAX(comments, excluded.comments), extra = excluded.extra, last_seen = excluded.last_seen",
-                    (key[0], key[1], str(item.get("title") or ""), item.get("url"), item.get("link"),
+                    (key[0], key[1], _clean_str(item.get("title") or ""), url, link,
                      _int(item.get("score")), _int(item.get("comments")), extra, now, now),
                 )
                 row = conn.execute("SELECT first_seen FROM listen_heard WHERE source = ? AND ref = ?", key).fetchone()
-                first[key] = float(row["first_seen"])
+                seen_at = float(row["first_seen"])
+                first[key] = seen_at
+                raw_key = (str(item["source"]), str(item["ref"]))
+                first[raw_key] = seen_at
     finally:
         conn.close()
     return first
@@ -87,9 +115,10 @@ def _item(row: Mapping[str, Any]) -> Json:
             out[key] = row[key]
     out["score"], out["comments"] = row["score"], row["comments"]
     try:
-        extra = json.loads(row["extra"] or "{}")
-    except ValueError:
-        extra = {}
+        parsed = json.loads(row["extra"] or "{}")
+    except (ValueError, TypeError, RecursionError):
+        parsed = {}
+    extra = parsed if isinstance(parsed, dict) else {}
     out.update({k: v for k, v in extra.items() if k in _EXTRA})
     out["heard"] = row["first_seen"]
     return out
