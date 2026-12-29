@@ -38,11 +38,61 @@ The interface:
 
 from __future__ import annotations
 
+import re
 from typing import Any, Mapping, Protocol
 
 from .. import hand
+from ..wallet import solana
 
 Json = dict[str, Any]
+_CLUSTERS = ("devnet", "mainnet")
+_HEX64 = re.compile(r"\A[0-9a-fA-F]{64}\Z")
+_I64_MAX = (1 << 63) - 1
+_U64_MAX = (1 << 64) - 1
+
+
+def _whole(plan: Mapping[str, Any], key: str, low: int, high: int) -> int:
+    value = plan.get(key)
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise hand.HandError(f"chain plan {key} must be an integer in {low}..{high}")
+    return value
+
+
+def _address(plan: Mapping[str, Any], key: str) -> str:
+    value = plan.get(key)
+    if not isinstance(value, str) or not solana.is_address(value):
+        raise hand.HandError(f"chain plan {key} is not a valid Solana address")
+    return value
+
+
+def _check_base_plan(plan: Any, addresses: tuple[str, ...]) -> Mapping[str, Any]:
+    if not isinstance(plan, Mapping):
+        raise hand.HandError("chain plan must be a mapping")
+    _whole(plan, "round_id", 1, _I64_MAX)
+    if plan.get("cluster") not in _CLUSTERS:
+        raise hand.HandError("chain plan cluster must be devnet or mainnet")
+    for key in addresses:
+        _address(plan, key)
+    return plan
+
+
+def _check_create_plan(plan: Any) -> Mapping[str, Any]:
+    checked = _check_base_plan(plan, ("mint", "token_program", "program_id", "authority"))
+    _whole(checked, "decimals", 0, 18)
+    root = checked.get("merkle_root")
+    if not isinstance(root, str) or not _HEX64.fullmatch(root):
+        raise hand.HandError("chain plan merkle_root must be 64 hex characters")
+    _whole(checked, "total_amount", 1, _U64_MAX)
+    _whole(checked, "clawback_ts", 1, _I64_MAX)
+    _whole(checked, "leaves", 1, _I64_MAX)
+    return checked
+
+
+def _check_close_plan(plan: Any) -> Mapping[str, Any]:
+    return _check_base_plan(
+        plan,
+        ("mint", "token_program", "program_id", "authority", "distributor", "vault", "distribution_seed"),
+    )
 
 
 class Chain(Protocol):
@@ -59,9 +109,11 @@ class NotReady:
         )
 
     def create_distribution(self, plan: Mapping[str, Any]) -> Mapping[str, Any]:
+        _check_create_plan(plan)
         return self._refuse()
 
     def close_distribution(self, plan: Mapping[str, Any]) -> Mapping[str, Any]:
+        _check_close_plan(plan)
         return self._refuse()
 
 
@@ -73,6 +125,11 @@ _default: Chain | None = None
 def use(impl: Chain | None) -> None:
     """Puts `impl` in front of the chain (None: back to the default)."""
     global _impl
+    if impl is not None and not (
+        callable(getattr(impl, "create_distribution", None))
+        and callable(getattr(impl, "close_distribution", None))
+    ):
+        raise TypeError("chain implementation must provide create_distribution and close_distribution")
     _impl = impl
 
 
@@ -88,8 +145,8 @@ def _chain() -> Chain:
 
 
 def create_distribution(plan: Mapping[str, Any]) -> Mapping[str, Any]:
-    return _chain().create_distribution(plan)
+    return _chain().create_distribution(_check_create_plan(plan))
 
 
 def close_distribution(plan: Mapping[str, Any]) -> Mapping[str, Any]:
-    return _chain().close_distribution(plan)
+    return _chain().close_distribution(_check_close_plan(plan))
