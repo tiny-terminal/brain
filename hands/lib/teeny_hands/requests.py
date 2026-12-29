@@ -67,6 +67,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import hashlib
+import math
 import os
 import re
 import sqlite3
@@ -76,6 +77,25 @@ from typing import Any, Mapping
 from . import hand, mind_home
 
 Json = dict[str, Any]
+_MAX_INT64 = (1 << 63) - 1
+
+
+def _finite(value: Any, name: str, *, non_negative: bool = False) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise hand.HandError(f'"{name}" must be a finite number')
+    try:
+        num = float(value)
+    except OverflowError:
+        raise hand.HandError(f'"{name}" must be a {"non-negative " if non_negative else ""}finite number') from None
+    if not math.isfinite(num) or (non_negative and num < 0):
+        raise hand.HandError(f'"{name}" must be a {"non-negative " if non_negative else ""}finite number')
+    return num
+
+
+def _check_id(value: Any, name: str = "id") -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1 or value > _MAX_INT64:
+        raise hand.HandError(f'"{name}" must be a positive integer')
+    return value
 
 STATUSES = ("pending", "picked", "skipped", "shipped", "failed", "declined", "needs_person", "in_pr", "merged",
             "closed")
@@ -218,7 +238,7 @@ _PLAIN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9:._-]{0,59}")
 _NAME_CHARS = 60
 #: Where a request came from, as a link the mind can open, by source.
 _LINKS = {
-    "x:mentions": lambda sid: f"https://x.com/i/status/{sid}" if sid.isdigit() else None,
+    "x:mentions": lambda sid: f"https://x.com/i/status/{sid}" if sid.isascii() and sid.isdigit() else None,
     "moltbook": lambda sid: f"https://www.moltbook.com/post/{sid.split(':', 1)[0]}" if sid else None,
 }
 
@@ -294,7 +314,7 @@ def self_note(body: Any) -> Mapping[str, Any]:
     )
     try:
         path = mind_home.write(INBOX, name, note)
-    except mind_home.HomeError as exc:
+    except (mind_home.HomeError, OSError) as exc:
         _settle(request_id, "failed", f"the agentic mind's inbox could not be written: {exc}", by="code")
         raise hand.HandError(f"the agentic mind's inbox could not be written: {exc}") from None
     return {"ok": True, "note": str(path), "request": request_id}
@@ -305,14 +325,16 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def listing(status: str | None = None, limit: int = 50) -> Mapping[str, Any]:
+    if status is not None and status not in STATUSES:
+        raise hand.HandError(f"status must be one of {', '.join(STATUSES)}")
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > _MAX_INT64:
+        raise hand.HandError("limit must be a positive integer")
     conn = _db()
     try:
         query = ("SELECT id, source, source_id, author, text, created_at, status, note, pr, outcome_at, told_at"
                  " FROM build_requests")
         params: tuple[Any, ...] = ()
-        if status:
-            if status not in STATUSES:
-                raise hand.HandError(f"status must be one of {', '.join(STATUSES)}")
+        if status is not None:
             query += " WHERE status = ?"
             params = (status,)
         rows = conn.execute(query + " ORDER BY id DESC LIMIT ?", (*params, limit)).fetchall()
@@ -326,6 +348,7 @@ def listing(status: str | None = None, limit: int = 50) -> Mapping[str, Any]:
 
 
 def get(request_id: int) -> Mapping[str, Any]:
+    request_id = _check_id(request_id)
     conn = _db()
     try:
         row = conn.execute(
@@ -345,6 +368,7 @@ def get(request_id: int) -> Mapping[str, Any]:
 
 
 def mark(request_id: int, status: str, note: str | None = None) -> Mapping[str, Any]:
+    request_id = _check_id(request_id)
     if status not in STATUSES:
         raise hand.HandError(f"status must be one of {', '.join(STATUSES)}")
     conn = _db()
@@ -374,9 +398,13 @@ def _event(conn: sqlite3.Connection, request_id: int, action: str, status: str, 
 
 def _id(body: Mapping[str, Any]) -> int:
     value = body.get("id")
-    if isinstance(value, str) and value.strip().isdigit():
-        value = int(value.strip())
-    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.isascii() and stripped.isdigit():
+            nz = stripped.lstrip("0")
+            if 1 <= len(nz) <= 19:
+                value = int(nz)
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1 or value > _MAX_INT64:
         raise hand.HandError('"id" must be a build request id (a whole number)')
     return value
 
@@ -488,17 +516,20 @@ def pick(body: Any) -> Mapping[str, Any]:
                 _event(conn, request_id, "pick", "skipped", note)
                 # The skip above is the guard's decision and is kept; the
                 # refusal below is raised after the commit.
+            else:
+                conn.execute(
+                    "UPDATE build_requests SET status = 'picked', note = ? WHERE id = ? AND status = 'pending'",
+                    (reason, request_id),
+                )
+                _event(conn, request_id, "pick", "picked", reason)
+                if winner:
+                    votes.honour(conn, request_id)
         if held or category:
             raise hand.Refused(
                 "the guard held the words this request came in; it is skipped, not built",
                 rule="held",
                 id=request_id,
             )
-        with hand.transaction(conn):
-            conn.execute("UPDATE build_requests SET status = 'picked', note = ? WHERE id = ?", (reason, request_id))
-            _event(conn, request_id, "pick", "picked", reason)
-            if winner:
-                votes.honour(conn, request_id)
     finally:
         conn.close()
     return {"id": request_id, "status": "picked", "reason": reason}
@@ -530,6 +561,7 @@ def skip(body: Any) -> Mapping[str, Any]:
 
 def reset(request_id: int, note: str | None = None) -> Mapping[str, Any]:
     """The operator puts a request back to pending, whatever it was."""
+    request_id = _check_id(request_id)
     conn = _db()
     try:
         with hand.transaction(conn):
@@ -537,7 +569,11 @@ def reset(request_id: int, note: str | None = None) -> Mapping[str, Any]:
             if row is None:
                 raise hand.Refused("unknown build request", rule="unknown", id=request_id)
             text = (note or "reset by the operator")[:_NOTE_CHARS]
-            conn.execute("UPDATE build_requests SET status = 'pending', note = ? WHERE id = ?", (text, request_id))
+            conn.execute(
+                "UPDATE build_requests SET status = 'pending', note = ?, pr = NULL, outcome_at = NULL, told_at = NULL"
+                " WHERE id = ?",
+                (text, request_id),
+            )
             _event(conn, request_id, "reset", "pending", f"was {row['status']}: {text}")
     finally:
         conn.close()
@@ -607,6 +643,7 @@ def ask(source: str, source_id: str, author: str | None, text: str) -> int:
 def filed_since(source: str, since: float, skip: tuple[str, ...] = ()) -> int:
     """How many asks of SOURCE were filed at or after SINCE, not counting
     those whose source_id is in SKIP (a daily cap's count)."""
+    since = _finite(since, "since")
     conn = _db()
     try:
         rows = conn.execute("SELECT source_id FROM build_requests WHERE source = ? AND created_at >= ?",
@@ -630,9 +667,13 @@ def request_of(text: str | None) -> int | None:
     """The ask id a note's header names (`request: <id>`), or None. Only the
     header counts: the lines before the first blank one, so quoted words
     further down can never name an ask."""
-    head = (text or "").split("\n\n", 1)[0]
+    normalized = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    head = normalized.split("\n\n", 1)[0]
     found = REQUEST_LINE.search(head)
-    return int(found.group(1)) if found else None
+    if not found:
+        return None
+    rid = int(found.group(1))
+    return rid if rid <= _MAX_INT64 else None
 
 
 def _is_ask_note(name: str) -> bool:
@@ -733,7 +774,13 @@ def tell(request_id: int) -> bool:
 
     conn = _db()
     try:
-        row = conn.execute("SELECT * FROM build_requests WHERE id = ?", (request_id,)).fetchone()
+        # One statement, so the outcome and the ledger event that names it are
+        # of the same moment: a newer outcome's key is never spent on these words.
+        row = conn.execute(
+            "SELECT r.*, (SELECT MAX(e.id) FROM build_request_events e WHERE e.request_id = r.id"
+            " AND e.status = r.status) AS outcome_id FROM build_requests r WHERE r.id = ?",
+            (request_id,),
+        ).fetchone()
     finally:
         conn.close()
     if row is None or row["status"] in OPEN:
@@ -750,18 +797,26 @@ def tell(request_id: int) -> bool:
             payload.update(source=row["source"], ref=row["source_id"],
                            **({"asker": row["author"]} if row["author"] else {}))
         try:
-            stimuli.add(surface, kind, f"request:{row['id']}:{row['status']}:{row['pr'] or 0}", _told_text(row),
-                        payload=payload)
-        except (hand.HandError, sqlite3.Error) as exc:
+            stimuli.add(
+                surface,
+                kind,
+                f"request:{row['id']}:{row['status']}:{row['pr'] or 0}:{row['outcome_id'] or 0}",
+                _told_text(row),
+                payload=payload,
+            )
+        except (hand.HandError, OSError, sqlite3.Error) as exc:
             print(f"requests: could not tell the asker of {request_id}: {exc}", file=sys.stderr)
             return False
     conn = _db()
     try:
         with hand.transaction(conn):
-            conn.execute("UPDATE build_requests SET told_at = ? WHERE id = ?", (hand.now(), request_id))
+            changed = conn.execute(
+                "UPDATE build_requests SET told_at = ? WHERE id = ? AND status = ? AND outcome_at IS ? AND pr IS ?",
+                (hand.now(), request_id, row["status"], row["outcome_at"], row["pr"]),
+            ).rowcount
     finally:
         conn.close()
-    return True
+    return bool(changed)
 
 
 def tell_owed() -> list[int]:
@@ -779,9 +834,13 @@ def tell_owed() -> list[int]:
 def _pr_number(value: Any) -> int | None:
     if value is None:
         return None
-    if isinstance(value, str) and value.strip().lstrip("#").isdigit():
-        value = int(value.strip().lstrip("#"))
-    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+    if isinstance(value, str):
+        stripped = value.strip().lstrip("#")
+        if stripped.isascii() and stripped.isdigit():
+            nz = stripped.lstrip("0")
+            if 1 <= len(nz) <= 19:
+                value = int(nz)
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1 or value > _MAX_INT64:
         raise hand.HandError('"pr" must be a pull request number')
     return value
 
@@ -848,6 +907,7 @@ def release_pr(request_id: int, why: str, by: str = "babysitter") -> Json | None
     landing (closed, or merged without touching the hand): it waits on a
     person again, naming no pull request, so the next one may name it.
     None when the ask is not such an ask still waiting."""
+    request_id = _check_id(request_id)
     why = _one_line(why, _NOTE_CHARS)
     conn = _db()
     try:
@@ -867,6 +927,7 @@ def workarounds(older_than: float = 0.0) -> list[Json]:
     """The hand fixes workarounds stand in for that have not merged yet,
     recorded more than OLDER_THAN seconds ago, oldest first: id, the
     `hand:verb:rule` they name, status, pull request and age."""
+    older_than = _finite(older_than, "older_than", non_negative=True)
     conn = _db()
     try:
         marks = ",".join("?" for _ in FINAL)
@@ -895,6 +956,7 @@ def by_pr(status: str = "in_pr") -> list[Json]:
 def waiting(older_than: float, conn: sqlite3.Connection | None = None) -> list[Json]:
     """The asks with no outcome yet, recorded more than OLDER_THAN seconds
     ago, oldest first: id, source and age only (never the asker's words)."""
+    older_than = _finite(older_than, "older_than", non_negative=True)
     own = conn is None
     conn = conn or _db()
     try:
@@ -913,6 +975,7 @@ def settled_since(since: float) -> list[Json]:
     """The outcomes code wrote (the broker, the babysitter, the operator,
     the sweep) after SINCE: what the mind did not record itself, so its
     wake hears of it."""
+    since = _finite(since, "since")
     conn = _db()
     try:
         rows = conn.execute(
@@ -932,6 +995,7 @@ def sweep(older_than_days: float = 2.0) -> Json:
     as a note carrying its id, so it decides and its asker hears. An ask
     whose note naming it is already in the inbox is left as it is. Writes
     nothing anyone else reads, so DRY_RUN does not stop it."""
+    older_than_days = _finite(older_than_days, "older_than_days", non_negative=True)
     rows = waiting(older_than_days * 86400)
     if not rows:
         return {"swept": [], "already": []}
