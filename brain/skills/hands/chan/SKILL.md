@@ -33,7 +33,7 @@ Run it from the repository root with your shell (exec) tool: `hands/chan <verb> 
 | `boards` | R | The boards Teeny may read, each `{board, about, default}`. |
 | `catalog BOARD [--max N]` | R | A board's liveliest threads (15, at most 50), most replies first: `{id, board, no, premise, replies, age_hours, link}`. |
 | `thread BOARD NO [--max N]` | R | The first post and the first replies (20, at most 100), in order: `{no, op, subject, text, age_hours}`. |
-| `sparks [--boards a,b] [--max N] [--seed S]` | R | N random premises (3, at most 20) across the boards, drawn from each board's 40 liveliest threads, weighted towards the lively ones, never two from one thread. |
+| `sparks [--boards a,b] [--max N] [--seed S]` | R | N random premises (3, at most 20) across the boards (`--boards` accepts up to 32 comma-separated entries within 256 printable characters; `--seed` is 1..128 printable characters), drawn from each board's 40 liveliest threads, weighted towards the lively ones, never two from one… |
 
 Kinds: R = read: no side effect beyond its read cache; A = acting: posts, sends, pays or opens something in the world; O = operator-only: the operator runs it, never you; J = job: writes state or calls the core, says nothing to anyone; scheduled jobs run it, you do not.
 

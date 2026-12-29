@@ -13,8 +13,10 @@ only. Only the boards in `client.SAFE_BOARDS` are ever read.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from typing import Any, NoReturn
+import unicodedata
 
 from .. import hand
 from . import reads
@@ -22,11 +24,21 @@ from . import reads
 
 _MAX_SEED_LEN = 128
 _MAX_INT_DIGITS = 16
+_MAX_ARGV_LEN = 32
+_MAX_BOARDS_LEN = 256
+_MAX_BOARD_ITEMS = 32
+_INVISIBLE_FILLERS = frozenset(
+    {"\u115f", "\u1160", "\u17b4", "\u17b5", "\u180e", "\u2800", "\u3164", "\uffa0"}
+)
+
+
+def _is_variation_selector(code: int) -> bool:
+    return 0xFE00 <= code <= 0xFE0F or 0xE0100 <= code <= 0xE01EF
 
 
 class _ChanParser(argparse.ArgumentParser):
     """ArgumentParser that disables flag abbreviations, keeps help/usage off
-    stdout so stdout stays single-line JSON, and tolerates broken stderr."""
+    stdout so stdout stays single-line JSON, and tolerates broken/closed stderr."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         kwargs.setdefault("allow_abbrev", False)
@@ -40,7 +52,7 @@ class _ChanParser(argparse.ArgumentParser):
             return
         try:
             target.write(message)
-        except (OSError, UnicodeEncodeError):
+        except (OSError, UnicodeEncodeError, ValueError):
             pass
 
     def exit(self, status: int = 0, message: str | None = None) -> NoReturn:
@@ -56,14 +68,23 @@ def _has_control_or_surrogate(value: str) -> bool:
     )
 
 
+def _has_bad_or_invisible_text(value: str) -> bool:
+    if _has_control_or_surrogate(value) or not value.isprintable():
+        return True
+    has_visible_base = False
+    for ch in value:
+        code = ord(ch)
+        cat = unicodedata.category(ch)
+        if ch in _INVISIBLE_FILLERS or _is_variation_selector(code) or cat in ("Cf", "Cc", "Cs", "Zl", "Zp"):
+            return True
+        if not ch.isspace() and cat not in ("Mn", "Mc", "Me"):
+            has_visible_base = True
+    return not has_visible_base
+
+
 def _text_arg(what: str):
     def parse(value: str) -> str:
-        if (
-            not isinstance(value, str)
-            or not value.strip()
-            or _has_control_or_surrogate(value)
-            or not value.isprintable()
-        ):
+        if not isinstance(value, str) or not value.strip() or _has_bad_or_invisible_text(value):
             raise argparse.ArgumentTypeError(f"{what} must be printable text")
         return value
 
@@ -94,10 +115,18 @@ def _bounded(low: int, high: int, what: str):
 
 
 def _boards(value: str) -> str:
-    if not isinstance(value, str) or not value.strip() or _has_control_or_surrogate(value) or not value.isprintable():
+    if (
+        not isinstance(value, str)
+        or len(value) > _MAX_BOARDS_LEN
+        or not value.strip()
+        or _has_bad_or_invisible_text(value)
+    ):
         raise argparse.ArgumentTypeError("--boards must name one or more comma-separated boards")
-    parts = [part.strip() for part in value.split(",")]
-    if any(not part for part in parts):
+    raw_parts = value.split(",")
+    if len(raw_parts) > _MAX_BOARD_ITEMS:
+        raise argparse.ArgumentTypeError("--boards lists too many board entries")
+    parts = [part.strip() for part in raw_parts]
+    if any(not part or _has_bad_or_invisible_text(part) for part in parts):
         raise argparse.ArgumentTypeError("--boards must not contain empty board entries")
     return ",".join(parts)
 
@@ -108,8 +137,7 @@ def _seed(value: str) -> str:
         or not value
         or not value.strip()
         or len(value) > _MAX_SEED_LEN
-        or _has_control_or_surrogate(value)
-        or not value.isprintable()
+        or _has_bad_or_invisible_text(value)
     ):
         raise argparse.ArgumentTypeError(f"--seed is 1..{_MAX_SEED_LEN} printable characters")
     return value
@@ -139,12 +167,53 @@ def parser() -> argparse.ArgumentParser:
     return root
 
 
-def main(argv: list[str]) -> int:
-    if not isinstance(argv, (list, tuple)) or not all(isinstance(arg, str) for arg in argv):
-        hand.emit({"ok": False, "error": "bad arguments to hands/chan"})
-        return 1
+def _silence_broken_stdout() -> None:
     try:
-        return hand.run("chan", parser(), list(argv))
-    except UnicodeEncodeError:
+        fd = sys.stdout.fileno()
+    except (AttributeError, OSError, ValueError):
+        return
+    devnull = -1
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, fd)
+    except OSError:
+        pass
+    finally:
+        if devnull >= 0 and devnull != fd:
+            try:
+                os.close(devnull)
+            except OSError:
+                pass
+    try:
+        sys.stdout.flush()
+    except (OSError, UnicodeEncodeError, ValueError):
+        pass
+
+
+def _safe_emit_bad_args() -> int:
+    try:
         hand.emit({"ok": False, "error": "bad arguments to hands/chan"})
+        sys.stdout.flush()
+    except (OSError, ValueError):
+        _silence_broken_stdout()
+    except UnicodeEncodeError:
+        pass
+    return 1
+
+
+def main(argv: list[str]) -> int:
+    if (
+        not isinstance(argv, (list, tuple))
+        or len(argv) > _MAX_ARGV_LEN
+        or not all(isinstance(arg, str) for arg in argv)
+    ):
+        return _safe_emit_bad_args()
+    try:
+        code = hand.run("chan", parser(), list(argv))
+        sys.stdout.flush()
+        return code
+    except UnicodeEncodeError:
+        return _safe_emit_bad_args()
+    except (OSError, ValueError):
+        _silence_broken_stdout()
         return 1
