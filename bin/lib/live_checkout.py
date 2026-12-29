@@ -51,13 +51,14 @@ def prepare(checkout: Path, sha: str) -> tuple[str | None, str | None]:
         fetched = git(checkout, "fetch", "-q", "origin")
         if fetched.returncode != 0:
             return None, f"git fetch failed: {fetched.stderr.strip()[-200:]}"
-    if git(checkout, "merge-base", "--is-ancestor", head, sha).returncode != 0:
-        return None, f"the live checkout ({head[:12]}) cannot fast-forward to {sha[:12]}"
     if git(checkout, "symbolic-ref", "-q", "HEAD").returncode != 0:
-        # A last-good boot left it detached: back onto main first.
+        # A last-good boot left it detached: switch back onto main before
+        # checking ancestry so main itself is what must fast-forward to SHA.
         if git(checkout, "checkout", "-q", "main").returncode != 0:
             return None, "the live checkout is detached and main cannot be checked out"
         head = git(checkout, "rev-parse", "HEAD").stdout.strip()
+    if git(checkout, "merge-base", "--is-ancestor", head, sha).returncode != 0:
+        return None, f"the live checkout ({head[:12]}) cannot fast-forward to {sha[:12]}"
     return head, None
 
 
