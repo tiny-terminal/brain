@@ -56,8 +56,16 @@ def author(node: Any) -> str | None:
     who = node.get("author") if isinstance(node, dict) else None
     if not isinstance(who, dict) or not isinstance(who.get("login"), str):
         return None
+    login = who["login"].strip()
+    if not login:
+        return None
+    is_bot = who.get("__typename") == "Bot"
+    if not is_bot and login.lower().endswith("[bot]"):
+        return None
     # GraphQL names an app without the [bot] only an app's login ends with.
-    return who["login"] + ("[bot]" if who.get("__typename") == "Bot" else "")
+    if is_bot and not login.lower().endswith("[bot]"):
+        return login + "[bot]"
+    return login
 
 
 def _nodes(value: Any) -> list[Json]:
@@ -67,7 +75,8 @@ def _nodes(value: Any) -> list[Json]:
 
 def _whole(value: Any) -> bool:
     nodes = value.get("nodes") if isinstance(value, dict) else None
-    return isinstance(nodes, list) and bool(nodes) and all(isinstance(n, dict) for n in nodes)
+    return (isinstance(nodes, list) and bool(nodes)
+            and all(isinstance(n, dict) and isinstance(n.get("id"), str) and bool(n["id"]) for n in nodes))
 
 
 def unresolved(gh: Any, owner: str, name: str, number: int,
@@ -82,8 +91,9 @@ def unresolved(gh: Any, owner: str, name: str, number: int,
     after = None
     for _ in range(MAX_PAGES):
         data = gh.graphql(QUERY, {"owner": owner, "name": name, "number": number, "after": after})
-        pull = (data.get("repository") or {}).get("pullRequest") or {}
-        page = pull.get("reviewThreads")
+        repo_data = data.get("repository") if isinstance(data, dict) else None
+        pull = repo_data.get("pullRequest") if isinstance(repo_data, dict) else None
+        page = pull.get("reviewThreads") if isinstance(pull, dict) else None
         if not isinstance(page, dict) or not isinstance(page.get("nodes"), list):
             # GitHub answers NOT_FOUND as a null: nothing read is not nothing open.
             raise hand.HandError("GitHub did not list the review threads")
@@ -91,7 +101,7 @@ def unresolved(gh: Any, owner: str, name: str, number: int,
             opening = _nodes(t.get("opening"))
             if t.get("isResolved"):
                 continue
-            if not opening or not isinstance(t.get("id"), str) or not _whole(t.get("latest")):
+            if not opening or not isinstance(t.get("id"), str) or not _whole(t.get("opening")) or not _whole(t.get("latest")):
                 raise hand.HandError("GitHub did not give a review thread whole")
             opener = author(opening[0])
             if heard(opener, tier) is None:
@@ -103,14 +113,19 @@ def unresolved(gh: Any, owner: str, name: str, number: int,
             shown = shown[:1] + shown[1:][-19:]
             counted = [([c.get("id"), c.get("body")], kind) for c in said if (kind := heard(author(c), tier))]
             total = (t.get("latest") or {}).get("totalCount")
-            whole = not isinstance(total, int) or total <= len(said)
+            whole = not isinstance(total, bool) and isinstance(total, int) and total == len(said)
             out.append({"id": t["id"], "path": t.get("path"), "line": t.get("line"),
                         "outdated": bool(t.get("isOutdated")), "opened_by": opener,
                         "who": "trusted" if not whole or any(k == "trusted" for _, k in counted) else "bot",
                         "last": hashlib.sha256(json.dumps([c for c, _ in counted]).encode()).hexdigest()[:16],
                         "comments": shown})
-        info = page.get("pageInfo") or {}
-        if not info.get("hasNextPage"):
+        info = page.get("pageInfo")
+        if not isinstance(info, dict) or not isinstance(info.get("hasNextPage"), bool):
+            raise hand.HandError("GitHub did not list the review threads")
+        if not info["hasNextPage"]:
             return out, False
-        after = info.get("endCursor")
+        cursor = info.get("endCursor")
+        if not isinstance(cursor, str) or not cursor or cursor == after:
+            raise hand.HandError("GitHub did not paginate review threads")
+        after = cursor
     return out, True
