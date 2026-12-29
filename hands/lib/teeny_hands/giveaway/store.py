@@ -142,17 +142,25 @@ def db() -> sqlite3.Connection:
     return hand.open_db(SCHEMA)
 
 
+def _round_id(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise hand.HandError(f"round_id must be a positive integer, got {value!r}")
+    return value
+
+
 def tag(round_id: int) -> str:
     """What every post about the round carries: "drop #N"."""
-    return f"drop #{int(round_id)}"
+    return f"drop #{_round_id(round_id)}"
 
 
 def tag_pattern(round_id: int) -> re.Pattern[str]:
     """The tag, not a longer number that starts with it (#3 is not #30)."""
-    return re.compile(r"\bdrop\s*#" + str(int(round_id)) + r"(?!\d)", re.IGNORECASE)
+    return re.compile(r"\bdrop\s*#" + str(_round_id(round_id)) + r"(?!\d)", re.IGNORECASE)
 
 
 def get(conn: sqlite3.Connection, round_id: int) -> sqlite3.Row | None:
+    if isinstance(round_id, bool) or not isinstance(round_id, int) or round_id <= 0:
+        return None
     return conn.execute("SELECT * FROM giveaway_rounds WHERE id = ?", (round_id,)).fetchone()
 
 
