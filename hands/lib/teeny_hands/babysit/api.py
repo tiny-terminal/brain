@@ -12,6 +12,7 @@ import urllib.parse
 
 from typing import Any, Mapping
 
+from .. import hand
 from ..gh.client import GitHubApi, GitHubError, to_pr
 
 Json = dict[str, Any]
@@ -24,6 +25,15 @@ MAX_PAGES = 5
 
 def _login(value: Any) -> str | None:
     return value.get("login") if isinstance(value, Mapping) else None
+
+
+def _label_names(items: Any) -> list[str]:
+    if not isinstance(items, list):
+        return []
+    return [
+        name for item in items
+        if isinstance(item, Mapping) and isinstance(name := item.get("name"), str) and name
+    ]
 
 
 class PullsApi:
@@ -91,7 +101,7 @@ class PullsApi:
             "base_sha": base.get("sha"),
             "mergeable": got.get("mergeable"),
             "mergeable_state": got.get("mergeable_state"),
-            "labels": [label.get("name") for label in got.get("labels") or [] if isinstance(label, Mapping)],
+            "labels": _label_names(got.get("labels")),
             "additions": got.get("additions"),
             "deletions": got.get("deletions"),
             "changed_files": got.get("changed_files"),
@@ -196,7 +206,10 @@ class PullsApi:
                  if isinstance(s, Mapping) and s.get("context") == context]
         if not found:
             return None
-        newest = max(found, key=lambda s: s.get("id") if isinstance(s.get("id"), int) else -1)
+        newest = max(
+            found,
+            key=lambda s: s["id"] if isinstance(s.get("id"), int) and not isinstance(s.get("id"), bool) else -1,
+        )
         return {"context": context, "state": newest.get("state"), "creator": _login(newest.get("creator"))}
 
     def permission(self, owner: str, name: str, login: str) -> str | None:
@@ -218,7 +231,12 @@ class PullsApi:
     def content_at(self, owner: str, name: str, path: str, ref: str) -> bytes | None:
         """A file's bytes at REF; None when GitHub will not give them whole
         (over 1 MB, not a file)."""
-        quoted = "/".join(urllib.parse.quote(part, safe="") for part in path.split("/"))
+        if not isinstance(path, str) or not path or "\x00" in path:
+            return None
+        parts = path.split("/")
+        if any(not part or part in (".", "..") for part in parts):
+            return None
+        quoted = "/".join(urllib.parse.quote(part, safe="") for part in parts)
         got = self.gh.call("GET", f"{self._p(owner, name, 'contents')}/{quoted}", [("ref", ref)])
         if not isinstance(got, Mapping) or got.get("type") != "file" or got.get("encoding") != "base64":
             return None
@@ -226,13 +244,16 @@ class PullsApi:
             data = base64.b64decode(got.get("content") or "")
         except (ValueError, TypeError):
             return None
-        return data if got.get("size") in (None, len(data)) else None
+        size = got.get("size")
+        if size is not None and (isinstance(size, bool) or not isinstance(size, int) or size != len(data)):
+            return None
+        return data
 
     # --- raw writes (only teeny_hands.babysit.actions calls these) -----------------------
 
     def add_labels(self, owner: str, name: str, number: int, labels: list[str]) -> list[str]:
         got = self.gh.call("POST", self._p(owner, name, "issues", str(number), "labels"), body={"labels": labels})
-        return [label.get("name") for label in (got if isinstance(got, list) else []) if isinstance(label, Mapping)]
+        return _label_names(got)
 
     def remove_label(self, owner: str, name: str, number: int, label: str) -> None:
         try:
@@ -249,9 +270,11 @@ class PullsApi:
     def rerun_failed(self, owner: str, name: str, job_id: int) -> int:
         """Runs the failed jobs of an Actions job's workflow run again;
         returns the run. Needs the token's Actions write."""
+        if isinstance(job_id, bool) or not isinstance(job_id, int) or job_id < 1:
+            raise hand.HandError('"job_id" must be a positive integer')
         got = self.gh.call("GET", self._p(owner, name, "actions", "jobs", str(job_id)))
         run = got.get("run_id") if isinstance(got, Mapping) else None
-        if not isinstance(run, int):
+        if isinstance(run, bool) or not isinstance(run, int) or run < 1:
             raise GitHubError("the job names no run", 404)
         self.gh.call("POST", self._p(owner, name, "actions", "runs", str(run), "rerun-failed-jobs"), body={})
         return run
