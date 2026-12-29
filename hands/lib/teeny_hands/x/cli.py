@@ -9,6 +9,7 @@ and are safe to expose to a drafting agent; acting verbs (A) only go through
   R  search QUERY [--max N] a recent search
   R  whoami                 the account's own id and username
   R  links                  today's link posts against X_LINK_POSTS_MAX_PER_DAY: {cap, sent_today, left}
+  R  refusals [--since N]   original-post outcomes in the last N hours (reads the ledger only)
   R  slot [--quote]         whether an original post (a quote, with --quote) would pass its lane's gap and the
                             day's cap now: {open: true} or {why}
   R  peers [--max-age-hours H] [--per-peer N] [--skip-quoted] [--reuse-hours H]
@@ -121,6 +122,10 @@ def _links(args: argparse.Namespace, _: Any) -> Mapping[str, Any]:
 
 def _slot(args: argparse.Namespace, _: Any) -> Mapping[str, Any]:
     return publish.slot(quote=args.quote)
+
+
+def _refusals(args: argparse.Namespace, _: Any) -> Mapping[str, Any]:
+    return publish.refusals(args.since)
 
 
 def _post(args: argparse.Namespace, body: Any) -> Mapping[str, Any]:
@@ -306,6 +311,8 @@ def parser() -> argparse.ArgumentParser:
     search.add_argument("--max", type=_max, default=None)
     verb("whoami", _whoami, "the account's own id and username")
     verb("links", _links, "today's link posts against the daily cap (reads the ledger only)")
+    listing_refusals = verb("refusals", _refusals, "original-post outcomes, oldest first (reads the ledger only)")
+    listing_refusals.add_argument("--since", type=int, default=24, metavar="HOURS")
     verb("slot", _slot, "whether an original post (or a quote) would pass its lane's gap and cap now (reads the ledger only)"
          ).add_argument("--quote", action="store_true", help="the quote lane, not the original posts'")
     reading = verb("peers", _peers, "the newest posts of the accounts in brain/x-peers.txt")

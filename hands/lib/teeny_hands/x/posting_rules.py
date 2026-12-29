@@ -179,6 +179,15 @@ CREATE TABLE IF NOT EXISTS x_media (
     dry_run    INTEGER NOT NULL DEFAULT 0,
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS x_post_refusals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at REAL NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('post', 'thread', 'quote')),
+    job TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS x_post_refusals_at ON x_post_refusals (at);
 """
 
 #: An X post (or user) id: a 64-bit snowflake, so at most 19 digits and

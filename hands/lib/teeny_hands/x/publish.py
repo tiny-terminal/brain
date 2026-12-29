@@ -21,8 +21,14 @@ content list (teeny_hands.guard.judge.RULES) is the only content rule.
 
 from __future__ import annotations
 
+import functools
+import json
+import os
 import random
+import re
+import sqlite3
 import sys
+from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from .. import hand, tags
@@ -49,6 +55,124 @@ else:
 
 
 Json = dict[str, Any]
+
+
+_REASONS = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_SECRET = re.compile(r"(?i)(?:api[_-]?key|access[_-]?token|bearer[_-]?token|client[_-]?secret|password|secret)")
+_URL = re.compile(r"(?i)(?:https?://|www\.)\S+")
+
+
+def _reason(exc: hand.Refused) -> str:
+    rule = exc.detail.get("rule")
+    if isinstance(rule, str) and _REASONS.fullmatch(rule):
+        return rule
+    if "hold_id" in exc.detail:
+        return "held"
+    if exc.detail.get("rewrite") is True:
+        return "guard"
+    return "unknown"
+
+
+def _safe_detail(detail: Any) -> str:
+    """Evidence, not a second secret store: no URL or key-shaped value."""
+    def clean(value: Any, depth: int = 0) -> Any:
+        if depth > 4:
+            return "[truncated]"
+        if isinstance(value, str):
+            return "[redacted]" if _URL.search(value) or _SECRET.search(value) else value[:500]
+        if value is None or isinstance(value, (bool, int, float)):
+            return value
+        if isinstance(value, Mapping):
+            out = {}
+            for key, item in list(value.items())[:40]:
+                name = str(key)[:100]
+                out[name] = "[redacted]" if _SECRET.search(name) else clean(item, depth + 1)
+            return out
+        if isinstance(value, (list, tuple)):
+            return [clean(item, depth + 1) for item in list(value)[:40]]
+        return str(value)[:200]
+    try:
+        return json.dumps(clean(detail), sort_keys=True, separators=(",", ":"))[:20_000]
+    except (TypeError, ValueError):
+        return "{}"
+
+
+def _record(conn: sqlite3.Connection, kind: str, reason: str, detail: Any = None) -> None:
+    """One original-post outcome with no x_posts row. Never hide the real
+    outcome because the diagnostic ledger is locked or read-only."""
+    try:
+        if not isinstance(reason, str) or not _REASONS.fullmatch(reason):
+            reason = "unknown"
+        job = os.environ.get("TEENY_WAKE_JOB", "")
+        if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", job):
+            job = "unknown"
+        conn.execute(
+            "INSERT INTO x_post_refusals (at, kind, job, reason, detail) VALUES (?, ?, ?, ?, ?)",
+            (hand.now(), kind, job, reason, _safe_detail(detail or {})),
+        )
+        conn.commit()
+    except Exception as error:  # noqa: BLE001 - diagnostics never change the outcome
+        print(f"hands/x: could not record the original-post outcome ({type(error).__name__})", file=sys.stderr)
+
+
+def _outcomes(function: Any) -> Any:
+    """The one boundary for original-post outcomes. A successful post is
+    already in x_posts; everything else, including a rehearsal, gets a row.
+    The original return value or exception object is never replaced."""
+    @functools.wraps(function)
+    def wrapped(body: Any, *args: Any, **kwargs: Any) -> Json:
+        kind = ("thread" if function.__name__ == "thread" else
+                "quote" if isinstance(body, Mapping) and body.get("quote_of") else "post")
+        try:
+            result = function(body, *args, **kwargs)
+        except hand.Refused as exc:
+            conn = _db()
+            try:
+                _record(conn, kind, _reason(exc), exc.detail)
+            finally:
+                conn.close()
+            raise
+        except XError as exc:
+            if not exc.detail.get("sent"):
+                conn = _db()
+                try:
+                    _record(conn, kind, "x_error", {"status": exc.status, **exc.detail})
+                finally:
+                    conn.close()
+            raise
+        else:
+            if result.get("dry_run"):
+                conn = _db()
+                try:
+                    _record(conn, kind, "dry_run")
+                finally:
+                    conn.close()
+            return result
+    return wrapped
+
+
+def refusals(since: Any = 24) -> Json:
+    """Original-post outcomes in the last `since` hours, oldest first."""
+    if isinstance(since, bool) or not isinstance(since, int) or not 0 < since <= 8760:
+        raise hand.HandError("--since is a positive whole number of hours, at most 8760")
+    conn = _db()
+    try:
+        rows = conn.execute(
+            "SELECT at, kind, job, reason, detail FROM x_post_refusals WHERE at >= ? ORDER BY at, id",
+            (hand.now() - since * 3600,),
+        ).fetchall()
+        out = []
+        for row in rows:
+            item = dict(row)
+            item["at"] = datetime.fromtimestamp(item["at"], timezone.utc).isoformat().replace("+00:00", "Z")
+            try:
+                item["detail"] = json.loads(item["detail"]) if item["detail"] else {}
+            except json.JSONDecodeError:
+                item["detail"] = {}
+            out.append(item)
+        return {"since": since, "refusals": out}
+    finally:
+        conn.close()
 
 
 def _guarded(text: str, kind: str, replying_to: str | None = None, context: Mapping[str, Any] | None = None,
@@ -144,6 +268,7 @@ def slot(quote: bool = False) -> Json:
     return {"open": True}
 
 
+@_outcomes
 def post(body: Any, x: XApi | None = None, *, approved: bool = False) -> Json:
     """An own post, or a quote: its anchor (for the ledger), guard, length, attachments, then the
     gap of its lane (a quote's own, `rules.check_gap`) under the process-wide posting lock, so two jobs firing in the same
@@ -316,6 +441,7 @@ def _thread_draft(body: Any) -> tuple[list[str], list[str], str | None]:
     return list(posts), media_ids, gif_id
 
 
+@_outcomes
 def thread(body: Any, x: XApi | None = None) -> Json:
     """A thread: the first text an own post, each later one a reply to the one
     before, so readers see one thread. Every text goes through the guard and
