@@ -21,15 +21,44 @@ A refusal is exit 2 with `rule`, one of off, per_day, source, fetch, ingest.
 from __future__ import annotations
 
 import argparse
+import re
 from typing import Any
 
 from .. import hand
 from . import charts, ledger, study
 
+_SLOT = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.-]{0,63}")
+
+
+def _valid_utf8(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _slot(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or _SLOT.fullmatch(value) is None:
+        raise hand.HandError("--slot is 1-64 letters, digits and : _ . -")
+    return value
+
 
 def _bounded(low: int, high: int, what: str):
     def parse(value: str) -> int:
-        number = int(value)
+        if not isinstance(value, str):
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        digits = value[1:] if low < 0 and value.startswith("-") and value != "-0" else value
+        if not digits or not digits.isascii() or not digits.isdigit():
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        try:
+            number = int(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}") from None
         if not low <= number <= high:
             raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
         return number
@@ -46,7 +75,7 @@ def parser() -> argparse.ArgumentParser:
         sub.set_defaults(handler=handler, takes_body=body)
         return sub
 
-    top = verb("charts", lambda a, _: charts.top(a.slot, a.max, fresh=a.fresh), "popular videos, ranked by views")
+    top = verb("charts", lambda a, _: charts.top(_slot(a.slot), a.max, fresh=a.fresh), "popular videos, ranked by views")
     top.add_argument("--slot", default=None, help="the cache key (bin/studio passes <date>:<slot>)")
     top.add_argument("--max", type=_bounded(1, 50, "--max"), default=15)
     top.add_argument("--fresh", action="store_true", help="ask the providers again even when the slot is cached")
@@ -56,4 +85,7 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str]) -> int:
-    return hand.run("remake", parser(), argv)
+    if not isinstance(argv, (list, tuple)) or not all(_valid_utf8(arg) for arg in argv):
+        hand.emit({"ok": False, "error": "bad arguments to hands/remake"})
+        return 1
+    return hand.run("remake", parser(), list(argv))
