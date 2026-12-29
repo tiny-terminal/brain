@@ -181,10 +181,11 @@ def caption_chunks(words: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out = []
     for n, group in enumerate(groups):
         start, end = group[0]["start"], group[-1]["end"]
+        end = max(end, start + 0.2)
         if n + 1 < len(groups):
             end = min(end, groups[n + 1][0]["start"])
         out.append({"text": " ".join(w["text"] for w in group), "start": round(start, 3),
-                    "end": round(max(end, start + 0.2), 3)})
+                    "end": round(max(end, start), 3)})
     return out
 
 
@@ -332,7 +333,7 @@ def argv(ffmpeg: str, job: dict[str, Any], files: dict[str, Any], measured: dict
     for chunk, path in zip(caption_chunks(job["captions"]), caption_files):
         text += (f",drawtext=fontfile='{skitcut._quote(font)}':textfile='{skitcut._quote(path)}':fontsize={big}:"
                  f"fontcolor=white:borderw={max(2, big // 12)}:bordercolor=black:x=(w-tw)/2:y=h*0.72:"
-                 f"enable='between(t,{chunk['start']:.3f},{chunk['end']:.3f})'")
+                 f"enable='gte(t,{chunk['start']:.3f})*lt(t,{chunk['end']:.3f})'")
     parts.append(f"{text}[vout]")
     stems = [None] * len(job["beats"])
     if job["stem"] > 0:
