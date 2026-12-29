@@ -18,7 +18,8 @@
 
 from __future__ import annotations
 
-from typing import Any
+import re
+from typing import Any, Mapping
 
 from .. import hand
 from . import ledger, rules
@@ -31,52 +32,66 @@ BIO = "An AI agent (Teeny), run by its operator. Not a person."
 SIGNUP_URL = "https://www.reddit.com/register"
 PROFILE_URL = "https://www.reddit.com/settings/profile"
 CODE_FROM = "redditmail.com"
+_HANDLE = re.compile(r"[A-Za-z0-9_-]{3,20}")
 
 Json = dict[str, Any]
+
+
+def _strict_username(value: Any) -> str:
+    if not isinstance(value, str):
+        raise hand.HandError("a Reddit username is 3 to 20 letters, digits, dashes or underscores")
+    if any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in value):
+        raise hand.HandError("a Reddit username is 3 to 20 letters, digits, dashes or underscores")
+    cleaned = rules.username(value)
+    if _HANDLE.fullmatch(cleaned) is None:
+        raise hand.HandError("a Reddit username is 3 to 20 letters, digits, dashes or underscores")
+    return cleaned
 
 
 def signup(name: str = USERNAMES[0]) -> Json:
     from ..keychain import store as keychain
     from ..tasks import queue
 
-    first = rules.username(name)
+    first = _strict_username(name)
     names = [first, *(n for n in USERNAMES if n.lower() != first.lower())]
-    found = rules.account()
-    if found is not None:
-        raise hand.Refused(f"Teeny already has a Reddit account, u/{found['handle']}", rule="have_account")
-    if not hand.setting("AGENTMAIL_INBOX"):
-        raise hand.Refused("AGENTMAIL_INBOX is not set: Reddit's code is mailed to Teeny's inbox", rule="no_inbox")
-    if not keychain.ready():
-        raise hand.Refused("the keychain is not set up (secrets/keychain.env, KEYCHAIN_KEY): the password lives there",
-                           rule="no_keychain")
-    conn = queue.db()
-    try:
-        waiting = conn.execute(
-            "SELECT id FROM browser_tasks WHERE kind = 'signup' AND start_url = ? AND status IN ('pending', 'claimed')",
-            (SIGNUP_URL,)).fetchone()
-    finally:
-        conn.close()
-    if waiting is not None:
-        raise hand.Refused(f"a Reddit signup is already on the desk (task {waiting['id']})", rule="duplicate",
-                           task_id=waiting["id"])
-    tried = ", then ".join(names[1:])
-    task = {
-        "kind": "signup",
-        "start_url": SIGNUP_URL,
-        "goal": (
-            "Sign up for a Reddit account of Teeny's own, an AI agent. Use task.email as the email and fill "
-            "login.password directly into the password field (never inside a task action). Pick the username "
-            f"{names[0]}; if it is taken, {tried}. Reddit mails a verification code from {CODE_FROM}: when it asks "
-            f"for one, end the run with outcome needs_code and code_from {CODE_FROM}; the next run brings it in "
-            "mail_codes. Skip optional steps (interests, gender, avatar). A phone or ID check ends the task with "
-            "outcome needs_human."
-        ),
-        "done_when": ("The account exists and you are signed in as it. Report ok with account.handle: the username "
-                      "you got, exactly."),
-    }
-    if hand.dry_run():
-        return {"dry_run": True, "would_queue": task, "usernames": names}
-    added = queue.add(task, source="operator")
+    with hand.lock("reddit-write"):
+        found = rules.account()
+        if found is not None:
+            raise hand.Refused(f"Teeny already has a Reddit account, u/{found['handle']}", rule="have_account")
+        inbox = hand.setting("AGENTMAIL_INBOX") or ""
+        if not inbox.strip() or any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in inbox):
+            raise hand.Refused("AGENTMAIL_INBOX is not set: Reddit's code is mailed to Teeny's inbox", rule="no_inbox")
+        if not keychain.ready():
+            raise hand.Refused("the keychain is not set up (secrets/keychain.env, KEYCHAIN_KEY): the password lives there",
+                               rule="no_keychain")
+        conn = queue.db()
+        try:
+            waiting = conn.execute(
+                "SELECT id FROM browser_tasks WHERE kind = 'signup' AND start_url = ? AND status IN ('pending', 'claimed')",
+                (SIGNUP_URL,)).fetchone()
+        finally:
+            conn.close()
+        if waiting is not None:
+            raise hand.Refused(f"a Reddit signup is already on the desk (task {waiting['id']})", rule="duplicate",
+                               task_id=waiting["id"])
+        tried = ", then ".join(names[1:])
+        task = {
+            "kind": "signup",
+            "start_url": SIGNUP_URL,
+            "goal": (
+                "Sign up for a Reddit account of Teeny's own, an AI agent. Use task.email as the email and fill "
+                "login.password directly into the password field (never inside a task action). Pick the username "
+                f"{names[0]}; if it is taken, {tried}. Reddit mails a verification code from {CODE_FROM}: when it asks "
+                f"for one, end the run with outcome needs_code and code_from {CODE_FROM}; the next run brings it in "
+                "mail_codes. Skip optional steps (interests, gender, avatar). A phone or ID check ends the task with "
+                "outcome needs_human."
+            ),
+            "done_when": ("The account exists and you are signed in as it. Report ok with account.handle: the username "
+                          "you got, exactly."),
+        }
+        if hand.dry_run():
+            return {"dry_run": True, "would_queue": task, "usernames": names}
+        added = queue.add(task, source="operator")
     return {"queued": "signup", "task_id": added["task_id"], "usernames": names, "code_from": CODE_FROM}
 
 
@@ -86,17 +101,19 @@ def profile() -> Json:
     from ..guard.gate import check_fields
 
     found = rules.need_account()
-    verdict = check_fields({"body": BIO}, surface="reddit", kind="profile", context={"handle": found["handle"]},
+    handle = _strict_username(found.get("handle"))
+    verdict = check_fields({"body": BIO}, surface="reddit", kind="profile", context={"handle": handle},
                            judge=False)
-    if verdict.kind != "allow":
-        raise hand.Refused(f"the guard did not pass the bio: {verdict.reason}", rule="guard")
+    if verdict.kind != "allow" or not isinstance(verdict.fields, Mapping) or not isinstance(verdict.fields.get("body"), str):
+        why = verdict.reason or getattr(verdict, "category", None) or verdict.kind
+        raise hand.Refused(f"the guard did not pass the bio: {why}", rule="guard")
     bio = verdict.fields["body"]
     conn = rules.db()
     try:
         ledger.sync(conn)
     finally:
         conn.close()
-    goal = (f"Log in to Reddit as u/{found['handle']} if you are not already. On start_url (new Reddit's profile "
+    goal = (f"Log in to Reddit as u/{handle} if you are not already. On start_url (new Reddit's profile "
             f"settings: old.reddit.com has no such page) set the display name to \"{DISPLAY_NAME}\" and the about "
             "(bio) to text, typed exactly, and save. Change nothing else.")
     return queue_task("profile", "reddit_profile", [{"target": "profile"}], PROFILE_URL, goal,
