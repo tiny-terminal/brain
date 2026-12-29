@@ -129,6 +129,51 @@ class Outbox(unittest.TestCase):
         self.assertEqual(json.loads(sent.stdout)["answered"], ["out-1"])
         self.assertEqual(outbox.unanswered(), [])
 
+    def test_a_recreated_note_gets_a_fresh_id_and_is_not_silently_pre_answered(self):
+        first = self.write("gate.md", T0 - 4 * DAY)
+        self.assertEqual([r["id"] for r in outbox.sync()], ["out-1"])
+        self.assertEqual(outbox.answer("re: out-1", "host-1-ab"), ["out-1"])
+        self.assertEqual(outbox.unanswered(), [])
+
+        # Mind removes the answered note, and a day later writes a brand-new note at the same filename.
+        first.unlink()
+        self.assertEqual(outbox.sync(), [])
+        self.at(T0 + 3 * DAY)
+        self.write("gate.md", T0)
+        rows = outbox.sync()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["name"], rows[0]["id"], rows[0]["at"], rows[0]["answered"]),
+                         ("gate.md", "out-2", T0, None))
+        self.assertEqual([u["id"] for u in outbox.unanswered()], ["out-2"])
+
+    def test_equal_timestamps_order_ids_numerically_and_initial_batch_respects_mtime_order(self):
+        for idx in range(1, 12):
+            self.write(f"n-{idx:02d}.md", T0 - 3 * DAY)
+            outbox.sync()
+        self.assertEqual([r["id"] for r in outbox.sync()], [f"out-{i}" for i in range(1, 12)])
+
+    def test_answered_ids_rejects_oversized_id_prefixes_and_keeps_valid_ids_after_invalid_tokens(self):
+        # 10-digit out-1000000000 must never truncate to 9-digit out-100000000; valid tokens after out-0 still parse.
+        self.assertEqual(outbox.answered_ids("re: out-1000000000"), [])
+        self.assertEqual(outbox.answered_ids("re: out-0, out-1000000000, out-3, out-7."), ["out-3", "out-7"])
+
+    def test_corrupt_ledger_next_or_rows_recovers_without_colliding_existing_ids(self):
+        ledger = self.root / "state" / "broker" / "outbox.json"
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        ledger.write_text(json.dumps({
+            "next": "not-an-int",
+            "notes": {
+                "keep.md": {"id": "out-5", "at": T0 - 3 * DAY, "answered": None},
+                "bad-row": "corrupt",
+                "bad-id.md": {"id": "out-0", "at": T0, "answered": None},
+            },
+        }))
+        self.write("keep.md", T0 - 3 * DAY)
+        self.write("fresh.md", T0 - DAY)
+        got = outbox.sync()
+        self.assertEqual([(r["name"], r["id"]) for r in got], [("keep.md", "out-5"), ("fresh.md", "out-6")])
+        self.assertEqual(list(ledger.parent.glob("*.tmp")), [])
+
 
 if __name__ == "__main__":
     unittest.main()
