@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import urllib.parse
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable, Mapping, Sequence
 
@@ -67,13 +68,18 @@ class TwitrError(XError):
 
 
 def _usd_to_atomic(raw: str, what: str) -> int:
+    if not isinstance(raw, str):
+        raise hand.HandError(f"{what} is not a dollar amount")
     try:
         value = Decimal(raw.strip())
     except (InvalidOperation, ValueError):
         raise hand.HandError(f"{what} is not a dollar amount") from None
     if not value.is_finite() or value <= 0:
         raise hand.HandError(f"{what} must be above zero")
-    return int(value * 1_000_000)
+    atomic = int(value * 1_000_000)
+    if atomic <= 0:
+        raise hand.HandError(f"{what} must be at least $0.000001")
+    return atomic
 
 
 def _title(body: str) -> str | None:
@@ -116,7 +122,7 @@ def _int(value: Any) -> int | None:
         return None
     if isinstance(value, int):
         return value
-    if isinstance(value, str) and value.isdigit():
+    if isinstance(value, str) and value.isascii() and value.isdigit():
         return int(value)
     return None
 
@@ -229,7 +235,11 @@ class TwitrApi:
     the wallet. Writes act as `account`, which must be linked to this wallet."""
 
     def __init__(self, base: str, account: str, network: str, max_call_atomic: int, core: Core = _default_core) -> None:
-        self._base = base.rstrip("/")
+        self._base = (base or "").strip().rstrip("/")
+        parts = urllib.parse.urlsplit(self._base)
+        host = (parts.hostname or "").lower()
+        if not host or (parts.scheme != "https" and not (parts.scheme == "http" and host in ("127.0.0.1", "localhost", "::1"))):
+            raise hand.HandError("TWITR_API_BASE must be an https URL")
         self.account = account.lstrip("@")
         self.network = network
         self._max_call = max_call_atomic
@@ -304,11 +314,13 @@ class TwitrApi:
         except hand.HandError as exc:
             # Sent, and the outcome was lost: it may have paid and acted.
             raise TwitrError(f"twitr call in doubt ({exc})") from None
+        if not isinstance(answer, Mapping):
+            raise TwitrError("the core answered twitr unreadably", None)
         if answer.get("dry_run"):
             raise TwitrError("DRY_RUN: twitr is not called while rehearsing", 402)
         status = answer.get("status")
         text = answer.get("body") if isinstance(answer.get("body"), str) else ""
-        if not isinstance(status, int):
+        if isinstance(status, bool) or not isinstance(status, int):
             raise TwitrError("the core answered twitr without a status")
         if status == 402:
             raise TwitrError(f"twitr still asks for payment{': ' + _title(text) if _title(text) else ''}", 402)
@@ -363,7 +375,9 @@ class TwitrApi:
         return self.search_posts(f"conversation_id:{conversation_id}", options)
 
     def user_by_username(self, username: str) -> Json | None:
-        handle = username.strip().lstrip("@")
+        handle = username.strip().lstrip("@") if isinstance(username, str) else ""
+        if not handle:
+            raise hand.HandError("username must not be empty")
         response = self.tool("x_read", {"resource": "get-user", "id": handle}, FLOOR)
         items = response.get("items") if isinstance(response.get("items"), list) else []
         return to_user(items[0], handle) if items else None
@@ -404,7 +418,10 @@ class TwitrApi:
     def connect(self, handle: str) -> Json:
         """Start linking `handle` to this wallet: a one-time link for the
         operator to open and sign in to X there. Teeny never sees a password."""
-        response = self.call("POST", "/api/x-accounts/start", {"username": handle.strip().lstrip("@")}, price=FREE, sign_in=True)
+        clean = handle.strip().lstrip("@") if isinstance(handle, str) else ""
+        if not clean:
+            raise hand.HandError("handle must not be empty")
+        response = self.call("POST", "/api/x-accounts/start", {"username": clean}, price=FREE, sign_in=True)
         return {k: response[k] for k in ("handle", "connect_url", "expires_in") if k in response}
 
     def accounts(self) -> Json:
