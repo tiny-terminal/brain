@@ -22,6 +22,7 @@ is free: the inbox ignores a comment it already has.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Mapping
 
 from .. import hand, stimuli
@@ -36,6 +37,26 @@ WATCH_DEPTH = 20
 _ROOT_STEPS = 20
 
 Json = dict[str, Any]
+
+
+def _valid_ts(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        out = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return out if math.isfinite(out) and out > 0 else None
+
+
+def _ts(value: Any) -> float:
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        out = float(value) if value is not None else 0.0
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return out if math.isfinite(out) and out >= 0 else 0.0
 
 
 def _screen(text: str, context: Mapping[str, Any]) -> Any:
@@ -72,21 +93,22 @@ class _Run:
     def story_of(self, item: Mapping[str, Any]) -> int | None:
         """The story a comment is on, read up its parents through the cache
         (and the budget); None when that cannot be told."""
-        start = item.get("id")
-        if start in self._stories:
+        start = reads.valid_item_id(item.get("id"))
+        if start is not None and start in self._stories:
             return self._stories[start]
         node: Any = item
         for _ in range(_ROOT_STEPS):
             if not isinstance(node, Mapping) or node.get("type") != "comment":
                 break
-            parent = node.get("parent")
-            if not isinstance(parent, int) or self.budget.left <= 0:
+            parent = reads.valid_item_id(node.get("parent"))
+            if parent is None or self.budget.left <= 0:
                 node = None
                 break
             self.budget.left -= 1
             node = reads.raw_item(parent, self.api)
-        found = node.get("id") if isinstance(node, Mapping) and node.get("type") != "comment" else None
-        self._stories[start] = found
+        found = reads.valid_item_id(node.get("id")) if isinstance(node, Mapping) and node.get("type") != "comment" else None
+        if start is not None:
+            self._stories[start] = found
         return found
 
     def file(self, item: Mapping[str, Any], parent: Mapping[str, Any], story_id: int | None, **more: Any) -> None:
@@ -97,7 +119,10 @@ class _Run:
         if not text:
             return
         self.counts["seen"] += 1
-        cid, author = str(item["id"]), str(item.get("by") or "")
+        checked_cid = reads.valid_item_id(item.get("id"))
+        if checked_cid is None:
+            return
+        cid, author = str(checked_cid), str(item.get("by") or "")
         if stimuli.has("hn", "comment", cid):
             # Filed on an earlier run: a thread too big to read whole keeps
             # its last_seen, so every run walks the same comments again, and
@@ -111,7 +136,7 @@ class _Run:
             return
         payload: Json = {"story_id": story_id, "parent_id": parent.get("id"),
                          "url": f"{reads.ITEM_PAGE}{cid}", "to_teeny": self.mine(parent), **more}
-        if stimuli.add("hn", "comment", cid, text, who=author or None, payload=payload, at=item.get("time")):
+        if stimuli.add("hn", "comment", cid, text, who=author or None, payload=payload, at=_ts(item.get("time")) or None):
             self.counts["added"] += 1
 
 
@@ -122,19 +147,27 @@ def _own(run: _Run, days: int, max_items: int) -> int:
     submitted = got.get("submitted") if isinstance(got, Mapping) and isinstance(got.get("submitted"), list) else []
     since = hand.now() - days * 86400
     looked = 0
-    for item_id in sorted((i for i in submitted if isinstance(i, int)), reverse=True)[:max_items]:
+    valid_submitted = [cid for i in submitted if (cid := reads.valid_item_id(i)) is not None]
+    for item_id in sorted(valid_submitted, reverse=True)[:max_items]:
         item = run.fetch(item_id)
         if item is None and run.truncated:
             break
         if not isinstance(item, Mapping):
             continue
-        if float(item.get("time") or 0) < since:
+        item_ts = _valid_ts(item.get("time"))
+        if item_ts is None:
+            continue
+        if item_ts < since:
             break  # newest first: the rest are older still
         if not reads.alive(item):
             continue
         looked += 1
-        story_id = item.get("id") if item.get("type") != "comment" else None
-        for kid in item.get("kids") or []:
+        story_id = reads.valid_item_id(item.get("id")) if item.get("type") != "comment" else None
+        raw_kids = item.get("kids") if isinstance(item.get("kids"), list) else []
+        for raw_kid in raw_kids:
+            kid = reads.valid_item_id(raw_kid)
+            if kid is None:
+                continue
             reply = run.fetch(kid)
             if reply is None and run.truncated:
                 return looked
@@ -155,10 +188,10 @@ def _watched(run: _Run, follow: Json) -> None:
     found, cut = reads.walk(root, WATCH_DEPTH, run.budget, lambda i: reads.raw_item(i, run.api, fresh=True))
     if cut:
         run.truncated = True
-    by_id = {root["id"]: root, **{c["id"]: c for c, _ in found}}
-    newest = follow["last_seen"]
+    by_id = {cid: c for c, _ in [(root, 0), *found] if (cid := reads.valid_item_id(c.get("id"))) is not None}
+    newest = _ts(follow["last_seen"])
     for comment, _ in found:
-        at = float(comment.get("time") or 0)
+        at = _ts(comment.get("time"))
         newest = max(newest, at)
         if at <= follow["last_seen"]:
             continue

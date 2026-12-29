@@ -88,11 +88,19 @@ def _get(api: RestApi | None, path: str) -> Any:
     return (api or client.api()).call("GET", path, auth=False)
 
 
+def valid_item_id(value: Any) -> int | None:
+    try:
+        return client.item_id(value)
+    except hand.HandError:
+        return None
+
+
 def raw_item(item_id: int, api: RestApi | None = None, fresh: bool = False) -> Any:
     """One item as HN sends it (None when there is none), through the cache
     unless `fresh`."""
-    fetch = lambda: _get(api, f"/item/{item_id}.json")  # noqa: E731
-    return fetch() if fresh else CACHE.cached("item", (item_id,), fetch)
+    checked = client.item_id(item_id)
+    fetch = lambda: _get(api, f"/item/{checked}.json")  # noqa: E731
+    return fetch() if fresh else CACHE.cached("item", (checked,), fetch)
 
 
 def alive(item: Any) -> bool:
@@ -136,7 +144,10 @@ def stories(feed: str, max_results: int, api: RestApi | None = None) -> Json:
     for item_id in (ids if isinstance(ids, list) else [])[: 2 * max_results]:
         if len(out) >= max_results:
             break
-        got = raw_item(client.item_id(item_id), api)
+        checked = valid_item_id(item_id)
+        if checked is None:
+            continue
+        got = raw_item(checked, api)
         if alive(got):
             shaped = shape(got)
             out.append({k: shaped[k] for k in _STORY_KEYS if k in shaped})
@@ -159,19 +170,21 @@ def walk(root: Mapping[str, Any], max_depth: int, budget: Budget,
     under it are judged on their own. True as well when the budget ran out
     with comments still unread."""
     out: list[tuple[Json, int]] = []
-    stack = [(kid, 1) for kid in reversed(root.get("kids") or [])]
+    root_kids = root.get("kids") if isinstance(root.get("kids"), list) else []
+    stack = [(cid, 1) for k in reversed(root_kids) if (cid := valid_item_id(k)) is not None]
     while stack:
         if budget.left <= 0:
             return out, True
         kid, depth = stack.pop()
         budget.left -= 1
-        got = fetch(client.item_id(kid))
+        got = fetch(kid)
         if not isinstance(got, Mapping):
             continue
         if alive(got):
             out.append((dict(got), depth))
         if depth < max_depth:
-            stack.extend((k, depth + 1) for k in reversed(got.get("kids") or []))
+            sub_kids = got.get("kids") if isinstance(got.get("kids"), list) else []
+            stack.extend((cid, depth + 1) for k in reversed(sub_kids) if (cid := valid_item_id(k)) is not None)
     return out, False
 
 
@@ -201,10 +214,11 @@ def user(name: str, api: RestApi | None = None) -> Json:
     got = raw_user(name, api)
     if not isinstance(got, Mapping):
         raise hand.HandError(f"no Hacker News user {name}")
-    submitted = got.get("submitted") if isinstance(got.get("submitted"), list) else []
+    raw_sub = got.get("submitted") if isinstance(got.get("submitted"), list) else []
+    valid_sub = [cid for x in raw_sub if (cid := valid_item_id(x)) is not None]
     out: Json = {k: got[k] for k in ("id", "created", "karma") if k in got}
-    out["submitted"] = len(submitted)
-    out["recent"] = sorted(submitted, reverse=True)[:USER_RECENT]
+    out["submitted"] = len(valid_sub)
+    out["recent"] = sorted(valid_sub, reverse=True)[:USER_RECENT]
     if got.get("about"):
         out["about"] = _clip(plain(got["about"]))
     return {"user": out}
@@ -212,7 +226,9 @@ def user(name: str, api: RestApi | None = None) -> Json:
 
 def _hit(hit: Mapping[str, Any]) -> Json:
     tags = hit.get("_tags") if isinstance(hit.get("_tags"), list) else []
-    out: Json = {"id": int(hit["objectID"]) if str(hit.get("objectID", "")).isdigit() else hit.get("objectID")}
+    oid = hit.get("objectID")
+    oid_str = oid if isinstance(oid, str) else ""
+    out: Json = {"id": int(oid_str) if oid_str.isascii() and oid_str.isdigit() and len(oid_str) <= 18 else oid}
     kind = next((t for t in tags if t in ("story", "comment", "poll", "job")), None)
     if kind:
         out["type"] = kind

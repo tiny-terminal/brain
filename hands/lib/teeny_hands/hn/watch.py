@@ -58,42 +58,56 @@ def add(value: Any, note: str | None = None) -> Json:
     title = reads.plain(got.get("title")) or None
     now = hand.now()
     conn = db()
-    with hand.transaction(conn):
-        conn.execute("DELETE FROM hn_watch WHERE added_at < ?", (_since(),))
-        known = conn.execute("SELECT * FROM hn_watch WHERE item_id = ?", (item_id,)).fetchone()
-        if known is not None:
-            return {"watch": _row(known), "already": True}
-        count = conn.execute("SELECT COUNT(*) FROM hn_watch").fetchone()[0]
-        if count >= MAX_WATCHES:
-            raise hand.Refused(f"already watching {MAX_WATCHES} threads; remove one first", rule="watches")
-        conn.execute(
-            "INSERT INTO hn_watch (item_id, title, note, added_at, last_seen) VALUES (?, ?, ?, ?, ?)",
-            (item_id, title, (note or "").strip(), now, now),
-        )
-        row = conn.execute("SELECT * FROM hn_watch WHERE item_id = ?", (item_id,)).fetchone()
-    return {"watch": _row(row)}
+    try:
+        with hand.transaction(conn):
+            conn.execute("DELETE FROM hn_watch WHERE added_at < ?", (_since(),))
+            known = conn.execute("SELECT * FROM hn_watch WHERE item_id = ?", (item_id,)).fetchone()
+            if known is not None:
+                return {"watch": _row(known), "already": True}
+            count = conn.execute("SELECT COUNT(*) FROM hn_watch").fetchone()[0]
+            if count >= MAX_WATCHES:
+                raise hand.Refused(f"already watching {MAX_WATCHES} threads; remove one first", rule="watches")
+            conn.execute(
+                "INSERT INTO hn_watch (item_id, title, note, added_at, last_seen) VALUES (?, ?, ?, ?, ?)",
+                (item_id, title, (note or "").strip(), now, now),
+            )
+            row = conn.execute("SELECT * FROM hn_watch WHERE item_id = ?", (item_id,)).fetchone()
+        return {"watch": _row(row)}
+    finally:
+        conn.close()
 
 
 def remove(value: Any) -> Json:
     item_id = client.item_id(value)
     conn = db()
-    with hand.transaction(conn):
-        cur = conn.execute("DELETE FROM hn_watch WHERE item_id = ?", (item_id,))
+    try:
+        with hand.transaction(conn):
+            cur = conn.execute("DELETE FROM hn_watch WHERE item_id = ?", (item_id,))
+    finally:
+        conn.close()
     if cur.rowcount == 0:
         raise hand.HandError(f"not watching {item_id}")
     return {"removed": item_id}
 
 
 def listing() -> Json:
-    rows = db().execute("SELECT * FROM hn_watch ORDER BY added_at, item_id").fetchall()
+    conn = db()
+    try:
+        rows = conn.execute("SELECT * FROM hn_watch ORDER BY added_at, item_id").fetchall()
+    finally:
+        conn.close()
     return {"watches": [_row(r) for r in rows]}
 
 
 def active() -> list[Json]:
     """The watches that have not lapsed, oldest first."""
-    rows = db().execute(
-        "SELECT * FROM hn_watch WHERE added_at >= ? ORDER BY added_at, item_id", (_since(),)
-    ).fetchall()
+    conn = db()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM hn_watch WHERE added_at >= ? ORDER BY added_at, item_id", (_since(),)
+        ).fetchall()
+    finally:
+        conn.close()
     return [_row(r) for r in rows]
 
 
@@ -104,5 +118,8 @@ def any_active() -> bool:
 def seen(item_id: int, at: float) -> None:
     """The inbox read every comment in this watch up to `at`."""
     conn = db()
-    with hand.transaction(conn):
-        conn.execute("UPDATE hn_watch SET last_seen = MAX(last_seen, ?) WHERE item_id = ?", (at, item_id))
+    try:
+        with hand.transaction(conn):
+            conn.execute("UPDATE hn_watch SET last_seen = MAX(last_seen, ?) WHERE item_id = ?", (at, item_id))
+    finally:
+        conn.close()
