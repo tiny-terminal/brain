@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import math
 import re
 import sqlite3
 from decimal import Decimal, InvalidOperation
@@ -42,20 +43,32 @@ CHANNELS = ("x", "moltbook")
 MAX_DEADLINE_DAYS = 60
 _TEXT_CHARS = 1000
 _ADDRESS = re.compile(r"(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{32,44}(?![1-9A-HJ-NP-Za-km-z])")
+#: A base58 run at the end of a cut text, short enough to read as an address.
+_CUT_RUN = re.compile(r"(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{1,44}\Z")
 
 
 def _db() -> sqlite3.Connection:
     return wallet_store.db()  # the wallet's schema carries the bounty tables
 
 
+def _finite(value: Any) -> float | None:
+    """The number, or None for NaN and infinity: NaN is neither before nor
+    after a deadline, so every check on it would pass."""
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
 def _ts(value: Any) -> float | None:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
+        return _finite(value)
     if not isinstance(value, str) or not value.strip():
         return None
     text = value.strip()
     if re.fullmatch(r"\d+(\.\d+)?", text):
-        return float(text)
+        return _finite(text)
     try:
         moment = _dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:
@@ -63,6 +76,20 @@ def _ts(value: Any) -> float | None:
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=_dt.timezone.utc)
     return moment.timestamp()
+
+
+def _id(value: Any) -> int:
+    """A row id as given (3 or "3"). int() alone would take 3.9 for bounty 3
+    and true for bounty 1, and fail on infinity."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        number = value
+    elif isinstance(value, str) and re.fullmatch(r"[0-9]{1,18}", value.strip()):
+        number = int(value)
+    else:
+        raise ValueError("not an id")
+    if not 0 < number < 2**63:
+        raise ValueError("not an id")
+    return number
 
 
 def _iso(at: float | None) -> str | None:
@@ -250,6 +277,18 @@ def _screen(channel: str, text: str, source_id: str, author: str) -> bool:
     return verdict.kind == "hold"
 
 
+def _clip(text: str) -> str:
+    """At most _TEXT_CHARS of the text, plus the addresses the cut lost (two
+    are enough to tell one from several). An address cut short can still
+    decode to 32 bytes, and a prize sent there is gone, so none is kept."""
+    if len(text) <= _TEXT_CHARS:
+        return text
+    kept = text[:_TEXT_CHARS]
+    if re.match(r"[1-9A-HJ-NP-Za-km-z]", text[_TEXT_CHARS]):
+        kept = _CUT_RUN.sub("", kept)
+    return " ".join([kept, *sorted(_addresses(text) - _addresses(kept))[:2]])
+
+
 def _store_entry(conn: sqlite3.Connection, row: sqlite3.Row, channel: str, source_id: str, author: str, text: str, created: float | None) -> bool:
     if conn.execute(
         "SELECT 1 FROM bounty_entries WHERE bounty_id = ? AND channel = ? AND source_id = ?", (row["id"], channel, source_id)
@@ -260,7 +299,7 @@ def _store_entry(conn: sqlite3.Connection, row: sqlite3.Row, channel: str, sourc
     conn.execute(
         "INSERT INTO bounty_entries (bounty_id, channel, source_id, author, text, created_at, collected_at, late, held)"
         " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (row["id"], channel, source_id, author, text[:_TEXT_CHARS], created, hand.now(), late, held),
+        (row["id"], channel, source_id, author, _clip(text), created, hand.now(), late, held),
     )
     return True
 
@@ -316,8 +355,12 @@ def _collect(conn: sqlite3.Connection, row: sqlite3.Row) -> Json:
     if "x" in channels and conversations:
         try:
             since_id = _newest_x_entry(conn, row["id"])
-            for conversation in conversations:
-                for post in _x_replies(conversation, since_id):
+            # Every read before any write: entries kept from one conversation
+            # move since_id past the replies of another whose read failed, and
+            # the winner's claim among those would never be seen.
+            read = [_x_replies(conversation, since_id) for conversation in conversations]
+            for posts in read:
+                for post in posts:
                     author = post.get("authorUsername")
                     if not author or _own("x", author) or post.get("id") in conversations:
                         continue
@@ -417,8 +460,8 @@ def pick(body: Any) -> Json:
     if not isinstance(body, Mapping):
         raise hand.HandError("pick takes {bounty_id, entry_id, reasons, text}")
     try:
-        bounty_id, entry_id = int(body.get("bounty_id")), int(body.get("entry_id"))
-    except (TypeError, ValueError):
+        bounty_id, entry_id = _id(body.get("bounty_id")), _id(body.get("entry_id"))
+    except ValueError:
         raise hand.Refused("bounty_id and entry_id are numbers from the inputs", rule="ids") from None
     reasons = body.get("reasons")
     if isinstance(reasons, list):
@@ -467,8 +510,8 @@ def claim(body: Any) -> Json:
     if not isinstance(body, Mapping):
         raise hand.HandError("claim takes {bounty_id, address, source_id}")
     try:
-        bounty_id = int(body.get("bounty_id"))
-    except (TypeError, ValueError):
+        bounty_id = _id(body.get("bounty_id"))
+    except ValueError:
         raise hand.Refused("bounty_id is a number", rule="ids") from None
     address, source_id = body.get("address"), str(body.get("source_id") or "")
     if not solana.is_address(address) or address == caps.TINY_MINT or address in caps.USDC_MINTS.values():
@@ -504,6 +547,24 @@ def claim(body: Any) -> Json:
 # --- pay ----------------------------------------------------------------------------------
 
 
+def _reconcile(bounty_id: int) -> None:
+    """The bounty as the wallet's ledger has it, when a pay did not come back
+    with a payment: one in doubt, or one paid by a run that stopped before it
+    could mark the bounty (the wallet refuses that one as a duplicate)."""
+    conn = _db()
+    try:
+        prior = wallet_store.active_for_ref(conn, "bounty", str(bounty_id))
+        if prior is None or prior["status"] not in ("paid", "in_doubt"):
+            return
+        paid_at = wallet_store.payment(conn, prior["id"])["updated_at"] if prior["status"] == "paid" else None
+        conn.execute(
+            "UPDATE bounties SET status = ?, payment_id = ?, paid_at = ? WHERE id = ? AND status = 'claimed'",
+            (prior["status"], prior["id"], paid_at, bounty_id),
+        )
+    finally:
+        conn.close()
+
+
 def pay(bounty_id: int) -> Json:
     """J: the prize to the claimed address, through the wallet's pay."""
     from ..wallet import pay as wallet_pay
@@ -518,14 +579,8 @@ def pay(bounty_id: int) -> Json:
     body = {"to": row["claim_address"], "amount_usdc": caps.display(int(row["prize_raw"]), "USDC"), "purpose": "bounty", "ref": str(bounty_id)}
     try:
         result = wallet_pay.pay(body)
-    except hand.HandError:
-        conn = _db()
-        try:
-            prior = wallet_store.active_for_ref(conn, "bounty", str(bounty_id))
-            if prior is not None and prior["status"] == "in_doubt":
-                conn.execute("UPDATE bounties SET status = 'in_doubt', payment_id = ? WHERE id = ?", (prior["id"], bounty_id))
-        finally:
-            conn.close()
+    except (hand.HandError, hand.Refused):
+        _reconcile(bounty_id)
         raise
     if result.get("dry_run"):
         return result
