@@ -3596,6 +3596,8 @@ the caps. The model bill is not paid from the wallet: the model provider is
 paid by the operator's account, and what it costs is already counted by
 `hands/wallet costs` (the core's `cost_report`).
 
+`teeny_hands/vps/skillcheck.py` provides a pure-Python reference validator (`classify_vps_verb`, `validate_vps_command`, `validate_vps_invoice_record`, `interpret_vps_exit`) for checking `hands/vps` verb roles (`R`, `A`, `J`, `O`), mind shell exec-fence denials, CLI argument forms, and `invoice add` fields against `teeny_hands/vps/cli.py` and `teeny_hands/vps/bills.py`. It is a library helper rather than a CLI verb and is not yet wired into a production caller.
+
 ## `deploy`: Teeny's static sites
 
 What Teeny builds can be put where people can use it (docs/roadmap.md,
