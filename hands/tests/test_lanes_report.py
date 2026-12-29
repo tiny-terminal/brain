@@ -94,5 +94,36 @@ class LanesReportTest(unittest.TestCase):
         self.assertEqual(bad.returncode, 2)
 
 
+    def test_zero_caps_flag_any_positive_spend_and_negative_totals_are_ignored(self):
+        self.toml.write_text("""
+[[lane]]
+id = "paused"
+daily_tokens = 0
+thread_daily_tokens = 0
+""")
+        self.day(
+            "2026-11-28",
+            row("paused", "agent:x-reply:x:9", 50),
+            row("paused", "agent:x-reply:x:9", -100),
+        )
+        out = lanes_report.report(self.toml, self.ledger, 1, today=TODAY)
+        paused = out["lanes"]["paused"]
+        self.assertEqual(paused["tokens"], 50)
+        self.assertEqual(paused["calls"], 1)
+        self.assertEqual(paused["daily_cap"], 0)
+        self.assertEqual(paused["days_over"], ["2026-11-28"])
+        self.assertEqual(out["top_threads"][0]["daily_cap"], 0)
+        self.assertEqual(out["top_threads"][0]["days_over"], ["2026-11-28"])
+
+    def test_torn_multibyte_utf8_ledger_line_and_non_utf8_lanes_toml_do_not_crash(self):
+        self.toml.write_bytes(b"\xff\xfeinvalid-utf8")
+        good_line = row("locked", "agent:x-reply:x:1", 120).encode("utf-8") + b"\n"
+        torn_utf8_line = b'{"lane":"locked","session":"s","total":10,"model":"\xe2\x82'
+        (self.ledger / "usage-2026-11-28.jsonl").write_bytes(good_line + torn_utf8_line)
+        out = lanes_report.report(self.toml, self.ledger, 1, today=TODAY)
+        self.assertEqual(out["lanes"]["locked"]["tokens"], 120)
+        self.assertIsNone(out["lanes"]["locked"]["daily_cap"])
+
+
 if __name__ == "__main__":
     unittest.main()
