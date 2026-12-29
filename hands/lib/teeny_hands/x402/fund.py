@@ -49,6 +49,9 @@ the answer is `would_fund`; nothing is written and nothing moves.
 from __future__ import annotations
 
 import datetime as _dt
+import math
+import sqlite3
+import sys
 from typing import Any, Callable, Mapping
 
 from .. import hand, stimuli
@@ -76,6 +79,10 @@ SOURCES = (
 MIN_PARTIAL_MICRO = 1_000_000
 #: Runs that may have moved funds, so they count against the day.
 COUNTED = ("sent", "in_doubt")
+#: Outcomes written by _failed that count toward a same-kind failure streak.
+FAILURE_OUTCOMES = ("failed", "refused", "no_source")
+PAUSED_AFTER = 3
+PROBE_INTERVAL_SECS = 86400.0
 REF = "x402-fund"
 
 SCHEMA = """
@@ -231,6 +238,87 @@ def _day() -> str:
     return _dt.datetime.fromtimestamp(hand.now(), _dt.timezone.utc).strftime("%Y-%m-%d")
 
 
+def _parse_at(value: Any) -> float | None:
+    """Epoch seconds from an x402_fund_runs `at` value, or None when missing or
+    unparseable so a bad row never causes a pause."""
+    if value is None or isinstance(value, bool):
+        return None
+    ts: float | None = None
+    if isinstance(value, (int, float)):
+        ts = float(value)
+    elif isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return None
+        try:
+            ts = float(raw)
+        except ValueError:
+            try:
+                parsed = _dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            except ValueError:
+                return None
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=_dt.timezone.utc)
+            ts = parsed.timestamp()
+    if ts is None or not math.isfinite(ts) or ts <= 0:
+        return None
+    try:
+        _dt.datetime.fromtimestamp(ts, _dt.timezone.utc)
+        _dt.datetime.fromtimestamp(ts + PROBE_INTERVAL_SECS, _dt.timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+    return ts
+
+
+def _signature(outcome: str, rule: Any) -> str:
+    clean = str(rule).strip() if isinstance(rule, str) and str(rule).strip() else "-"
+    return f"{outcome}:{clean}"
+
+
+def _paused() -> Json | None:
+    """A skipped result (`kind: paused`) when 3 or more consecutive newest rows
+    share the same failure signature and the newest is under 24 hours old; None
+    when a run or daily probe should proceed."""
+    conn = None
+    try:
+        conn = db()
+        rows = conn.execute("SELECT outcome, rule, at FROM x402_fund_runs ORDER BY id DESC").fetchall()
+    except (sqlite3.Error, hand.HandError, OSError) as exc:
+        print(f"x402: could not read x402_fund_runs for pause check: {exc}", file=sys.stderr)
+        return None
+    finally:
+        if conn is not None:
+            conn.close()
+    if not rows:
+        return None
+    first = rows[0]
+    first_outcome = first["outcome"]
+    if first_outcome not in FAILURE_OUTCOMES:
+        return None
+    newest_at = _parse_at(first["at"])
+    if newest_at is None:
+        return None
+    sig = _signature(first_outcome, first["rule"])
+    streak = 1
+    for row in rows[1:]:
+        outcome = row["outcome"]
+        if outcome not in FAILURE_OUTCOMES:
+            break
+        if _signature(outcome, row["rule"]) != sig:
+            break
+        if _parse_at(row["at"]) is None:
+            break
+        streak += 1
+    if streak < PAUSED_AFTER:
+        return None
+    if hand.now() - newest_at >= PROBE_INTERVAL_SECS:
+        return None
+    next_probe = _dt.datetime.fromtimestamp(newest_at + PROBE_INTERVAL_SECS, _dt.timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+    return {"kind": "paused", "signature": sig, "streak": streak, "next_probe": next_probe}
+
+
 def _failed(base: int, need: int, found: settings.Fund, outcome: str, why: str, rule: str | None,
             plan: Mapping[str, Any] | None = None, conversion_id: int | None = None) -> int:
     run_id = _record(base, need, outcome, plan, rule=rule, detail=why[:300], conversion_id=conversion_id)
@@ -263,6 +351,9 @@ def fund(core: Core = hand.core) -> Json:
         flying = _in_flight(found.cooldown_secs)
         if flying is not None:
             return {"kind": "in_flight", "conversion_id": flying["id"], "status": flying["status"], **summary}
+        paused = _paused()
+        if paused is not None:
+            return paused
 
         conn = db()
         try:
