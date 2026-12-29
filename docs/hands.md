@@ -2801,6 +2801,8 @@ slippage) must be worth at least the input less `WALLET_MAX_CONVERT_LOSS_BPS`
 (300 by default) once the provider's costs are counted. USDC counts at par;
 another asset counts at the provider's own USD estimate, because the fixed SOL
 and ETH prices are set high on purpose and would hide a loss on the way out.
+A quote that values the input at nothing is refused too: no loss could be told
+from it. An amount past a `uint256` is refused before any quote (`amount`).
 
 `quote` for LI.FI (`teeny_hands/wallet/lifi.py`):
 
@@ -2835,12 +2837,23 @@ the module's quote lifetime is the only one kept.
 `quote` for deBridge: the quote is for exactly this input token and amount and
 this output token, and its EVM transaction goes only to a pinned deBridge
 contract (DlnSource or the deBridge router). deBridge's flat fee counts as a
-loss. Small bridges fail this on the flat fee alone, which is the point.
+loss. Small bridges fail this on the flat fee alone, which is the point. A
+minimum output above its own estimate is refused, since it would hide a loss,
+and so is an amount that is not plain ASCII digits within a `uint256`, or a
+USD estimate that is not a number from 0 to 10^12.
 
 An ERC-20 input (USDC on an EVM network) is approved first: exactly the input
 amount, to the checked spender (deBridge's `tx.to`, or LI.FI's diamond),
 through `web3_dapp_call`/`web3_dapp_execute`, then `wallet_tx_status` until it
-is confirmed (`WALLET_APPROVAL_WAIT_SECONDS`, 120). A quote that expired
+is confirmed. It waits `WALLET_APPROVAL_WAIT_SECONDS` (120, at most 600) and
+asks every `WALLET_APPROVAL_POLL_SECONDS` (3, at most 60), since the wait holds
+the `wallet-pay` lock. A setting that is not a finite number falls back to its
+default, and a negative one is 0. The first status call always runs, with up
+to 30 seconds to answer; later calls and sleeps are cut to what is left of the
+wait. A status that cannot be read is asked again. When the wait runs out, or
+the approval fails on chain, the conversion is `failed` and nothing is
+swapped; an allowance that lands later is for exactly this amount, so it is
+safe to leave. A quote that expired
 meanwhile is fetched again and must pass every rule, with the same spender.
 Then `web3_swap_execute` or `web3_bridge_execute {quoteId, confirmed: true}`.
 

@@ -2,7 +2,7 @@
   "method": "openhuman.web3_swap_quote",
   "call_sites": [
     "hands/lib/teeny_hands/wallet/buy.py:616",
-    "hands/lib/teeny_hands/wallet/convert.py:376"
+    "hands/lib/teeny_hands/wallet/convert.py:414"
   ],
   "params": {
     "fields": {
