@@ -19,6 +19,8 @@ import argparse
 import datetime
 import hashlib
 import json
+import math
+import os
 import sys
 from pathlib import Path
 
@@ -39,9 +41,27 @@ def unique(pairs):
     return out
 
 
-def parse(raw, where):
+def _reject_constant(token):
+    raise ValueError(f"non-JSON constant: {token}")
+
+
+def _parse_finite_float(token):
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite float: {token}")
+    return value
+
+
+def parse(raw, where, *, allow_bom=False):
+    if allow_bom and raw.startswith(b"\xef\xbb\xbf"):
+        raw = raw[3:]
     try:
-        return json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+        return json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=unique,
+            parse_constant=_reject_constant,
+            parse_float=_parse_finite_float,
+        )
     except (ValueError, RecursionError) as exc:
         raise Unreadable(f"{where} is not usable JSON ({type(exc).__name__})") from None
 
@@ -64,17 +84,17 @@ def squeeze(value):
 
 
 def check(data, manifest, min_own, train=None):
-    labels = parse(manifest, "the manifest")
+    labels = parse(manifest, "the manifest", allow_bom=True)
     if not isinstance(labels, dict):
         raise Unreadable("the manifest is not an object of id to label")
     counts = dict.fromkeys(LABELS, 0)
     missing = unknown = total = overlap = 0
     ids, texts, contents = set(), set(), set()
-    # Lines are split as hands/tinker splits them.
+    # Lines are split as hands/tinker splits them (a bare BOM line is not blank).
     for number, line in enumerate(data.splitlines(), 1):
         if not line.strip():
             continue
-        record = parse(line, f"line {number}")
+        record = parse(line, f"line {number}", allow_bom=(number == 1))
         if not isinstance(record, dict):
             raise Unreadable(f"line {number} is not an object")
         total += 1
@@ -160,8 +180,13 @@ def main():
         report.update({"pass": False, "error": str(exc)})
     # The log comes first: a pass that left no row is not a pass.
     try:
-        with open(args.log, "a", encoding="utf-8") as log:
-            log.write(json.dumps(report) + "\n")
+        with open(args.log, "a+b") as log:
+            log.seek(0, os.SEEK_END)
+            lead = b""
+            if log.tell():
+                log.seek(-1, os.SEEK_END)
+                lead = b"" if log.read(1) == b"\n" else b"\n"
+            log.write(lead + (json.dumps(report) + "\n").encode("utf-8"))
     except (OSError, ValueError) as exc:
         report.update({"pass": False, "error": f"cannot write the log ({type(exc).__name__})"})
         code = 2
