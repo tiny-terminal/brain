@@ -23,10 +23,21 @@ IMMEDIATE = b"\x00"
 U64_MAX = (1 << 64) - 1
 
 
+def _hash32(value: object, what: str) -> bytes:
+    if not isinstance(value, bytes) or len(value) != 32:
+        raise ValueError(f"{what} must be 32 bytes")
+    return value
+
+
 def leaf_hash(claimant: bytes | str, total_amount: int) -> bytes:
     """One leaf: a claimant (32 bytes, or its base58 address) and its amount
     in the mint's smallest unit."""
-    key = solana.b58decode(claimant) if isinstance(claimant, str) else claimant
+    if isinstance(claimant, str):
+        key = solana.b58decode(claimant)
+    elif isinstance(claimant, bytes):
+        key = claimant
+    else:
+        key = None
     if key is None or len(key) != 32:
         raise ValueError("a claimant is a 32-byte Solana public key")
     if isinstance(total_amount, bool) or not isinstance(total_amount, int) or not 0 < total_amount <= U64_MAX:
@@ -36,17 +47,21 @@ def leaf_hash(claimant: bytes | str, total_amount: int) -> bytes:
 
 
 def node_hash(a: bytes, b: bytes) -> bytes:
+    a = _hash32(a, "node")
+    b = _hash32(b, "node")
     return keccak256(min(a, b) + max(a, b))
 
 
 def build(leaves: Sequence[bytes]) -> tuple[bytes, list[list[bytes]]]:
     """(root, the proof of each leaf in order). At least one leaf."""
-    if not leaves:
+    if isinstance(leaves, (bytes, bytearray, str)):
+        raise ValueError("leaves must be a sequence of 32-byte hashes")
+    level = [_hash32(leaf, "leaf") for leaf in leaves]
+    if not level:
         raise ValueError("a tree needs at least one leaf")
-    proofs: list[list[bytes]] = [[] for _ in leaves]
+    proofs: list[list[bytes]] = [[] for _ in level]
     # Which current-level node each leaf sits under.
-    position = list(range(len(leaves)))
-    level = list(leaves)
+    position = list(range(len(level)))
     while len(level) > 1:
         upper: list[bytes] = []
         for i in range(0, len(level), 2):
@@ -62,7 +77,13 @@ def build(leaves: Sequence[bytes]) -> tuple[bytes, list[list[bytes]]]:
 
 def verify(proof: Sequence[bytes], root: bytes, leaf: bytes) -> bool:
     """The program's check: fold the proof into the leaf and compare."""
+    if isinstance(proof, (bytes, bytearray, str)):
+        return False
+    if not isinstance(root, bytes) or len(root) != 32 or not isinstance(leaf, bytes) or len(leaf) != 32:
+        return False
     current = leaf
     for sibling in proof:
+        if not isinstance(sibling, bytes) or len(sibling) != 32:
+            return False
         current = node_hash(current, sibling)
     return current == root
