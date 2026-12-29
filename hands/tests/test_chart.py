@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
@@ -261,6 +262,46 @@ class ChartTest(unittest.TestCase):
         )
         self.assertEqual(done.returncode, 1)
         self.assertIn("bad arguments", done.stdout)
+
+
+
+    def test_fetch_refuses_non_http_api_base_and_bad_coin_or_days(self) -> None:
+        # CHART_API_BASE goes straight to urllib.request.urlopen, so a non-http
+        # scheme like file:// would read local files instead of talking HTTP.
+        # Create the exact file path fetch() would open under file://<root>
+        # so this test fails if the scheme check is removed.
+        local_ohlc = self.root / "coins" / "tiny" / "ohlc"
+        local_ohlc.parent.mkdir(parents=True)
+        local_ohlc.write_text(json.dumps([[int(T0 * 1000), 1.0, 1.2, 0.9, 1.1]]))
+        for bad_base in (
+            f"file://{self.root}",
+            "file://localhost/etc/passwd",
+            "ftp://example.com/api",
+            "http://",
+            "http://:80",
+            "https://example.com/api?x=1",
+            "https://example.com/api#frag",
+            "http://[::1",
+            "not-a-url",
+        ):
+            self.configure(CHART_API_BASE=bad_base)
+            with mock.patch("teeny_hands.chart.candles.urllib.request.urlopen") as m_open:
+                with self.assertRaises(hand.HandError, msg=bad_base) as ctx:
+                    candles.fetch("tiny", 7)
+                m_open.assert_not_called()
+                self.assertIn("CHART_API_BASE", str(ctx.exception))
+        self.configure()
+        # Direct callers must not inject path/query segments via coin or pass
+        # bool / non-positive days.
+        for bad_coin in ("", "../simple/price?x=", "tiny/usd", "tiny?x=1", "tiny#frag"):
+            with self.assertRaises(hand.HandError, msg=bad_coin):
+                candles.fetch(bad_coin, 7)
+        for bad_days in (True, False, 0, -7):
+            with self.assertRaises(hand.HandError, msg=repr(bad_days)):
+                candles.fetch("tiny", bad_days)
+        # Trailing slash on a valid HTTP base still works cleanly.
+        self.configure(CHART_API_BASE=self.fake.base + "/")
+        self.assertEqual(candles.fetch("tiny", 7)["candles"], 8)
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -31,7 +32,26 @@ CREATE TABLE IF NOT EXISTS chart_candles (
 
 
 def _api_base() -> str:
-    return hand.setting("CHART_API_BASE") or "https://api.coingecko.com/api/v3"
+    base = (hand.setting("CHART_API_BASE") or "https://api.coingecko.com/api/v3").strip().rstrip("/")
+    try:
+        parsed = urllib.parse.urlsplit(base)
+    except ValueError as exc:
+        raise hand.HandError(f"chart: invalid CHART_API_BASE: {exc}") from exc
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.query or parsed.fragment:
+        raise hand.HandError("chart: CHART_API_BASE must be an http:// or https:// URL without query or fragment")
+    return base
+
+
+def _validate_coin(coin: str) -> str:
+    if not isinstance(coin, str) or not coin or not all(ch.isascii() and (ch.isalnum() or ch in "-_") for ch in coin):
+        raise hand.HandError("chart: coin must be a bare name (ASCII letters, digits, - and _)")
+    return coin
+
+
+def _validate_days(days: int) -> int:
+    if isinstance(days, bool) or not isinstance(days, int) or days <= 0:
+        raise hand.HandError("chart: days must be a positive whole number")
+    return days
 
 
 def open_db() -> sqlite3.Connection:
@@ -46,7 +66,9 @@ def fetch(coin: str, days: int) -> dict[str, Any]:
     non-positive timestamp, or has a negative price) raises
     HandError and stores nothing.
     """
-    url = f"{_api_base()}/coins/{coin}/ohlc?vs_currency=usd&days={int(days)}"
+    coin = _validate_coin(coin)
+    days = _validate_days(days)
+    url = f"{_api_base()}/coins/{coin}/ohlc?vs_currency=usd&days={days}"
     request = urllib.request.Request(url, headers={"accept": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
