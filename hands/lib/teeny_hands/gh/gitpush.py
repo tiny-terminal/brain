@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import urllib.parse
 from pathlib import Path
 
 from .. import git, hand
@@ -26,7 +27,8 @@ GITHUB_GIT_BASE = "https://github.com"
 #: because a push this hand cannot read is a push it cannot vouch for.
 MAX_SCAN_BYTES = 2 * 1024 * 1024
 
-_BRANCH = re.compile(r"^(?!-)(?!/)(?!.*\.\.)(?!.*//)(?!.*@\{)(?!.*\.lock$)(?!.*/$)[A-Za-z0-9._/-]{1,200}$")
+_BRANCH = re.compile(r"\A(?!-)(?!/)(?!.*\.\.)(?!.*//)(?!.*@\{)(?!.*\.lock(?:/|\Z))(?!.*/\Z)(?!.*\.\Z)[A-Za-z0-9._/-]{1,200}\Z")
+_SEGMENT = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
 
 
 def workbench() -> Path:
@@ -52,7 +54,7 @@ def workdir(value: object) -> Path:
 
 
 def branch(value: object) -> str:
-    if not isinstance(value, str) or not _BRANCH.match(value):
+    if not isinstance(value, str) or not _BRANCH.fullmatch(value) or value == "." or "/." in value or value.startswith("."):
         raise hand.HandError('"branch" must be a plain branch name')
     return value
 
@@ -63,7 +65,27 @@ def _git(cwd: Path, *args: str, token: str | None = None, user: str | None = Non
 
 
 def remote_url(owner: str, name: str) -> str:
+    if not isinstance(owner, str) or not _SEGMENT.fullmatch(owner):
+        raise hand.HandError("invalid repository owner")
+    if not isinstance(name, str) or not _SEGMENT.fullmatch(name):
+        raise hand.HandError("invalid repository name")
     base = hand.setting("GITHUB_GIT_BASE", GITHUB_GIT_BASE) or GITHUB_GIT_BASE
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in base) or "?" in base or "#" in base:
+        raise hand.HandError("GITHUB_GIT_BASE must be https or file://")
+    try:
+        parts = urllib.parse.urlsplit(base)
+        _ = parts.port
+    except ValueError:
+        raise hand.HandError("GITHUB_GIT_BASE must be https or file://") from None
+    scheme = parts.scheme.lower()
+    if scheme == "https":
+        if not parts.hostname or parts.username is not None or parts.password is not None:
+            raise hand.HandError("GITHUB_GIT_BASE must be https or file://")
+    elif scheme == "file":
+        if parts.netloc not in ("", "localhost") or not parts.path:
+            raise hand.HandError("GITHUB_GIT_BASE must be https or file://")
+    else:
+        raise hand.HandError("GITHUB_GIT_BASE must be https or file://")
     return f"{base.rstrip('/')}/{owner}/{name}.git"
 
 
