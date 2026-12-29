@@ -68,7 +68,8 @@ MAX_TXS = 200
 MAX_PAGES = 10
 PAGE = 100
 FIRST_WINDOW_DAYS = 30
-#: A transaction the RPC answers with an error for is passed over (the scan
+#: A transaction the RPC answers with an error for, or with nothing to read
+#: a deposit from (`_why_unread`), is passed over (the scan
 #: goes on, and its cursor past it), kept in `wallet_unreadable`, and read
 #: again on the next scans, this many reads in all: enough for a node's
 #: passing refusal, not forever for one it will never return.
@@ -94,6 +95,13 @@ _sleep = time.sleep
 _clock = time.monotonic
 #: The RPC's answer to a transaction newer than the version asked for.
 _NEWER_VERSION = re.compile(r"Transaction version \((\d{1,3})\) is not supported")
+#: An amount in atomic units as the RPC writes one in a string (a u64).
+_UNITS = re.compile(r"[0-9]{1,20}")
+#: The largest amount the ledger's INTEGER columns hold.
+MAX_UNITS = 2**63 - 1
+#: A block time further ahead of this clock than this is not one: taken, it
+#: would move the cursor past every deposit until then.
+MAX_AHEAD_SECS = 86400.0
 #: A bill counts as the server when its name starts with one of these (the
 #: vps hand names its bills `<provider> <id>`); any other bill is a tool.
 SERVER_BILLS = ("vultr", "eqvps", "server", "vps")
@@ -187,10 +195,37 @@ def _call(cluster: str, method: str, params: list[Any], deadline: float | None =
     return solana.rpc(cluster, method, params)
 
 
-def _signatures(cluster: str, address: str, since: float, deadline: float | None = None) -> tuple[list[tuple[float, str]], bool]:
+def _block_time(value: Any) -> float | None:
+    """A blockTime in seconds; None when the RPC gave none (it answers null
+    for a block it has no time for) or something that cannot be one."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= hand.now() + MAX_AHEAD_SECS:
+        return None
+    return float(value)
+
+
+def _signatures(
+    cluster: str,
+    address: str,
+    since: float,
+    deadline: float | None = None,
+    undated_out: set[str] | None = None,
+) -> tuple[list[tuple[float, str]], bool]:
     """(blockTime, signature) of successful transactions touching `address`
-    after `since`, and whether there were more than MAX_PAGES pages."""
+    after `since`, and whether there were more than MAX_PAGES pages.
+
+    The list is newest first, so one with no block time never ends it (the
+    deposits under it would be passed over for good). It takes the time of
+    the next one under it, or just after `since` when that is the last: never
+    later than its own, so the cursor cannot pass anything because of it."""
     out: list[tuple[float, str]] = []
+    undated: list[str] = []
+
+    def dated(at: float) -> None:
+        if undated_out is not None:
+            undated_out.update(undated)
+        out.extend((max(at, since + 1), sig) for sig in undated)
+        undated.clear()
+
     before: str | None = None
     for _ in range(MAX_PAGES):
         options: Json = {"limit": PAGE, "commitment": "confirmed"}
@@ -202,14 +237,21 @@ def _signatures(cluster: str, address: str, since: float, deadline: float | None
         for entry in page:
             if not isinstance(entry, Mapping) or not isinstance(entry.get("signature"), str):
                 raise hand.HandError("Solana RPC sent a signature it could not read")
-            at = entry.get("blockTime")
-            if not isinstance(at, (int, float)) or at <= since:
+            at = _block_time(entry.get("blockTime"))
+            if at is None:
+                if entry.get("err") is None:
+                    undated.append(entry["signature"])
+                continue
+            dated(at)
+            if at <= since:
                 return out, False
             if entry.get("err") is None:
-                out.append((float(at), entry["signature"]))
+                out.append((at, entry["signature"]))
         if len(page) < PAGE:
+            dated(since)
             return out, False
         before = page[-1]["signature"]
+    dated(since)
     return out, True
 
 
@@ -226,17 +268,47 @@ def _transaction(cluster: str, signature: str, deadline: float | None = None) ->
     return _call(cluster, "getTransaction", [signature, {**options, "maxSupportedTransactionVersion": int(newer.group(1))}], deadline)
 
 
+def _why_unread(tx: Any) -> str | None:
+    """Why a getTransaction answer says nothing about deposits, or None when
+    it does. The RPC answers null for a transaction this node does not have
+    yet, and a null `meta` when it kept no balances: neither is "no deposit".
+    Every transaction has a signer, so one that names none cannot be told
+    from Teeny's own swap or buy, whose proceeds are not income."""
+    if not isinstance(tx, Mapping):
+        return "the RPC returned no transaction"
+    if not isinstance(tx.get("meta"), Mapping):
+        return "the RPC returned no balances for it"
+    if not any(k.get("signer") and isinstance(k.get("pubkey"), str) and k.get("pubkey") for k in _keys(tx)):
+        return "the RPC named no signer for it"
+    return None
+
+
 def _token_accounts(cluster: str, owner: str, mint: str, deadline: float | None = None) -> list[str]:
     result = _call(cluster, "getTokenAccountsByOwner", [owner, {"mint": mint}, {"encoding": "jsonParsed", "commitment": "confirmed"}], deadline)
     accounts = result.get("value") if isinstance(result, Mapping) else None
     if not isinstance(accounts, list):
         raise hand.HandError("Solana RPC getTokenAccountsByOwner sent no account list")
-    return sorted(str(a.get("pubkey")) for a in accounts if isinstance(a, Mapping) and a.get("pubkey"))
+    found = [a.get("pubkey") if isinstance(a, Mapping) else None for a in accounts]
+    if any(not isinstance(key, str) or not key for key in found):
+        # Left out, its deposits would be passed over in silence.
+        raise hand.HandError("Solana RPC sent a token account it could not read")
+    return sorted(found)
 
 
 def _keys(tx: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     keys = (((tx.get("transaction") or {}).get("message") or {}).get("accountKeys")) or []
     return [k if isinstance(k, Mapping) else {"pubkey": str(k)} for k in keys]
+
+
+def _units(value: Any) -> int:
+    """An amount in atomic units: a whole number, or a string of digits.
+    ValueError for anything else, which `int` alone would round (1.9), or
+    count as one (true)."""
+    if isinstance(value, str) and _UNITS.fullmatch(value):
+        value = int(value)
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_UNITS:
+        raise ValueError("not an amount")
+    return value
 
 
 def _token_deltas(tx: Mapping[str, Any], mint: str) -> dict[str, int]:
@@ -247,10 +319,12 @@ def _token_deltas(tx: Mapping[str, Any], mint: str) -> dict[str, int]:
             if not isinstance(row, Mapping) or row.get("mint") != mint:
                 continue
             try:
-                amount = int(row["uiTokenAmount"]["amount"])
+                amount = _units(row["uiTokenAmount"]["amount"])
             except (KeyError, TypeError, ValueError):
                 raise hand.HandError("Solana RPC sent a token balance it could not read") from None
-            owner = str(row.get("owner"))
+            owner = row.get("owner")
+            if not isinstance(owner, str) or not owner:
+                continue  # an account whose owner the RPC does not say: nobody's, never a sender called "None"
             out[owner] = out.get(owner, 0) + sign * amount
     return out
 
@@ -262,9 +336,13 @@ def _lamport_deltas(tx: Mapping[str, Any]) -> dict[str, int]:
     for index, key in enumerate(_keys(tx)):
         if index < len(pre) and index < len(post):
             try:
-                out[str(key.get("pubkey"))] = int(post[index]) - int(pre[index])
+                delta = _units(post[index]) - _units(pre[index])
             except (TypeError, ValueError):
                 raise hand.HandError("Solana RPC sent a balance it could not read") from None
+            pubkey = key.get("pubkey")
+            if not isinstance(pubkey, str) or not pubkey:
+                continue
+            out[pubkey] = delta
     return out
 
 
@@ -341,9 +419,11 @@ def _cursor(since: float, through: float, left: list[tuple[str, float]]) -> floa
 
 
 def _save_cursor(conn, through: float) -> None:
-    """The cursor, and the reads at or before it no longer worth keeping."""
+    """The cursor, and the dated reads at or before it no longer worth keeping.
+    Undated reads are stored with `at = 0.0` so they survive cursor advances
+    and are never re-fetched on every scan."""
     with hand.transaction(conn):
-        conn.execute("DELETE FROM wallet_scanned WHERE at <= ?", (through,))
+        conn.execute("DELETE FROM wallet_scanned WHERE at > 0 AND at <= ?", (through,))
         conn.execute("INSERT INTO wallet_scan (name, through, updated_at) VALUES ('inflows', ?, ?)"
                      " ON CONFLICT (name) DO UPDATE SET through = excluded.through, updated_at = excluded.updated_at",
                      (through, hand.now()))
@@ -373,9 +453,10 @@ def scan() -> Json:
         try:
             since = _through(conn)
             found: dict[str, float] = {}
+            undated_sigs: set[str] = set()
             truncated = False
             for address in [own, *_token_accounts(cluster, own, mint, deadline)]:
-                sigs, more = _signatures(cluster, address, since, deadline)
+                sigs, more = _signatures(cluster, address, since, deadline, undated_out=undated_sigs)
                 truncated = truncated or more
                 for at, sig in sigs:
                     found.setdefault(sig, at)
@@ -390,7 +471,8 @@ def scan() -> Json:
             for sig, at in everything:
                 if conn.execute("SELECT 1 FROM wallet_inflows WHERE signature = ? UNION ALL"
                                 " SELECT 1 FROM wallet_scanned WHERE signature = ?", (sig, sig)).fetchone():
-                    through = max(through, at)
+                    if sig not in undated_sigs:
+                        through = max(through, at)
                     done += 1
                     continue
                 if calls >= MAX_TXS or _clock() + (PACE_SECS if calls else 0) > deadline:
@@ -400,6 +482,9 @@ def scan() -> Json:
                 calls += 1
                 try:
                     tx = _transaction(cluster, sig, deadline)
+                    unread = _why_unread(tx)
+                    if unread is not None:
+                        raise solana.RpcError(f"Solana RPC getTransaction: {unread}")
                 except OutOfTime:
                     break
                 except solana.RateLimited as exc:
@@ -408,7 +493,8 @@ def scan() -> Json:
                 except solana.RpcError as exc:
                     _unreadable(conn, sig, at, str(exc))
                     unreadable += 1
-                    through = max(through, at)
+                    if sig not in undated_sigs:
+                        through = max(through, at)
                     done += 1
                     read += 1
                     continue
@@ -416,14 +502,19 @@ def scan() -> Json:
                     if read:
                         _save_cursor(conn, _cursor(since, through, everything[done:]))
                     raise
-                legs = read_deposit(tx, own, mint) if isinstance(tx, Mapping) else []
+                legs = read_deposit(tx, own, mint)
                 memo, held = _screen(_memo(tx), sig) if legs else (None, 0)
+                # The transaction's own time: the listing's is a floor when it had none.
+                tx_at = _block_time(tx.get("blockTime"))
+                sent_at = tx_at or at
                 rows = [{"signature": sig, "cluster": cluster, "asset": leg["asset"], "amount_raw": leg["amount_raw"],
-                         "usd_micro": leg["usd_micro"], "sender": leg["sender"], "at": at, "seen_at": hand.now(),
+                         "usd_micro": leg["usd_micro"], "sender": leg["sender"], "at": sent_at, "seen_at": hand.now(),
                          "category": _category(leg, team), "memo": memo, "memo_held": held} for leg in legs]
                 # The deposits and the record that this one was read, together
                 # and only once it was read through: one that failed midway is
-                # read again next time.
+                # read again next time. Undated listing entries keep a lasting
+                # marker (`at = 0.0`) so cursor advances never re-fetch them.
+                scanned_at = 0.0 if sig in undated_sigs else at
                 with hand.transaction(conn):
                     for row in rows:
                         cur = conn.execute(
@@ -432,8 +523,9 @@ def scan() -> Json:
                         if cur.rowcount:
                             new.append(_public(row, int(cur.lastrowid)))
                     conn.execute("DELETE FROM wallet_unreadable WHERE signature = ?", (sig,))
-                    conn.execute("INSERT OR IGNORE INTO wallet_scanned (signature, at) VALUES (?, ?)", (sig, at))
-                through = max(through, at)
+                    conn.execute("INSERT OR IGNORE INTO wallet_scanned (signature, at) VALUES (?, ?)", (sig, scanned_at))
+                if sig not in undated_sigs:
+                    through = max(through, at)
                 done += 1
                 read += 1
             if read == 0 and done < len(everything):
@@ -661,10 +753,13 @@ def close() -> Json:
     conn = db()
     try:
         with hand.transaction(conn):
-            conn.execute("INSERT OR IGNORE INTO wallet_accounts (week, created_at, page) VALUES (?, ?, ?)",
-                         (week, now, json.dumps(got, sort_keys=True, separators=(",", ":"))))
+            closed = conn.execute("INSERT OR IGNORE INTO wallet_accounts (week, created_at, page) VALUES (?, ?, ?)",
+                                  (week, now, json.dumps(got, sort_keys=True, separators=(",", ":")))).rowcount
     finally:
         conn.close()
+    if not closed:
+        # Another run closed it while this one scanned: its page is the frozen one, not this.
+        return {"closed": False, "week": week, "why": "already closed"}
     return {"closed": True, "week": week, "page": got}
 
 
