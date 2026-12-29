@@ -96,16 +96,27 @@ class Payment:
 def amount_raw(value: Any, asset: str) -> int:
     if isinstance(value, bool) or not isinstance(value, (str, int, float)):
         raise hand.Refused("the amount is a decimal number", rule="amount")
+    text = str(value).strip()
+    if not text or len(text) > 64 or "_" in text:
+        raise hand.Refused("the amount is a decimal number", rule="amount")
     try:
-        amount = Decimal(str(value).strip())
+        amount = Decimal(text)
     except (InvalidOperation, ValueError):
         raise hand.Refused("the amount is a decimal number", rule="amount") from None
     if not amount.is_finite() or amount <= 0:
         raise hand.Refused("the amount must be above zero", rule="amount")
-    raw = amount * (10 ** caps.DECIMALS[asset])
-    if raw != raw.to_integral_value():
-        raise hand.Refused(f"{asset} has {caps.DECIMALS[asset]} decimals", rule="amount")
-    return int(raw)
+    if abs(amount.adjusted()) > 30:
+        raise hand.Refused("the amount is out of range", rule="amount")
+    try:
+        raw = amount * (10 ** caps.DECIMALS[asset])
+        if raw <= 0 or raw != raw.to_integral_value():
+            raise hand.Refused(f"{asset} has {caps.DECIMALS[asset]} decimals", rule="amount")
+        out = int(raw)
+    except (InvalidOperation, ValueError, OverflowError):
+        raise hand.Refused("the amount is out of range", rule="amount") from None
+    if out <= 0:
+        raise hand.Refused("the amount must be above zero", rule="amount")
+    return out
 
 
 def _names_tiny(value: Any) -> bool:
@@ -121,7 +132,9 @@ def chain_of(body: Mapping[str, Any], cluster: str, key: str = "chain") -> str:
     """The chain a body names (Solana when it names none), or the rule it
     breaks: one the wallet knows, and an EVM one only on mainnet."""
     chain = body.get(key)
-    chain = chains.SOLANA if chain is None else str(chain).strip().lower()
+    if chain is not None and not isinstance(chain, str):
+        raise hand.Refused(f"{key} is one of {', '.join(chains.CHAINS)}", rule="chain")
+    chain = chains.SOLANA if chain is None else chain.strip().lower()
     if chain not in chains.CHAINS:
         raise hand.Refused(f"{key} is one of {', '.join(chains.CHAINS)}", rule="chain")
     if chains.is_evm(chain) and cluster != "mainnet":
@@ -152,12 +165,12 @@ def parse(body: Any, cluster: str) -> Payment:
     if asset not in chains.assets(chain):
         raise hand.Refused(f"{chain} pays {' or '.join(chains.assets(chain))}, not {asset}", rule="asset")
     named = body.get("asset")
-    if named is not None and str(named).strip().upper() != asset:
+    if named is not None and (not isinstance(named, str) or named.strip().upper() != asset):
         raise hand.Refused("the asset must match the amount", rule="asset")
     mint = body.get("mint")
     if mint is not None:
         pinned = caps.USDC_MINTS[cluster] if chain == chains.SOLANA else chains.NETWORKS[chain].usdc["mainnet"]
-        if not (asset == "USDC" and chains.same_address(chain, str(mint).strip(), pinned)):
+        if not (isinstance(mint, str) and asset == "USDC" and chains.same_address(chain, mint.strip(), pinned)):
             raise hand.Refused("only the chain's native asset and its pinned USDC; no other token", rule="asset")
     raw = amount_raw(body[amounts[0]], asset)
     purpose = body.get("purpose")
@@ -224,10 +237,21 @@ def native_balance(core: Core = hand.core, chain: str = chains.SOLANA) -> int:
             continue
         if row.get("providerStatus") != "ready":
             raise hand.HandError(f"the core could not read the {symbol} balance on {chain} (its endpoint did not answer)")
-        try:
-            return int(row["raw"])
-        except (KeyError, TypeError, ValueError):
+        raw = row.get("raw")
+        if isinstance(raw, bool):
             break
+        if isinstance(raw, int):
+            if raw < 0:
+                break
+            return raw
+        if isinstance(raw, str):
+            text = raw.strip()
+            if text.isascii() and text.isdigit():
+                try:
+                    return int(text)
+                except ValueError:
+                    break
+        break
     raise hand.HandError(f"the core reported no {symbol} balance on {chain}")
 
 
@@ -371,24 +395,35 @@ def _send(conn: Any, payment_id: int, p: Payment, summary: dict[str, Any], conte
         store.update(conn, payment_id, status="failed", error=str(exc)[:300])
         raise hand.HandError(f"payment {payment_id}: the core could not prepare it ({exc})") from None
     quote = quote if isinstance(quote, Mapping) else {}
+    raw_q_amount = quote.get("amountRaw")
+    amount_ok = (
+        not isinstance(raw_q_amount, bool)
+        and isinstance(raw_q_amount, (int, str))
+        and str(raw_q_amount).strip() == str(p.raw)
+    )
+    q_id = quote.get("quoteId")
+    quote_id_ok = isinstance(q_id, str) and bool(q_id.strip())
+    q_symbol = quote.get("assetSymbol")
+    symbol_ok = isinstance(q_symbol, str) and q_symbol.strip().upper() == p.asset
     mismatch = [
         name
         for name, ok in (
             ("toAddress", chains.same_address(p.chain, quote.get("toAddress"), p.to)),
-            ("amountRaw", str(quote.get("amountRaw")) == str(p.raw)),
-            ("assetSymbol", str(quote.get("assetSymbol") or "").upper() == p.asset),
+            ("amountRaw", amount_ok),
+            ("assetSymbol", symbol_ok),
             ("chain", quote.get("chain") in (None, params["chain"])),
             ("evmNetwork", not evm or quote.get("evmNetwork") == params["evmNetwork"]),
-            ("quoteId", bool(quote.get("quoteId"))),
+            ("quoteId", quote_id_ok),
         )
         if not ok
     ]
     if mismatch:
         store.update(conn, payment_id, status="failed", error=f"quote did not match: {', '.join(mismatch)}")
         raise hand.Refused("the core's quote did not match the payment; nothing was executed", rule="quote", payment_id=payment_id, fields=mismatch)
-    store.update(conn, payment_id, quote_id=str(quote["quoteId"]))
+    quote_id = q_id.strip()
+    store.update(conn, payment_id, quote_id=quote_id)
     try:
-        result = core("wallet_execute_prepared", {"quoteId": str(quote["quoteId"]), "confirmed": True}, timeout=120)
+        result = core("wallet_execute_prepared", {"quoteId": quote_id, "confirmed": True}, timeout=120)
     except hand.CoreError as exc:
         if POLICY_REFUSED in str(exc):
             store.update(conn, payment_id, status="refused", error=str(exc)[:300])
@@ -399,7 +434,7 @@ def _send(conn: Any, payment_id: int, p: Payment, summary: dict[str, Any], conte
             "It is never retried; check the core's ledger (hands/wallet ledger) and the chain."
         ) from None
     signature = result.get("transactionHash") if isinstance(result, Mapping) else None
-    if not isinstance(signature, str) or not signature:
+    if not isinstance(signature, str) or not signature.strip():
         store.update(conn, payment_id, status="in_doubt", error="the execute answered without a signature")
         raise hand.HandError(f"payment {payment_id} is in doubt: the core answered without a signature. It is never retried.")
     store.update(conn, payment_id, status="paid", signature=signature)
