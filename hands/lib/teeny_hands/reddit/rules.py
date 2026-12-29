@@ -36,6 +36,7 @@ hour (`rate_limit`).
 
 from __future__ import annotations
 
+import math
 import re
 import sqlite3
 from pathlib import Path
@@ -121,12 +122,21 @@ def db() -> sqlite3.Connection:
 
 # --- names and links -------------------------------------------------------------------
 
-_SUBREDDIT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_]{1,20}$")
+_SUBREDDIT = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_]{1,20}\Z", re.ASCII)
 _PERMALINK = re.compile(
-    r"^https://(?:(?:www|old|new|np)\.)?reddit\.com/r/([A-Za-z0-9][A-Za-z0-9_]{1,20})/comments/([a-z0-9]{1,12})"
-    r"(?:/([^/?#]*)(?:/([a-z0-9]{1,12}))?)?/?(?:[?#].*)?$"
+    r"\Ahttps://(?:(?:www|old|new|np)\.)?reddit\.com/r/([A-Za-z0-9][A-Za-z0-9_]{1,20})/comments/([a-z0-9]{1,12})"
+    r"(?:/([^/?#\s\x00-\x1f\x7f]+)(?:/([a-z0-9]{1,12}))?)?/?(?:[?#][^\r\n\x00-\x1f\x7f]*)?\Z",
+    re.ASCII,
 )
-_USER = re.compile(r"^[A-Za-z0-9_-]{3,20}$")
+_USER = re.compile(r"\A[A-Za-z0-9_-]{3,20}\Z", re.ASCII)
+
+
+def _strip_user_prefix(value: str) -> str:
+    name = value.strip()
+    for prefix in ("/u/", "u/"):
+        if name.lower().startswith(prefix):
+            return name[len(prefix):]
+    return name
 
 
 def subreddit(value: Any) -> str:
@@ -137,15 +147,19 @@ def subreddit(value: Any) -> str:
     for prefix in ("/r/", "r/"):
         if name.lower().startswith(prefix):
             name = name[len(prefix):]
+            break
     if not _SUBREDDIT.match(name):
         raise hand.HandError(f"{value!r} is not a subreddit name (letters, digits, underscores, 2 to 21)")
     return name
 
 
 def username(value: Any) -> str:
-    if not isinstance(value, str) or not _USER.match(value.strip().removeprefix("u/")):
+    if not isinstance(value, str):
         raise hand.HandError("a Reddit username is 3 to 20 letters, digits, dashes or underscores")
-    return value.strip().removeprefix("u/")
+    name = _strip_user_prefix(value)
+    if not _USER.match(name):
+        raise hand.HandError("a Reddit username is 3 to 20 letters, digits, dashes or underscores")
+    return name
 
 
 def permalink(value: Any, want: str | None = None) -> Json:
@@ -266,14 +280,24 @@ def need_account() -> Json:
 def check_ramp(found: Json) -> None:
     """Posts wait until the account is RAMP_DAYS old with RAMP_COMMENT_KARMA
     comment karma: comments, helpfully, first."""
-    age = float(found.get("age_days") or 0)
+    raw_age = found.get("age_days")
+    try:
+        age = 0.0 if raw_age is None else float(raw_age)
+    except (TypeError, ValueError):
+        age = 0.0
+    if isinstance(raw_age, bool) or not math.isfinite(age) or age < 0:
+        age = 0.0
     if age < RAMP_DAYS:
         raise hand.Refused(
             f"the Reddit account is {age:.1f} days old; it posts from day {RAMP_DAYS}, with {RAMP_COMMENT_KARMA} "
             "comment karma. Comment helpfully until then",
             rule="ramp", wait_seconds=int((RAMP_DAYS - age) * DAY) + 1,
         )
-    karma = int(found.get("karma_comment") or 0)
+    raw_karma = found.get("karma_comment")
+    try:
+        karma = 0 if raw_karma is None or isinstance(raw_karma, bool) else int(raw_karma)
+    except (TypeError, ValueError):
+        karma = 0
     if karma < RAMP_COMMENT_KARMA:
         raise hand.Refused(
             f"the Reddit account holds {karma} comment karma; it posts from {RAMP_COMMENT_KARMA}. Comment helpfully "
@@ -301,6 +325,8 @@ def _marks(values: Iterable[Any]) -> str:
 def check_cap(conn: sqlite3.Connection, group: str, adding: int = 1) -> None:
     """Refuses when `adding` more would pass the group's cap over the last
     24 hours, saying when room opens."""
+    if isinstance(adding, bool) or not isinstance(adding, int) or adding < 1:
+        raise hand.HandError("adding must be a positive integer")
     limit = cap(group)
     verbs = CAPS[group][3]
     since = hand.now() - DAY
@@ -360,8 +386,9 @@ def own_targets(conn: sqlite3.Connection) -> set[str]:
 def check_vote(conn: sqlite3.Connection, target: str, handle: str | None) -> None:
     """An upvote only on something a browse brought back, never on Teeny's own."""
     seen = conn.execute("SELECT author FROM reddit_seen WHERE target = ?", (target,)).fetchone()
-    if target in own_targets(conn) or (seen is not None and handle and str(seen["author"] or "").lower()
-                                       in (handle.lower(), f"u/{handle.lower()}")):
+    norm_handle = _strip_user_prefix(handle).lower() if isinstance(handle, str) and handle.strip() else ""
+    norm_author = _strip_user_prefix(str(seen["author"] or "")).lower() if seen is not None else ""
+    if target in own_targets(conn) or (norm_handle and norm_author and norm_author == norm_handle):
         raise hand.Refused("never a vote on Teeny's own post or comment", rule="own", target=target)
     if seen is None:
         raise hand.Refused("an upvote goes only on a post or comment a browse brought back (hands/reddit seen)",
