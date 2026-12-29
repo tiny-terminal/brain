@@ -43,10 +43,13 @@ out of the public repository). The findings land in the audit's ledger row
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import os
+import posixpath
 import re
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterable
@@ -76,23 +79,37 @@ def _evals():
     return module
 
 
+def _norm_path(raw: Any) -> str | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    norm = posixpath.normpath(raw.replace("\\", "/").strip("/"))
+    if norm in ("", ".") or norm == ".." or norm.startswith("../"):
+        return None
+    return norm
+
+
 def heldout_dir() -> Path:
     """Where bin/eval finds the held-out tasks (EVAL_HELDOUT_DIR, else
     secrets/heldout/)."""
-    raw = os.environ.get("EVAL_HELDOUT_DIR") or hand.setting("EVAL_HELDOUT_DIR")
+    raw = (os.environ.get("EVAL_HELDOUT_DIR") or "").strip() or (hand.setting("EVAL_HELDOUT_DIR") or "").strip()
     return Path(raw) if raw else hand.secrets_dir() / "heldout"
 
 
 def touches(paths: Iterable[str]) -> bool:
-    return any(policy._match(p, pattern) for p in paths for pattern in REACHES)
+    for raw in paths:
+        norm = _norm_path(raw)
+        if norm and any(policy._match(norm, pattern) for pattern in REACHES):
+            return True
+    return False
 
 
 def affected(paths: list[str]) -> Json:
     """{tasks, all, heldout}: the tasks PATHS reach, held-out ones included,
     as `bin/eval affected` names them."""
+    clean_paths = [norm for raw in paths if (norm := _norm_path(raw)) is not None]
     evals = _evals()
     every = evals.all_tasks(policy.CHECKOUT / "evals", heldout_dir())
-    got = evals.affected_tasks(paths, every)
+    got = evals.affected_tasks(clean_paths, every)
     held = {t["id"] for t in every if t.get("heldout")}
     tasks = sorted({str(t) for t in got.get("tasks") or []})
     return {"tasks": tasks, "all": bool(got.get("all")), "heldout": sorted(set(tasks) & held)}
@@ -104,7 +121,7 @@ def _path(head: str) -> Path:
 
 def verdict(head: str) -> Json | None:
     """The measured verdict for HEAD, or None when nothing measured it."""
-    if not _SHA.fullmatch(head or ""):
+    if not isinstance(head, str) or not _SHA.fullmatch(head):
         return None
     try:
         got = json.loads(_path(head).read_text(encoding="utf-8"))
@@ -116,13 +133,21 @@ def verdict(head: str) -> Json | None:
 def write_verdict(head: str, value: Json) -> None:
     """The seam a measuring run writes through: VALUE carries `verdict` (one
     of VERDICTS, from `bin/eval compare --mode nonregression`'s report)."""
-    if not _SHA.fullmatch(head or "") or value.get("verdict") not in VERDICTS:
+    if not isinstance(head, str) or not _SHA.fullmatch(head) or not isinstance(value, dict) \
+            or value.get("verdict") not in VERDICTS:
         raise hand.HandError("a verdict needs a full head sha and one of " + ", ".join(VERDICTS))
+    encoded = (json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True) + "\n").encode("utf-8")
     path = _path(head)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(value, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{head}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(encoded)
+        os.replace(tmp_name, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+        raise
 
 
 def judge(head: str, paths: list[str]) -> Json | None:
@@ -159,4 +184,14 @@ def judge(head: str, paths: list[str]) -> Json | None:
 
 
 def regressed(result: Json) -> bool:
-    return any(f.get("rule") == "eval_regressed" for f in result.get("findings") or [])
+    if not isinstance(result, dict):
+        return False
+    findings = result.get("findings")
+    if not isinstance(findings, Iterable) or isinstance(findings, (str, bytes, dict)):
+        return False
+    for f in findings:
+        if isinstance(f, dict) and f.get("rule") == "eval_regressed":
+            return True
+        if isinstance(f, tuple) and f and f[0] == "eval_regressed":
+            return True
+    return False
