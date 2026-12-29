@@ -101,11 +101,13 @@ _EVM_ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
 #: A mainnet P2WPKH address: `bc1q`, then 38 bech32 characters (a 20-byte
 #: program and the checksum). The only kind the core derives and signs for.
 _BTC_ADDRESS = re.compile(r"bc1q[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{38}")
+_HEX_UINT256 = re.compile(r"0x[0-9a-fA-F]{0,64}")
 TIMEOUT_SECONDS = 20.0
+MAX_RPC_BYTES = 1_048_576
 
 
-def is_evm(chain: str) -> bool:
-    return chain in NETWORKS
+def is_evm(chain: object) -> bool:
+    return isinstance(chain, str) and chain in NETWORKS
 
 
 def assets(chain: str) -> tuple[str, ...]:
@@ -171,6 +173,8 @@ def explorer_account(chain: str, address: str, cluster: str) -> str:
 
 
 def rpc_url(chain: str) -> str:
+    if not isinstance(chain, str) or chain not in NETWORKS:
+        raise hand.HandError(f"unknown EVM chain {chain!r}")
     network = NETWORKS[chain]
     return hand.setting(network.env) or network.rpc_default
 
@@ -186,7 +190,11 @@ def evm_rpc(chain: str, method: str, params: list[Any]) -> Any:
     payload: Any = None
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-            payload = json.loads(response.read() or b"{}")
+            raw = response.read(MAX_RPC_BYTES + 1)
+            if len(raw) > MAX_RPC_BYTES:
+                failure = f"{chain} RPC {method} sent a response over {MAX_RPC_BYTES} bytes"
+            else:
+                payload = json.loads(raw or b"{}")
     except urllib.error.HTTPError as exc:
         failure = f"{chain} RPC {method} answered HTTP {exc.code}"
     except (urllib.error.URLError, OSError, ValueError) as exc:
@@ -195,7 +203,7 @@ def evm_rpc(chain: str, method: str, params: list[Any]) -> Any:
         raise hand.HandError(failure)
     if not isinstance(payload, dict):
         raise hand.HandError(f"{chain} RPC {method} sent something unreadable")
-    if payload.get("error"):
+    if payload.get("error") is not None:
         error = payload["error"]
         message = error.get("message") if isinstance(error, dict) else error
         raise hand.HandError(f"{chain} RPC {method}: {str(message)[:200]}")
@@ -204,18 +212,17 @@ def evm_rpc(chain: str, method: str, params: list[Any]) -> Any:
 
 def erc20_balance(chain: str, token: str, owner: str) -> int:
     """`balanceOf(owner)` on `token`, in atomic units."""
+    if not is_evm_address(token) or not is_evm_address(owner):
+        raise hand.HandError("erc20_balance needs valid token and owner EVM addresses")
     data = "0x70a08231" + owner.lower().removeprefix("0x").rjust(64, "0")
     result = evm_rpc(chain, "eth_call", [{"to": token, "data": data}, "latest"])
-    if not isinstance(result, str) or not result.startswith("0x"):
-        raise hand.HandError(f"{chain} RPC eth_call sent no balance")
-    try:
-        return int(result, 16) if result != "0x" else 0
-    except ValueError:
-        raise hand.HandError(f"{chain} RPC eth_call sent a balance it could not read") from None
+    if not isinstance(result, str) or not _HEX_UINT256.fullmatch(result):
+        raise hand.HandError(f"{chain} RPC eth_call sent a balance it could not read")
+    return int(result, 16) if result != "0x" else 0
 
 
 def approve_calldata(spender: str, amount: int) -> str:
     """ERC-20 `approve(spender, amount)`: exactly `amount`, never unlimited."""
-    if not is_evm_address(spender) or not 0 <= amount < 2**256:
+    if not is_evm_address(spender) or isinstance(amount, bool) or not isinstance(amount, int) or not 0 <= amount < 2**256:
         raise hand.HandError("an approval needs a spender address and an amount")
     return "0x095ea7b3" + spender.lower().removeprefix("0x").rjust(64, "0") + format(amount, "064x")
