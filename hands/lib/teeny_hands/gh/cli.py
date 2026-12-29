@@ -35,6 +35,18 @@ from .. import hand
 from . import actions, notifications, reads
 from .client import split_repo
 
+_MAX_LABEL_LEN = 100
+
+
+def _valid_utf8(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
 
 def _whoami(args: argparse.Namespace, _: Any) -> Mapping[str, Any]:
     return reads.whoami()
@@ -63,12 +75,32 @@ def _activity(args: argparse.Namespace, _: Any) -> Mapping[str, Any]:
 
 def _bounded(low: int, high: int, what: str):
     def parse(value: str) -> int:
-        number = int(value)
+        if not isinstance(value, str):
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        neg = low < 0 and value.startswith("-")
+        digits = value[1:] if neg else value
+        if not digits or not digits.isascii() or not digits.isdigit():
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        if (len(digits) > 1 and digits.startswith("0")) or (neg and digits == "0"):
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
+        try:
+            number = int(value)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(f"{what} is {low}..{high}") from exc
         if not low <= number <= high:
             raise argparse.ArgumentTypeError(f"{what} is {low}..{high}")
         return number
 
     return parse
+
+
+def _label(value: str) -> str:
+    if not _valid_utf8(value) or not value.isprintable():
+        raise argparse.ArgumentTypeError(f"--label is 1..{_MAX_LABEL_LEN} printable characters")
+    cleaned = value.strip()
+    if not 1 <= len(cleaned) <= _MAX_LABEL_LEN:
+        raise argparse.ArgumentTypeError(f"--label is 1..{_MAX_LABEL_LEN} printable characters")
+    return cleaned
 
 
 def parser() -> argparse.ArgumentParser:
@@ -84,7 +116,7 @@ def parser() -> argparse.ArgumentParser:
     verb("repo", _repo, "one repository").add_argument("repo", metavar="OWNER/REPO")
     listing = verb("issues", _issues, "open issues")
     listing.add_argument("repo", metavar="OWNER/REPO")
-    listing.add_argument("--label", default=None)
+    listing.add_argument("--label", type=_label, default=None)
     listing.add_argument("--max", type=_bounded(1, 100, "--max"), default=20)
     one = verb("pr", _pr, "one pull request")
     one.add_argument("repo", metavar="OWNER/REPO")
@@ -116,4 +148,7 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str]) -> int:
-    return hand.run("gh", parser(), argv)
+    if not isinstance(argv, (list, tuple)) or not all(_valid_utf8(arg) for arg in argv):
+        hand.emit({"ok": False, "error": "bad arguments to hands/gh"})
+        return 1
+    return hand.run("gh", parser(), list(argv))
