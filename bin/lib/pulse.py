@@ -82,14 +82,17 @@ def _names(path: Path) -> set[str]:
         return set()
 
 
-def jobs(since: float) -> list[Json] | None:
-    """Every script and agent job of Teeny's but the mind's own wakes, with
-    its last run and its failures since SINCE. None when the core's store
-    cannot be read."""
+def _is_mind_job(name: Any) -> bool:
+    name = str(name or "")
+    return name == MIND_JOB or name.startswith(MIND_WAKES)
+
+
+def _cron_jobs(since: float) -> tuple[list[Json] | None, list[Json], dict[str, Any], str | None]:
+    """One store read for both the subconscious jobs and the mind's days."""
     try:
         core_jobs, core_runs = cron_store.jobs(), cron_store.runs()
-    except cron_store.Unavailable:
-        return None
+    except cron_store.Unavailable as error:
+        return None, [], {}, str(error)
     lo = int(since * 1000)
     last = cron_store.last_runs(core_runs)
     names = {job["id"]: job.get("name") for job in core_jobs}
@@ -119,7 +122,7 @@ def jobs(since: float) -> list[Json] | None:
     out = []
     for name, kind, expr, enabled, last, finished_ms, runs, failed in rows:
         name = str(name or "")
-        if not name.startswith("teeny.") or name == MIND_JOB or name.startswith(MIND_WAKES):
+        if not name.startswith("teeny.") or _is_mind_job(name):
             continue
         job = name.removeprefix("teeny.")
         row: Json = {"job": job, "kind": "agent" if kind == "agent" else "script", "schedule": expr,
@@ -134,7 +137,51 @@ def jobs(since: float) -> list[Json] | None:
             row["beats_failed"], row["last_beat_error"] = beats["failed"], beats["last_error"]
             row["last_beat_failures"] = beats["last_failures"]
         out.append(row)
-    return out
+    return out, core_runs, names, None
+
+
+def jobs(since: float) -> list[Json] | None:
+    """Every script and agent job of Teeny's but the mind's own wakes, with
+    its last run and its failures since SINCE. None when the core's store
+    cannot be read."""
+    return _cron_jobs(since)[0]
+
+
+def mind_days(since: float, now: float, runs: list[Json], names: dict[str, Any]) -> Json:
+    """Mind runs by UTC day, including every zero-run day in the window.
+    A quiet day has fewer than three ok runs; unfinished runs are skipped."""
+    lo, hi = int(since * 1000), int(now * 1000)
+    first = dt.datetime.fromtimestamp(since, dt.timezone.utc).date()
+    last = dt.datetime.fromtimestamp(now, dt.timezone.utc).date()
+    days = {(first + dt.timedelta(days=i)).isoformat(): {"runs": 0, "ok": 0, "error": 0, "other": 0}
+            for i in range((last - first).days + 1)}
+    jobs, skipped = set(), 0
+    for run in runs:
+        name = names.get(str(run.get("job_id")))
+        if not _is_mind_job(name):
+            continue
+        finished = run.get("finished_ms")
+        if isinstance(finished, bool) or not isinstance(finished, (int, float)):
+            skipped += 1
+            continue
+        try:
+            when = dt.datetime.fromtimestamp(finished / 1000, dt.timezone.utc)
+        except (OverflowError, ValueError, OSError):
+            skipped += 1
+            continue
+        if finished < lo or finished > hi:
+            continue
+        day = when.date().isoformat()
+        if day not in days:
+            continue
+        jobs.add(str(name))
+        status = run.get("status")
+        bucket = status if status in ("ok", "error") else "other"
+        days[day]["runs"] += 1
+        days[day][bucket] += 1
+    return {"days": [{"date": day, **counts} for day, counts in days.items()],
+            "quiet_days": [day for day, counts in days.items() if counts["ok"] < 3],
+            "jobs": sorted(jobs), "skipped_runs": skipped}
 
 
 def _tick_failures(since: float) -> Json:
@@ -288,7 +335,7 @@ def inbox_passes(since: float) -> Json | None:
 def pulse(days: int = DEFAULT_DAYS) -> Json:
     now = hand.now()
     since = now - days * 86400
-    listed = jobs(since)
+    listed, core_runs, cron_names, cron_error = _cron_jobs(since)
     failures = None if listed is None else {f"teeny.{j['job']}": j["failed"] + j.get("beats_failed", 0)
                                              for j in listed if j["failed"] or j.get("beats_failed")}
     acts = _act_failures(since)
@@ -307,8 +354,10 @@ def pulse(days: int = DEFAULT_DAYS) -> Json:
             entry["last_failures"] = times[entry["job"]]
     if listed is None:
         out["jobs_unreadable"] = "the core's cron store could not be read"
+        out["mind"] = {"error": cron_error or "the core's cron store could not be read"}
     else:
         out["jobs"] = listed
+        out["mind"] = mind_days(since, now, core_runs, cron_names)
     out["audience"] = audience()
     if not out["audience"]:
         out["audience_unread"] = NO_AUDIENCE

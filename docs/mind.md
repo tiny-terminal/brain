@@ -234,6 +234,13 @@ broker gives it one read-only view of them, `bin/teeny pulse`
   (`brain/cron.toml`) or pinned, its last status and time, its runs and
   failures in the window, and when its newest five failures were, in UTC
   (`last_failures`; for the tick's beats `last_beat_failures`).
+- **`mind`**: per-day counts of the mind's own cron wakes over the same
+  window, from the runs the pulse already reads. Every UTC day from `since`
+  through `at` appears with `runs`, `ok`, `error` and `other`, including
+  zero-run days; `quiet_days` are those with fewer than 3 ok runs. `jobs`
+  names the mind jobs seen and `skipped_runs` counts mind runs without a
+  usable finish time. A failed cron-store read gives `mind.error` instead
+  and leaves the rest of the pulse and its exit code unchanged.
 - **`outcomes`**: what became of what the scripts made, the same reading
   `bin/evolve` proposes from (`bin/lib/evolve_evidence.py`): which posts
   drew people and which drew nobody, followers, held drafts by reason,
