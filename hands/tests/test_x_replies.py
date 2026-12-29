@@ -777,6 +777,26 @@ class FreshAndSilenceRules(ReplyRules):
             self.conn, {"id": "500", "author_username": "", "conversation_id": "100", "in_reply_to": "99",
                         "seen_at": NOW - 200 * 60}), "stale_thread")
 
+        # Stale-thread boundary pins: > STALE_NEWEST_AGE_MIN (180) and > STALE_ROOT_AGE_MIN (1440)
+        self.mention(600, "exact 1440 root", who="rooter", conv="600", status="skipped", at=NOW - 1440 * 60,
+                     posted=NOW - 1440 * 60)
+        self.mention(601, "old 1441 root", who="rooter", conv="601", status="skipped", at=NOW - 1441 * 60,
+                     posted=NOW - 1441 * 60)
+        self.mention(602, "young 1439 root", who="rooter", conv="602", status="skipped", at=NOW - 1439 * 60,
+                     posted=NOW - 1439 * 60)
+        self.assertIsNone(x_replies.skip_reason(
+            self.conn, {"id": "610", "author_username": "alice", "conversation_id": "601", "in_reply_to": "99",
+                        "created_at": NOW - 180 * 60}))
+        self.assertEqual(x_replies.skip_reason(
+            self.conn, {"id": "611", "author_username": "alice", "conversation_id": "601", "in_reply_to": "99",
+                        "created_at": NOW - 181 * 60}), "stale_thread")
+        self.assertIsNone(x_replies.skip_reason(
+            self.conn, {"id": "612", "author_username": "alice", "conversation_id": "600", "in_reply_to": "99",
+                        "created_at": NOW - 181 * 60}))
+        self.assertIsNone(x_replies.skip_reason(
+            self.conn, {"id": "613", "author_username": "alice", "conversation_id": "602", "in_reply_to": "99",
+                        "created_at": NOW - 200 * 60}))
+
         self.sent(210, 910, NOW - 2 * 86400, who="bob", conv="210")
         self.mention(211, "@tinyterminal_ yep", who="bob", conv=None, status="replied", in_reply_to="910",
                      at=NOW - 60, posted=NOW - 60)
