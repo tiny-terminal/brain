@@ -750,11 +750,101 @@ class PostQueueStatusTest(unittest.TestCase):
             self.assertIs(post_queue.ref_resolves("notes/file_trailing_dot.md", str(self.home)), False)
             self.assertIs(post_queue.ref_resolves("notes/dir_trailing_slash/ok.md", str(self.home)), True)
 
-        # Also exercise _split_symlink_target directly so detour detection is
-        # tested even on environments without symlink creation privileges.
+        # Also exercise _split_symlink_target directly so detour detection and
+        # home-root absolute symlinks are tested without symlink privileges.
         home_real = os.path.realpath(str(self.home))
         self.assertIsNone(post_queue._split_symlink_target(str(outside_dir / "back"), home_real))
         self.assertEqual(post_queue._split_symlink_target("../../outside/back", home_real), ("rel", ["..", "..", "outside", "back"], False))
+        self.assertEqual(post_queue._split_symlink_target(home_real, home_real), ("abs", [], True))
+
+        # Absolute symlink equal to home_real: alias/x.md resolves True while bare alias is False.
+        (self.home / "x.md").write_text("root draft\n", encoding="utf-8")
+        home_alias = self.home / "home_alias"
+        try:
+            home_alias.symlink_to(home_real, target_is_directory=True)
+        except OSError:
+            pass
+        else:
+            self.assertIs(post_queue.ref_resolves("home_alias/x.md", str(self.home)), True)
+            self.assertIs(post_queue.ref_resolves("home_alias", str(self.home)), False)
+
+    def test_ref_resolves_descriptor_branch_handles_in_home_and_rejects_outside_swap(self):
+        # Exercise the dir_fd + O_NOFOLLOW + os.stat(follow_symlinks=False) branch
+        # explicitly on every platform, verifying containment and FD cleanup.
+        import stat as _stat
+
+        home_real = "/fake/home"
+        next_fd = 100
+        open_fds: dict[int, str] = {}
+        closed_fds: list[int] = []
+        stat_calls: list[tuple[str, int | None, bool]] = []
+
+        # Virtual tree:
+        #   /fake/home/notes/draft.md          -> regular file
+        #   /fake/home/x.md                    -> regular file
+        #   /fake/home/alias                   -> symlink to "/fake/home"
+        #   /fake/home/swapped                 -> symlink to "/outside/dir"
+        dirs = {"/fake/home", "/fake/home/notes"}
+        files = {"/fake/home/notes/draft.md", "/fake/home/x.md"}
+        links = {"/fake/home/alias": "/fake/home", "/fake/home/swapped": "/outside/dir"}
+
+        def resolve_name(part, dir_fd):
+            if dir_fd is None:
+                return part
+            return open_fds[dir_fd].rstrip("/") + "/" + part
+
+        def fake_open(path, flags, mode=0o777, *, dir_fd=None):
+            nonlocal next_fd
+            full = resolve_name(path, dir_fd)
+            if full in links and (flags & 0x20000):  # O_NOFOLLOW
+                raise OSError("ELOOP")
+            if full not in dirs:
+                raise OSError("ENOTDIR or ENOENT")
+            fd = next_fd
+            next_fd += 1
+            open_fds[fd] = full
+            return fd
+
+        def fake_close(fd):
+            open_fds.pop(fd)
+            closed_fds.append(fd)
+
+        def fake_stat(path, *, dir_fd=None, follow_symlinks=True):
+            stat_calls.append((path, dir_fd, follow_symlinks))
+            full = resolve_name(path, dir_fd)
+            if full in links and not follow_symlinks:
+                return mock.Mock(st_mode=_stat.S_IFLNK | 0o777)
+            if full in files:
+                return mock.Mock(st_mode=_stat.S_IFREG | 0o644)
+            if full in dirs:
+                return mock.Mock(st_mode=_stat.S_IFDIR | 0o755)
+            raise FileNotFoundError(full)
+
+        def fake_readlink(path, *, dir_fd=None):
+            full = resolve_name(path, dir_fd)
+            if full not in links:
+                raise OSError("EINVAL")
+            return links[full]
+
+        with mock.patch.object(post_queue.os, "altsep", None), \
+                mock.patch.object(post_queue.os, "sep", "/"), \
+                mock.patch.object(post_queue.os, "name", "posix"), \
+                mock.patch.object(post_queue.os.path, "realpath", return_value=home_real), \
+                mock.patch.object(post_queue.os, "O_NOFOLLOW", 0x20000, create=True), \
+                mock.patch.object(post_queue.os, "O_DIRECTORY", 0x10000, create=True), \
+                mock.patch.object(post_queue.os, "open", fake_open), \
+                mock.patch.object(post_queue.os, "close", fake_close), \
+                mock.patch.object(post_queue.os, "stat", fake_stat), \
+                mock.patch.object(post_queue.os, "readlink", fake_readlink), \
+                mock.patch.object(post_queue.os, "supports_dir_fd", {fake_open, fake_stat, fake_readlink}), \
+                mock.patch.object(post_queue.os, "supports_follow_symlinks", {fake_stat}):
+            self.assertIs(post_queue.ref_resolves("notes/draft.md", home_real), True)
+            self.assertIs(post_queue.ref_resolves("alias/x.md", home_real), True)
+            self.assertIs(post_queue.ref_resolves("alias", home_real), False)
+            self.assertIs(post_queue.ref_resolves("swapped/secret.md", home_real), False)
+        self.assertEqual(open_fds, {})
+        self.assertTrue(all(follow is False and dfd is not None for _, dfd, follow in stat_calls))
+        self.assertGreaterEqual(len(stat_calls), 3)
 
     def test_missing_queue_file_reports_missing_and_empty_queue_omits_missing_flag(self):
         self.assertFalse(self.queue.exists())

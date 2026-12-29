@@ -176,10 +176,16 @@ def _split_symlink_target(target, home_real):
         h_norm = _normalize_seps(home_real).rstrip("/")
         prefix = h_norm + "/"
         if os.name == "nt":
-            if not os.path.normcase(t_norm).startswith(os.path.normcase(prefix)):
+            t_cmp, h_cmp, p_cmp = os.path.normcase(t_norm), os.path.normcase(h_norm), os.path.normcase(prefix)
+            if t_cmp == h_cmp:
+                return ("abs", [], True)
+            if not t_cmp.startswith(p_cmp):
                 return None
-        elif not t_norm.startswith(prefix):
-            return None
+        else:
+            if t_norm == h_norm:
+                return ("abs", [], True)
+            if not t_norm.startswith(prefix):
+                return None
         rel_suffix = t_norm[len(prefix):]
         segs = [part for part in rel_suffix.split("/") if part and part != "."]
         return ("abs", segs, trailing_dir)
@@ -212,7 +218,8 @@ def ref_resolves(ref, home_dir):
         use_dir_fd = (
             hasattr(os, "O_NOFOLLOW")
             and os.open in os.supports_dir_fd
-            and os.lstat in os.supports_dir_fd
+            and os.stat in os.supports_dir_fd
+            and os.stat in os.supports_follow_symlinks
             and os.readlink in os.supports_dir_fd
         )
         if use_dir_fd:
@@ -235,7 +242,7 @@ def ref_resolves(ref, home_dir):
                         try:
                             next_fd = os.open(part, nofollow_dir_flags, dir_fd=dir_fds[-1])
                         except OSError:
-                            st = os.lstat(part, dir_fd=dir_fds[-1])
+                            st = os.stat(part, dir_fd=dir_fds[-1], follow_symlinks=False)
                             if not stat.S_ISLNK(st.st_mode) or symlinks_left <= 0:
                                 return False
                             symlinks_left -= 1
@@ -250,7 +257,7 @@ def ref_resolves(ref, home_dir):
                         else:
                             dir_fds.append(next_fd)
                     else:
-                        st = os.lstat(part, dir_fd=dir_fds[-1])
+                        st = os.stat(part, dir_fd=dir_fds[-1], follow_symlinks=False)
                         if stat.S_ISLNK(st.st_mode):
                             if symlinks_left <= 0:
                                 return False
