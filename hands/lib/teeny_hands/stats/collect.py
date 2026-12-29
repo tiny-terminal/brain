@@ -25,6 +25,7 @@ day's value rather than adding a row.
 
 from __future__ import annotations
 
+import math
 import sqlite3
 import sys
 from datetime import datetime, timedelta, timezone
@@ -57,7 +58,8 @@ def today() -> str:
 def _number(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value)
+    out = float(value)
+    return out if math.isfinite(out) else None
 
 
 def _pick(raw: Mapping[str, Any], names: Mapping[str, str]) -> dict[str, float]:
@@ -124,15 +126,22 @@ def reddit_metrics() -> dict[str, float] | None:
     never here."""
     from ..reddit import rules
 
-    conn = rules.db()
     try:
-        row = conn.execute("SELECT karma_post, karma_comment FROM reddit_account ORDER BY checked_at DESC LIMIT 1"
-                           ).fetchone()
-    finally:
-        conn.close()
+        conn = rules.db()
+        try:
+            row = conn.execute("SELECT karma_post, karma_comment FROM reddit_account ORDER BY checked_at DESC LIMIT 1"
+                               ).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        raise hand.HandError(f"the Reddit ledger could not be read: {exc}") from None
     if row is None or (row["karma_post"] is None and row["karma_comment"] is None):
         return None
-    post, comment = float(row["karma_post"] or 0), float(row["karma_comment"] or 0)
+    raw_post = 0 if row["karma_post"] is None else row["karma_post"]
+    raw_comment = 0 if row["karma_comment"] is None else row["karma_comment"]
+    post, comment = _number(raw_post), _number(raw_comment)
+    if post is None or comment is None or not math.isfinite(post + comment):
+        raise hand.HandError("the Reddit ledger holds a non-numeric karma value")
     return {"karma": post + comment, "karma_post": post, "karma_comment": comment}
 
 
@@ -149,7 +158,11 @@ def github_metrics() -> dict[str, float]:
     for page in range(1, 11):
         repos = gh.call("GET", f"/users/{urllib.parse.quote(login, safe='')}/repos", [("type", "owner"), ("per_page", "100"), ("page", str(page))])
         repos = repos if isinstance(repos, list) else []
-        stars += sum(int(r.get("stargazers_count") or 0) for r in repos if isinstance(r, Mapping) and not r.get("fork"))
+        for r in repos:
+            if isinstance(r, Mapping) and not r.get("fork"):
+                sc = _number(r.get("stargazers_count", 0) if r.get("stargazers_count") is not None else 0)
+                if sc is not None and sc >= 0:
+                    stars += int(sc)
         if len(repos) < 100:
             break
     out["stars"] = float(stars)
@@ -215,22 +228,40 @@ def _latest(conn: sqlite3.Connection) -> list[sqlite3.Row]:
 
 
 def _value(value: float) -> int | float:
-    return int(value) if float(value).is_integer() else value
+    val = float(value)
+    if not math.isfinite(val):
+        raise hand.HandError("stats row value is not finite")
+    return int(val) if val.is_integer() else val
 
 
 def report(days: int) -> Json:
+    if isinstance(days, bool) or not isinstance(days, int) or days < 0:
+        raise hand.HandError("days must be a non-negative integer")
+    if days > 365_000:
+        raise hand.HandError("days is out of range")
+    delta_window = timedelta(days=days)
     conn = db()
     try:
         metrics = []
         for row in _latest(conn):
-            cutoff = (datetime.strptime(row["date"], "%Y-%m-%d") - timedelta(days=days)).strftime("%Y-%m-%d")
+            try:
+                row_day = datetime.strptime(row["date"], "%Y-%m-%d")
+                try:
+                    cutoff = (row_day - delta_window).strftime("%Y-%m-%d")
+                except OverflowError:
+                    cutoff = "0001-01-01"
+                cur_val = _value(row["value"])
+            except (TypeError, ValueError, OverflowError, hand.HandError):
+                continue
             before = conn.execute(
                 "SELECT value, date FROM stats WHERE source = ? AND metric = ? AND date <= ? ORDER BY date DESC LIMIT 1",
                 (row["source"], row["metric"], cutoff),
             ).fetchone()
-            item: Json = {"source": row["source"], "metric": row["metric"], "value": _value(row["value"]), "date": row["date"]}
-            if before is not None:
-                item.update({"was": _value(before["value"]), "since": before["date"], "delta": _value(row["value"] - before["value"])})
+            item: Json = {"source": row["source"], "metric": row["metric"], "value": cur_val, "date": row["date"]}
+            if before is not None and _number(before["value"]) is not None:
+                diff = float(row["value"]) - float(before["value"])
+                if math.isfinite(diff):
+                    item.update({"was": _value(before["value"]), "since": before["date"], "delta": _value(diff)})
             metrics.append(item)
         recorded = conn.execute("SELECT count(DISTINCT date) AS n, min(date) AS first FROM stats").fetchone()
     finally:
