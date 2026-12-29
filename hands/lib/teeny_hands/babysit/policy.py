@@ -84,11 +84,14 @@ def repos() -> tuple[str, ...]:
     never merges anywhere Teeny does not own."""
     raw = hand.setting("BABYSIT_REPOS")
     values = DEFAULT_REPOS if raw is None else tuple(v.strip() for v in raw.split(",") if v.strip())
+    seen: set[str] = set()
     out = []
     for value in values:
         owner, name = split_repo(value)
-        if owner.lower() == user().lower():
-            out.append(f"{owner}/{name}")
+        full = f"{owner}/{name}"
+        if owner.lower() == user().lower() and full.lower() not in seen:
+            seen.add(full.lower())
+            out.append(full)
     return tuple(out)
 
 
@@ -104,9 +107,12 @@ def watched(repo: str) -> tuple[str, str, str]:
 def tier(login: str | None, permission: Any = None) -> str:
     """Where `login` stands. `permission` is a callable login -> GitHub role,
     asked only for a login no setting names."""
-    if not login:
+    if not isinstance(login, str):
         return STRANGER
-    low = login.lower()
+    clean = login.strip()
+    if not clean:
+        return STRANGER
+    low = clean.lower()
     if low in operators():
         return OPERATOR
     if low == user().lower():
@@ -115,7 +121,7 @@ def tier(login: str | None, permission: Any = None) -> str:
         return STRANGER
     if low in maintainers():
         return MAINTAINER
-    if permission is not None and permission(login) in WRITE_ROLES:
+    if permission is not None and permission(clean) in WRITE_ROLES:
         return MAINTAINER
     return STRANGER
 
@@ -212,7 +218,23 @@ def sitter_on() -> bool:
 
 
 #: What Python would import as a module.
-_IMPORTABLE = re.compile(r"\.(?:py|pyc|pyd|so|pth)$")
+_IMPORTABLE = re.compile(r"\.(?:py|pyc|pyd|so|pth)$", re.IGNORECASE)
+
+
+def _norm_parts(path: Any) -> list[str] | None:
+    if not isinstance(path, str) or not path or "\x00" in path or path.startswith("/"):
+        return None
+    out: list[str] = []
+    for part in path.split("/"):
+        if not part or part == ".":
+            continue
+        if part == "..":
+            if not out:
+                return None
+            out.pop()
+        else:
+            out.append(part)
+    return out or None
 
 
 def module_shadow(path: str) -> bool:
@@ -221,15 +243,18 @@ def module_shadow(path: str) -> bool:
     so `json.py` there is every hand's json, the guard's too), a compiled
     module under hands/ (Python takes it before the .py it stands beside), or
     a module at the top of the checkout (bin/'s inline Python runs there)."""
-    parts = path.split("/")
+    parts = _norm_parts(path)
+    if parts is None:
+        leaf = path.rsplit("/", 1)[-1] if isinstance(path, str) else ""
+        return bool(_IMPORTABLE.search(leaf))
     if parts[:2] == ["hands", "lib"] and parts[2:3] != ["teeny_hands"]:
         return True
     leaf = parts[-1]
     if not _IMPORTABLE.search(leaf):
         return False
-    if parts[0] == "hands" and not leaf.endswith(".py"):
+    if parts[0] == "hands" and not leaf.lower().endswith(".py"):
         return True
-    return len(parts) == 1 or (len(parts) == 2 and leaf.startswith("__init__."))
+    return len(parts) == 1 or (len(parts) == 2 and leaf.lower().startswith("__init__."))
 
 
 def is_teeny_branch(ref: Any) -> bool:
@@ -276,12 +301,16 @@ PROMPT_SURFACE = ("brain/**", "evals/**", "DIRECTIVE.md")
 def _match(path: str, pattern: str) -> bool:
     """`dir/**` is the directory and everything under it; `**/name` is a
     file of that name (a glob) anywhere; anything else is the exact path."""
+    parts = _norm_parts(path)
+    if parts is None:
+        return False
+    norm = "/".join(parts)
     if pattern.endswith("/**"):
         stem = pattern[:-3]
-        return path == stem or path.startswith(stem + "/")
+        return norm == stem or norm.startswith(stem + "/")
     if pattern.startswith("**/"):
-        return fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], pattern[3:])
-    return path == pattern
+        return fnmatch.fnmatchcase(parts[-1], pattern[3:])
+    return norm == pattern
 
 
 def sensitive(path: str) -> str | None:
@@ -374,12 +403,19 @@ DIARY_DATA = (
 DIARY_VERIFIER = (re.compile(r"verify\.py"), re.compile(r"\.github/.+"))
 
 
+def _is_own_repo(repo: Any, target: str) -> bool:
+    if not isinstance(repo, str) or repo.count("/") != 1:
+        return False
+    owner, name = repo.split("/", 1)
+    return owner.lower() == user().lower() and name.lower() == target
+
+
 def is_diary(repo: str) -> bool:
-    return repo.lower().endswith("/diary")
+    return _is_own_repo(repo, "diary")
 
 
 def is_brain(repo: str) -> bool:
-    return repo.lower().endswith("/brain")
+    return _is_own_repo(repo, "brain")
 
 
 def any_match(path: str, patterns: tuple[re.Pattern[str], ...]) -> bool:
