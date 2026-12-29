@@ -513,3 +513,12 @@ catch_up = true
 schedule = "30 9 * * *"
 tz = "UTC"
 command = "bin/box originals-count days=7 until=yesterday log"
+
+# Daily mind build wake (10:00 UTC, away from the 13:00Z gm and 17:00Z catch-up):
+# takes the oldest claimable non-frozen evolve:cycle ask and opens a pull request
+# for it (receipt id teeny.mind.build, counted under pulse's MIND_WAKES).
+[jobs."mind.build"]
+schedule = "0 10 * * *"
+tz = "UTC"
+agent = "mind"
+prompt = "Build one cycle ask today. List open issues on tiny-terminal/brain labelled evolve:cycle, drop any labelled evolve:frozen, any with an assignee and any with an open pull request, and take the lowest number left. Open a pull request for it on a branch named teeny/mind-cycle-<issue>, or, if it cannot be done in this session, push what you have as a draft and comment on the issue what is left. If none is left, end the wake with the line: no claimable ask."

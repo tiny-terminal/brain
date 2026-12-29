@@ -409,6 +409,15 @@ The mind can also schedule itself in the repository: a job in
 `brain/cron.toml` with `agent = "mind"` and a `prompt` is a wake that
 survives a redeploy and that everyone can read.
 
+`[jobs."mind.build"]` (`teeny.mind.build`, under `pulse`'s `MIND_WAKES`
+prefix `teeny.mind.`) runs daily at `0 10 * * *` UTC, away from the `13:00Z`
+gm and `17:00Z` catch-up, to build the oldest **claimable** cycle ask (an
+open issue on `tiny-terminal/brain` carrying `evolve:cycle`, without
+`evolve:frozen`, with no assignee and no open pull request linked to it;
+oldest means lowest issue number). Its prompt is:
+
+> Build one cycle ask today. List open issues on tiny-terminal/brain labelled evolve:cycle, drop any labelled evolve:frozen, any with an assignee and any with an open pull request, and take the lowest number left. Open a pull request for it on a branch named teeny/mind-cycle-<issue>, or, if it cannot be done in this session, push what you have as a draft and comment on the issue what is left. If none is left, end the wake with the line: no claimable ask.
+
 ### Keys it never holds
 
 A service Teeny already has a key for usually has more endpoints than its

@@ -416,7 +416,9 @@ def _jobs(path: Path, default_tz: str, pinned: bool, brain: Path | None = None, 
     out = []
     for name, job in sorted((doc.get("jobs") or {}).items()):
         where = f"{path}: jobs.{name}"
-        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
+        valid_name = bool(re.fullmatch(r"[a-z0-9][a-z0-9-]*", name)
+                          or (job.get("agent") == "mind" and re.fullmatch(r"mind\.[a-z0-9][a-z0-9-]*", name)))
+        if not valid_name:
             raise PolicyError(f"{where}: name must be lowercase letters, digits and dashes")
         extra = set(job) - {"schedule", "command", "agent", "prompt", "tz", "enabled", "catch_up", "catch_up_hours",
                            "make_up_hours", "switch"}

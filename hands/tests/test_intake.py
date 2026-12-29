@@ -190,7 +190,7 @@ class IntakeTest(unittest.TestCase):
         self.assertEqual(gap, 150)
         self.assertLess(gap, 5 * 60)
         self.assertEqual(load("evening")["inputs"][0]["argv"], load("gm-catchup")["inputs"][0]["argv"])
-        self.assertNotIn(evening["command"], [j["command"] for n, j in jobs.items() if n != "evening"])
+        self.assertNotIn(evening["command"], [j.get("command") for n, j in jobs.items() if n != "evening"])
         book = load("evening")
         self.assertEqual((book["output"], book["max_per_day"]), ("post", 1))
         self.assertEqual([i["name"] for i in book["inputs"]][0], "slot")
