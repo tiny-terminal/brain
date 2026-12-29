@@ -223,7 +223,10 @@ def ref_resolves(ref, home_dir):
             and os.readlink in os.supports_dir_fd
         )
         if use_dir_fd:
-            open_dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+            # Prefer search-only descriptors (O_PATH on Linux, O_SEARCH on BSD)
+            # so execute-only (0111) directories still resolve without O_RDONLY.
+            dir_base_flag = getattr(os, "O_PATH", getattr(os, "O_SEARCH", os.O_RDONLY))
+            open_dir_flags = dir_base_flag | getattr(os, "O_DIRECTORY", 0)
             nofollow_dir_flags = open_dir_flags | os.O_NOFOLLOW
             dir_fds = [os.open(home_real, open_dir_flags)]
             try:
@@ -314,7 +317,10 @@ def ref_resolves(ref, home_dir):
                     return False
                 rel_stack.append(part)
             else:
-                return stat.S_ISREG(st.st_mode)
+                if not stat.S_ISREG(st.st_mode):
+                    return False
+                final_real = os.path.realpath(cur)
+                return os.path.commonpath([home_real, final_real]) == home_real and final_real != home_real
         return False
     except (OSError, ValueError):
         return False

@@ -769,24 +769,51 @@ class PostQueueStatusTest(unittest.TestCase):
             self.assertIs(post_queue.ref_resolves("home_alias", str(self.home)), False)
 
     def test_ref_resolves_descriptor_branch_handles_in_home_and_rejects_outside_swap(self):
-        # Exercise the dir_fd + O_NOFOLLOW + os.stat(follow_symlinks=False) branch
-        # explicitly on every platform, verifying containment and FD cleanup.
+        # Exercise the dir_fd + O_PATH + O_NOFOLLOW + os.stat(follow_symlinks=False)
+        # branch explicitly on every platform, verifying O_NOFOLLOW enforcement,
+        # search-only (0111) directories, pinned dir_fds, and zero FD leaks.
         import stat as _stat
+
+        O_DIRECTORY = 0x10000
+        O_NOFOLLOW = 0x20000
+        O_PATH = 0x200000
 
         home_real = "/fake/home"
         next_fd = 100
         open_fds: dict[int, str] = {}
-        closed_fds: list[int] = []
+        open_flags_seen: list[tuple[str, int]] = []
         stat_calls: list[tuple[str, int | None, bool]] = []
 
         # Virtual tree:
         #   /fake/home/notes/draft.md          -> regular file
+        #   /fake/home/notes/deep/ok.md        -> regular file (deep dir stays in-home)
+        #   /fake/home/notes/bad_deep          -> symlink to "/outside/dir"
+        #   /fake/home/search_only/draft.md    -> regular file under 0111 search-only dir
         #   /fake/home/x.md                    -> regular file
         #   /fake/home/alias                   -> symlink to "/fake/home"
         #   /fake/home/swapped                 -> symlink to "/outside/dir"
-        dirs = {"/fake/home", "/fake/home/notes"}
-        files = {"/fake/home/notes/draft.md", "/fake/home/x.md"}
-        links = {"/fake/home/alias": "/fake/home", "/fake/home/swapped": "/outside/dir"}
+        #   /outside/dir/secret.md             -> outside regular file (reachable if O_NOFOLLOW dropped!)
+        dirs = {
+            "/fake/home",
+            "/fake/home/notes",
+            "/fake/home/notes/deep",
+            "/fake/home/search_only",
+            "/outside/dir",
+        }
+        search_only_dirs = {"/fake/home/search_only"}
+        files = {
+            "/fake/home/notes/draft.md",
+            "/fake/home/notes/deep/ok.md",
+            "/fake/home/search_only/draft.md",
+            "/fake/home/x.md",
+            "/outside/dir/secret.md",
+        }
+        links = {
+            "/fake/home/alias": "/fake/home",
+            "/fake/home/swapped": "/outside/dir",
+            "/fake/home/notes/bad_deep": "/outside/dir",
+        }
+        swap_notes_on_open = False
 
         def resolve_name(part, dir_fd):
             if dir_fd is None:
@@ -796,18 +823,28 @@ class PostQueueStatusTest(unittest.TestCase):
         def fake_open(path, flags, mode=0o777, *, dir_fd=None):
             nonlocal next_fd
             full = resolve_name(path, dir_fd)
-            if full in links and (flags & 0x20000):  # O_NOFOLLOW
-                raise OSError("ELOOP")
+            open_flags_seen.append((full, flags))
+            if full in links:
+                if flags & O_NOFOLLOW:
+                    raise OSError("ELOOP")
+                # Without O_NOFOLLOW, opening follows the symlink so dropping
+                # O_NOFOLLOW makes swapped/secret.md resolve True and fails the test.
+                full = links[full]
+            if full in search_only_dirs and not (flags & O_PATH):
+                raise PermissionError("EACCES: search-only directory requires O_PATH")
             if full not in dirs:
                 raise OSError("ENOTDIR or ENOENT")
             fd = next_fd
             next_fd += 1
             open_fds[fd] = full
+            if swap_notes_on_open and full == "/fake/home/notes":
+                # Simulate replacing /fake/home/notes with an outside symlink AFTER
+                # the descriptor is opened: the held dir_fd stays pinned to the real dir.
+                links["/fake/home/notes"] = "/outside/dir"
             return fd
 
         def fake_close(fd):
             open_fds.pop(fd)
-            closed_fds.append(fd)
 
         def fake_stat(path, *, dir_fd=None, follow_symlinks=True):
             stat_calls.append((path, dir_fd, follow_symlinks))
@@ -830,8 +867,9 @@ class PostQueueStatusTest(unittest.TestCase):
                 mock.patch.object(post_queue.os, "sep", "/"), \
                 mock.patch.object(post_queue.os, "name", "posix"), \
                 mock.patch.object(post_queue.os.path, "realpath", return_value=home_real), \
-                mock.patch.object(post_queue.os, "O_NOFOLLOW", 0x20000, create=True), \
-                mock.patch.object(post_queue.os, "O_DIRECTORY", 0x10000, create=True), \
+                mock.patch.object(post_queue.os, "O_PATH", O_PATH, create=True), \
+                mock.patch.object(post_queue.os, "O_NOFOLLOW", O_NOFOLLOW, create=True), \
+                mock.patch.object(post_queue.os, "O_DIRECTORY", O_DIRECTORY, create=True), \
                 mock.patch.object(post_queue.os, "open", fake_open), \
                 mock.patch.object(post_queue.os, "close", fake_close), \
                 mock.patch.object(post_queue.os, "stat", fake_stat), \
@@ -839,12 +877,31 @@ class PostQueueStatusTest(unittest.TestCase):
                 mock.patch.object(post_queue.os, "supports_dir_fd", {fake_open, fake_stat, fake_readlink}), \
                 mock.patch.object(post_queue.os, "supports_follow_symlinks", {fake_stat}):
             self.assertIs(post_queue.ref_resolves("notes/draft.md", home_real), True)
+            self.assertIs(post_queue.ref_resolves("search_only/draft.md", home_real), True)
             self.assertIs(post_queue.ref_resolves("alias/x.md", home_real), True)
             self.assertIs(post_queue.ref_resolves("alias", home_real), False)
             self.assertIs(post_queue.ref_resolves("swapped/secret.md", home_real), False)
+            # Mid-traversal swap of notes pathname after opening its dir_fd:
+            swap_notes_on_open = True
+            self.assertIs(post_queue.ref_resolves("notes/deep/ok.md", home_real), True)
+            links.pop("/fake/home/notes", None)
+            self.assertIs(post_queue.ref_resolves("notes/bad_deep/secret.md", home_real), False)
         self.assertEqual(open_fds, {})
+        self.assertTrue(all(flags & O_PATH for _, flags in open_flags_seen))
         self.assertTrue(all(follow is False and dfd is not None for _, dfd, follow in stat_calls))
-        self.assertGreaterEqual(len(stat_calls), 3)
+        self.assertGreaterEqual(len(stat_calls), 5)
+
+        # Real POSIX search-only (0111) directory test when running on POSIX.
+        if os.name == "posix":
+            so_dir = self.home / "notes" / "exec_only"
+            so_dir.mkdir(exist_ok=True)
+            so_file = so_dir / "draft.md"
+            so_file.write_text("ok\n", encoding="utf-8")
+            so_dir.chmod(0o111)
+            try:
+                self.assertIs(post_queue.ref_resolves("notes/exec_only/draft.md", str(self.home)), True)
+            finally:
+                so_dir.chmod(0o755)
 
     def test_missing_queue_file_reports_missing_and_empty_queue_omits_missing_flag(self):
         self.assertFalse(self.queue.exists())
