@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS x_mentions (
     updated_at      REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS x_mentions_status ON x_mentions (status, seen_at);
+CREATE INDEX IF NOT EXISTS x_mentions_conversation ON x_mentions (conversation_id);
 """
 
 #: What X's webhook says about a mention's author, when the delivery carries

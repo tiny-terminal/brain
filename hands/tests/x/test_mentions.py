@@ -383,3 +383,21 @@ class ReplyableTest(IngestBase):
                          " VALUES (?, 'u', 'ana', 'c', 'nice one', ?, 'offered', 1, 1)", (mention_id, json.dumps(post)))
         self.assertEqual(mentions.skip_unreplyable(), {"skipped": 1})
         self.assertEqual(self.statuses(), {"1": "offered", "2": "offered", "3": "skipped"})
+
+    def test_legacy_schema_migration_adds_conversation_index_and_keeps_rows(self):
+        conn = mentions._db()
+        conn.execute("DROP INDEX IF EXISTS x_mentions_conversation")
+        conn.execute("INSERT INTO x_mentions (id, author_id, author_username, conversation_id, text, post, status, seen_at, updated_at)"
+                     " VALUES ('legacy-1', 'u', 'ana', 'conv-legacy', '@tinyterminal_ hi', '{}', 'offered', 1, 1)")
+        conn.commit()
+        conn.close()
+
+        migrated = mentions._db()
+        idx = migrated.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'x_mentions_conversation'"
+        ).fetchone()
+        self.assertIsNotNone(idx)
+        row = migrated.execute(
+            "SELECT id, conversation_id, status FROM x_mentions WHERE id = 'legacy-1'"
+        ).fetchone()
+        self.assertEqual(tuple(row), ("legacy-1", "conv-legacy", "offered"))

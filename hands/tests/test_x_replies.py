@@ -6,6 +6,8 @@ The case behind it, 2026-11-28: the mind answered "why do you always call me
 Ricky, Teeny ? it's Tri…" from a 90-character excerpt, without the rest of
 the sentence or the reply it had sent the same person the day before."""
 
+import contextlib
+import io
 import json
 import os
 import sys
@@ -681,6 +683,169 @@ class ReplyRules(Scratch):
             x_replies.answer = real
         self.assertEqual(turns, ["201"], "no turn, so no model call, for the cold account")
         self.assertEqual([(s["id"], s["why"].split(":")[0]) for s in out["skipped"]], [("101", "cold-account")])
+
+
+class FreshAndSilenceRules(ReplyRules):
+    """#4647: stale_thread and owed_silence conversation skip rules."""
+
+    def test_stale_their_thread_returns_stale_thread(self):
+        self.mention(100, "old topic", who="rooter", conv="100", status="skipped", at=NOW - 25 * 3600,
+                     posted=NOW - 25 * 3600)
+        self.mention(101, "@tinyterminal_ thoughts?", who="alice", conv="100", at=NOW - 200 * 60, in_reply_to="99",
+                     posted=NOW - 200 * 60)
+        self.assertEqual(x_replies.waiting(limit=5), [])
+        self.assertEqual(self.marks, [("101", "skipped", "stale_thread")])
+
+    def test_recent_activity_in_old_thread_is_allowed(self):
+        self.mention(100, "old topic", who="rooter", conv="100", status="skipped", at=NOW - 25 * 3600,
+                     posted=NOW - 25 * 3600)
+        self.mention(101, "@tinyterminal_ thoughts?", who="alice", conv="100", at=NOW - 40 * 60, in_reply_to="99",
+                     posted=NOW - 40 * 60)
+        self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["101"])
+        self.assertEqual(self.marks, [])
+
+    def test_owed_silence_in_their_thread_and_own_thread(self):
+        self.sent(201, 901, NOW - 2 * 86400, who="bob", conv="200")
+        self.mention(202, "@tinyterminal_ bumping another branch", who="bob", conv="200", at=NOW - 60, in_reply_to="199",
+                     posted=NOW - 60)
+        self.assertEqual(x_replies.waiting(limit=5), [])
+        self.assertEqual(self.marks, [("202", "skipped", "owed_silence")])
+
+        self.marks.clear()
+        self.conn.execute("UPDATE x_mentions SET status = 'skipped' WHERE id = '202'")
+        self.conn.execute("INSERT INTO x_posts (id, kind, text, created_at) VALUES ('300', 'post', 'gm', ?)", (NOW - 3600,))
+        self.mention(301, "@tinyterminal_ hey", who="carol", conv="300", status="replied", at=NOW - 2400, in_reply_to="300",
+                     posted=NOW - 2400)
+        self.own_reply(902, 301, "hi carol", at=NOW - 1800)
+        self.conn.execute("INSERT INTO x_replies (in_reply_to, claimed_at, reply_id, replied_at) VALUES ('301', ?, '902', ?)",
+                          (NOW - 1800, NOW - 1800))
+        self.mention(302, "@tinyterminal_ btw under root again", who="carol", conv="300", at=NOW - 60, in_reply_to="300",
+                     posted=NOW - 60)
+        self.assertEqual(x_replies.waiting(limit=5), [])
+        self.assertEqual(self.marks, [("302", "skipped", "owed_silence")])
+
+    def test_direct_answer_to_latest_reply_or_subsequent_post_clears_owed_silence(self):
+        self.sent(201, 901, NOW - 2 * 86400, who="bob", conv="200")
+        self.mention(202, "@tinyterminal_ fair point", who="bob", conv="200", at=NOW - 60, in_reply_to="901",
+                     posted=NOW - 60)
+        self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["202"])
+        self.conn.execute("UPDATE x_mentions SET status = 'skipped' WHERE id = '202'")
+
+        # An earlier post by the author before Teeny's reply does not clear owed_silence.
+        self.mention(400, "earlier thought", who="dave", conv="400", status="skipped", at=NOW - 3 * 86400,
+                     in_reply_to="399", posted=NOW - 3 * 86400)
+        self.sent(401, 941, NOW - 2 * 86400, who="dave", conv="400")
+        self.mention(402, "@tinyterminal_ picking this back up", who="dave", conv="400", at=NOW - 60,
+                     in_reply_to="399", posted=NOW - 60)
+        self.assertEqual(x_replies.waiting(limit=5), [])
+        self.assertEqual(self.marks, [("402", "skipped", "owed_silence")])
+        self.marks.clear()
+        self.conn.execute("UPDATE x_mentions SET status = 'skipped' WHERE id = '402'")
+
+        # A subsequent same-conversation post by the author after Teeny's reply clears owed_silence
+        # even when it does not directly reply to Teeny's reply id.
+        self.sent(501, 951, NOW - 2 * 86400, who="erin", conv="500")
+        self.mention(502, "actually another detail on this thread", who="erin", conv="500", status="skipped",
+                     at=NOW - 3600, in_reply_to="499", posted=NOW - 3600)
+        self.mention(503, "@tinyterminal_ thoughts on that update?", who="erin", conv="500", at=NOW - 60,
+                     in_reply_to="499", posted=NOW - 60)
+        self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["503"])
+        self.assertEqual(self.marks, [])
+
+    def test_existing_caps_precede_stale_and_owed_silence(self):
+        self.sent(51, 951, NOW - 600, who="busy", conv="50")
+        self.mention(100, "old topic", who="rooter", conv="100", status="skipped", at=NOW - 25 * 3600,
+                     posted=NOW - 25 * 3600)
+        self.mention(101, "@tinyterminal_ thoughts?", who="busy", conv="100", at=NOW - 200 * 60, in_reply_to="99",
+                     posted=NOW - 200 * 60)
+        self.assertEqual(x_replies.waiting(limit=5), [])
+        self.assertTrue(self.marks[0][2].startswith("daily-per-account:"), self.marks)
+
+    def test_waiting_records_stale_thread_and_owed_silence_counts_in_runs_log(self):
+        self.mention(100, "old topic", who="rooter", conv="100", status="skipped", at=NOW - 25 * 3600,
+                     posted=NOW - 25 * 3600)
+        self.mention(101, "@tinyterminal_ stale", who="alice", conv="100", at=NOW - 200 * 60, in_reply_to="99",
+                     posted=NOW - 200 * 60)
+        self.sent(201, 901, NOW - 2 * 86400, who="bob", conv="200")
+        self.mention(202, "@tinyterminal_ silent", who="bob", conv="200", at=NOW - 60, in_reply_to="199",
+                     posted=NOW - 60)
+        self.mention(301, "@tinyterminal_ fresh", who="newcomer", conv="300", at=NOW - 60, in_reply_to="299",
+                     posted=NOW - 60)
+        real = x_replies.answer
+        x_replies.answer = lambda m: {"id": m["id"], "outcome": "replied"}
+        try:
+            out = x_replies.run()
+        finally:
+            x_replies.answer = real
+        self.assertEqual({(s["id"], s["why"]) for s in out["skipped"]}, {("101", "stale_thread"), ("202", "owed_silence")})
+
+    def test_unparseable_timestamps_missing_conversation_and_ledger_error_fall_back(self):
+        self.mention(100, "old topic", who="rooter", conv="100", status="skipped", at=NOW - 25 * 3600,
+                     posted=NOW - 25 * 3600)
+        self.mention(101, "garbled sibling", who="other", conv="100", status="skipped", at=NOW - 10)
+        self.conn.execute("UPDATE x_mentions SET created_at = 'not-a-timestamp' WHERE id = '101'")
+        self.mention(102, "@tinyterminal_ candidate", who="alice", conv="100", at=NOW - 200 * 60, in_reply_to="99",
+                     posted=NOW - 200 * 60)
+        self.assertEqual(x_replies.waiting(limit=5), [])
+        self.assertEqual(self.marks, [("102", "skipped", "stale_thread")])
+
+        self.marks.clear()
+        self.conn.execute("UPDATE x_mentions SET status = 'offered', created_at = 'not-a-timestamp' WHERE id = '102'")
+        self.conn.commit()
+        self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["102"])
+        self.conn.execute("UPDATE x_mentions SET status = 'skipped' WHERE id = '102'")
+
+        self.assertEqual(x_replies.skip_reason(
+            self.conn, {"id": "500", "author_username": "", "conversation_id": "100", "in_reply_to": "99",
+                        "seen_at": NOW - 200 * 60}), "stale_thread")
+
+        # Stale-thread boundary pins: > STALE_NEWEST_AGE_MIN (180) and > STALE_ROOT_AGE_MIN (1440)
+        self.mention(600, "exact 1440 root", who="rooter", conv="600", status="skipped", at=NOW - 1440 * 60,
+                     posted=NOW - 1440 * 60)
+        self.mention(601, "old 1441 root", who="rooter", conv="601", status="skipped", at=NOW - 1441 * 60,
+                     posted=NOW - 1441 * 60)
+        self.mention(602, "young 1439 root", who="rooter", conv="602", status="skipped", at=NOW - 1439 * 60,
+                     posted=NOW - 1439 * 60)
+        self.assertIsNone(x_replies.skip_reason(
+            self.conn, {"id": "610", "author_username": "alice", "conversation_id": "601", "in_reply_to": "99",
+                        "created_at": NOW - 180 * 60}))
+        self.assertEqual(x_replies.skip_reason(
+            self.conn, {"id": "611", "author_username": "alice", "conversation_id": "601", "in_reply_to": "99",
+                        "created_at": NOW - 181 * 60}), "stale_thread")
+        self.assertIsNone(x_replies.skip_reason(
+            self.conn, {"id": "612", "author_username": "alice", "conversation_id": "600", "in_reply_to": "99",
+                        "created_at": NOW - 181 * 60}))
+        self.assertIsNone(x_replies.skip_reason(
+            self.conn, {"id": "613", "author_username": "alice", "conversation_id": "602", "in_reply_to": "99",
+                        "created_at": NOW - 200 * 60}))
+
+        self.sent(210, 910, NOW - 2 * 86400, who="bob", conv="210")
+        self.mention(211, "@tinyterminal_ yep", who="bob", conv=None, status="replied", in_reply_to="910",
+                     at=NOW - 60, posted=NOW - 60)
+        self.mention(212, "@tinyterminal_ follow-up", who="bob", conv="210", at=NOW - 10, in_reply_to="209",
+                     posted=NOW - 10)
+        self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["212"])
+
+        self.assertIsNone(x_replies.skip_reason(
+            self.conn, {"id": "501", "author_username": "alice", "conversation_id": None, "in_reply_to": "99",
+                        "seen_at": NOW - 200 * 60}))
+
+        class Broken:
+            def __init__(self):
+                self.queries = 0
+
+            def execute(self, sql, params=()):
+                self.queries += 1
+                raise RuntimeError("db error")
+
+        broken = Broken()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            res = x_replies.skip_reason(
+                broken, {"id": "502", "author_username": "alice", "conversation_id": "500", "seen_at": NOW - 200 * 60})
+        self.assertIsNone(res)
+        self.assertGreater(broken.queries, 0)
+        self.assertIn("conversation skip rules unavailable", err.getvalue())
 
 
 if __name__ == "__main__":
