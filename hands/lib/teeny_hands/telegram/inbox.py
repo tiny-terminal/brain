@@ -31,6 +31,7 @@ writes to those. Nothing here sends anything.
 
 from __future__ import annotations
 
+import math
 import re
 import sqlite3
 from typing import Any, Mapping
@@ -86,9 +87,23 @@ def _screen(text: str, context: Mapping[str, Any]) -> Any:
     return inbound(text, surface="telegram", context=dict(context))
 
 
+def _is_i64(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and -(1 << 63) <= value < (1 << 63)
+
+
+def _finite_ts(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        out = float(value)
+    except OverflowError:
+        return None
+    return out if math.isfinite(out) else None
+
+
 def _me(bot: client.Bot) -> Mapping[str, Any]:
     me = bot.call("getMe")
-    if not isinstance(me, Mapping) or not isinstance(me.get("id"), int):
+    if not isinstance(me, Mapping) or not _is_i64(me.get("id")):
         raise hand.HandError("Telegram's getMe answered something unreadable")
     return me
 
@@ -115,6 +130,16 @@ def ingest(limit: int = 100, bot: client.Bot | None = None) -> Mapping[str, Any]
     bot = bot or client.bot()
     with hand.lock("telegram-ingest", timeout=60):
         conn = db()
+        try:
+            return _ingest_with_conn(conn, limit, bot)
+        finally:
+            conn.close()
+
+
+def _ingest_with_conn(conn: sqlite3.Connection, limit: int, bot: client.Bot) -> Mapping[str, Any]:
+    from .. import stimuli
+
+    if True:
         row = conn.execute("SELECT offset FROM telegram_cursor WHERE name = 'updates'").fetchone()
         offset = row["offset"] if row else 0
         me = _me(bot)
@@ -127,7 +152,7 @@ def ingest(limit: int = 100, bot: client.Bot | None = None) -> Mapping[str, Any]
         newest = offset
         for update in updates:
             uid = update.get("update_id") if isinstance(update, Mapping) else None
-            if isinstance(uid, int):
+            if _is_i64(uid) and uid + 1 < (1 << 63):
                 newest = max(newest, uid + 1)
             message = update.get("message") if isinstance(update, Mapping) else None
             if not isinstance(message, Mapping) or not isinstance(message.get("chat"), Mapping):
@@ -135,15 +160,17 @@ def ingest(limit: int = 100, bot: client.Bot | None = None) -> Mapping[str, Any]
             text = message.get("text") or message.get("caption")
             if not isinstance(text, str) or not text.strip():
                 continue
-            chat, sender = message["chat"], message.get("from") or {}
+            raw_from = message.get("from")
+            chat, sender = message["chat"], raw_from if isinstance(raw_from, Mapping) else {}
             chat_id, mid = chat.get("id"), message.get("message_id")
-            if not isinstance(chat_id, int) or not isinstance(mid, int):
+            if not _is_i64(chat_id) or not _is_i64(mid):
                 continue
+            sender_id = sender.get("id") if _is_i64(sender.get("id")) else None
             key = f"{chat_id}:{mid}"
             if conn.execute("SELECT 1 FROM telegram_messages WHERE id = ?", (key,)).fetchone():
                 continue
             private = chat.get("type") == "private"
-            owner = private and sender.get("id") in owners
+            owner = private and sender_id is not None and sender_id in owners
             kind = "dm" if private else ("mention" if _for_teeny(message, text, me) else "chatter")
             status, note, hold_id = None, None, None
             if sender.get("is_bot"):
@@ -170,8 +197,8 @@ def ingest(limit: int = 100, bot: client.Bot | None = None) -> Mapping[str, Any]
                 conn.execute(
                     "INSERT INTO telegram_messages (id, chat_id, message_id, sender_id, sender, text, kind, status, note,"
                     " hold_id, sent_at, seen_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (key, chat_id, mid, sender.get("id"), client.name_of(sender), text[:TEXT_CHARS], kind, status, note,
-                     hold_id, message.get("date"), now, now))
+                    (key, chat_id, mid, sender_id, client.name_of(sender), text[:TEXT_CHARS], kind, status, note,
+                     hold_id, _finite_ts(message.get("date")), now, now))
             counts[status] += 1
             who = client.name_of(sender)
             payload = {"chat_id": chat_id, "message_id": mid, "chat": _chat_name(chat), "chat_type": chat.get("type")}
@@ -199,7 +226,11 @@ def ingest(limit: int = 100, bot: client.Bot | None = None) -> Mapping[str, Any]
 
 
 def chats() -> Mapping[str, Any]:
-    rows = db().execute("SELECT chat_id, type, title, last_seen FROM telegram_chats ORDER BY last_seen DESC").fetchall()
+    conn = db()
+    try:
+        rows = conn.execute("SELECT chat_id, type, title, last_seen FROM telegram_chats ORDER BY last_seen DESC").fetchall()
+    finally:
+        conn.close()
     return {"chats": [dict(r) for r in rows]}
 
 
@@ -209,5 +240,9 @@ def queue(status: str | None = None, limit: int = 50) -> Mapping[str, Any]:
         if status not in STATUSES:
             raise hand.HandError(f"status must be one of {', '.join(STATUSES)}")
         query, params = query + " WHERE status = ?", (status,)
-    rows = db().execute(query + " ORDER BY seen_at DESC LIMIT ?", (*params, limit)).fetchall()
+    conn = db()
+    try:
+        rows = conn.execute(query + " ORDER BY seen_at DESC LIMIT ?", (*params, limit)).fetchall()
+    finally:
+        conn.close()
     return {"messages": [{k: r[k] for k in r.keys() if r[k] is not None} for r in rows]}
