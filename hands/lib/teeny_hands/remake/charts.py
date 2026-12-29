@@ -30,6 +30,7 @@ from __future__ import annotations
 import contextlib
 import datetime as _dt
 import json
+import math
 import os
 import re
 import tempfile
@@ -94,11 +95,12 @@ def _get_json(url: str, timeout: float = 20.0) -> Json:
     except urllib.error.HTTPError as exc:
         reason = ""
         try:
-            parsed = json.loads(exc.read() or b"{}")
-            errors = (parsed.get("error") or {}).get("errors") or []
-            word = errors[0].get("reason") if errors and isinstance(errors[0], dict) else None
+            parsed = json.loads(exc.read(65536) or b"{}")
+            err = parsed.get("error") if isinstance(parsed, dict) else None
+            errors = err.get("errors") if isinstance(err, dict) else None
+            word = errors[0].get("reason") if isinstance(errors, list) and errors and isinstance(errors[0], dict) else None
             reason = word if isinstance(word, str) and re.fullmatch(r"[A-Za-z]{1,40}", word) else ""
-        except (ValueError, OSError, AttributeError):
+        except (ValueError, OSError):
             pass
         finally:
             exc.close()
@@ -132,13 +134,19 @@ def _age_hours(published: Any) -> float | None:
 
 
 def _count(value: Any) -> int | None:
-    if isinstance(value, str) and value.isdigit():
+    if isinstance(value, str) and value.isascii() and value.isdigit():
         value = int(value)
     return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 10**13 else None
 
 
 def _seconds(value: Any) -> float | None:
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0 else None
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    try:
+        out = float(value)
+    except OverflowError:
+        return None
+    return out if math.isfinite(out) and out >= 0 else None
 
 
 def _iso_duration(value: Any) -> float | None:
@@ -262,8 +270,9 @@ def _ranked(candidates: list[Json]) -> list[Json]:
 def _served(kept: Json, limit: int) -> Json:
     """A kept answer as read now: what was made into a remake since is gone,
     the first `limit` kept, ranks counted again."""
+    cap = max(0, limit)
     made = ledger.seen_any([c["id"].rsplit(":", 1)[1] for c in kept["candidates"]])
-    left = [c for c in kept["candidates"] if c["id"].rsplit(":", 1)[1] not in made][:limit]
+    left = [c for c in kept["candidates"] if c["id"].rsplit(":", 1)[1] not in made][:cap]
     return {**kept, "candidates": [{**c, "rank": n} for n, c in enumerate(left, 1)]}
 
 
@@ -280,6 +289,13 @@ def _path(key: str) -> Path:
     return _cache_dir() / (key.replace(":", "_") + ".json")
 
 
+def _mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
 def _write(key: str, answer: Json) -> None:
     """The answer to its cache file, atomically, then the oldest beyond KEEP go."""
     path = _path(key)
@@ -293,13 +309,7 @@ def _write(key: str, answer: Json) -> None:
             os.unlink(name)
         raise
 
-    def mtime(p: Path) -> float:
-        try:
-            return p.stat().st_mtime
-        except OSError:
-            return 0.0
-
-    for old in sorted(_cache_dir().glob("*.json"), key=mtime)[:-KEEP]:
+    for old in sorted(_cache_dir().glob("*.json"), key=_mtime)[:-KEEP]:
         old.unlink(missing_ok=True)
 
 
@@ -308,7 +318,12 @@ def _read(path: Path) -> Json | None:
         kept = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    ok = isinstance(kept, dict) and isinstance(kept.get("candidates"), list) and kept["candidates"]
+    candidates = kept.get("candidates") if isinstance(kept, dict) else None
+    ok = (
+        isinstance(candidates, list)
+        and bool(candidates)
+        and all(isinstance(c, dict) and parse_id(c.get("id")) is not None for c in candidates)
+    )
     return kept if ok else None
 
 
@@ -320,6 +335,8 @@ def top(slot: str | None, limit: int, fresh: bool = False, ingest: Any = None,
     """{key, fetched_at, candidates, unavailable, dropped_by_screen, cached}:
     the first `limit` candidates by views, each {id, url, source, title, by,
     seconds, views, age_hours, rank, provider}."""
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        raise hand.HandError("limit is an integer")
     key = cache_key(slot)
     path = _path(key)
     if not fresh and path.is_file():
@@ -374,6 +391,9 @@ def parse_id(chart_id: Any) -> tuple[str, str] | None:
     return (found.group(1), found.group(2)) if found else None
 
 
+_CODE_SOURCES = {"tt": "tiktok", "yt": "youtube"}
+
+
 def resolve(chart_id: Any) -> Json | None:
     """{url, source, title} for a chart id: from the newest kept chart that
     lists it; a YouTube id with no chart is its watch page. None when unknown."""
@@ -381,12 +401,14 @@ def resolve(chart_id: Any) -> Json | None:
     if parsed is None:
         return None
     code, video_id = parsed
-    files = sorted(_cache_dir().glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    expected_source = _CODE_SOURCES[code]
+    files = sorted(_cache_dir().glob("*.json"), key=_mtime, reverse=True)
     for file in files:
         kept = _read(file)
         for c in (kept or {}).get("candidates", []):
-            if isinstance(c, dict) and c.get("id") == chart_id and source_of(c.get("url")) is not None:
-                return {"url": c["url"], "source": c.get("source"), "title": c.get("title")}
+            if isinstance(c, dict) and c.get("id") == chart_id and source_of(c.get("url")) == expected_source:
+                title = c.get("title")
+                return {"url": c["url"], "source": expected_source, "title": title if isinstance(title, str) else None}
     if code == "yt" and _YT_ID.fullmatch(video_id):
         return {"url": f"https://www.youtube.com/watch?v={video_id}", "source": "youtube", "title": None}
     return None
