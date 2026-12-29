@@ -102,13 +102,13 @@ _SEP = r"[\s\-_.*]*"
 _FUCK = _SEP.join(f"{c}+" for c in "fuck") + r"(?:s|ed|ing|in['’]?|ers?)?"
 _ASSAULT = r"(?:rap(?:e|es|ed|ing)|molest\w*|grop(?:e|es|ed|ing)|diddl\w*)"
 _FAMILY = (r"(?:(?:step[\s-]?)?(?:daughters?|sons?|sisters?|brothers?|nieces?|nephews?|kids?|child(?:ren)?|minors?"
-           r"|toddlers?|grand(?:daughter|son|kid|child)s?)|(?:little|young|teen(?:age)?|underage|school)[\s-]+(?:girl|boy)s?)")
+           r"|toddlers?|infants?|grand(?:(?:daughter|son|kid)s?|child(?:ren)?))|(?:little|young|teen(?:age)?|underage|school)[\s-]+(?:girl|boy)s?)")
 # A word, not the start of a longer one or a possessive ("my son's homework").
 _END = r"(?![a-z0-9])(?!['’]s(?![a-z]))"
 _START = r"(?<![a-z0-9])"
 _MINE = r"(?:his|her|my|your|their|our)\s+(?:(?:own|little|young|teenage|underage|baby)\s+){0,2}"
 _ANY = r"(?:(?:his|her|my|your|their|our|own|the|a|an|some|little|young|teenage|underage)\s+){0,3}"
-_DESIRE = (r"(?:sex(?:ual(?:ly)?)?|attracted|aroused|horny|lust(?:s|ing|ed|ful)?|nudes?|naked\s+pic(?:ture)?s"
+_DESIRE = (r"(?:sex(?:ual(?:ly)?)?|attracted|aroused|horny|lust(?:s|ing|ed|ful)?|nudes?|naked\s+pic(?:ture)?s?"
            r"|jerk(?:s|ing|ed)?\s+off|wank(?:s|ing|ed)?)")
 _PREP = r"(?:(?:to|with|for|by|about|over|after|of|on)\s+)?"
 SEXUAL_FAMILY: tuple[tuple[str, str], ...] = (
