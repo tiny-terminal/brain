@@ -76,6 +76,14 @@ def _usd_to_atomic(raw: str, what: str) -> int:
     return int(value * 1_000_000)
 
 
+def _offers_payment(body: str) -> bool:
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        return False
+    return isinstance(parsed, dict) and isinstance(parsed.get("accepts"), list) and bool(parsed["accepts"])
+
+
 def _title(body: str) -> str | None:
     try:
         parsed = json.loads(body)
@@ -311,7 +319,11 @@ class TwitrApi:
         if not isinstance(status, int):
             raise TwitrError("the core answered twitr without a status")
         if status == 402:
-            raise TwitrError(f"twitr still asks for payment{': ' + _title(text) if _title(text) else ''}", 402)
+            title = _title(text)
+            detail = f": {title}" if title else ""
+            if not answer.get("vercel_error") and (answer.get("payment_required") or _offers_payment(text)):
+                raise TwitrError(f"twitr still asks for payment{detail}", 402)
+            raise TwitrError(f"twitr is unavailable (HTTP 402){detail}", 402)
         if status >= 400:
             title = _title(text)
             raise TwitrError(f"twitr answered {status}: {title}" if title else f"twitr answered {status}", status)

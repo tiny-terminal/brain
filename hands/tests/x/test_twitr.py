@@ -232,6 +232,19 @@ class TwitrIsNotXCreditsTest(Twitr):
     the wallet would not pay) is not X saying my API credits ran out, so it
     must not start the credit pause that refuses every X call."""
 
+    def test_disabled_deployment_is_unavailable(self):
+        self.core.answer(402, "DEPLOYMENT_DISABLED", vercelError=True, paymentRequired=False)
+        with self.assertRaisesRegex(twitr.TwitrError, "twitr is unavailable") as caught:
+            twitr.client().create_post("hi")
+        self.assertEqual(caught.exception.status, 402)
+
+    def test_a_payment_challenge_still_asks_for_payment(self):
+        for body, header in [({}, True), ({"accepts": [{}]}, False)]:
+            with self.subTest(header=header):
+                self.core.answer(402, body, paymentRequired=header)
+                with self.assertRaisesRegex(twitr.TwitrError, "still asks for payment"):
+                    twitr.client().create_post("hi")
+
     def test_a_twitr_402_pauses_nothing(self):
         from teeny_hands.x import credit
 

@@ -707,7 +707,13 @@ async function bodyOf(response: Response): Promise<{ body: string; truncated: bo
 async function reply(response: Response, payment: Record<string, unknown> | null, extra: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
   const { body, truncated } = await bodyOf(response);
   const contentType = response.headers.get("content-type");
-  return { status: response.status, ...(contentType ? { contentType } : {}), body, truncated, payment, ...extra };
+  const result: Record<string, unknown> = { status: response.status, ...(contentType ? { contentType } : {}), body, truncated, payment, ...extra };
+  if (response.status === 402) {
+    const headers = response.headers;
+    result.vercelError = headers.has("x-vercel-error");
+    result.paymentRequired = headers.has("payment-required") || headers.has("x-payment-required");
+  }
+  return result;
 }
 
 export function x402Methods(rt: Runtime): RpcMethods {

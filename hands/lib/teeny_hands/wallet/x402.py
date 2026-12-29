@@ -198,6 +198,9 @@ def _send(
         "truncated": bool(result.get("truncated")),
         "paid": None,
     }
+    if status == 402:
+        out["vercel_error"] = result.get("vercelError") is True
+        out["payment_required"] = result.get("paymentRequired") is True
     if isinstance(result.get("signedInAs"), str):
         out["signed_in_as"] = result["signedInAs"]
     if not isinstance(payment, Mapping):

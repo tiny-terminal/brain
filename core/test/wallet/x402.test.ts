@@ -80,7 +80,10 @@ describe("x402_fetch", () => {
     expect(out).toMatchObject({ status: 200, contentType: "application/json", body: '{"free":true}', truncated: false, payment: null });
     // a 402 with no x402 challenge also passes through unpaid
     h.net.onHttp((u) => u.startsWith("https://api.example.test/"), () => new Response("pay me", { status: 402 }));
-    expect(await fetch402(h)).toMatchObject({ status: 402, body: "pay me", payment: null });
+    expect(await fetch402(h)).toMatchObject({ status: 402, body: "pay me", payment: null, paymentRequired: false, vercelError: false });
+    h.net.onHttp((u) => u.startsWith("https://api.example.test/"), () =>
+      new Response("DEPLOYMENT_DISABLED", { status: 402, headers: { "x-vercel-error": "DEPLOYMENT_DISABLED" } }));
+    expect(await fetch402(h)).toMatchObject({ status: 402, paymentRequired: false, vercelError: true });
   });
 
   it("pays USDC on an EVM network with a signed EIP-3009 authorization that verifies, and reports the settlement", async () => {
