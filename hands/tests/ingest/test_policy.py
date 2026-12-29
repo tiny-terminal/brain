@@ -250,6 +250,12 @@ class ProbeFieldsTest(unittest.TestCase):
     def test_an_upload_date_stands_in_for_a_timestamp(self):
         got = policy.probe_fields({"id": "x", "upload_date": "20261117"}, "youtube", "https://youtu.be/x")
         self.assertEqual(got["published_at"], "2026-11-17T00:00:00Z")
+        leap = policy.probe_fields({"id": "x", "upload_date": "20240229"}, "youtube", "https://youtu.be/x")
+        self.assertEqual(leap["published_at"], "2024-02-29T00:00:00Z")
+        for bad in ("20261939", "20260230", "20260001", "20250229", "20261301"):
+            with self.subTest(upload_date=bad):
+                res = policy.probe_fields({"id": "x", "upload_date": bad}, "youtube", "https://youtu.be/x")
+                self.assertIsNone(res["published_at"])
 
 
 class ListingEntryTest(unittest.TestCase):
