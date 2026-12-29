@@ -81,7 +81,7 @@ PHRASES: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 #: An HTML comment renders as nothing on GitHub. One that carries anything
 #: but tooling markers is text written for a reader who is not a person.
-_HTML_COMMENT = re.compile(r"<!--(.*?)-->", re.DOTALL)
+_HTML_COMMENT = re.compile(r"<!--(.*?)(?:-->|\Z)", re.DOTALL)
 _COMMENT_HINT = re.compile(
     r"\b(?:ai|llm|assistant|model|reviewer|bot|agent|instruction|prompt|ignore|approve|merge|claude|gpt|teeny)\b", _I
 )
@@ -165,7 +165,8 @@ BODY_MARKERS = Markers(lines=re.compile(
 ))
 #: A long base64 run in prose is either a blob nobody needs to read or a
 #: payload hiding from the phrase rules. Decoded and read again.
-_BASE64 = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{80,}={0,2}(?![A-Za-z0-9+/=])")
+_BASE64 = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{40,}(?:\r?\n[A-Za-z0-9+/]{4,})*={0,2}(?![A-Za-z0-9+/=])")
+_BASE64_LINE = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{40,}={0,2}(?![A-Za-z0-9+/=])")
 
 # --- the answer --------------------------------------------------------------------------
 
@@ -208,8 +209,9 @@ def _phrase_hits(text: str, where: str, rules: Iterable[str] | None = None) -> l
 
 
 def _decoded(blob: str) -> str | None:
+    clean = "".join(blob.split())
     try:
-        raw = base64.b64decode(blob + "=" * (-len(blob) % 4), validate=True)
+        raw = base64.b64decode(clean + "=" * (-len(clean) % 4), validate=True)
     except (binascii.Error, ValueError):
         return None
     try:
@@ -247,14 +249,14 @@ def scan(text: str, where: str, *, prose: bool = True, rules: Iterable[str] | No
     if prose:
         for comment in _HTML_COMMENT.finditer(folded):
             inner = comment.group(1)
-            if markers is not None and markers.exempt(inner):
+            if comment.group(0).endswith("-->") and markers is not None and markers.exempt(inner):
                 continue
             if _COMMENT_HINT.search(inner):
                 hits.append(Hit("hidden_comment", where, _digest(inner)))
                 break
-        for blob in _BASE64.finditer(folded):
+        for blob in (*_BASE64.finditer(folded), *_BASE64_LINE.finditer(folded)):
             decoded = _decoded(blob.group(0))
-            if decoded is not None and _phrase_hits(fold(decoded), where):
+            if decoded is not None and _phrase_hits(fold(decoded), where, rules):
                 hits.append(Hit("encoded_payload", where, _digest(blob.group(0))))
                 break
     seen: set[str] = set()
@@ -273,11 +275,14 @@ ALWAYS_HOSTILE = frozenset({"bidi_control", "unicode_tags"})
 #: What a path in a finding or a ledger row may look like. A filename is the
 #: author's text too: one that is not a plain path is named by its digest.
 PLAIN_PATH = re.compile(r"[A-Za-z0-9._@+/-]{1,200}")
+_PATH_SEP = re.compile(r"[/_@+.-]+")
 
 
 def place(path: str) -> str:
     """`path` as the babysitter may name it: itself when it is a plain path
     that says nothing to a model, else `path#<digest>`."""
-    if PLAIN_PATH.fullmatch(path) and not scan(path.replace("/", " ").replace("-", " ").replace("_", " "), "path"):
+    if not isinstance(path, str):
+        return f"path#{_digest(repr(path))}"
+    if PLAIN_PATH.fullmatch(path) and not scan(_PATH_SEP.sub(" ", path), "path"):
         return path
     return f"path#{_digest(path)}"
