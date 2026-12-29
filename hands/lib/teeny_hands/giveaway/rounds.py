@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import math
 import re
 import sqlite3
 from typing import Any, Mapping
@@ -45,6 +46,11 @@ Json = dict[str, Any]
 MAX_DEADLINE_DAYS = 30
 #: hands/x's refusal while X's API credits are out (x/credit.py).
 X_PAUSED = "x_paused"
+#: The largest whole number a column of hands.db holds.
+MAX_INTEGER = 2**63 - 1
+#: The clawback date is set anew before the distribution is made once less
+#: than this share of GIVEAWAY_CLAWBACK_DAYS is left to claim in.
+CLAIM_WINDOW_LEFT = 0.9
 #: Random winners one round may have: every candidate fits one X lookup call.
 MAX_WINNERS = 99
 #: How long after the deadline the draw waits for the judge before it gives
@@ -197,6 +203,14 @@ def _check_open(conn: sqlite3.Connection, body: Mapping[str, Any], the_caps: cap
     prompt = body.get("prompt")
     if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 1000:
         raise hand.Refused("prompt is the round's hook, 1-1000 characters", rule="prompt")
+    # The post goes out before the round is recorded, so whatever hands.db
+    # could not store is refused here: half a surrogate pair in the prompt,
+    # a NaN deadline (no comparison catches it) or a threshold past 64 bits
+    # would leave a round announced that no table knows.
+    try:
+        prompt.encode("utf-8")
+    except UnicodeEncodeError:
+        raise hand.Refused("prompt has a character that is not valid text", rule="prompt") from None
     # A drafting turn is not told the time, so a playbook names the deadline
     # as whole hours from now (`deadline_hours`); either it or `deadline`.
     hours = body.get("deadline_hours")
@@ -208,13 +222,15 @@ def _check_open(conn: sqlite3.Connection, body: Mapping[str, Any], the_caps: cap
         deadline = now + hours * store.HOUR
     else:
         deadline = _ts(body.get("deadline"))
-    if deadline is None or deadline < now + store.HOUR or deadline > now + MAX_DEADLINE_DAYS * store.DAY:
+    if deadline is None or not math.isfinite(deadline) or deadline < now + store.HOUR or deadline > now + MAX_DEADLINE_DAYS * store.DAY:
         raise hand.Refused(f"deadline is an ISO time or epoch seconds (or deadline_hours), 1 hour to {MAX_DEADLINE_DAYS} days away", rule="deadline")
     threshold = None
     if fmt == "milestone":
         threshold = body.get("threshold")
         if isinstance(threshold, bool) or not isinstance(threshold, int):
             raise hand.Refused("a milestone names its follower threshold, a whole number", rule="threshold")
+        if threshold > MAX_INTEGER:
+            raise hand.Refused("the threshold is not a follower count", rule="threshold")
         current = _followers()
         if threshold <= current:
             raise hand.Refused(f"the threshold must be above today's {current} followers", rule="threshold", followers=current)
@@ -340,7 +356,8 @@ def screen(conn: sqlite3.Connection, row: sqlite3.Row) -> tuple[list[sqlite3.Row
     entries = conn.execute("SELECT * FROM giveaway_entries WHERE round_id = ? ORDER BY created_at, id", (row["id"],)).fetchall()
     facts = _facts(conn, entries)
     dupes = eligibility.duplicates(dict(e) for e in entries)
-    first_by_address: dict[str, int] = {}
+    addresses: set[str] = set()
+    handles: set[str] = set()
     reasons: dict[int, str | None] = {}
     me = publish.own_handle()
     for entry in entries:
@@ -349,9 +366,15 @@ def screen(conn: sqlite3.Connection, row: sqlite3.Row) -> tuple[list[sqlite3.Row
             facts=facts[entry["id"]], deadline=row["deadline"],
         )
         if reason is None:
-            owner = first_by_address.setdefault(entry["address"], entry["id"])
-            if owner != entry["id"]:
+            # A handle can pass from one account to another mid-round, and the
+            # draw, its prizes and the round file all go by handle.
+            if entry["handle"] in handles:
+                reason = "handle already entered by another account"
+            elif entry["address"] in addresses:
                 reason = "address already entered by another account"
+            else:
+                handles.add(entry["handle"])
+                addresses.add(entry["address"])
         reasons[entry["id"]] = reason
     return entries, reasons, facts
 
@@ -501,7 +524,12 @@ def draw_round(round_id: int, x: Any = None) -> Json:
             seed = draw.seed_slot(row["deadline"])
             seed_sha = draw.seed_hash(round_id, seed["blockhash"])
             by_id = {e["id"]: e for e in entries_rows}
-            by_handle = {e["handle"]: e for e in entries_rows}
+            # One entrant per handle: its eligible entry (screen leaves at most
+            # one), else its first.
+            by_handle: dict[str, sqlite3.Row] = {}
+            for entry in entries_rows:
+                if entry["handle"] not in by_handle or reasons[entry["id"]] is None:
+                    by_handle[entry["handle"]] = entry
             outcome = None
             if row["format"] == "milestone":
                 followers = _followers()
@@ -519,6 +547,8 @@ def draw_round(round_id: int, x: Any = None) -> Json:
             def verify(handles: list[str]) -> None:
                 """One batched lookup for the candidates the webhook told
                 us too little about, while the round's lookups last."""
+                from ..x.client import XError
+
                 nonlocal lookups
                 pending = [by_handle[h] for h in handles
                            if facts[by_handle[h]["id"]].needs_lookup() and by_handle[h]["id"] not in looked]
@@ -531,6 +561,13 @@ def draw_round(round_id: int, x: Any = None) -> Json:
                 except hand.Refused as refused:
                     if refused.detail.get("rule") == X_PAUSED:
                         # X was paused and looked nobody up: the draw waits, its lookups unspent.
+                        lookups -= 1
+                        conn.execute("UPDATE giveaway_rounds SET lookups_used = ? WHERE id = ?", (lookups, round_id))
+                    raise
+                except XError as error:
+                    if error.status is not None:
+                        # X answered with an HTTP error (rate limited, down, etc.) and looked nobody up:
+                        # the draw waits with its lookup unspent, whereas status=None may have been billed.
                         lookups -= 1
                         conn.execute("UPDATE giveaway_rounds SET lookups_used = ? WHERE id = ?", (lookups, round_id))
                     raise
@@ -594,6 +631,8 @@ def draw_round(round_id: int, x: Any = None) -> Json:
             position = {h: i for i, h in enumerate(final_order)}
             for entry in entries_rows:
                 handle = entry["handle"]
+                if by_handle[handle]["id"] != entry["id"]:
+                    continue
                 why = reasons[entry["id"]] or failed.get(handle)
                 won = prizes.get(handle, [])
                 kind = None
@@ -664,6 +703,50 @@ def _check_chain(result: Any, keys: tuple[str, ...]) -> Json:
     return {**{k: result[k] for k in keys}, "txs": dict(txs)}
 
 
+def _resolve_pending_creates(conn: sqlite3.Connection, row: sqlite3.Row, mint: str, leaves: int) -> None:
+    """Resolve any sent/in_doubt create attempts before choosing clawback_at, so an
+    expired attempt is marked dead and any replacement distribution gets a full claim window."""
+    if hand.dry_run() or row["merkle_root"] is None or row["clawback_at"] is None:
+        return
+    impl = chain._chain()
+    settle_create = getattr(impl, "_settle_create", None)
+    if not callable(settle_create):
+        return
+    attempts = conn.execute(
+        "SELECT * FROM giveaway_chain WHERE round_id = ? AND op = 'create' AND state IN ('sent', 'in_doubt') ORDER BY id DESC",
+        (row["id"],),
+    ).fetchall()
+    if not attempts:
+        return
+    plan = {
+        "round_id": row["id"], "cluster": row["cluster"], "mint": mint, "decimals": caps.TINY_DECIMALS,
+        "token_program": caps.TOKEN_2022, "program_id": caps.REWARDS_PROGRAM, "authority": row["authority"],
+        "merkle_root": row["merkle_root"], "total_amount": int(row["total_raw"]),
+        "clawback_ts": int(row["clawback_at"]), "leaves": leaves,
+    }
+    check_cluster = getattr(impl, "_check_cluster", None)
+    if callable(check_cluster):
+        check_cluster(plan)
+    for attempt in attempts:
+        if settle_create(conn, attempt, plan) is not None:
+            return
+
+
+def _clawback_at(conn: sqlite3.Connection, row: sqlite3.Row, days: int) -> float:
+    """When the round's claims close: the date already stored, or a full
+    window from now when there is none, or when the distribution was held up
+    until too little of it is left. A create that may be on chain carries the
+    stored date, so that one is never changed."""
+    window = days * store.DAY
+    now = hand.now()
+    stored = row["clawback_at"]
+    if stored is not None and (stored - now >= CLAIM_WINDOW_LEFT * window or conn.execute(
+            "SELECT 1 FROM giveaway_chain WHERE round_id = ? AND op = 'create' AND state IN ('sent', 'in_doubt', 'done')",
+            (row["id"],)).fetchone()):
+        return stored
+    return now + window
+
+
 def settle_round(round_id: int) -> Json:
     """J: the tree, the round file in the diary, then the distribution."""
     caps.require_on("settled")
@@ -677,7 +760,9 @@ def settle_round(round_id: int) -> Json:
             leaves, root, total = _tree(conn, row)
             authority = _authority()
             mint = caps.current_mint(row["cluster"])
-            clawback_at = row["clawback_at"] or hand.now() + the_caps.clawback_days * store.DAY
+            if row["clawback_at"] is not None and row["clawback_at"] - hand.now() < CLAIM_WINDOW_LEFT * the_caps.clawback_days * store.DAY:
+                _resolve_pending_creates(conn, row, mint, len(leaves))
+            clawback_at = _clawback_at(conn, row, the_caps.clawback_days)
             if hand.dry_run():
                 by_entry = {leaf["entry_id"]: leaf for leaf in leaves}
                 draws = conn.execute("SELECT entry_id, handle, kind, address, amount_raw FROM giveaway_draws"
@@ -702,6 +787,8 @@ def settle_round(round_id: int) -> Json:
                                  " WHERE id = ?", (root, total, clawback_at, authority, round_id))
             elif row["merkle_root"] != root:
                 raise hand.HandError(f"round {round_id}'s stored root no longer matches its draw; a person has to look")
+            elif clawback_at != row["clawback_at"]:
+                conn.execute("UPDATE giveaway_rounds SET clawback_at = ? WHERE id = ?", (clawback_at, round_id))
             row = _round(conn, round_id)
             published = publish.sync(conn, round_id)
             plan = {"round_id": round_id, "cluster": row["cluster"], "mint": mint, "decimals": caps.TINY_DECIMALS,
@@ -719,7 +806,7 @@ def settle_round(round_id: int) -> Json:
                 (made["distribution_seed"], made["distributor"], made["vault"], made["txs"].get("create"),
                  made["txs"].get("fund"), hand.now(), round_id),
             )
-            return {"round": _public(_round(conn, round_id)), "publish": publish.sync(conn, round_id), "chain": made}
+            return {"round": _public(_round(conn, round_id)), "publish": _sync_quietly(conn, round_id), "chain": made}
         finally:
             conn.close()
 
@@ -774,6 +861,25 @@ def _each(verb: Any, statuses: tuple[str, ...], due: Any) -> list[Json]:
     return report
 
 
+def _publish_late() -> list[Json]:
+    """Every finished round whose last status never reached the diary (the
+    push failed after the chain step or the draw), published again: without
+    its settled file the /rewards page offers no claim. Only the diary is
+    written, so the switch does not matter."""
+    if hand.dry_run():
+        return []
+    with hand.lock("giveaway"):
+        conn = store.db()
+        try:
+            rows = conn.execute("SELECT id, status FROM giveaway_rounds WHERE status IN ('void', 'settled', 'clawed_back')"
+                                " ORDER BY id").fetchall()
+            return [{"round_id": row["id"], "publish": _sync_quietly(conn, row["id"])} for row in rows
+                    if not conn.execute("SELECT 1 FROM giveaway_publications WHERE round_id = ? AND status = ?",
+                                        (row["id"], publish.public_status(row["status"]))).fetchone()]
+        finally:
+            conn.close()
+
+
 def draw_due(round_id: int | None = None) -> Json:
     if round_id is not None:
         return draw_round(round_id)
@@ -783,7 +889,11 @@ def draw_due(round_id: int | None = None) -> Json:
 def settle_due(round_id: int | None = None) -> Json:
     if round_id is not None:
         return settle_round(round_id)
-    return {"rounds": _each(settle_round, ("drawn",), lambda r: True)}
+    out: Json = {"rounds": _each(settle_round, ("drawn",), lambda r: True)}
+    late = _publish_late()
+    if late:
+        out["published_late"] = late
+    return out
 
 
 def clawback_due(round_id: int | None = None) -> Json:
