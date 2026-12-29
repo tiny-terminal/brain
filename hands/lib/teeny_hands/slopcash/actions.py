@@ -15,6 +15,9 @@ from __future__ import annotations
 
 import copy
 import json
+import ipaddress
+import re
+import urllib.parse
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -32,6 +35,7 @@ CONTRIBUTION = (
 )  # fmt: skip
 REASON_CHARS = 500
 _MESSAGE_CHARS = 200
+_MAX_EDIT_BYTES = 1_048_576
 
 #: What to do about each of slop.cash's refusals.
 HINTS = {
@@ -72,11 +76,60 @@ def _call(session: signin.Session, method: str, path: str, body: Any = None) -> 
 # --- the edit ------------------------------------------------------------------------------
 
 
-def _load(path: str) -> Json:
+def _has_control(text: str) -> bool:
+    return any(ord(c) < 32 or 0x7F <= ord(c) <= 0x9F for c in text)
+
+
+_HOST_LABEL = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\Z")
+
+
+def _valid_host(host: str) -> bool:
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    if any(c in '%<>"\'`\\{}|' for c in host):
+        return False
+    trimmed = host[:-1] if host.endswith(".") else host
+    if not trimmed or trimmed.startswith(".") or trimmed.endswith("."):
+        return False
+    try:
+        ascii_host = trimmed.encode("idna").decode("ascii")
+    except UnicodeError:
+        return False
+    if len(ascii_host) > 253:
+        return False
+    return all(_HOST_LABEL.match(label) for label in ascii_host.split("."))
+
+
+def _valid_link(url: str) -> bool:
+    if not url or any(c.isspace() for c in url) or _has_control(url):
+        return False
+    try:
+        parts = urllib.parse.urlsplit(url)
+        _ = parts.port
+    except ValueError:
+        return False
+    host = parts.hostname or ""
+    return (parts.scheme in ("https", "http") and bool(host) and _valid_host(host)
+            and parts.username is None and parts.password is None)
+
+
+def _load(path: str) -> Json:
+    if not isinstance(path, str) or not path.strip():
+        raise hand.HandError("cannot read --file: empty path")
+    try:
+        with Path(path).open("rb") as fp:
+            raw = fp.read(_MAX_EDIT_BYTES + 1)
     except OSError as exc:
         raise hand.HandError(f"cannot read --file: {exc.strerror or type(exc).__name__}") from None
+    if len(raw) > _MAX_EDIT_BYTES:
+        raise hand.HandError(f"--file exceeds {_MAX_EDIT_BYTES} bytes")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise hand.HandError("--file is not valid UTF-8") from None
     try:
         edit = json.loads(text)
     except json.JSONDecodeError as exc:
@@ -103,13 +156,16 @@ def _checked(edit: Json) -> Json:
             raise hand.HandError(f'"{field}" must be non-empty text')
     if "links" in edit:
         links = edit["links"]
-        if not isinstance(links, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in links.items()):
+        if not isinstance(links, dict):
             raise hand.HandError('"links" must be an object of names to URLs')
+        for k, v in links.items():
+            if not isinstance(k, str) or not k.strip() or _has_control(k) or not isinstance(v, str) or not _valid_link(v):
+                raise hand.HandError('"links" must map non-empty names to valid http(s) URLs')
     if "contribution" in edit:
         if not isinstance(contribution, dict) or not contribution:
             raise hand.HandError('"contribution" must be an object of the contribution fields to change')
         for key, value in contribution.items():
-            if not isinstance(value, str):
+            if not isinstance(value, str) or "\x00" in value:
                 raise hand.HandError(f'"contribution.{key}" must be text')
     return edit
 
@@ -117,11 +173,16 @@ def _checked(edit: Json) -> Json:
 def apply(current: Mapping[str, Any], edit: Json) -> tuple[Json, list[Json]]:
     """The manifest with the edit applied (a partial `contribution` merges over
     the current one; every other field is replaced whole), and what changed."""
+    if not isinstance(current, Mapping):
+        raise hand.HandError("current project manifest must be an object")
     manifest = copy.deepcopy(dict(current))
     changes: list[Json] = []
     for field, value in edit.items():
         if field == "contribution":
-            merged = dict(manifest.get("contribution") or {})
+            raw_contrib = manifest.get("contribution")
+            if raw_contrib is not None and not isinstance(raw_contrib, Mapping):
+                raise hand.HandError("current project contribution must be an object")
+            merged = dict(raw_contrib or {})
             for key, text in value.items():
                 if merged.get(key) != text:
                     changes.append({"field": f"contribution.{key}", "before": merged.get(key), "after": text})
@@ -136,17 +197,23 @@ def apply(current: Mapping[str, Any], edit: Json) -> tuple[Json, list[Json]]:
 
 def _base(pid: str) -> tuple[Json, int]:
     got = reads.fetch(pid)
+    if not isinstance(got, Mapping):
+        raise hand.HandError("slop.cash sent no project record")
     revision = got.get("revision")
     if not isinstance(revision, int) or isinstance(revision, bool):
         raise hand.HandError("slop.cash did not say which revision the project is at")
-    return dict(got["project"]), revision
+    project = got.get("project")
+    if not isinstance(project, Mapping):
+        raise hand.HandError("slop.cash sent no project manifest")
+    return dict(project), revision
 
 
 def post_job(path: str, reason: str | None, confirm: bool) -> Json:
     pid = client.project_id(None)
     edit = _checked(_load(path))
-    if reason is not None and not 1 <= len(reason.strip()) <= REASON_CHARS:
-        raise hand.HandError(f"--reason is 1 to {REASON_CHARS} characters")
+    if reason is not None:
+        if not isinstance(reason, str) or _has_control(reason) or not 1 <= len(reason.strip()) <= REASON_CHARS:
+            raise hand.HandError(f"--reason is 1 to {REASON_CHARS} single-line characters")
     if not confirm or hand.dry_run():
         current, revision = _base(pid)
         _, changes = apply(current, edit)
@@ -221,4 +288,10 @@ def setup() -> Json:
     session = signin.sign_in()
     answer = _call(session, "GET", "/api/v1/project-setup")
     answer = answer if isinstance(answer, Mapping) else {}
-    return {"projects": answer.get("projects", []), "applications": answer.get("applications", []), "signed_in_as": session.login}
+    projects = answer.get("projects")
+    applications = answer.get("applications")
+    return {
+        "projects": projects if isinstance(projects, list) else [],
+        "applications": applications if isinstance(applications, list) else [],
+        "signed_in_as": session.login,
+    }
