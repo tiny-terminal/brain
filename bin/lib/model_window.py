@@ -34,6 +34,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -70,7 +71,7 @@ def known(registry: list[Json]) -> set[str]:
     out = set()
     for entry in registry:
         window = entry.get("context_window")
-        if isinstance(entry.get("id"), str) and isinstance(window, int) and window > 0:
+        if isinstance(entry.get("id"), str) and isinstance(window, int) and not isinstance(window, bool) and window > 0:
             out.add(entry["id"].strip())
     return out
 
@@ -82,7 +83,9 @@ def window_of(listing: Any, model: str) -> int | None:
     for item in data if isinstance(data, list) else []:
         if not isinstance(item, dict):
             continue
-        names = [item.get("id")] + list(item.get("aliases") or [])
+        raw_aliases = item.get("aliases")
+        alias_items = raw_aliases if isinstance(raw_aliases, (list, tuple)) else ()
+        names = [n.strip() for n in (item.get("id"), *alias_items) if isinstance(n, str) and n.strip()]
         if model not in names:
             continue
         for key in ("context_length", "context_window"):
@@ -148,8 +151,16 @@ def _env_file(path: Path) -> dict[str, str]:
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, _, value = line.partition("=")
-        key = key.strip().removeprefix("export ").strip()
-        values[key] = value.strip().strip("\"'")
+        key = re.sub(r"^export\s+", "", key.strip()).strip()
+        val = value.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        else:
+            for idx, ch in enumerate(val):
+                if ch == "#" and (idx == 0 or val[idx - 1].isspace()):
+                    val = val[:idx].rstrip()
+                    break
+        values[key] = val
     return values
 
 

@@ -96,6 +96,22 @@ class EnsureTest(unittest.TestCase):
             model_window.ensure(["x"], lambda m, p: {"config": {}}, self.listing)
 
 
+    def test_boolean_context_window_is_not_treated_as_known_and_bad_aliases_do_not_crash(self):
+        core = FakeCore([{"id": "claude-fable-5.2", "provider": "local-openai", "context_window": True}])
+        weird_listing = {
+            "data": [
+                {"id": "bad-int-aliases", "aliases": 42, "context_length": 128000},
+                {"id": "bad-str-aliases", "aliases": "c", "context_length": 64000},
+                {"id": " claude-fable-5.2 ", "aliases": [" fable "], "context_length": 1000000},
+            ]
+        }
+        out = model_window.ensure(["claude-fable-5.2", "c"], core, lambda: weird_listing)
+        self.assertEqual(out["added"], {"claude-fable-5.2": 1000000})
+        self.assertEqual(out["unknown"], ["c"])
+        self.assertNotIn("listing_error", out)
+        self.assertEqual(core.registry[0]["context_window"], 1000000)
+
+
 class CommandTest(unittest.TestCase):
     """`model_window.py ensure`, as bin/ask runs it: against bin/oh (here a
     stand-in) and LADDER_URL from secrets/spine.env, exit 0 whatever."""
@@ -135,6 +151,14 @@ class CommandTest(unittest.TestCase):
         (self.tmp / "secrets" / "spine.env").write_text("")
         out = model_window.ensure_on_core(["claude-opus-5.5"], self.env)
         self.assertEqual(out["unknown"], ["claude-opus-5.5"])
+
+
+    def test_spine_env_inline_comment_and_tab_export_are_parsed_cleanly(self):
+        (self.tmp / "secrets" / "spine.env").write_text(
+            f"export\tLADDER_URL=file://{self.tmp / 'ladder'} # inline comment\n"
+        )
+        out = model_window.ensure_on_core(["claude-opus-5.5"], self.env)
+        self.assertEqual(out, {"added": {"claude-opus-5.5": 1000000}, "unknown": []})
 
 
 if __name__ == "__main__":
