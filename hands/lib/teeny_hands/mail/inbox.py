@@ -23,6 +23,7 @@ A pending message that asks Teeny to build something is also recorded in
 
 from __future__ import annotations
 
+from contextlib import closing
 import sqlite3
 import sys
 from typing import Any, Mapping
@@ -108,8 +109,7 @@ def ingest(max_results: int = 20, offer: bool = True, api: RestApi | None = None
     """Reads new mail into `mail_messages` and offers every pending one. Safe
     to run at any time and twice at once (a lock); it never sends anything."""
     api = api or client.api()
-    with hand.lock("mail-ingest", timeout=60):
-        conn = db()
+    with hand.lock("mail-ingest", timeout=60), closing(db()) as conn:
         row = conn.execute("SELECT after FROM mail_cursor WHERE name = 'inbox'").fetchone()
         after = row["after"] if row else None
         page = reads.list_page(api, max_results, after=after, ascending=True)
@@ -143,7 +143,7 @@ def ingest(max_results: int = 20, offer: bool = True, api: RestApi | None = None
                     verdict = _screen(f"{subject}\n\n{body}", message)
                     if verdict.kind != "allow":
                         status, note, hold_id = "held", verdict.reason, verdict.hold_id
-            with hand.transaction(conn):
+            with hand.lock("mail-send"), hand.transaction(conn):
                 conn.execute(
                     "INSERT OR IGNORE INTO mail_messages (message_id, thread_id, sender, subject, received_at, text,"
                     " status, note, hold_id, seen_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -162,17 +162,28 @@ def ingest(max_results: int = 20, offer: bool = True, api: RestApi | None = None
 
         offered, failed = 0, None
         if offer:
-            for pending in conn.execute("SELECT * FROM mail_messages WHERE status = 'pending' ORDER BY seen_at, message_id").fetchall():
-                try:
-                    _offer(pending)
-                except hand.CoreError as exc:
-                    failed = str(exc)
-                    break
-                conn.execute(
-                    "UPDATE mail_messages SET status = 'offered', updated_at = ? WHERE message_id = ?",
-                    (hand.now(), pending["message_id"]),
-                )
-                offered += 1
+            pending_ids = [
+                r["message_id"]
+                for r in conn.execute("SELECT message_id FROM mail_messages WHERE status = 'pending' ORDER BY seen_at, message_id").fetchall()
+            ]
+            for pid in pending_ids:
+                with hand.lock("mail-send"):
+                    pending = conn.execute(
+                        "SELECT * FROM mail_messages WHERE message_id = ? AND status = 'pending'",
+                        (pid,),
+                    ).fetchone()
+                    if pending is None:
+                        continue
+                    try:
+                        _offer(pending)
+                    except hand.CoreError as exc:
+                        failed = str(exc)
+                        break
+                    conn.execute(
+                        "UPDATE mail_messages SET status = 'offered', updated_at = ? WHERE message_id = ? AND status = 'pending'",
+                        (hand.now(), pending["message_id"]),
+                    )
+                    offered += 1
         result: dict[str, Any] = {
             "read": len(page),
             "new": {s: n for s, n in counts.items() if n},
@@ -190,36 +201,47 @@ def release_held(message_id: str, hold_id: int) -> bool:
     """Puts a message the guard held back to `pending`, for the next ingest to
     offer, once the guard's re-screen found it clean. Only a row held by that
     very hold moves (never one Agent Armor held); False when there is none."""
-    conn = db()
-    changed = conn.execute(
-        "UPDATE mail_messages SET status = 'pending', note = ?, updated_at = ?"
-        " WHERE message_id = ? AND status = 'held' AND hold_id = ?",
-        ("released: the guard re-screened it clean", hand.now(), message_id, hold_id),
-    ).rowcount
+    with hand.lock("mail-send"):
+        conn = db()
+        try:
+            changed = conn.execute(
+                "UPDATE mail_messages SET status = 'pending', note = ?, updated_at = ?"
+                " WHERE message_id = ? AND status = 'held' AND hold_id = ?",
+                ("released: the guard re-screened it clean", hand.now(), message_id, hold_id),
+            ).rowcount
+        finally:
+            conn.close()
     return changed == 1
 
 
 def queue(status: str | None = None, limit: int = 50) -> Mapping[str, Any]:
     conn = db()
-    query = "SELECT message_id, thread_id, sender, subject, status, note, hold_id FROM mail_messages"
-    params: tuple[Any, ...] = ()
-    if status:
-        if status not in STATUSES:
-            raise hand.HandError(f"status must be one of {', '.join(STATUSES)}")
-        query += " WHERE status = ?"
-        params = (status,)
-    rows = conn.execute(query + " ORDER BY seen_at DESC LIMIT ?", (*params, limit)).fetchall()
+    try:
+        query = "SELECT message_id, thread_id, sender, subject, status, note, hold_id FROM mail_messages"
+        params: tuple[Any, ...] = ()
+        if status:
+            if status not in STATUSES:
+                raise hand.HandError(f"status must be one of {', '.join(STATUSES)}")
+            query += " WHERE status = ?"
+            params = (status,)
+        rows = conn.execute(query + " ORDER BY seen_at DESC LIMIT ?", (*params, limit)).fetchall()
+    finally:
+        conn.close()
     return {"messages": [{k: r[k] for k in r.keys() if r[k] is not None} for r in rows]}
 
 
 def mark(message_id: str, status: str, note: str | None = None) -> Mapping[str, Any]:
     if status not in MARKS:
         raise hand.HandError(f"status must be one of {', '.join(MARKS)}")
-    conn = db()
-    changed = conn.execute(
-        "UPDATE mail_messages SET status = ?, note = ?, updated_at = ? WHERE message_id = ?",
-        (status, note, hand.now(), message_id),
-    ).rowcount
+    with hand.lock("mail-send"):
+        conn = db()
+        try:
+            changed = conn.execute(
+                "UPDATE mail_messages SET status = ?, note = ?, updated_at = ? WHERE message_id = ?",
+                (status, note, hand.now(), message_id),
+            ).rowcount
+        finally:
+            conn.close()
     if not changed:
         raise hand.Refused("unknown message", id=message_id)
     return {"id": message_id, "status": status}

@@ -16,6 +16,7 @@ The rules:
 
 from __future__ import annotations
 
+import math
 import sqlite3
 import sys
 from typing import Any, Mapping
@@ -91,7 +92,12 @@ def _string(body: Mapping[str, Any], key: str) -> str:
 
 def guarded(fields: Mapping[str, str], kind: str, context: Mapping[str, Any]) -> dict[str, str]:
     verdict = check_fields(dict(fields), surface="mail", kind=kind, context=dict(context))
-    if verdict.kind == "allow" and isinstance(verdict.fields, dict) and set(verdict.fields) == set(fields):
+    if (
+        verdict.kind == "allow"
+        and isinstance(verdict.fields, dict)
+        and set(verdict.fields) == set(fields)
+        and all(isinstance(v, str) for v in verdict.fields.values())
+    ):
         return dict(verdict.fields)
     if verdict.kind == "hold":
         # judge_failed: the judge could not judge it, so the tick sends it again
@@ -105,8 +111,14 @@ def guarded(fields: Mapping[str, str], kind: str, context: Mapping[str, Any]) ->
 
 def _rate_limited(error: RestError) -> hand.Refused:
     detail: dict[str, Any] = {"rule": "rate_limit"}
-    if error.retry_after is not None:
-        detail["wait_seconds"] = int(error.retry_after) + 1
+    ra = error.retry_after
+    if isinstance(ra, (int, float)) and not isinstance(ra, bool):
+        try:
+            finite = math.isfinite(ra) and ra >= 0
+        except OverflowError:
+            finite = False
+        if finite:
+            detail["wait_seconds"] = int(ra) + 1
     return hand.Refused("AgentMail says slow down (429); nothing was retried", **detail)
 
 
@@ -132,35 +144,38 @@ def reply(body: Any, api: RestApi | None = None) -> Json:
     body = _body(body, ("message_id", "body"))
     mid = client.message_id(body["message_id"])
     text = guarded({"body": _string(body, "body")}, "reply", {"message_id": mid})["body"]
-    conn = db()
-    row = conn.execute("SELECT status FROM mail_messages WHERE message_id = ?", (mid,)).fetchone()
-    if row is not None and row["status"] == "held":
-        raise hand.Refused("the inbound guard held that message; nothing answers it", rule="held")
-    api = api or client.api()
-    with hand.lock("mail-send"):
-        done = conn.execute("SELECT message_id FROM mail_sent WHERE in_reply_to = ?", (mid,)).fetchone()
-        if done is not None:
-            raise hand.Refused("Teeny already replied to that message", rule="replied", reply_id=done["message_id"])
-        _check_cap(conn)
+    with hand.lock("mail-ingest"), hand.lock("mail-send"):
+        conn = db()
         try:
-            original = reads.fetch(mid, api)
-        except RestError as error:
-            if error.status == 404:
-                raise hand.Refused("no such message in Teeny's inbox; a reply answers an existing thread", rule="no_thread") from None
-            raise
-        if client.is_own(original):
-            raise hand.Refused("that message is Teeny's own", rule="own")
-        to = client.address_of(original.get("from")) or str(original.get("from"))
-        subject = original.get("subject")
-        if hand.dry_run():
-            return {"dry_run": True, "would_reply": {"message_id": mid, "to": to, "subject": subject, "body": text}}
-        try:
-            got = api.call("POST", client.inbox_path("messages", mid, "reply"), body={"text": text})
-        except RestError as error:
-            if error.status == 429:
-                raise _rate_limited(error) from None
-            raise
-        _record(conn, "reply", got, to, subject, mid)
+            row = conn.execute("SELECT status FROM mail_messages WHERE message_id = ?", (mid,)).fetchone()
+            if row is not None and row["status"] == "held":
+                raise hand.Refused("the inbound guard held that message; nothing answers it", rule="held")
+            done = conn.execute("SELECT message_id FROM mail_sent WHERE in_reply_to = ?", (mid,)).fetchone()
+            if done is not None:
+                raise hand.Refused("Teeny already replied to that message", rule="replied", reply_id=done["message_id"])
+            _check_cap(conn)
+            api = api or client.api()
+            try:
+                original = reads.fetch(mid, api)
+            except RestError as error:
+                if error.status == 404:
+                    raise hand.Refused("no such message in Teeny's inbox; a reply answers an existing thread", rule="no_thread") from None
+                raise
+            if client.is_own(original):
+                raise hand.Refused("that message is Teeny's own", rule="own")
+            to = client.address_of(original.get("from")) or str(original.get("from"))
+            subject = original.get("subject")
+            if hand.dry_run():
+                return {"dry_run": True, "would_reply": {"message_id": mid, "to": to, "subject": subject, "body": text}}
+            try:
+                got = api.call("POST", client.inbox_path("messages", mid, "reply"), body={"text": text})
+            except RestError as error:
+                if error.status == 429:
+                    raise _rate_limited(error) from None
+                raise
+            _record(conn, "reply", got, to, subject, mid)
+        finally:
+            conn.close()
     return {"replied": mid, "to": to, "message_id": got.get("message_id") if isinstance(got, Mapping) else None,
             "thread_id": got.get("thread_id") if isinstance(got, Mapping) else None}
 
@@ -176,26 +191,29 @@ def send(body: Any, api: RestApi | None = None) -> Json:
     body = _body(body, ("to", "subject", "body"))
     to = _recipients(body["to"])
     fields = guarded({"subject": _string(body, "subject"), "body": _string(body, "body")}, "message", {"to": to})
-    conn = db()
-    strangers = [a for a in to if not conn.execute("SELECT 1 FROM contacts WHERE email = ?", (a,)).fetchone()]
-    if strangers:
-        raise hand.Refused(
-            "Teeny only starts mail with its contacts (hands/mail contacts add); never cold mail: " + ", ".join(strangers),
-            rule="contacts",
-            not_contacts=strangers,
-        )
     with hand.lock("mail-send"):
-        _check_cap(conn)
-        if hand.dry_run():
-            return {"dry_run": True, "would_send": {"to": to, **fields}}
-        api = api or client.api()
+        conn = db()
         try:
-            got = api.call("POST", client.inbox_path("messages", "send"), body={"to": to, "subject": fields["subject"], "text": fields["body"]})
-        except RestError as error:
-            if error.status == 429:
-                raise _rate_limited(error) from None
-            raise
-        _record(conn, "send", got, ",".join(to), fields["subject"], None)
+            strangers = [a for a in to if not conn.execute("SELECT 1 FROM contacts WHERE email = ?", (a,)).fetchone()]
+            if strangers:
+                raise hand.Refused(
+                    "Teeny only starts mail with its contacts (hands/mail contacts add); never cold mail: " + ", ".join(strangers),
+                    rule="contacts",
+                    not_contacts=strangers,
+                )
+            _check_cap(conn)
+            if hand.dry_run():
+                return {"dry_run": True, "would_send": {"to": to, **fields}}
+            api = api or client.api()
+            try:
+                got = api.call("POST", client.inbox_path("messages", "send"), body={"to": to, "subject": fields["subject"], "text": fields["body"]})
+            except RestError as error:
+                if error.status == 429:
+                    raise _rate_limited(error) from None
+                raise
+            _record(conn, "send", got, ",".join(to), fields["subject"], None)
+        finally:
+            conn.close()
     got = got if isinstance(got, Mapping) else {}
     return {"sent": to, "message_id": got.get("message_id"), "thread_id": got.get("thread_id")}
 
@@ -205,7 +223,8 @@ def label(body: Any, api: RestApi | None = None) -> Json:
     mid = client.message_id(body["message_id"])
     changes: dict[str, list[str]] = {}
     for key in ("add", "remove"):
-        value = body.get(key) or []
+        raw = body.get(key)
+        value = [] if raw is None else raw
         if not isinstance(value, list):
             raise hand.HandError(f'"{key}" must be a list of labels')
         if value:
@@ -231,26 +250,41 @@ _NOTE_CHARS = 500
 
 def contacts_add(email: str, kind: str, note: str | None) -> Json:
     address = client.address(email, "EMAIL")
-    if kind not in CONTACT_KINDS:
+    if not isinstance(kind, str) or kind not in CONTACT_KINDS:
         raise hand.HandError(f"--kind is one of {', '.join(CONTACT_KINDS)}")
-    conn = db()
-    conn.execute(
-        "INSERT INTO contacts (email, kind, note, added_at) VALUES (?, ?, ?, ?)"
-        " ON CONFLICT(email) DO UPDATE SET kind = excluded.kind, note = excluded.note",
-        (address, kind, (note or "")[:_NOTE_CHARS] or None, hand.now()),
-    )
+    if note is not None and not isinstance(note, str):
+        raise hand.HandError("note must be a string")
+    with hand.lock("mail-send"):
+        conn = db()
+        try:
+            conn.execute(
+                "INSERT INTO contacts (email, kind, note, added_at) VALUES (?, ?, ?, ?)"
+                " ON CONFLICT(email) DO UPDATE SET kind = excluded.kind, note = excluded.note",
+                (address, kind, (note or "")[:_NOTE_CHARS] or None, hand.now()),
+            )
+        finally:
+            conn.close()
     return {"contact": address, "kind": kind}
 
 
 def contacts_list() -> Json:
     conn = db()
-    rows = conn.execute("SELECT email, kind, note, added_at FROM contacts ORDER BY email").fetchall()
+    try:
+        rows = conn.execute("SELECT email, kind, note, added_at FROM contacts ORDER BY email").fetchall()
+    finally:
+        conn.close()
     return {"contacts": [{k: r[k] for k in r.keys() if r[k] is not None} for r in rows]}
 
 
 def contacts_remove(email: str) -> Json:
     address = client.address(email, "EMAIL")
-    if not db().execute("DELETE FROM contacts WHERE email = ?", (address,)).rowcount:
+    with hand.lock("mail-send"):
+        conn = db()
+        try:
+            deleted = conn.execute("DELETE FROM contacts WHERE email = ?", (address,)).rowcount
+        finally:
+            conn.close()
+    if not deleted:
         raise hand.Refused("no such contact", email=address)
     return {"removed": address}
 
