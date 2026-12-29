@@ -64,6 +64,8 @@ def _context(text, start, end, width=24):
 
 def find_evidence(text):
     """Return {operation: [evidence strings]} for every attested operation."""
+    if not isinstance(text, str) or not text:
+        return {}
     found = {}
     for op, spec in OPERATIONS.items():
         hits = []
@@ -80,20 +82,66 @@ def find_evidence(text):
     return found
 
 
+_SYNONYMS = {
+    "multiplication": "multiply",
+    "multiplying": "multiply",
+    "multiplied": "multiply",
+    "multiply": "multiply",
+    "mult": "multiply",
+    "mul": "multiply",
+    "times": "multiply",
+    "product": "multiply",
+    "addition": "add",
+    "adding": "add",
+    "added": "add",
+    "add": "add",
+    "sum": "add",
+    "total": "add",
+    "plus": "add",
+    "subtraction": "subtract",
+    "subtracting": "subtract",
+    "subtracted": "subtract",
+    "subtract": "subtract",
+    "subt": "subtract",
+    "sub": "subtract",
+    "minus": "subtract",
+    "difference": "subtract",
+    "division": "divide",
+    "dividing": "divide",
+    "divided": "divide",
+    "divide": "divide",
+    "divi": "divide",
+    "div": "divide",
+    "per": "divide",
+    "quotient": "divide",
+}
+_OP_SYMBOLS = {
+    "*": "multiply",
+    "×": "multiply",
+    "+": "add",
+    "＋": "add",
+    "-": "subtract",
+    "−": "subtract",
+    "–": "subtract",
+    "/": "divide",
+    "÷": "divide",
+}
+
+
 def recognise_applied(operation):
     """Map the solver's applied-operation string to a known operation."""
+    if not isinstance(operation, str):
+        return None
     applied = operation.strip().lower()
-    for op in OPERATIONS:
-        if op in applied or applied.startswith(op[:4]):
-            return op
-    synonyms = {"times": "multiply", "product": "multiply",
-                "sum": "add", "total": "add", "plus": "add",
-                "minus": "subtract", "difference": "subtract",
-                "divided": "divide", "per": "divide", "quotient": "divide"}
-    for word, op in synonyms.items():
-        if word in applied:
-            return op
-    return None
+    if not applied:
+        return None
+    if applied in _OP_SYMBOLS:
+        return _OP_SYMBOLS[applied]
+    tokens = re.findall(r"[a-z]+", applied)
+    matched = {_SYNONYMS[tok] for tok in tokens if tok in _SYNONYMS}
+    for sym in re.findall(r"(?<![a-z0-9])[-−–](?![a-z0-9])|[+*×＋/÷]", applied):
+        matched.add(_OP_SYMBOLS[sym])
+    return next(iter(matched)) if len(matched) == 1 else None
 
 
 def grade(text, operation, answer=None):
