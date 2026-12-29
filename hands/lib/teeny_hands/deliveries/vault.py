@@ -28,9 +28,11 @@ bytes, base64), the delivery's number as associated data.
 from __future__ import annotations
 
 import base64
+import contextlib
 import os
 import re
 import sqlite3
+import stat
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -45,6 +47,7 @@ DEFAULT_KEEP_DAYS = 30
 ASK_HOURS = 72
 MAX_ADDRESS_CHARS = 1000
 MAX_FOR_CHARS = 200
+MAX_SQLITE_INT = (1 << 63) - 1
 #: What a person writes to back out of being asked.
 CANCEL_WORDS = ("cancel", "stop", "never mind", "nevermind", "no thanks")
 #: A rent job in one of these is over: its address is no longer needed.
@@ -84,14 +87,21 @@ def path() -> Path:
 
 def db() -> sqlite3.Connection:
     target = path()
-    fresh = not target.exists()
+    fd = os.open(target, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        if stat.S_IMODE(os.fstat(fd).st_mode) != 0o600:
+            os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
     conn = sqlite3.connect(target, timeout=30)
     conn.row_factory = sqlite3.Row
-    if fresh:
-        os.chmod(target, 0o600)
-    # A wiped address is overwritten with zeros on disk, not just unlinked.
-    conn.execute("PRAGMA secure_delete = ON")
-    conn.executescript(SCHEMA)
+    try:
+        # A wiped address is overwritten with zeros on disk, not just unlinked.
+        conn.execute("PRAGMA secure_delete = ON")
+        conn.executescript(SCHEMA)
+    except Exception:
+        conn.close()
+        raise
     return conn
 
 
@@ -122,11 +132,21 @@ def _aead() -> Any:
 
 
 def _number(value: Any, what: str = "delivery") -> int:
-    try:
-        number = int(value)
-    except (TypeError, ValueError):
-        raise hand.Refused(f"{what} is a delivery's number (hands/deliveries list)") from None
-    if number < 1:
+    if isinstance(value, bool):
+        raise hand.Refused(f"{what} is a delivery's number (hands/deliveries list)")
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, str):
+        raw = value.strip()
+        if not raw or not raw.isascii() or not raw.isdigit():
+            raise hand.Refused(f"{what} is a delivery's number (hands/deliveries list)")
+        trimmed = raw.lstrip("0") or "0"
+        if len(trimmed) > 19:
+            raise hand.Refused(f"{what} is a delivery's number (hands/deliveries list)")
+        number = int(trimmed)
+    else:
+        raise hand.Refused(f"{what} is a delivery's number (hands/deliveries list)")
+    if number < 1 or number > MAX_SQLITE_INT:
         raise hand.Refused(f"{what} is a delivery's number (hands/deliveries list)")
     return number
 
@@ -148,7 +168,8 @@ def _public(row: Mapping[str, Any]) -> Json:
 def _conversation(conversation_id: str) -> Mapping[str, Any] | None:
     from ..x import dms
 
-    return dms.db().execute("SELECT * FROM x_dm_conversations WHERE conversation_id = ?", (conversation_id,)).fetchone()
+    with contextlib.closing(dms.db()) as conn:
+        return conn.execute("SELECT * FROM x_dm_conversations WHERE conversation_id = ?", (conversation_id,)).fetchone()
 
 
 # --- the mind's side --------------------------------------------------------------------------
@@ -162,8 +183,12 @@ def open_(body: Any) -> Json:
     unknown = sorted(set(body) - {"conversation_id", "for"})
     if unknown:
         raise hand.Refused(f"unknown field(s): {', '.join(unknown)}")
-    cid = str(body.get("conversation_id") or "").strip().replace(":", "-")
-    what = str(body.get("for") or "").strip()
+    raw_cid = body.get("conversation_id")
+    raw_what = body.get("for")
+    if not isinstance(raw_cid, str) or not isinstance(raw_what, str):
+        raise hand.Refused("open takes {conversation_id, for}: whose DM, and what is being sent")
+    cid = raw_cid.strip().replace(":", "-")
+    what = raw_what.strip()
     if not cid or not what:
         raise hand.Refused("open takes {conversation_id, for}: whose DM, and what is being sent")
     if len(what) > MAX_FOR_CHARS:
@@ -172,23 +197,23 @@ def open_(body: Any) -> Json:
     if conversation is None or not conversation["last_inbound_at"]:
         raise hand.Refused("only for an X DM someone started with Teeny", rule="unknown_conversation")
     _aead()  # no key or sealing backend, no ask: an address that came in could not be sealed
-    conn = db()
-    with hand.lock("deliveries"):
-        expire(conn)
-        live = conn.execute("SELECT id FROM deliveries WHERE conversation_id = ? AND status = 'asking'", (cid,)).fetchone()
-        if live:
-            raise hand.Refused(f"delivery #{live['id']} is already waiting for their answer", rule="already_asking",
-                               delivery=live["id"])
-        cap = hand.number("MIND_DELIVERIES_PER_DAY", DEFAULT_PER_DAY, 0, 20)
-        today = conn.execute("SELECT count(*) FROM deliveries WHERE opened_at >= ?", (hand.day_start(),)).fetchone()[0]
-        if today >= cap:
-            raise hand.Refused(f"today's {cap} deliveries are open already", rule="daily_cap")
-        now = hand.now()
-        with hand.transaction(conn):
-            cur = conn.execute(
-                "INSERT INTO deliveries (conversation_id, who, what, status, opened_at, updated_at) VALUES (?,?,?,?,?,?)",
-                (cid, conversation["handle"], what, "asking", now, now))
-    number = cur.lastrowid
+    with contextlib.closing(db()) as conn:
+        with hand.lock("deliveries"):
+            expire(conn)
+            live = conn.execute("SELECT id FROM deliveries WHERE conversation_id = ? AND status = 'asking'", (cid,)).fetchone()
+            if live:
+                raise hand.Refused(f"delivery #{live['id']} is already waiting for their answer", rule="already_asking",
+                                   delivery=live["id"])
+            cap = hand.number("MIND_DELIVERIES_PER_DAY", DEFAULT_PER_DAY, 0, 20)
+            today = conn.execute("SELECT count(*) FROM deliveries WHERE opened_at >= ?", (hand.day_start(),)).fetchone()[0]
+            if today >= cap:
+                raise hand.Refused(f"today's {cap} deliveries are open already", rule="daily_cap")
+            now = hand.now()
+            with hand.transaction(conn):
+                cur = conn.execute(
+                    "INSERT INTO deliveries (conversation_id, who, what, status, opened_at, updated_at) VALUES (?,?,?,?,?,?)",
+                    (cid, conversation["handle"], what, "asking", now, now))
+            number = cur.lastrowid
     return {"delivery": number, "status": "asking", "conversation_id": cid,
             "next": f"ask them in the DM (reply_x_dm) to send where it should go in one message, or \"cancel\";"
                     f" their next DM there is sealed as delivery #{number} and no model reads it"}
@@ -198,20 +223,24 @@ def link(body: Any) -> Json:
     """Ties a delivery to the rent job that makes the thing: {delivery, job}."""
     if not isinstance(body, Mapping):
         raise hand.Refused("link takes {delivery, job}")
+    unknown = sorted(set(body) - {"delivery", "job"})
+    if unknown:
+        raise hand.Refused(f"unknown field(s): {', '.join(unknown)}")
     number = _number(body.get("delivery"))
     from ..rent import store as rent
 
-    job = rent.need(rent.db(), body.get("job"))
-    conn = db()
-    with hand.lock("deliveries"):
-        row = _row(conn, number)
-        if row["status"] in ("cancelled", "purged"):
-            raise hand.Refused(f"delivery #{number} is {row['status']}")
-        other = conn.execute("SELECT id FROM deliveries WHERE job_id = ? AND id != ?", (job["id"], number)).fetchone()
-        if other:
-            raise hand.Refused(f"rent job #{job['id']} is linked to delivery #{other['id']} already")
-        with hand.transaction(conn):
-            conn.execute("UPDATE deliveries SET job_id = ?, updated_at = ? WHERE id = ?", (job["id"], hand.now(), number))
+    with contextlib.closing(rent.db()) as rconn:
+        job = rent.need(rconn, body.get("job"))
+    with contextlib.closing(db()) as conn:
+        with hand.lock("deliveries"):
+            row = _row(conn, number)
+            if row["status"] in ("cancelled", "purged"):
+                raise hand.Refused(f"delivery #{number} is {row['status']}")
+            other = conn.execute("SELECT id FROM deliveries WHERE job_id = ? AND id != ?", (job["id"], number)).fetchone()
+            if other:
+                raise hand.Refused(f"rent job #{job['id']} is linked to delivery #{other['id']} already")
+            with hand.transaction(conn):
+                conn.execute("UPDATE deliveries SET job_id = ?, updated_at = ? WHERE id = ?", (job["id"], hand.now(), number))
     return {"delivery": number, "job": job["id"], "address_on_file": row["sealed"] is not None,
             "next": f"once someone is hired, put {{{{delivery:{number}}}}} in your rent_message to them"}
 
@@ -219,25 +248,29 @@ def link(body: Any) -> Json:
 def cancel(body: Any) -> Json:
     if not isinstance(body, Mapping):
         raise hand.Refused("cancel takes {delivery}")
+    unknown = sorted(set(body) - {"delivery"})
+    if unknown:
+        raise hand.Refused(f"unknown field(s): {', '.join(unknown)}")
     number = _number(body.get("delivery"))
-    conn = db()
-    with hand.lock("deliveries"):
-        row = _row(conn, number)
-        if row["status"] in ("cancelled", "purged"):
-            return {"delivery": number, "status": row["status"]}
-        with hand.transaction(conn):
-            conn.execute("UPDATE deliveries SET status = 'cancelled', nonce = NULL, sealed = NULL, purged_at = ?,"
-                         " note = 'cancelled by Teeny', updated_at = ? WHERE id = ?", (hand.now(), hand.now(), number))
+    with contextlib.closing(db()) as conn:
+        with hand.lock("deliveries"):
+            row = _row(conn, number)
+            if row["status"] in ("cancelled", "purged"):
+                return {"delivery": number, "status": row["status"]}
+            with hand.transaction(conn):
+                conn.execute("UPDATE deliveries SET status = 'cancelled', nonce = NULL, sealed = NULL, purged_at = ?,"
+                             " note = 'cancelled by Teeny', updated_at = ? WHERE id = ?", (hand.now(), hand.now(), number))
     return {"delivery": number, "status": "cancelled"}
 
 
 def listing(status: str | None = None) -> Json:
-    if status is not None and status not in STATUSES:
+    if status is not None and (not isinstance(status, str) or status not in STATUSES):
         raise hand.Refused(f"status is one of {', '.join(STATUSES)}")
     query, params = "SELECT * FROM deliveries", ()
     if status:
         query, params = query + " WHERE status = ?", (status,)
-    rows = db().execute(query + " ORDER BY id DESC LIMIT 50", params).fetchall()
+    with contextlib.closing(db()) as conn:
+        rows = conn.execute(query + " ORDER BY id DESC LIMIT 50", params).fetchall()
     return {"deliveries": [_public(r) for r in rows]}
 
 
@@ -247,49 +280,63 @@ def listing(status: str | None = None) -> Json:
 def awaiting(conversation_id: str) -> int | None:
     """The delivery waiting for this conversation's next DM, if any. Read
     only, and quiet when the vault was never made."""
-    if not path().exists():
+    if not isinstance(conversation_id, str) or not conversation_id or not path().exists():
         return None
-    row = db().execute(
-        "SELECT id FROM deliveries WHERE conversation_id = ? AND status = 'asking' AND opened_at >= ? ORDER BY id LIMIT 1",
-        (conversation_id, hand.now() - ASK_HOURS * 3600)).fetchone()
+    with contextlib.closing(db()) as conn:
+        row = conn.execute(
+            "SELECT id FROM deliveries WHERE conversation_id = ? AND status = 'asking' AND opened_at >= ? ORDER BY id LIMIT 1",
+            (conversation_id, hand.now() - ASK_HOURS * 3600)).fetchone()
     return row["id"] if row else None
 
 
 def is_cancel(text: str) -> bool:
-    return re.sub(r"[^a-z ]", "", text.lower()).strip() in CANCEL_WORDS
+    return isinstance(text, str) and re.sub(r"[^a-z ]", "", text.lower()).strip() in CANCEL_WORDS
 
 
 def taken(event_id: str) -> bool:
     """Whether this DM event was already handed to the vault (a replay of it must never be kept as a message)."""
-    if not path().exists():
+    if not isinstance(event_id, str) or not event_id or not path().exists():
         return False
-    return db().execute("SELECT 1 FROM deliveries WHERE event_id = ?", (event_id,)).fetchone() is not None
+    with contextlib.closing(db()) as conn:
+        return conn.execute("SELECT 1 FROM deliveries WHERE event_id = ?", (event_id,)).fetchone() is not None
 
 
 def take(number: int, text: str, event_id: str | None = None) -> Json:
     """Seals `text` as delivery `number`'s address, or closes the delivery
     when it says cancel. Answers only the outcome and a line count."""
-    conn = db()
-    with hand.lock("deliveries"):
-        row = _row(conn, number)
-        if row["status"] != "asking":
-            raise hand.Refused(f"delivery #{number} is {row['status']}, not waiting for an answer")
-        now = hand.now()
-        if is_cancel(text):
+    number = _number(number)
+    if not isinstance(text, str):
+        raise hand.Refused("an address must be text")
+    if event_id is not None and (not isinstance(event_id, str) or not event_id.strip()):
+        raise hand.Refused("event_id must be a non-empty string")
+    with contextlib.closing(db()) as conn:
+        with hand.lock("deliveries"):
+            expire(conn)
+            row = _row(conn, number)
+            if row["status"] != "asking":
+                raise hand.Refused(f"delivery #{number} is {row['status']}, not waiting for an answer")
+            if event_id is not None:
+                seen = conn.execute("SELECT 1 FROM deliveries WHERE event_id = ?", (event_id,)).fetchone()
+                if seen is not None:
+                    raise hand.Refused(f"event {event_id} was already handled", rule="duplicate_event")
+            now = hand.now()
+            if is_cancel(text):
+                with hand.transaction(conn):
+                    conn.execute("UPDATE deliveries SET status = 'cancelled', note = 'they said cancel', event_id = ?,"
+                                 " updated_at = ? WHERE id = ?", (event_id, now, number))
+                return {"delivery": number, "status": "cancelled"}
+            address = text.strip()
+            if not address:
+                raise hand.Refused("an address cannot be empty; nothing was kept", rule="empty_address")
+            if len(address) > MAX_ADDRESS_CHARS:
+                raise hand.Refused(f"an address is at most {MAX_ADDRESS_CHARS} characters; nothing was kept, ask them to"
+                                   " send it shorter", rule="too_long")
+            lines = len([line for line in address.splitlines() if line.strip()]) or 1
+            nonce = os.urandom(12)
+            sealed = _aead().encrypt(nonce, address.encode(), str(number).encode())
             with hand.transaction(conn):
-                conn.execute("UPDATE deliveries SET status = 'cancelled', note = 'they said cancel', event_id = ?,"
-                             " updated_at = ? WHERE id = ?", (event_id, now, number))
-            return {"delivery": number, "status": "cancelled"}
-        address = text.strip()
-        if len(address) > MAX_ADDRESS_CHARS:
-            raise hand.Refused(f"an address is at most {MAX_ADDRESS_CHARS} characters; nothing was kept, ask them to"
-                               " send it shorter", rule="too_long")
-        lines = len([line for line in address.splitlines() if line.strip()]) or 1
-        nonce = os.urandom(12)
-        sealed = _aead().encrypt(nonce, address.encode(), str(number).encode())
-        with hand.transaction(conn):
-            conn.execute("UPDATE deliveries SET status = 'sealed', nonce = ?, sealed = ?, lines = ?, sealed_at = ?,"
-                         " event_id = ?, updated_at = ? WHERE id = ?", (nonce, sealed, lines, now, event_id, now, number))
+                conn.execute("UPDATE deliveries SET status = 'sealed', nonce = ?, sealed = ?, lines = ?, sealed_at = ?,"
+                             " event_id = ?, updated_at = ? WHERE id = ?", (nonce, sealed, lines, now, event_id, now, number))
     return {"delivery": number, "status": "sealed", "lines": lines}
 
 
@@ -300,13 +347,16 @@ def address_for(number: int, job: Mapping[str, Any]) -> str:
     """Delivery `number`'s address, for a message to the person hired for
     `job`. Refused unless the delivery is linked to that very job, the job
     has someone hired, and an address is on file."""
-    conn = db()
-    row = _row(conn, number)
+    number = _number(number)
+    if not isinstance(job, Mapping) or "id" not in job:
+        raise hand.Refused("a rent job is required to open a delivery address")
+    with contextlib.closing(db()) as conn:
+        row = _row(conn, number)
     if row["job_id"] != job["id"]:
         raise hand.Refused(f"delivery #{number} is not linked to rent job #{job['id']} (link_delivery first)")
     if job.get("status") not in JOB_HIRED or not job.get("conversation_id"):
         raise hand.Refused(f"rent job #{job['id']} has nobody hired to send an address to")
-    if row["status"] != "sealed" or row["sealed"] is None:
+    if row["status"] != "sealed" or row["sealed"] is None or row["nonce"] is None:
         raise hand.Refused(f"delivery #{number} has no address on file ({row['status']})")
     try:
         address = _aead().decrypt(row["nonce"], row["sealed"], str(number).encode()).decode()
@@ -318,10 +368,12 @@ def address_for(number: int, job: Mapping[str, Any]) -> str:
 
 
 def sent(number: int) -> None:
-    conn = db()
-    with hand.transaction(conn):
-        conn.execute("UPDATE deliveries SET sent_at = COALESCE(sent_at, ?), updated_at = ? WHERE id = ?",
-                     (hand.now(), hand.now(), number))
+    number = _number(number)
+    with contextlib.closing(db()) as conn:
+        with hand.lock("deliveries"):
+            with hand.transaction(conn):
+                conn.execute("UPDATE deliveries SET sent_at = COALESCE(sent_at, ?), updated_at = ? WHERE id = ?",
+                             (hand.now(), hand.now(), number))
 
 
 # --- keeping it short-lived -----------------------------------------------------------------
@@ -340,28 +392,46 @@ def purge() -> Json:
     old, and lets unanswered asks go."""
     if not path().exists():
         return {"purged": 0, "expired": 0}
-    conn = db()
     keep = hand.number("DELIVERY_KEEP_DAYS", DEFAULT_KEEP_DAYS, 1, 90)
-    over: set[int] = set()
-    linked = [r["job_id"] for r in conn.execute("SELECT job_id FROM deliveries WHERE status = 'sealed' AND job_id IS NOT NULL")]
-    if linked:
-        from ..rent import store as rent
+    with contextlib.closing(db()) as conn:
+        with hand.lock("deliveries"):
+            expired = expire(conn)
+            now = hand.now()
+            cutoff = now - keep * 86400
+            rows = conn.execute(
+                "SELECT id, job_id, sealed_at FROM deliveries WHERE status = 'sealed'"
+            ).fetchall()
+            over_ids: list[int] = []
+            aged_ids: list[int] = []
+            linked = [r["job_id"] for r in rows if r["job_id"] is not None]
+            over_jobs: set[int] = set()
+            if linked:
+                from ..rent import store as rent
 
-        rconn = rent.db()
-        for job_id in linked:
-            job = rent.row(rconn, job_id)
-            if job is None or job["status"] in JOB_OVER:
-                over.add(job_id)
-    with hand.lock("deliveries"):
-        expired = expire(conn)
-        now = hand.now()
-        marks = ",".join("?" * len(over)) or "NULL"
-        with hand.transaction(conn):
-            purged = conn.execute(
-                f"UPDATE deliveries SET status = 'purged', nonce = NULL, sealed = NULL, purged_at = ?, updated_at = ?,"
-                f" note = CASE WHEN job_id IN ({marks}) THEN 'its job is over' ELSE 'kept its {keep} days' END"
-                f" WHERE status = 'sealed' AND (job_id IN ({marks}) OR sealed_at < ?)",
-                (now, now, *over, *over, now - keep * 86400)).rowcount
-    if purged:
-        conn.execute("VACUUM")  # the old pages held the sealed bytes
+                with contextlib.closing(rent.db()) as rconn:
+                    for job_id in set(linked):
+                        job = rent.row(rconn, job_id)
+                        if job is None or job["status"] in JOB_OVER:
+                            over_jobs.add(job_id)
+            for r in rows:
+                if r["job_id"] is not None and r["job_id"] in over_jobs:
+                    over_ids.append(r["id"])
+                elif r["sealed_at"] is None or r["sealed_at"] < cutoff:
+                    aged_ids.append(r["id"])
+            purged = 0
+            with hand.transaction(conn):
+                for delivery_id in over_ids:
+                    purged += conn.execute(
+                        "UPDATE deliveries SET status = 'purged', nonce = NULL, sealed = NULL, purged_at = ?,"
+                        " updated_at = ?, note = 'its job is over' WHERE id = ? AND status = 'sealed'",
+                        (now, now, delivery_id),
+                    ).rowcount
+                for delivery_id in aged_ids:
+                    purged += conn.execute(
+                        f"UPDATE deliveries SET status = 'purged', nonce = NULL, sealed = NULL, purged_at = ?,"
+                        f" updated_at = ?, note = 'kept its {keep} days' WHERE id = ? AND status = 'sealed'",
+                        (now, now, delivery_id),
+                    ).rowcount
+            if purged:
+                conn.execute("VACUUM")  # the old pages held the sealed bytes
     return {"purged": purged, "expired": expired}
