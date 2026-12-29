@@ -52,14 +52,15 @@ def path_finding(path: str) -> Finding | None:
     """Why a path may not be published, or None."""
     parts = [p for p in path.replace("\\", "/").split("/") if p]
     for part in parts[:-1]:
+        low_part = part.lower()
         for name, rule in _DIR_RULES:
-            if part == name:
+            if low_part == name:
                 return Finding(path, rule)
     if parts:
-        leaf = parts[-1]
+        leaf = parts[-1].lower()
         for pattern, rule in _PATH_RULES:
             # .pub halves of SSH keys are public.
-            if fnmatch.fnmatch(leaf, pattern) and not (pattern == "id_*" and leaf.endswith(".pub")):
+            if fnmatch.fnmatchcase(leaf, pattern) and not (pattern == "id_*" and leaf.endswith(".pub")):
                 return Finding(path, rule)
         if leaf in ("teeny.env", "core.token", "openhuman.key"):
             return Finding(path, "a Teeny secret file")
@@ -86,7 +87,7 @@ def scan(paths: list[str], contents: dict[str, str]) -> list[Finding]:
     for path, text in contents.items():
         if path in seen:
             continue
-        found = content_finding(path, text)
+        found = path_finding(path) or content_finding(path, text)
         if found is not None:
             findings.append(found)
             seen.add(path)
