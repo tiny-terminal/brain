@@ -151,6 +151,10 @@ def _cut(text: Any, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
+def _num_ok(value: Any) -> bool:
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
+
+
 class Missing(Exception):
     """A source is not there to read: named in `unavailable`, no item."""
 
@@ -163,9 +167,14 @@ class Ledger:
         self.conn: sqlite3.Connection | None = None
         self.tables: set[str] = set()
         if path.is_file():
-            self.conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-            self.conn.row_factory = sqlite3.Row
-            self.tables = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+            conn.row_factory = sqlite3.Row
+            try:
+                self.tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            except BaseException:
+                conn.close()
+                raise
+            self.conn = conn
 
     def need(self, *tables: str) -> sqlite3.Connection:
         if self.conn is None:
@@ -305,7 +314,7 @@ def model_bills(ledger: Ledger, since: float) -> list[Json]:
     out = []
     for r in _stimuli(ledger, "health", ("daily",), since):
         cost = _payload(r).get("cost")
-        if not isinstance(cost, dict) or not isinstance(cost.get("usd"), (int, float)):
+        if not isinstance(cost, dict) or not _num_ok(cost.get("usd")):
             continue
         day = _payload(r).get("day")
         unpriced = cost.get("unpriced_calls")
@@ -328,12 +337,12 @@ def outages(ledger: Ledger, since: float) -> list[Json]:
         payload = _payload(r)
         stopped, back_again = ALARMS.get(str(r["ref"]).partition(":")[0], ("something stopped working", "it works again"))
         first = next((payload[k] for k in ("first_failed_at", "since", "opened_at")
-                      if isinstance(payload.get(k), (int, float))), None)
+                      if _num_ok(payload.get(k))), None)
         if r["kind"] == "alarm":
             what = stopped + (f" (since {store.iso(first)})" if first is not None else "")
         else:
             back = payload.get("recovered_at")
-            minutes = round((back - first) / 60) if isinstance(back, (int, float)) and first is not None else None
+            minutes = round((back - first) / 60) if _num_ok(back) and first is not None else None
             what = back_again + (f" after about {minutes} minutes" if minutes is not None else "")
         out.append(_item("outage", r["at"], "broke", what,
                          {"event": r["kind"], "what_stopped": str(r["ref"]).partition(":")[0],
@@ -351,7 +360,7 @@ def health_now() -> list[Json]:
         raise Missing("no state/health.json") from exc
     except ValueError as exc:
         raise Missing("state/health.json is not JSON") from exc
-    if not isinstance(health, dict) or not health.get("failures") or not isinstance(health.get("first_failed_at"), (int, float)):
+    if not isinstance(health, dict) or not health.get("failures") or not _num_ok(health.get("first_failed_at")):
         return []
     first = health["first_failed_at"]
     return [_item("outage", first, "broke", f"its model is not answering right now (since {store.iso(first)})",
@@ -370,6 +379,8 @@ def followers(ledger: Ledger, since: float) -> list[Json]:
     if len(rows) < 2 or rows[0]["at"] < since:
         return []
     latest, before = rows
+    if not (_num_ok(latest["value"]) and _num_ok(before["value"])):
+        return []
     span = (datetime.strptime(latest["date"], "%Y-%m-%d") - datetime.strptime(before["date"], "%Y-%m-%d")).days
     change = board._num(latest["value"] - before["value"])
     if not change or span < 1:
@@ -474,16 +485,20 @@ def scoreboard(ledger: Ledger, days: int = SCORE_DAYS) -> Json:
     writes = [w for w in board.x_writes(conn, hand.now() - days * DAY) if w["kind"] in ORIGINALS]
     best, worst = board.rank(writes)
 
-    def shown(w: Json) -> Json:
+    def shown(w: Json) -> Json | None:
         r = conn.execute("SELECT p.text, m.impressions, m.likes, m.replies, m.reposts, m.quotes, m.bookmarks"
                          " FROM x_posts p JOIN x_post_metrics m ON m.post_id = p.id"
                          " WHERE p.id = ? AND m.checkpoint = ?", (w["id"], w["checkpoint"])).fetchone()
+        if r is None:
+            return None
         return {"id": w["id"], "kind": w["kind"], "format": w["format"], "at": store.iso(w["at"]), "text": r["text"],
                 "impressions": r["impressions"], "likes": r["likes"], "replies": r["replies"], "reposts": r["reposts"],
                 "quotes": r["quotes"], "bookmarks": r["bookmarks"], "result": w["result"], "checkpoint": w["checkpoint"],
                 "source": f"x_posts:{w['id']}"}
 
-    return {"days": days, "measured": len(writes), "best": [shown(w) for w in best], "worst": [shown(w) for w in worst],
+    return {"days": days, "measured": len(writes),
+            "best": [s for s in (shown(w) for w in best) if s is not None],
+            "worst": [s for s in (shown(w) for w in worst) if s is not None],
             "formats": board.by_format(writes),
             "result": "likes + replies + reposts + quotes at the newest measurement (the same row as the counts shown),"
                       " as hands/stats board counts it"}
@@ -507,6 +522,10 @@ def _one_outage(items: list[Json]) -> None:
 
 
 def desk(hours: int = 24, due_days: int = store.DUE_DAYS) -> Json:
+    if not _num_ok(hours) or hours <= 0:
+        raise hand.HandError("hours must be a positive number")
+    if isinstance(due_days, bool) or not isinstance(due_days, int) or due_days < 1:
+        raise hand.HandError("due_days must be a positive integer")
     now = hand.now()
     since = now - hours * 3600
     items: list[Json] = []
