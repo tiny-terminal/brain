@@ -6,6 +6,7 @@ import importlib.util
 import os
 from pathlib import Path
 import sys
+from types import ModuleType
 
 
 def _repair_preclosed_stdio() -> None:
@@ -35,7 +36,7 @@ def _silence_stdout(stream: object) -> None:
         fd = stream.fileno()  # type: ignore[attr-defined]
     except (AttributeError, OSError, ValueError):
         return
-    if not isinstance(fd, int) or fd < 0:
+    if isinstance(fd, bool) or not isinstance(fd, int) or fd < 0:
         return
     devnull = -1
     try:
@@ -52,13 +53,15 @@ def _silence_stdout(stream: object) -> None:
                 pass
 
 
-def _load_run_module():
+def _load_run_module() -> ModuleType:
+    """Load sibling run.py without colliding with package-level `hello.run` function."""
     if __package__:
-        from . import run as pkg_run  # type: ignore[attr-defined]
-
-        return pkg_run
-    run_path = Path(__file__).resolve().parent / "run.py"
-    spec = importlib.util.spec_from_file_location("teeny_hello_tool_run", run_path)
+        existing = sys.modules.get(f"{__package__}.run")
+        if isinstance(existing, ModuleType) and callable(getattr(existing, "main", None)):
+            return existing
+    run_path = Path(__file__).resolve().with_name("run.py")
+    module_name = f"{__package__}._run_mod" if __package__ else "teeny_hello_tool_run"
+    spec = importlib.util.spec_from_file_location(module_name, run_path)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load {run_path}")
     module = importlib.util.module_from_spec(spec)
@@ -72,13 +75,26 @@ def run(
 ) -> int:
     try:
         _repair_preclosed_stdio()
+        if argv is not None and (
+            isinstance(argv, (str, bytes, bytearray, memoryview, range))
+            or not isinstance(argv, Sequence)
+        ):
+            return 2
         mod = _load_run_module()
         out = sys.stdout
-        rc = int(mod.main(sys.argv[1:] if argv is None else argv, env=env))
+        try:
+            rc = int(mod.main(sys.argv[1:] if argv is None else argv, env=env))
+        except SystemExit as exc:
+            if exc.code is None:
+                rc = 0
+            elif isinstance(exc.code, int) and not isinstance(exc.code, bool):
+                rc = exc.code
+            else:
+                rc = 1
         if out is not None and not getattr(out, "closed", False):
             try:
                 out.flush()
-            except (BrokenPipeError, OSError):
+            except (BrokenPipeError, OSError, ValueError):
                 _silence_stdout(out)
                 return 1
         return rc
