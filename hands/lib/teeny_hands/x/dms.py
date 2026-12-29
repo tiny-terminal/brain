@@ -42,6 +42,7 @@ never leave xchat.py.
 
 from __future__ import annotations
 
+import math
 import re
 import sqlite3
 import sys
@@ -50,6 +51,41 @@ from typing import Any, Iterable, Mapping
 from .. import hand
 from . import cache, credit, oauth2, xchat
 from .client import XApi, XError, XPaused, check_paused
+
+_MAX_INT64 = (1 << 63) - 1
+
+
+def _check_limit(limit: Any) -> int:
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > _MAX_INT64:
+        raise hand.HandError("limit must be a positive integer")
+    return limit
+
+
+def _parse_pos_int(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if 1 <= value <= _MAX_INT64 else None
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.isascii() and stripped.isdigit():
+            nz = stripped.lstrip("0")
+            if 1 <= len(nz) <= 19:
+                parsed = int(nz)
+                return parsed if parsed <= _MAX_INT64 else None
+    return None
+
+
+def _sent_at_seconds(raw_msec: Any) -> float | None:
+    if isinstance(raw_msec, bool) or not isinstance(raw_msec, (int, float)):
+        return None
+    try:
+        msec = float(raw_msec)
+    except OverflowError:
+        return None
+    if not math.isfinite(msec):
+        return None
+    return msec / 1000.0
 
 try:
     from ..guard.gate import check_fields
@@ -214,7 +250,7 @@ def _participant(conversation_id: str, me: str) -> str | None:
     """The other person in a one-to-one conversation (`<a>-<b>`); None for a
     group (`g…`) or anything else."""
     parts = conversation_id.split("-")
-    if len(parts) != 2 or not all(p.isdigit() for p in parts):
+    if len(parts) != 2 or not all(p.isascii() and p.isdigit() for p in parts):
         return None
     others = [p for p in parts if p != me]
     return others[0] if len(others) == 1 else None
@@ -321,99 +357,103 @@ def ingest(poll: bool = False, api: XApi | None = None, session: xchat.Session |
     `pending` (or `held`) for its conversation's thread. Never sends."""
     with hand.lock("x-dms-ingest", timeout=120):
         conn = db()
-        inbox = conn.execute("SELECT * FROM x_dm_inbox ORDER BY at").fetchall()
-        polling = poll or _poll_due(conn)
-        if not inbox and not polling:
-            return {"read": 0, "new": {}}
-        api = api or XApi.from_settings()
-        token = oauth2.access_token(post)
-        me = _me(api, token)
-        unread: list[XPaused] = []
+        try:
+            inbox = conn.execute("SELECT * FROM x_dm_inbox ORDER BY at").fetchall()
+            polling = poll or _poll_due(conn)
+            if not inbox and not polling:
+                return {"read": 0, "new": {}}
+            api = api or XApi.from_settings()
+            token = oauth2.access_token(post)
+            me = _me(api, token)
+            unread: list[XPaused] = []
 
-        def keys(ids: list[str]) -> Json:
-            try:
-                return _public_keys(api, token, ids)
-            except XPaused as why:
-                unread.append(why)  # the SDK may swallow it and drop the message
-                raise
+            def keys(ids: list[str]) -> Json:
+                try:
+                    return _public_keys(api, token, ids)
+                except XPaused as why:
+                    unread.append(why)  # the SDK may swallow it and drop the message
+                    raise
 
-        session = session or xchat.Session(me, keys)
-        batches: dict[str, list[str]] = {}
-        with hand.transaction(conn):
-            for row in inbox:
-                if row["key_event"]:
-                    _keep_key_events(conn, row["conversation_id"], [row["key_event"]])
-                batches.setdefault(row["conversation_id"], []).append(row["encoded_event"])
-        if polling:
-            polled, polled_keys = _poll(api, token)
+            session = session or xchat.Session(me, keys)
+            batches: dict[str, list[str]] = {}
             with hand.transaction(conn):
-                for cid, events in polled.items():
-                    _keep_key_events(conn, cid, polled_keys.get(cid) or [])
-                    batches.setdefault(cid, []).extend(events)
-        counts = {s: 0 for s in STATUSES}
-        fresh: list[tuple[str, Json]] = []
-        seen_events: set[str] = set()
-        for cid, events in batches.items():
-            for message in session.decrypt(key_events(conn, cid), events):
-                if message["sender_id"] == me:
-                    continue
-                if conn.execute("SELECT 1 FROM x_dm_messages WHERE event_id = ?", (message["id"],)).fetchone():
-                    continue
-                if message["id"] in seen_events:  # the inbox and the poll can both carry it
-                    continue
-                seen_events.add(message["id"])
-                fresh.append((_conversation_id(message["conversation_id"]) or cid, message))
-        if unread:
-            raise unread[0]  # a key could not be fetched: the inbox stays as it is for the next run
-        handles = _handles(api, sorted({m["sender_id"] for _, m in fresh}))
-        if polling:
-            # Only now is the poll done: a poll-only event has no inbox row, so a
-            # pause that stopped this run before here must leave the poll due.
-            conn.execute("INSERT INTO x_dm_polls (name, at) VALUES ('events', ?)"
-                         " ON CONFLICT(name) DO UPDATE SET at = excluded.at", (hand.now(),))
-        for cid, message in fresh:
-            participant = _participant(cid, me)
-            status, note, hold_id = None, None, None
-            text, encoded, told = message["text"], message.get("encoded"), None
-            if participant is None:
-                status, note = "skipped", "a group conversation"
-            elif _taken(message["id"]):
-                # A replay of an answer the vault already holds: never screened or kept as a message.
-                text, encoded = "[a replay of an answer already sealed in the vault]", None
-                status, note = "skipped", "already sealed"
-            elif (delivery := _awaiting(cid)) is not None:
-                # An answer to "where should it go": sealed before the guard
-                # or the thread could read it, and the row keeps only a mark.
-                text, encoded, told = _seal(delivery, message["text"], handles.get(participant), cid, message["id"])
-                if told.get("failed"):
-                    status, note = "held", f"delivery #{delivery} could not be sealed"
-            else:
-                verdict = _screen(message["text"], {"conversation_id": cid, "event_id": message["id"]})
-                if verdict.kind != "allow":
-                    status, note, hold_id = "held", verdict.reason, verdict.hold_id
-            status = status or "pending"
-            now = hand.now()
-            sent_at = message["created_at_msec"] / 1000 if isinstance(message.get("created_at_msec"), (int, float)) else None
-            with hand.transaction(conn):
-                if participant is not None:
-                    conn.execute(
-                        "INSERT INTO x_dm_conversations (conversation_id, participant_id, handle, first_seen, last_inbound_at)"
-                        " VALUES (?,?,?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET"
-                        " handle = COALESCE(excluded.handle, handle), last_inbound_at = max(COALESCE(last_inbound_at, 0), excluded.last_inbound_at)",
-                        (cid, participant, handles.get(participant), now, sent_at or now))
-                conn.execute(
-                    "INSERT OR IGNORE INTO x_dm_messages (event_id, conversation_id, sender_id, sequence_id, encoded, text,"
-                    " status, note, hold_id, sent_at, seen_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (message["id"], cid, message["sender_id"], message["sequence_id"], encoded,
-                     text[:TEXT_CHARS], status, note, hold_id, sent_at, now, now))
-            if told is not None:
-                _tell_mind(told)
-            counts[status] += 1
-        if inbox:
-            with hand.transaction(conn):
-                conn.executemany("DELETE FROM x_dm_inbox WHERE uuid = ?", [(r["uuid"],) for r in inbox])
-        return {"read": sum(len(e) for e in batches.values()), "polled": polling,
-                "new": {s: n for s, n in counts.items() if n}}
+                for row in inbox:
+                    if row["key_event"]:
+                        _keep_key_events(conn, row["conversation_id"], [row["key_event"]])
+                    batches.setdefault(row["conversation_id"], []).append(row["encoded_event"])
+            if polling:
+                polled, polled_keys = _poll(api, token)
+                with hand.transaction(conn):
+                    for cid, events in polled.items():
+                        _keep_key_events(conn, cid, polled_keys.get(cid) or [])
+                        batches.setdefault(cid, []).extend(events)
+            counts = {s: 0 for s in STATUSES}
+            fresh: list[tuple[str, Json]] = []
+            seen_events: set[str] = set()
+            for cid, events in batches.items():
+                for message in session.decrypt(key_events(conn, cid), events):
+                    if message["sender_id"] == me:
+                        continue
+                    if conn.execute("SELECT 1 FROM x_dm_messages WHERE event_id = ?", (message["id"],)).fetchone():
+                        continue
+                    if message["id"] in seen_events:  # the inbox and the poll can both carry it
+                        continue
+                    seen_events.add(message["id"])
+                    fresh.append((_conversation_id(message["conversation_id"]) or cid, message))
+            if unread:
+                raise unread[0]  # a key could not be fetched: the inbox stays as it is for the next run
+            handles = _handles(api, sorted({m["sender_id"] for _, m in fresh}))
+            if polling:
+                # Only now is the poll done: a poll-only event has no inbox row, so a
+                # pause that stopped this run before here must leave the poll due.
+                conn.execute("INSERT INTO x_dm_polls (name, at) VALUES ('events', ?)"
+                             " ON CONFLICT(name) DO UPDATE SET at = excluded.at", (hand.now(),))
+            for cid, message in fresh:
+                participant = _participant(cid, me)
+                status, note, hold_id = None, None, None
+                text, encoded, told = message["text"], message.get("encoded"), None
+                if participant is None:
+                    status, note = "skipped", "a group conversation"
+                elif _taken(message["id"]):
+                    # A replay of an answer the vault already holds: never screened or kept as a message.
+                    text, encoded = "[a replay of an answer already sealed in the vault]", None
+                    status, note = "skipped", "already sealed"
+                elif (delivery := _awaiting(cid)) is not None:
+                    # An answer to "where should it go": sealed before the guard
+                    # or the thread could read it, and the row keeps only a mark.
+                    text, encoded, told = _seal(delivery, message["text"], handles.get(participant), cid, message["id"])
+                    if told.get("failed"):
+                        status, note = "held", f"delivery #{delivery} could not be sealed"
+                else:
+                    verdict = _screen(message["text"], {"conversation_id": cid, "event_id": message["id"]})
+                    if verdict.kind != "allow":
+                        status, note, hold_id = "held", verdict.reason, verdict.hold_id
+                status = status or "pending"
+                now = hand.now()
+                sent_at = _sent_at_seconds(message.get("created_at_msec"))
+                with hand.transaction(conn):
+                    if participant is not None:
+                        conn.execute(
+                            "INSERT INTO x_dm_conversations (conversation_id, participant_id, handle, first_seen, last_inbound_at)"
+                            " VALUES (?,?,?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET"
+                            " handle = COALESCE(excluded.handle, handle), last_inbound_at = max(COALESCE(last_inbound_at, 0), excluded.last_inbound_at)",
+                            (cid, participant, handles.get(participant), now, sent_at if sent_at is not None else now))
+                    cur = conn.execute(
+                        "INSERT OR IGNORE INTO x_dm_messages (event_id, conversation_id, sender_id, sequence_id, encoded, text,"
+                        " status, note, hold_id, sent_at, seen_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (message["id"], cid, message["sender_id"], message["sequence_id"], encoded,
+                         text[:TEXT_CHARS], status, note, hold_id, sent_at, now, now))
+                if cur.rowcount > 0:
+                    if told is not None:
+                        _tell_mind(told)
+                    counts[status] += 1
+            if inbox:
+                with hand.transaction(conn):
+                    conn.executemany("DELETE FROM x_dm_inbox WHERE uuid = ?", [(r["uuid"],) for r in inbox])
+            return {"read": sum(len(e) for e in batches.values()), "polled": polling,
+                    "new": {s: n for s, n in counts.items() if n}}
+        finally:
+            conn.close()
 
 
 # --- the threads' side -------------------------------------------------------------------
@@ -422,33 +462,37 @@ def pending(limit: int = 5) -> Json:
     """The conversations with messages waiting for their thread, the longest
     waiting first: each with its new messages, oldest first, and what the
     account said there from elsewhere (the mind's `reply_x_dm`) since."""
+    limit = _check_limit(limit)
     at = None if hand.dry_run() else credit.paused()
     if at is not None:
         # No thread is asked for an answer X would not take: they wait, whole.
         return {"conversations": [], "paused": XPaused(at).detail}
     conn = db()
-    rows = conn.execute(
-        "SELECT conversation_id, MIN(seen_at) AS since FROM x_dm_messages WHERE status IN ('pending', 'failed')"
-        " GROUP BY conversation_id ORDER BY since LIMIT ?", (limit,)).fetchall()
-    out = []
-    for row in rows:
-        cid = row["conversation_id"]
-        conversation = conn.execute("SELECT * FROM x_dm_conversations WHERE conversation_id = ?", (cid,)).fetchone()
-        messages = conn.execute(
-            "SELECT event_id, text, sent_at FROM x_dm_messages WHERE conversation_id = ? AND status IN ('pending', 'failed')"
-            " ORDER BY CAST(sequence_id AS INTEGER), seen_at", (cid,)).fetchall()
-        elsewhere = conn.execute(
-            "SELECT id, text, at FROM x_dm_sent WHERE conversation_id = ? AND via = 'mind' AND echoed = 0 ORDER BY at",
-            (cid,)).fetchall()
-        participant = conversation["participant_id"] if conversation else None
-        out.append({
-            "conversation_id": cid,
-            "who": (conversation["handle"] if conversation else None) or f"user {participant}",
-            "participant_id": participant,
-            "messages": [{"id": m["event_id"], "text": m["text"], "at": m["sent_at"]} for m in messages],
-            "elsewhere": [{"id": e["id"], "text": e["text"], "at": e["at"]} for e in elsewhere],
-        })
-    return {"conversations": out}
+    try:
+        rows = conn.execute(
+            "SELECT conversation_id, MIN(seen_at) AS since FROM x_dm_messages WHERE status IN ('pending', 'failed')"
+            " GROUP BY conversation_id ORDER BY since LIMIT ?", (limit,)).fetchall()
+        out = []
+        for row in rows:
+            cid = row["conversation_id"]
+            conversation = conn.execute("SELECT * FROM x_dm_conversations WHERE conversation_id = ?", (cid,)).fetchone()
+            messages = conn.execute(
+                "SELECT event_id, text, sent_at FROM x_dm_messages WHERE conversation_id = ? AND status IN ('pending', 'failed')"
+                " ORDER BY CAST(sequence_id AS INTEGER), seen_at", (cid,)).fetchall()
+            elsewhere = conn.execute(
+                "SELECT id, text, at FROM x_dm_sent WHERE conversation_id = ? AND via = 'mind' AND echoed = 0 ORDER BY at",
+                (cid,)).fetchall()
+            participant = conversation["participant_id"] if conversation else None
+            out.append({
+                "conversation_id": cid,
+                "who": (conversation["handle"] if conversation else None) or f"user {participant}",
+                "participant_id": participant,
+                "messages": [{"id": m["event_id"], "text": m["text"], "at": m["sent_at"]} for m in messages],
+                "elsewhere": [{"id": e["id"], "text": e["text"], "at": e["at"]} for e in elsewhere],
+            })
+        return {"conversations": out}
+    finally:
+        conn.close()
 
 
 def mark(body: Any) -> Json:
@@ -460,31 +504,48 @@ def mark(body: Any) -> Json:
     ids = body.get("event_ids")
     if not cid or status not in OUTCOMES or not isinstance(ids, list):
         raise hand.HandError(f"mark takes conversation_id, event_ids (a list) and status ({', '.join(OUTCOMES)})")
+    raw_echoed = body.get("echoed")
+    if raw_echoed is not None and not isinstance(raw_echoed, list):
+        raise hand.HandError('"echoed" must be a list of sent message ids')
+    echoed: list[int] = []
+    for item in raw_echoed or []:
+        parsed = _parse_pos_int(item)
+        if parsed is not None:
+            echoed.append(parsed)
     note = body.get("note")
     note = str(note)[:300] if note else None
     conn = db()
-    with hand.transaction(conn):
-        changed = 0
-        for event_id in ids:
-            changed += conn.execute(
-                "UPDATE x_dm_messages SET status = ?, note = ?, updated_at = ? WHERE event_id = ? AND conversation_id = ?"
-                " AND status IN ('pending', 'failed')",
-                (status, note, hand.now(), str(event_id), cid)).rowcount
-        echoed = [int(i) for i in body.get("echoed") or [] if isinstance(i, int) or str(i).isdigit()]
-        for sent_id in echoed:
-            conn.execute("UPDATE x_dm_sent SET echoed = 1 WHERE id = ? AND conversation_id = ?", (sent_id, cid))
-    return {"conversation_id": cid, "marked": changed, "status": status}
+    try:
+        with hand.transaction(conn):
+            changed = 0
+            for event_id in ids:
+                if isinstance(event_id, bool) or not isinstance(event_id, (str, int)):
+                    raise hand.HandError('"event_ids" entries must be message id strings')
+                changed += conn.execute(
+                    "UPDATE x_dm_messages SET status = ?, note = ?, updated_at = ? WHERE event_id = ? AND conversation_id = ?"
+                    " AND status IN ('pending', 'failed')",
+                    (status, note, hand.now(), str(event_id), cid)).rowcount
+            for sent_id in echoed:
+                conn.execute("UPDATE x_dm_sent SET echoed = 1 WHERE id = ? AND conversation_id = ?", (sent_id, cid))
+        return {"conversation_id": cid, "marked": changed, "status": status}
+    finally:
+        conn.close()
 
 
 def messages(status: str | None = None, limit: int = 50) -> Json:
     """The DM queue, newest first, without the text (`pending` shows that)."""
+    limit = _check_limit(limit)
+    if status is not None and status not in STATUSES:
+        raise hand.HandError(f"status must be one of {', '.join(STATUSES)}")
     query, params = "SELECT event_id, conversation_id, sender_id, status, note, seen_at FROM x_dm_messages", ()
-    if status:
-        if status not in STATUSES:
-            raise hand.HandError(f"status must be one of {', '.join(STATUSES)}")
+    if status is not None:
         query, params = query + " WHERE status = ?", (status,)
-    rows = db().execute(query + " ORDER BY seen_at DESC LIMIT ?", (*params, limit)).fetchall()
-    return {"messages": [{k: r[k] for k in r.keys() if r[k] is not None} for r in rows]}
+    conn = db()
+    try:
+        rows = conn.execute(query + " ORDER BY seen_at DESC LIMIT ?", (*params, limit)).fetchall()
+        return {"messages": [{k: r[k] for k in r.keys() if r[k] is not None} for r in rows]}
+    finally:
+        conn.close()
 
 
 # --- out ---------------------------------------------------------------------------------
@@ -530,9 +591,15 @@ def send(body: Any, api: XApi | None = None, session: xchat.Session | None = Non
     if unknown:
         raise hand.HandError(f"unknown field(s) in the body: {', '.join(unknown)}")
     cid = _conversation_id(body.get("conversation_id"))
-    raw, reply_to = body.get("text"), body.get("reply_to")
-    reply_to = str(reply_to).strip() if reply_to not in (None, "") else None
-    via = body.get("via") or "mind"
+    raw, raw_reply_to = body.get("text"), body.get("reply_to")
+    if raw_reply_to is None:
+        reply_to = None
+    elif isinstance(raw_reply_to, str):
+        reply_to = raw_reply_to.strip() or None
+    else:
+        raise hand.HandError('"reply_to" must be a message id string')
+    raw_via = body.get("via")
+    via = "mind" if raw_via is None else raw_via
     if not cid:
         raise hand.HandError('"conversation_id" is required')
     if not isinstance(raw, str) or not raw.strip():
@@ -540,63 +607,66 @@ def send(body: Any, api: XApi | None = None, session: xchat.Session | None = Non
     if via not in ("thread", "mind"):
         raise hand.HandError('"via" is "thread" or "mind"')
     conn = db()
-    conversation = conn.execute("SELECT * FROM x_dm_conversations WHERE conversation_id = ?", (cid,)).fetchone()
-    if conversation is None or not conversation["last_inbound_at"]:
-        raise hand.Refused("Teeny only answers DMs people sent it; never cold", rule="unknown_conversation")
-    days = hand.number("X_DM_REPLY_WINDOW_DAYS", DEFAULT_REPLY_WINDOW_DAYS, 1, 30)
-    if conversation["last_inbound_at"] < hand.now() - days * 86400:
-        raise hand.Refused(f"their last message is over {days} day(s) old; wait for them to write again",
-                           rule="stale_conversation")
-    quoted = None
-    if reply_to is not None:
-        row = conn.execute("SELECT status, encoded FROM x_dm_messages WHERE event_id = ? AND conversation_id = ?",
-                           (reply_to, cid)).fetchone()
-        if row is None:
-            raise hand.Refused("reply_to is not a message Teeny read in that conversation", rule="unknown_message")
-        if row["status"] == "held":
-            raise hand.Refused("the inbound guard held that message; nothing answers it", rule="held")
-        quoted = row["encoded"]
-    asks = asks_for_address(raw)
+    try:
+        conversation = conn.execute("SELECT * FROM x_dm_conversations WHERE conversation_id = ?", (cid,)).fetchone()
+        if conversation is None or not conversation["last_inbound_at"]:
+            raise hand.Refused("Teeny only answers DMs people sent it; never cold", rule="unknown_conversation")
+        days = hand.number("X_DM_REPLY_WINDOW_DAYS", DEFAULT_REPLY_WINDOW_DAYS, 1, 30)
+        if conversation["last_inbound_at"] < hand.now() - days * 86400:
+            raise hand.Refused(f"their last message is over {days} day(s) old; wait for them to write again",
+                               rule="stale_conversation")
+        quoted = None
+        if reply_to is not None:
+            row = conn.execute("SELECT status, encoded FROM x_dm_messages WHERE event_id = ? AND conversation_id = ?",
+                               (reply_to, cid)).fetchone()
+            if row is None:
+                raise hand.Refused("reply_to is not a message Teeny read in that conversation", rule="unknown_message")
+            if row["status"] == "held":
+                raise hand.Refused("the inbound guard held that message; nothing answers it", rule="held")
+            quoted = row["encoded"]
+        asks = asks_for_address(raw)
 
-    def _check_ask_is_sealed() -> None:
-        if asks and _awaiting(cid) is None:
-            raise hand.Refused("this asks where to send something, but no delivery is open in that conversation, so"
-                               " their answer would not be sealed", rule="unsealed_ask",
-                               next='{"do": "open_delivery", "conversation_id": "<id>", "for": "<what>"} first, then ask')
+        def _check_ask_is_sealed() -> None:
+            if asks and _awaiting(cid) is None:
+                raise hand.Refused("this asks where to send something, but no delivery is open in that conversation, so"
+                                   " their answer would not be sealed", rule="unsealed_ask",
+                                   next='{"do": "open_delivery", "conversation_id": "<id>", "for": "<what>"} first, then ask')
 
-    _check_ask_is_sealed()
-    check_paused()
-    text = _guarded(raw, {"conversation_id": cid, "reply_to": reply_to})
-    with hand.lock("x-dm-send"):
-        cap = hand.number("X_DM_MAX_PER_DAY", DEFAULT_MAX_PER_DAY, 0, 500)
-        if conn.execute("SELECT count(*) FROM x_dm_sent WHERE at >= ?", (hand.day_start(),)).fetchone()[0] >= cap:
-            raise hand.Refused(f"today's {cap} DM(s) are spent (UTC)", rule="daily_cap")
-        per_conversation = hand.number("X_DM_MAX_PER_CONVERSATION_HOUR", DEFAULT_MAX_PER_CONVERSATION_HOUR, 0, 60)
-        recent = conn.execute("SELECT count(*) FROM x_dm_sent WHERE conversation_id = ? AND at >= ?",
-                              (cid, hand.now() - 3600)).fetchone()[0]
-        if recent >= per_conversation:
-            raise hand.Refused(f"already {recent} DM(s) in that conversation this hour; let them answer",
-                               rule="conversation_rate")
-        if hand.dry_run():
-            return {"dry_run": True, "would_send": {"conversation_id": cid, "reply_to": reply_to, "text": text}}
-        api = api or XApi.from_settings()
-        token = oauth2.access_token(post)
-        session = session or xchat.Session(_me(api, token), lambda ids: _public_keys(api, token, ids))
-        request = session.reply(cid, text, quoted, key_events(conn, cid))
-        _check_ask_is_sealed()  # the delivery's window may have closed during setup
-        try:
-            api.call("POST", f"/2/chat/conversations/{xchat.path_id(cid)}/messages", body=request, token=token)
-        except XError as error:
-            if error.status == 429:
-                raise hand.Refused("X says slow down (429); nothing was retried", rule="rate_limit") from None
-            raise
-        try:
-            with hand.transaction(conn):
-                cur = conn.execute(
-                    "INSERT INTO x_dm_sent (at, conversation_id, message_id, reply_to, text, via) VALUES (?,?,?,?,?,?)",
-                    (hand.now(), cid, request["message_id"], reply_to, text, via))
-                sent_id = cur.lastrowid
-        except Exception as exc:  # noqa: BLE001 - the DM went; say so
-            print(f"hands/x: DM sent but could not record it: {type(exc).__name__}", file=sys.stderr)
-            sent_id = None
-    return {"sent": cid, "message_id": request["message_id"], "reply_to": reply_to, "id": sent_id}
+        _check_ask_is_sealed()
+        check_paused()
+        text = _guarded(raw, {"conversation_id": cid, "reply_to": reply_to})
+        with hand.lock("x-dm-send"):
+            cap = hand.number("X_DM_MAX_PER_DAY", DEFAULT_MAX_PER_DAY, 0, 500)
+            if conn.execute("SELECT count(*) FROM x_dm_sent WHERE at >= ?", (hand.day_start(),)).fetchone()[0] >= cap:
+                raise hand.Refused(f"today's {cap} DM(s) are spent (UTC)", rule="daily_cap")
+            per_conversation = hand.number("X_DM_MAX_PER_CONVERSATION_HOUR", DEFAULT_MAX_PER_CONVERSATION_HOUR, 0, 60)
+            recent = conn.execute("SELECT count(*) FROM x_dm_sent WHERE conversation_id = ? AND at >= ?",
+                                  (cid, hand.now() - 3600)).fetchone()[0]
+            if recent >= per_conversation:
+                raise hand.Refused(f"already {recent} DM(s) in that conversation this hour; let them answer",
+                                   rule="conversation_rate")
+            if hand.dry_run():
+                return {"dry_run": True, "would_send": {"conversation_id": cid, "reply_to": reply_to, "text": text}}
+            api = api or XApi.from_settings()
+            token = oauth2.access_token(post)
+            session = session or xchat.Session(_me(api, token), lambda ids: _public_keys(api, token, ids))
+            request = session.reply(cid, text, quoted, key_events(conn, cid))
+            _check_ask_is_sealed()  # the delivery's window may have closed during setup
+            try:
+                api.call("POST", f"/2/chat/conversations/{xchat.path_id(cid)}/messages", body=request, token=token)
+            except XError as error:
+                if error.status == 429:
+                    raise hand.Refused("X says slow down (429); nothing was retried", rule="rate_limit") from None
+                raise
+            try:
+                with hand.transaction(conn):
+                    cur = conn.execute(
+                        "INSERT INTO x_dm_sent (at, conversation_id, message_id, reply_to, text, via) VALUES (?,?,?,?,?,?)",
+                        (hand.now(), cid, request["message_id"], reply_to, text, via))
+                    sent_id = cur.lastrowid
+            except Exception as exc:  # noqa: BLE001 - the DM went; say so
+                print(f"hands/x: DM sent but could not record it: {type(exc).__name__}", file=sys.stderr)
+                sent_id = None
+        return {"sent": cid, "message_id": request["message_id"], "reply_to": reply_to, "id": sent_id}
+    finally:
+        conn.close()
