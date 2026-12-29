@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import http.client
 import json
 import sqlite3
 import urllib.error
@@ -202,26 +203,47 @@ def _facilitator_base() -> str:
     return base
 
 
+MAX_FACILITATOR_BODY = 1_000_000
+MAX_PAYMENT_HEADER = 65_536
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:  # noqa: D401 - urllib's hook
+        return None
+
+
+_FACILITATOR_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def _facilitator(path: str, body: Json) -> Json:
     base = _facilitator_base()
     request = urllib.request.Request(base + path, data=json.dumps(body).encode(), method="POST",
                                      headers={"content-type": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as answer:
-            got = json.loads(answer.read(1_000_000) or b"{}")
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+        with _FACILITATOR_OPENER.open(request, timeout=TIMEOUT) as answer:
+            raw = answer.read(MAX_FACILITATOR_BODY + 1)
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
         raise hand.HandError(f"the facilitator's {path} did not answer ({type(exc).__name__})") from None
+    if len(raw) > MAX_FACILITATOR_BODY:
+        raise hand.HandError(f"the facilitator's {path} answered more than {MAX_FACILITATOR_BODY} bytes")
+    try:
+        got = json.loads(raw or b"{}")
+    except (ValueError, UnicodeDecodeError, RecursionError) as exc:
+        raise hand.HandError(f"the facilitator's {path} sent unreadable JSON ({type(exc).__name__})") from None
     if not isinstance(got, dict):
         raise hand.HandError(f"the facilitator's {path} sent no object")
     return got
 
 
 def _payment(header: str) -> Json:
+    if len(header) > MAX_PAYMENT_HEADER:
+        raise hand.Refused("X-PAYMENT header is too large", rule="payload")
     try:
         payload = json.loads(base64.b64decode(header, validate=True))
-    except (binascii.Error, ValueError):
+    except (binascii.Error, ValueError, UnicodeDecodeError, RecursionError):
         raise hand.Refused("X-PAYMENT is not base64 JSON", rule="payload") from None
-    if not isinstance(payload, dict) or payload.get("x402Version") != X402_VERSION or payload.get("scheme") != "exact":
+    version = payload.get("x402Version") if isinstance(payload, dict) else None
+    if not isinstance(payload, dict) or type(version) is not int or version != X402_VERSION or payload.get("scheme") != "exact":
         raise hand.Refused("X-PAYMENT is not an x402 v1 exact payment", rule="payload")
     return payload
 
@@ -371,7 +393,10 @@ def read_body(headers: Mapping[str, str], rfile: Any) -> bytes:
     value = value.strip()
     if not (value.isascii() and value.isdigit()):
         raise BodyRefused(400, "Content-Length is not a number")
-    length = int(value)
+    stripped = value.lstrip("0") or "0"
+    if len(stripped) > len(str(MAX_BODY)):
+        raise BodyRefused(413, f"the body is over {MAX_BODY} bytes")
+    length = int(stripped)
     if length > MAX_BODY:
         raise BodyRefused(413, f"the body is over {MAX_BODY} bytes")
     return rfile.read(length) if length else b""
@@ -401,7 +426,7 @@ def serve(host: str, port: int) -> None:
                         return
                     try:
                         parsed = json.loads(raw) if raw else None
-                    except ValueError:
+                    except (ValueError, RecursionError):
                         parsed = None
                 status, extra, body = handle(self.command, self.path, dict(self.headers), parsed)
             except Exception:  # noqa: BLE001 - a buyer gets a status, never a trace
