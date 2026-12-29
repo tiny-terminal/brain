@@ -25,6 +25,7 @@ batched `hands/x users` call, within GIVEAWAY_X_LOOKUPS_PER_ROUND (`late`).
 from __future__ import annotations
 
 import datetime as _dt
+import math
 import re
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
@@ -71,16 +72,22 @@ def never_bound() -> set[str]:
            *wallet_caps.USDC_MINTS.values()}
     from .. import hand
 
-    authority = hand.setting("GIVEAWAY_AUTHORITY")
+    authority = (hand.setting("GIVEAWAY_AUTHORITY") or "").strip()
     if authority:
         out.add(authority)
     return out
 
 
-def addresses(text: str, exclude: Iterable[str] = ()) -> set[str]:
+def _norm_handle(value: Any) -> str:
+    return value.strip().lstrip("@").lower() if isinstance(value, str) else ""
+
+
+def addresses(text: Any, exclude: Iterable[str] = ()) -> set[str]:
     """The valid Solana addresses in `text`, less `exclude`."""
+    if not isinstance(text, str):
+        return set()
     skip = set(exclude)
-    return {m for m in _ADDRESS.findall(text or "") if solana.is_address(m) and m not in skip}
+    return {m for m in _ADDRESS.findall(text) if solana.is_address(m) and m not in skip}
 
 
 def bind(texts: Iterable[tuple[str, str]], exclude: Iterable[str]) -> tuple[str, str] | None:
@@ -96,8 +103,10 @@ def bind(texts: Iterable[tuple[str, str]], exclude: Iterable[str]) -> tuple[str,
     return None
 
 
-def content_words(text: str) -> set[str]:
-    stripped = _LINK.sub(" ", _TAG.sub(" ", _ADDRESS.sub(" ", text or "")))
+def content_words(text: Any) -> set[str]:
+    if not isinstance(text, str):
+        return set()
+    stripped = _LINK.sub(" ", _TAG.sub(" ", _ADDRESS.sub(" ", text)))
     stripped = _HANDLE.sub(" ", stripped)
     return {w for w in repeats.words(stripped) if w not in TEMPLATE_WORDS}
 
@@ -118,15 +127,21 @@ def duplicates(entries: Iterable[Mapping[str, Any]]) -> set[int]:
 
 
 def epoch(stamp: Any) -> float | None:
-    if not isinstance(stamp, str) or not stamp:
+    if not isinstance(stamp, str):
         return None
+    text = stamp.strip()
+    if not text:
+        return None
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
     try:
-        moment = _dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        moment = _dt.datetime.fromisoformat(text)
     except ValueError:
         return None
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=_dt.timezone.utc)
-    return moment.timestamp()
+    ts = moment.timestamp()
+    return ts if math.isfinite(ts) else None
 
 
 @dataclass
@@ -153,12 +168,20 @@ class Facts:
 def account_reason(facts: Facts, at: float, final: bool) -> str | None:
     """Age and followers against the rules, as of `at` (the deadline). With
     `final` an unknown is a failure; without, it waits for the late check."""
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at):
+        from .. import hand
+
+        raise hand.HandError("deadline must be a finite timestamp")
     if not facts.found:
         return NOT_FOUND
-    if facts.created_at is not None and at - facts.created_at < MIN_AGE_DAYS * 86400:
-        return YOUNG
-    if facts.followers is not None and facts.followers < MIN_FOLLOWERS:
-        return FEW_FOLLOWERS
+    if facts.created_at is not None:
+        if isinstance(facts.created_at, bool) or not isinstance(facts.created_at, (int, float)) or not math.isfinite(facts.created_at):
+            return NO_AGE
+        if at - facts.created_at < MIN_AGE_DAYS * 86400:
+            return YOUNG
+    if facts.followers is not None:
+        if isinstance(facts.followers, bool) or not isinstance(facts.followers, int) or facts.followers < MIN_FOLLOWERS:
+            return FEW_FOLLOWERS
     if final:
         if facts.created_at is None:
             return NO_AGE
@@ -174,7 +197,8 @@ def account_reason(facts: Facts, at: float, final: bool) -> str | None:
 def local_reason(entry: Mapping[str, Any], *, own_handle: str, agent: bool, duplicate: bool,
                  facts: Facts, deadline: float) -> str | None:
     """The first local rule `entry` fails, or None."""
-    if entry["handle"].lower() == own_handle:
+    own = _norm_handle(own_handle)
+    if own and _norm_handle(entry["handle"]) == own:
         return OWN
     if entry["held"]:
         return HELD
