@@ -273,7 +273,11 @@ def probe(staged: Path) -> list[Json]:
         outputs = json.loads(proc.stdout)["outputs"]
     except (ValueError, KeyError, TypeError):
         raise hand.Refused("the leak probe answered nothing readable; nothing was published", rule="probe") from None
-    if not isinstance(outputs, list) or not outputs:
+    if (not isinstance(outputs, list) or not outputs
+            or not all(isinstance(o, dict) and isinstance(o.get("prompt"), str) and isinstance(o.get("text"), str)
+                       for o in outputs)):
+        raise hand.Refused("the leak probe answered nothing readable; nothing was published", rule="probe")
+    if not any(o["text"] for o in outputs):
         raise hand.Refused("the leak probe got no answers from the model; nothing was published", rule="probe")
     return outputs
 
@@ -333,8 +337,42 @@ def probe_adapter(sampler: str, run_id: int) -> list[Json]:
     return outputs
 
 
-def _checks_footer(row: Json, data_bytes: int, outputs: int) -> str:
-    checks = json.loads(row["checks"] or "{}")
+def _resolve_checks(staged: Path, raw: Any) -> Json:
+    parsed = None
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            parsed = None
+    if (
+        isinstance(parsed, dict)
+        and isinstance(parsed.get("data"), list)
+        and all(isinstance(x, str) for x in parsed["data"])
+    ):
+        return parsed
+    manifest_path = staged / bundle.DATA_DIR / bundle.MANIFEST
+    if not manifest_path.is_file():
+        raise hand.Refused(f"the bundle needs {bundle.DATA_DIR}/{bundle.MANIFEST}", rule="files")
+    manifest = bundle._json(manifest_path)  # noqa: SLF001
+    sources, data_files = bundle.check_manifest(manifest)
+    recovered: Json = {"data": data_files, "sources": [s["name"] for s in sources]}
+    card = staged / "README.md"
+    if card.is_file():
+        recovered["option"] = bundle.check_card(card.read_text(encoding="utf-8"))
+    adapter_cfg = staged / bundle.ADAPTER_CONFIG
+    if adapter_cfg.is_file():
+        adapter_of, run_id = bundle.check_adapter(bundle._json(adapter_cfg), manifest)  # noqa: SLF001
+        recovered["adapter_of"] = adapter_of
+        recovered["tinker_run"] = run_id
+    return recovered
+
+
+def _checks_footer(row: Json, data_bytes: int, outputs: int, resolved_checks: Json | None = None) -> str:
+    if resolved_checks is not None:
+        checks = resolved_checks
+    else:
+        raw_checks = json.loads(row["checks"] or "{}")
+        checks = raw_checks if isinstance(raw_checks, dict) else {}
     return ("\n\n## Release checks\n\n"
             "Filled in by the pipeline that published this version, not by me:\n\n"
             f"- Parameters: {row['params']}\n"
@@ -408,15 +446,15 @@ def release() -> Json:
             if uploads_per_day() == 0:
                 raise hand.Refused("publishing models is off (HF_UPLOADS_PER_DAY is 0)", rule="cap")
             _repo(row["repo"])
-            data_bytes = _data(json.loads(row["checks"]).get("data", []))
-            checks = json.loads(row["checks"])
+            checks = _resolve_checks(staged, row["checks"])
+            data_bytes = _data(checks["data"])
             run_id = checks.get("tinker_run")
             outputs = probe_adapter(*adapter_run(staged, run_id)) if run_id else probe(staged)
             for out in outputs:
                 scan.scan_text(f"{out.get('prompt', '')}{out.get('text', '')}", "what the model said to the leak probe",
                                emails=True)
             card = staged / "README.md"
-            card.write_text(card.read_text(encoding="utf-8") + _checks_footer(row, data_bytes, len(outputs)),
+            card.write_text(card.read_text(encoding="utf-8") + _checks_footer(row, data_bytes, len(outputs), checks),
                             encoding="utf-8")
             if hand.dry_run():
                 _finish(row["id"], "dry_run", None)
@@ -444,6 +482,8 @@ def release() -> Json:
 
 
 def status(limit: int) -> Json:
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise hand.Refused("--max is 1..100", rule="limit")
     conn = _db()
     try:
         spent = _spent_today(conn)
