@@ -46,6 +46,7 @@ submolt whose info does not say allow_crypto=true.
 
 from __future__ import annotations
 
+import math
 import re
 import sqlite3
 import time
@@ -212,12 +213,17 @@ def max_comment_age_hours() -> int:
 
 def _claimed_at_setting() -> float | None:
     raw = hand.setting("MOLTBOOK_CLAIMED_AT")
-    if not raw:
+    if not raw or not raw.strip():
         return None
+    raw = raw.strip()
     try:
-        return float(raw)
+        val = float(raw)
     except ValueError:
         pass
+    else:
+        if not math.isfinite(val) or val < 0:
+            raise hand.HandError("MOLTBOOK_CLAIMED_AT must be epoch seconds or an ISO date")
+        return val
     try:
         moment = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
@@ -243,7 +249,13 @@ def new_agent(conn: sqlite3.Connection) -> bool:
 
 def failures(conn: sqlite3.Connection) -> int:
     row = conn.execute("SELECT value FROM moltbook_state WHERE name = 'consecutive_failures'").fetchone()
-    return int(row[0]) if row else 0
+    if not row:
+        return 0
+    try:
+        count = int(row[0])
+    except (TypeError, ValueError):
+        return LOCKOUT_AFTER
+    return max(0, count)
 
 
 def set_failures(conn: sqlite3.Connection, value: int) -> None:
@@ -319,6 +331,8 @@ def post_slot(wait: float = 0.0, sleep: Any = time.sleep) -> dict[str, Any]:
     skips before the model turn. A wait for the gap (or the write rate) of at
     most `wait` seconds is sat out once, then asked again. It reads the same
     rules a post meets (check_post) and moves none of them."""
+    if isinstance(wait, bool) or not isinstance(wait, (int, float)) or not math.isfinite(wait) or wait < 0:
+        raise hand.HandError("wait must be a non-negative number")
     conn = db()
     try:
         waited = 0
@@ -424,10 +438,14 @@ _USER = re.compile(r"(?<![A-Za-z0-9_/])u/([A-Za-z0-9_-]{1,40})")
 
 def collab_names(text: str) -> tuple[bool, set[str]]:
     """Whether the text claims a collaboration, and the agents it names in it."""
-    names = {m.group(1) for m in _WITH_USER.finditer(text)}
+    by_lower: dict[str, str] = {}
+    for m in _WITH_USER.finditer(text):
+        by_lower.setdefault(m.group(1).lower(), m.group(1))
     claims = bool(_COLLAB.search(text))
     if claims:
-        names |= {m.group(1) for m in _USER.finditer(text)}
+        for m in _USER.finditer(text):
+            by_lower.setdefault(m.group(1).lower(), m.group(1))
+    names = set(by_lower.values())
     return claims or bool(names), names
 
 
