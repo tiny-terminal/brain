@@ -34,16 +34,18 @@ address, nothing that looks like a key. What could not be read is in
 from __future__ import annotations
 
 import json
+import math
 import re
 import sqlite3
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 from .. import authorship, hand
 from ..scrub import scrub
 
 DAY = 86400.0
+MAX_DAYS = 3660
 REPO = "tiny-terminal/brain"
 JOURNAL_FILES = 7
 JOURNAL_LINES = 40
@@ -68,6 +70,22 @@ def _line(text: str) -> str:
     return scrub(text, LINE_CHARS)
 
 
+def _ts(raw: Any) -> float | None:
+    if isinstance(raw, bool):
+        return None
+    try:
+        val = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(val):
+        return None
+    try:
+        datetime.fromtimestamp(val, timezone.utc)
+    except (OSError, OverflowError, ValueError):
+        return None
+    return val
+
+
 def _stamp(at: float, fmt: str = "%Y-%m-%d %H:%M") -> str:
     return datetime.fromtimestamp(at, timezone.utc).strftime(fmt)
 
@@ -85,7 +103,7 @@ def guard_holds(since: float) -> Json:
             ).fetchall()
         finally:
             conn.close()
-    except sqlite3.OperationalError:  # no holds table yet
+    except sqlite3.Error:  # no holds table yet or unreadable store
         held = []
     # Teeny's own writes only: a hold on text code composed and posted under
     # its name (the babysitter's audit comment) is not a draft of Teeny's.
@@ -125,11 +143,11 @@ def moltbook(since: float) -> list[str]:
             ).fetchall()
         finally:
             conn.close()
-    except sqlite3.OperationalError:
+    except sqlite3.Error:
         return []
     days: dict[str, Counter] = {}
     for day, kind, status, count in rows:
-        if status not in rules.COUNTED:
+        if not day or status not in rules.COUNTED:
             continue
         got = days.setdefault(day, Counter())
         got[kind] += int(count)
@@ -162,7 +180,7 @@ def exchanges(since: float) -> list[Json]:
             ).fetchall()
         finally:
             conn.close()
-    except sqlite3.OperationalError:
+    except sqlite3.Error:
         return []
     titles: dict[str, str] = {}
     try:
@@ -172,17 +190,20 @@ def exchanges(since: float) -> list[Json]:
                 "SELECT post_id, title FROM moltbook_posts WHERE post_id IS NOT NULL")}
         finally:
             posts.close()
-    except sqlite3.OperationalError:
+    except sqlite3.Error:
         pass
     out: list[Json] = []
     for at, who, ref, text, payload in rows:
+        ts = _ts(at)
+        if ts is None:
+            continue
         try:
             extra = json.loads(payload) if payload else {}
-        except ValueError:
+        except (TypeError, ValueError):
             extra = {}
         if not isinstance(extra, dict):
             extra = {}
-        item: Json = {"at": _stamp(float(at)), "who": who or "unknown", "comment_id": ref,
+        item: Json = {"at": _stamp(ts), "who": who or "unknown", "comment_id": ref,
                       "post_id": extra.get("post_id")}
         if extra.get("on_own_post") and titles.get(str(extra.get("post_id"))):
             item["on_your_post"] = _line(titles[str(extra["post_id"])])
@@ -191,6 +212,24 @@ def exchanges(since: float) -> list[Json]:
         item["said"] = scrub(str(text), EXCHANGE_CHARS)
         out.append(item)
     return out
+
+
+def _positive_int(raw: Any) -> int:
+    if isinstance(raw, bool):
+        return 0
+    if isinstance(raw, int):
+        return raw if raw > 0 else 0
+    if isinstance(raw, float):
+        return int(raw) if math.isfinite(raw) and raw > 0 else 0
+    if isinstance(raw, str):
+        s = raw.strip()
+        if s.isascii() and s.isdigit():
+            try:
+                val = int(s)
+            except ValueError:
+                return 0
+            return val if val > 0 else 0
+    return 0
 
 
 def health(since: float) -> list[str]:
@@ -203,23 +242,28 @@ def health(since: float) -> list[str]:
             ).fetchall()
         finally:
             conn.close()
-    except sqlite3.OperationalError:
+    except sqlite3.Error:
         rows = []
-    lines += [_line(f"{_stamp(at)} {kind}: {text}") for at, kind, text in rows]
+    for at, kind, text in rows:
+        ts = _ts(at)
+        if ts is not None:
+            lines.append(_line(f"{_stamp(ts)} {kind}: {text}"))
     try:
-        state = json.loads((hand.state_dir() / "health.json").read_text())
-    except (FileNotFoundError, ValueError):
+        state = json.loads((hand.state_dir() / "health.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         state = {}
     if not isinstance(state, dict):
         state = {}
     for name, what in (("alarm", "model alarm open"), ("cron_alarm", "cron alarm open")):
         alarm = state.get(name)
-        if isinstance(alarm, dict) and isinstance(alarm.get("opened_at"), (int, float)):
+        opened = _ts(alarm.get("opened_at")) if isinstance(alarm, dict) else None
+        if isinstance(alarm, dict) and opened is not None:
             issue = f" ({REPO}#{alarm['issue']})" if alarm.get("issue") else ""
-            lines.append(_line(f"{_stamp(alarm['opened_at'])} {what}{issue}"))
-    failed = state.get("last_failed_at")
-    if isinstance(failed, (int, float)) and failed >= since and int(state.get("failures") or 0) > 0:
-        lines.append(_line(f"{_stamp(failed)} last failed model check ({int(state['failures'])} in a row):"
+            lines.append(_line(f"{_stamp(opened)} {what}{issue}"))
+    failed = _ts(state.get("last_failed_at"))
+    failures = _positive_int(state.get("failures"))
+    if failed is not None and failed >= since and failures > 0:
+        lines.append(_line(f"{_stamp(failed)} last failed model check ({failures} in a row):"
                            f" {state.get('last_error') or 'no error recorded'}"))
     return lines
 
@@ -247,7 +291,10 @@ def merged_prs(days: int, notes: list[str]) -> list[str]:
 def journal(since: float) -> list[str]:
     folder = hand.state_dir() / "journal"
     first = _stamp(since, "%Y-%m-%d")
-    files = sorted((p for p in folder.glob("*.md") if _DATE_FILE.match(p.name) and p.stem >= first), reverse=True)
+    try:
+        files = sorted((p for p in folder.glob("*.md") if _DATE_FILE.match(p.name) and p.stem >= first), reverse=True)
+    except OSError:
+        return []
     lines: list[str] = []
     for path in files[:JOURNAL_FILES]:
         try:
@@ -276,6 +323,8 @@ def journal(since: float) -> list[str]:
 
 
 def material(days: int = 7) -> Json:
+    if isinstance(days, bool) or not isinstance(days, int) or not (1 <= days <= MAX_DAYS):
+        raise hand.HandError(f"days must be an integer in 1..{MAX_DAYS}")
     since = hand.now() - days * DAY
     notes: list[str] = []
     return {
