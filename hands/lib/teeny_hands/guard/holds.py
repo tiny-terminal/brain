@@ -23,6 +23,8 @@ import contextlib
 import datetime
 import json
 import logging
+import math
+import re
 import sqlite3
 import time
 from typing import Any, Callable, Iterator
@@ -218,6 +220,30 @@ def _judge_failed(reason: str) -> bool:
     return failed(reason)
 
 
+def _item_key(context: Any) -> dict[str, Any]:
+    """The item identity keys from a context mapping, normalizing blank strings
+    to None so two unrelated items with empty IDs never collide."""
+    if not isinstance(context, dict):
+        return {key: None for key in ITEM_KEYS}
+    out: dict[str, Any] = {}
+    for key in ITEM_KEYS:
+        value = context.get(key)
+        if isinstance(value, str) and not value.strip():
+            value = None
+        out[key] = value
+    return out
+
+
+def _parse_context(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, str):
+        return None
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 def _pending_outage(conn: sqlite3.Connection, kind: str, context: dict[str, Any], text: str) -> sqlite3.Row | None:
     """The pending hold the judge made because it could not answer, on the
     same inbound message: the same surface, the same item (ITEM_KEYS; with
@@ -225,15 +251,16 @@ def _pending_outage(conn: sqlite3.Connection, kind: str, context: dict[str, Any]
     error is not compared: it carries the provider's request id, new on
     every ask (2026-11-14: an HN comment re-read every scan through a 402
     outage was held anew each time, 597 pending holds for 72 texts)."""
-    item = {key: context.get(key) for key in ITEM_KEYS}
+    item = _item_key(context)
+    surface = context.get("surface")
     rows = conn.execute(
         f"SELECT id, context FROM guard_holds WHERE status = 'pending' AND direction = 'inbound' AND kind = ?"
-        f" AND text = ? AND {_INFRA} AND json_extract(context, '$.surface') = ? ORDER BY id",
-        (kind, text, *_infra_params(), context.get("surface")),
+        f" AND text = ? AND {_INFRA} ORDER BY id",
+        (kind, text, *_infra_params()),
     )
     for row in rows:
-        held = json.loads(row["context"])
-        if {key: held.get(key) for key in ITEM_KEYS} == item:
+        held = _parse_context(row["context"])
+        if held is not None and held.get("surface") == surface and _item_key(held) == item:
             return row
     return None
 
@@ -258,19 +285,20 @@ def existing_inbound(kind: str, context: dict[str, Any], text: str) -> dict[str,
     notifications) would otherwise ask the judge again each time and, its
     answer worded afresh, write a new hold each time (2026-11-14..16: one HN
     comment held 13 times, 1049 inbound holds for 214 items)."""
-    item = {key: context.get(key) for key in ITEM_KEYS}
+    item = _item_key(context)
     if all(value is None for value in item.values()):
         return None
+    surface = context.get("surface")
     statuses = ",".join("?" for _ in STANDING)
     with _store() as conn:
         rows = conn.execute(
             f"SELECT * FROM guard_holds WHERE direction = 'inbound' AND kind = ? AND text = ?"
-            f" AND status IN ({statuses}) AND json_extract(context, '$.surface') = ? AND NOT ({_INFRA}) ORDER BY id",
-            (kind, text, *STANDING, context.get("surface"), *_infra_params()),
+            f" AND status IN ({statuses}) AND NOT ({_INFRA}) ORDER BY id",
+            (kind, text, *STANDING, *_infra_params()),
         )
         for row in rows:
-            held = json.loads(row["context"])
-            if {key: held.get(key) for key in ITEM_KEYS} == item:
+            held = _parse_context(row["context"])
+            if held is not None and held.get("surface") == surface and _item_key(held) == item:
                 return _hold(row)
     return None
 
@@ -488,12 +516,17 @@ _EXPIRE_BUSY_TIMEOUT_MS = 500
 _STALE_EXPIRED = "expired: a pending {direction} {category} hold older than {days} days; never posted"
 
 
-def _at_seconds(at: str) -> float | None:
-    """An `at` stamp as seconds since the epoch, or None when it does not parse."""
+def _at_seconds(at: Any) -> float | None:
+    """An `at` stamp as seconds since the epoch, or None when it is missing or does not parse."""
+    if not isinstance(at, str) or not at.strip():
+        return None
     try:
-        return datetime.datetime.fromisoformat(str(at).replace("Z", "+00:00")).timestamp()
+        parsed = datetime.datetime.fromisoformat(at.strip().replace("Z", "+00:00"))
     except ValueError:
         return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.timestamp()
 
 
 def expire_stale(
@@ -529,47 +562,51 @@ def expire_stale(
         or not 3 <= older_than_days <= 365
     ):
         raise hand.HandError("older_than_days must be a whole number of 3..365")
-    cutoff = iso(hand.now() - older_than_days * 86400)
+    if (
+        isinstance(retry_seconds, bool)
+        or not isinstance(retry_seconds, (int, float))
+        or not math.isfinite(retry_seconds)
+        or retry_seconds < 0
+    ):
+        raise hand.HandError("retry_seconds must be a finite non-negative number")
+    now = hand.now()
+    cutoff_seconds = now - older_than_days * 86400
+    decided_at = iso(now)
+    effect = _STALE_EXPIRED.format(direction=direction, category=category, days=older_than_days)
     deadline = time.monotonic() + retry_seconds
     while True:
         try:
             with _store(busy_timeout_ms=_EXPIRE_BUSY_TIMEOUT_MS) as conn, hand.transaction(conn):
-                kept_at = [
-                    row[0]
-                    for row in conn.execute(
-                        "SELECT at FROM guard_holds WHERE status = 'pending' AND category = ? AND direction = ?"
-                        " AND (at >= ? OR at IS NULL OR at = '')",
-                        (category, direction, cutoff),
-                    )
-                ]
-                oldest_kept_days = 0.0
-                ages = [
-                    (hand.now() - seconds) / 86400
-                    for seconds in (_at_seconds(at) for at in kept_at)
-                    if seconds is not None
-                ]
-                if ages:
-                    oldest_kept_days = round(max(ages), 1)
+                rows = conn.execute(
+                    "SELECT id, at FROM guard_holds WHERE status = 'pending' AND category = ? AND direction = ?",
+                    (category, direction),
+                ).fetchall()
+                expire_ids: list[int] = []
+                kept = 0
+                ages: list[float] = []
+                for row in rows:
+                    seconds = _at_seconds(row["at"])
+                    if seconds is None or seconds >= cutoff_seconds:
+                        kept += 1
+                        if seconds is not None:
+                            ages.append(max(0.0, (now - seconds) / 86400))
+                    else:
+                        expire_ids.append(row["id"])
+                oldest_kept_days = round(max(ages), 1) if ages else 0.0
                 if dry_run:
-                    expired = conn.execute(
-                        "SELECT count(*) FROM guard_holds WHERE status = 'pending' AND category = ? AND direction = ?"
-                        " AND at < ? AND at != ''",
-                        (category, direction, cutoff),
-                    ).fetchone()[0]
+                    expired = len(expire_ids)
                 else:
-                    moved = conn.execute(
-                        "UPDATE guard_holds SET status = 'expired', decided_at = ?, effect = ?"
-                        " WHERE status = 'pending' AND category = ? AND direction = ? AND at < ? AND at != ''",
-                        (
-                            _iso_now(),
-                            _STALE_EXPIRED.format(direction=direction, category=category, days=older_than_days),
-                            category,
-                            direction,
-                            cutoff,
-                        ),
-                    )
-                    expired = moved.rowcount
-            return {"expired": expired, "kept": len(kept_at), "oldest_kept_days": oldest_kept_days, "dry_run": dry_run}
+                    expired = 0
+                    for start in range(0, len(expire_ids), 500):
+                        chunk = expire_ids[start:start + 500]
+                        placeholders = ",".join("?" for _ in chunk)
+                        moved = conn.execute(
+                            f"UPDATE guard_holds SET status = 'expired', decided_at = ?, effect = ?"
+                            f" WHERE status = 'pending' AND id IN ({placeholders})",
+                            (decided_at, effect, *chunk),
+                        )
+                        expired += moved.rowcount
+            return {"expired": expired, "kept": kept, "oldest_kept_days": oldest_kept_days, "dry_run": dry_run}
         except sqlite3.OperationalError as exc:
             if "locked" in str(exc) or "busy" in str(exc):
                 if time.monotonic() < deadline:
@@ -607,10 +644,12 @@ def approved_link_rows() -> list[dict[str, Any]]:
 
 def allow_link(entry: str, hold_id: int | None) -> None:
     """Allows a host (or host/path), once."""
+    if not isinstance(entry, str) or not entry.strip():
+        raise hand.HandError("allowlist entry must be a non-empty string")
     with _store() as conn, hand.transaction(conn):
         conn.execute(
             "INSERT OR IGNORE INTO guard_approved_links (entry, hold_id, at) VALUES (?, ?, ?)",
-            (entry, hold_id, _iso_now()),
+            (entry.strip(), hold_id, _iso_now()),
         )
 
 
@@ -622,10 +661,24 @@ class ReviewError(hand.HandError):
     goes back to pending, the failure recorded, so it can be tried again."""
 
 
+_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+_HOST_PORT = re.compile(r"^[A-Za-z0-9.-]+:\d+(?:[/?#]|$)")
+
+
 def allowlist_entry_for(link: str) -> str | None:
     """A cut link as an allowlist entry: its host, with subdomains."""
-    lower = link[:8].lower()
-    absolute = link if lower.startswith(("http://", "https://")) else f"https://{link}"
+    if not isinstance(link, str):
+        return None
+    cleaned = link.strip()
+    if not cleaned or cleaned.startswith("/"):
+        return None
+    lower = cleaned[:8].lower()
+    if lower.startswith(("http://", "https://")):
+        absolute = cleaned
+    elif _SCHEME.match(cleaned) and not _HOST_PORT.match(cleaned):
+        return None
+    else:
+        absolute = f"https://{cleaned}"
     url = parse_url(absolute)
     return url.host if url is not None and url.host else None
 
