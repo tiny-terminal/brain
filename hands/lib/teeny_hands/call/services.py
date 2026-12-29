@@ -79,7 +79,10 @@ def _bad(name: str, why: str) -> hand.HandError:
 def _base(name: str, value: object, loopback: bool) -> str:
     if not isinstance(value, str) or any(c.isspace() or not c.isprintable() for c in value) or "\\" in value:
         raise _bad(name, "base is an https URL with no spaces, control characters or backslashes (a bad path)")
-    parts = urllib.parse.urlsplit(value)
+    try:
+        parts = urllib.parse.urlsplit(value)
+    except ValueError:
+        raise _bad(name, "base is not a valid URL") from None
     host = (parts.hostname or "").lower()
     local = loopback and host == "127.0.0.1" and parts.scheme == "http"
     if parts.scheme != "https" and not local:
@@ -102,8 +105,13 @@ def _base(name: str, value: object, loopback: bool) -> str:
             is_ip = True
         except ValueError:
             is_ip = False
-        if (is_ip or not host or host == "localhost" or host.endswith(".localhost") or "." not in host
-                or not re.fullmatch(r"[a-z0-9.-]+", host)):
+        labels = host.split(".")
+        valid_dns = (
+            len(labels) >= 2
+            and all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", lbl) for lbl in labels)
+            and bool(re.fullmatch(r"[a-z]{2,63}|xn--[a-z0-9-]{1,59}", labels[-1]))
+        )
+        if is_ip or not host or host == "localhost" or host.endswith(".localhost") or not valid_dns:
             raise _bad(name, f"base's host must be a public name, not {host or 'nothing'!r}")
     return value.rstrip("/")
 
