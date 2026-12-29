@@ -7,6 +7,7 @@ and long strings are clipped, since what a reader gets is model context."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import math
 from typing import Any, Mapping
 
 from .. import hand, peerfile
@@ -192,7 +193,7 @@ def _author_number(post: Mapping[str, Any], *keys: str) -> int | None:
     if isinstance(author, Mapping):
         for key in keys:
             value = author.get(key)
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
                 return int(value)
     return None
 
@@ -228,9 +229,12 @@ def _teenys(api: RestApi | None) -> tuple[str, set[str]]:
     from . import rules  # rules is the ledger's owner; imported late, as it imports nothing of ours
 
     conn = rules.db()
-    marks = ",".join("?" * len(rules.COUNTED))
-    seen = {r[0] for r in conn.execute(f"SELECT post_id FROM moltbook_comments WHERE status IN ({marks})", rules.COUNTED)}
-    seen |= {r[0] for r in conn.execute("SELECT post_id FROM moltbook_posts WHERE post_id IS NOT NULL")}
+    try:
+        marks = ",".join("?" * len(rules.COUNTED))
+        seen = {r[0] for r in conn.execute(f"SELECT post_id FROM moltbook_comments WHERE status IN ({marks})", rules.COUNTED)}
+        seen |= {r[0] for r in conn.execute("SELECT post_id FROM moltbook_posts WHERE post_id IS NOT NULL")}
+    finally:
+        conn.close()
     return me_name(api).lower(), {str(p) for p in seen if p}
 
 
@@ -259,7 +263,7 @@ def _kept(posts: list[Any], filters: Mapping[str, Any], api: RestApi | None) -> 
             continue
         if max_comments is not None:
             count = post.get("comment_count")
-            if not isinstance(count, int) or count > max_comments:
+            if isinstance(count, bool) or not isinstance(count, int) or count < 0 or count > max_comments:
                 continue
         if filters.get("skip_mine"):
             author = _name(post.get("author"))
@@ -274,6 +278,12 @@ def _newest_first(posts: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
 
 
 FILTERS = ("max_age_hours", "max_author_karma", "min_author_karma", "max_comments", "skip_mine")
+
+
+def _positive_int(value: Any, what: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise hand.HandError(f"{what} must be a positive integer")
+    return value
 
 
 def feed(
@@ -295,6 +305,7 @@ def feed(
     than `max_comments` comments, and (`skip_mine`) Teeny's own posts and
     those it already commented on, by the ledger. With a filter, each submolt
     is read FILTER_FETCH deep and at most `max_results` posts are kept."""
+    _positive_int(max_results, "max_results")
     if sort not in SORTS:
         raise hand.HandError(f"--sort is one of {', '.join(SORTS)}")
     unknown = set(filters) - set(FILTERS)
@@ -377,6 +388,7 @@ def peers(per_peer: int = 2, api: RestApi | None = None, brief: bool = True, **f
     cached 10 minutes), through the same `filters` as `feed`, newest first.
     A post Moltbook returns that is not by that peer is dropped, so the read
     never turns into the global feed if the author filter is ignored."""
+    _positive_int(per_peer, "per_peer")
     unknown = set(filters) - set(FILTERS)
     if unknown:
         raise TypeError(f"peers() got unknown filters {sorted(unknown)}")
@@ -420,6 +432,7 @@ def post(post_id: str, api: RestApi | None = None, fresh: bool = False) -> Json:
 
 
 def comments(post_id: str, sort: str = "new", max_results: int = 50, api: RestApi | None = None, fresh: bool = False) -> Json:
+    _positive_int(max_results, "max_results")
     pid = client.object_id(post_id, "ID")
     if sort not in COMMENT_SORTS:
         raise hand.HandError(f"--sort is one of {', '.join(COMMENT_SORTS)}")
@@ -430,6 +443,7 @@ def comments(post_id: str, sort: str = "new", max_results: int = 50, api: RestAp
 
 
 def search(query: str, kind: str, max_results: int, api: RestApi | None = None) -> Json:
+    _positive_int(max_results, "max_results")
     if not isinstance(query, str) or not query.strip() or len(query) > 500:
         raise hand.HandError("a search is 1 to 500 characters")
     if kind not in SEARCH_TYPES:
