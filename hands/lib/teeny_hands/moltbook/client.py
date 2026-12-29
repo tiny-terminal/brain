@@ -18,18 +18,27 @@ from ..rest import RestApi
 API_BASE = "https://www.moltbook.com/api/v1"
 _LOCAL = ("127.0.0.1", "localhost", "::1")
 
-_AGENT = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
-_SUBMOLT = re.compile(r"^[a-z0-9][a-z0-9_-]{1,29}$")
-_ID = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
+_AGENT = re.compile(r"\A[A-Za-z0-9_-]{1,40}\Z")
+_SUBMOLT = re.compile(r"\A[a-z0-9][a-z0-9_-]{1,29}\Z")
+_ID = re.compile(r"\A[A-Za-z0-9_-]{1,100}\Z")
 
 
 def base() -> str:
     value = hand.setting("MOLTBOOK_API_BASE", API_BASE) or API_BASE
-    parts = urllib.parse.urlsplit(value)
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value) or "?" in value or "#" in value:
+        raise hand.HandError("MOLTBOOK_API_BASE must be https")
+    try:
+        parts = urllib.parse.urlsplit(value)
+        _ = parts.port
+    except ValueError:
+        raise hand.HandError("MOLTBOOK_API_BASE must be https") from None
+    scheme = parts.scheme.lower()
     host = (parts.hostname or "").lower()
-    if host == "moltbook.com":
+    if host.rstrip(".") == "moltbook.com":
         raise hand.HandError("MOLTBOOK_API_BASE must be https://www.moltbook.com: the bare domain redirects and drops the key")
-    if parts.scheme != "https" and host not in _LOCAL:
+    if parts.username is not None or parts.password is not None:
+        raise hand.HandError("MOLTBOOK_API_BASE must be https")
+    if not ((scheme == "https" and host) or (scheme == "http" and host in _LOCAL)):
         raise hand.HandError("MOLTBOOK_API_BASE must be https")
     return value
 
@@ -41,21 +50,29 @@ def api(auth: bool = True) -> RestApi:
 
 
 def agent_name(value: object, what: str = "name") -> str:
-    if not isinstance(value, str) or not _AGENT.match(value.strip().removeprefix("u/")):
+    if not isinstance(value, str):
         raise hand.HandError(f'"{what}" must be a Moltbook agent name (letters, digits, _ and -)')
-    return value.strip().removeprefix("u/")
+    cleaned = value.strip()
+    if cleaned[:2].lower() == "u/":
+        cleaned = cleaned[2:]
+    if not _AGENT.fullmatch(cleaned):
+        raise hand.HandError(f'"{what}" must be a Moltbook agent name (letters, digits, _ and -)')
+    return cleaned
 
 
 def submolt_name(value: object, what: str = "submolt") -> str:
     if not isinstance(value, str):
         raise hand.HandError(f'"{what}" must be a submolt name')
-    name = value.strip().removeprefix("m/").lower()
-    if not _SUBMOLT.match(name):
+    name = value.strip().lower().removeprefix("m/")
+    if not _SUBMOLT.fullmatch(name):
         raise hand.HandError(f'"{what}" must be a submolt name (2-30 lowercase letters, digits, _ and -)')
     return name
 
 
 def object_id(value: object, what: str) -> str:
-    if not isinstance(value, str) or not _ID.match(value.strip()):
+    if not isinstance(value, str):
         raise hand.HandError(f'"{what}" must be a Moltbook id')
-    return value.strip()
+    cleaned = value.strip()
+    if not _ID.fullmatch(cleaned):
+        raise hand.HandError(f'"{what}" must be a Moltbook id')
+    return cleaned
