@@ -110,7 +110,10 @@ export default definePluginEntry({
       const first = guard ? guard.firstBuild(ids) : true;
       if (!first) api.logger.info(`teeny-guardrails: wake block for ${ctx.agentId} already given this run, not injected again`);
       const queue = first ? await wakeContext(guard?.policy.wakeContext, ctx.agentId, undefined, (line) => api.logger.info(line), event.prompt) : undefined;
-      if (queue) guard?.blockGiven(ids);
+      // Only an actual inbox-pass block makes replies or skips owed. The
+      // operator notes and wake digest share this command's output, so any
+      // non-empty queue used to condemn a wake whose inbox was empty.
+      if (queue?.includes("[inbox pass]")) guard?.blockGiven(ids);
       // A wake of the mind gets its kind's tool budget (guard.ts, WAKE_TOOL_CALLS): read from the digest just written.
       if (first) guard?.wakeGiven(ids, event.prompt, started);
       // An X reply turn: the thread it is in, from the ledgers (bin/x-thread), keyed on the session's conversation.
