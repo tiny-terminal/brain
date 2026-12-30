@@ -1014,7 +1014,20 @@ Each step is a setting in `secrets/teeny.env`, and each can be taken alone.
    green and settled, and deploy (`BABYSIT=1` too, for the agent).
 
 To watch it: `state/home/notes/JOURNAL.md`, `state/broker/ledger.jsonl`,
-and `bin/crons` for the `teeny.mind` and `mind.*` runs.
+`state/home/work/cron-drift.json`, and `bin/crons` for the `teeny.mind` and `mind.*` runs.
+
+`state/home/work/cron-drift.json` is refreshed hourly at minute 5 UTC by the
+boxed tool `home/tools/cron-drift/run.py` (`[jobs.cron-drift]` in
+`brain/cron.toml`). It reads `$TEENY_CLI pulse`, tracks per-job run deltas across
+snapshots in `state/box/tools/cron-drift/last.json` and per-day buckets in
+`state/box/tools/cron-drift/days.json`, and compares each finished UTC day over
+the last 7 days against the expected daily fires expanded via
+`cron_policy.fire_minutes` (converted to UTC). Finished non-partial days where a
+job ran above `2 × expected` (`over`), below `0.5 × expected` (`under`, unless
+pulse reset), or while disabled (`disabled-ran`) appear in `drift` with
+`new: true` on the first run that observes them, while schedules with
+non-wildcard day/month/weekday fields or unsupported syntax are listed under
+`unsupported`.
 
 Its model is pinned in `brain/agents/mind.toml` (`model`), apart from the
 scripts' `SPINE_MODEL`: a half-hour session with tools needs a stronger

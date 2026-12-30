@@ -513,3 +513,10 @@ catch_up = true
 schedule = "30 9 * * *"
 tz = "UTC"
 command = "bin/box originals-count days=7 until=yesterday log"
+
+# Compare each job's daily runs in pulse to its schedule in brain/cron.toml,
+# writing the last 7 finished UTC days to state/home/work/cron-drift.json.
+[jobs.cron-drift]
+schedule = "5 * * * *"
+tz = "UTC"
+command = "bin/box cron-drift"
