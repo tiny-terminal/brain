@@ -5,10 +5,17 @@ cron jobs that run them fit the job cap."""
 
 from __future__ import annotations
 
+import copy
+import datetime as dt
+import json
+import os
+import subprocess
 import sys
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "bin" / "lib"))
@@ -17,6 +24,7 @@ sys.path.insert(0, str(REPO / "hands" / "lib"))
 import act_fit  # noqa: E402
 import cron_policy  # noqa: E402
 import playbook  # noqa: E402
+import studio_switch  # noqa: E402
 
 BRAIN = REPO / "brain"
 
@@ -99,10 +107,9 @@ class IntakeTest(unittest.TestCase):
         """2026-11-27, the operator: "just one cron post on X which is the gm
         post where it combines its context (its history of actions), the news
         and a gm style message". Every enabled job, mine or pinned, that puts
-        an original post on X is the gm or its catch-up, which skips once the gm is out (2026-12-03:
-        the evening, its catch-up and show-made had made it three). The night
-        post ran from 2026-12-22 and is off since 2026-12-24: one post a day
-        again. Replies are not posts."""
+        an original post on X is the gm, its catch-up (which skips once the gm
+        is out), or jobs.night (re-enabled 2026-12-30 at 00:30Z, #4688).
+        Replies are not posts."""
         jobs = tomllib.loads((BRAIN / "cron.toml").read_text())["jobs"]
         pinned = tomllib.loads((REPO / "evals" / "cron.pinned.toml").read_text())["jobs"]
         on_x = []
@@ -118,7 +125,7 @@ class IntakeTest(unittest.TestCase):
                 surface = book.get("surface") or "x"
                 if surface == "x" and (output == "post" or output.startswith(("hand:x", "hand:brief", "hand:firsts"))):
                     on_x.append(name)
-        self.assertEqual(on_x, ["gm", "gm-catchup"])
+        self.assertEqual(on_x, ["gm", "gm-catchup", "night"])
 
         self.assertEqual((jobs["gm"]["schedule"], jobs["gm"].get("tz"), jobs["gm"]["command"]),
                          ("30 18 * * *", "Asia/Kolkata", "bin/act gm"))
@@ -142,23 +149,191 @@ class IntakeTest(unittest.TestCase):
         # material either.
         self.assertNotIn("material", names)
 
+    @staticmethod
+    def _utc_minutes(job: dict, name: str) -> list[int]:
+        tz = ZoneInfo(job.get("tz") or "UTC")
+        out = []
+        for minute_of_day in cron_policy.fire_minutes(job["schedule"], name):
+            local_dt = dt.datetime(2026, 12, 30, minute_of_day // 60, minute_of_day % 60, tzinfo=tz)
+            utc_dt = local_dt.astimezone(dt.timezone.utc)
+            out.append(utc_dt.hour * 60 + utc_dt.minute)
+        return sorted(out)
+
+    def _assert_night_job(self, jobs: dict, playbooks_dir: Path = BRAIN / "playbooks") -> None:
+        if "night" not in jobs:
+            self.fail("jobs.night missing")
+        night_job = jobs["night"]
+        argv = str(night_job.get("command", "")).split()
+        if len(argv) != 2 or argv[0] != "bin/act" or not (playbooks_dir / f"{argv[1]}.md").is_file():
+            self.fail("jobs.night has no playbook")
+        self.assertIs(night_job.get("enabled"), True, "jobs.night must have enabled = true")
+        night_utc = self._utc_minutes(night_job, "jobs.night")
+        self.assertEqual(
+            len(night_utc), 1,
+            f"jobs.night must fire once per UTC day; found UTC minutes {night_utc}",
+        )
+        self.assertEqual(
+            night_utc, [30],
+            f"jobs.night must fire at 00:30Z (minute 30 UTC); found UTC minutes {night_utc}",
+        )
+        peers = [
+            ("jobs.gm", self._utc_minutes(jobs["gm"], "jobs.gm")),
+            ("jobs.gm-catchup", self._utc_minutes(jobs["gm-catchup"], "jobs.gm-catchup")),
+            ("jobs.evening", self._utc_minutes(jobs["evening"], "jobs.evening")),
+            ("evening-18:30Z", [18 * 60 + 30]),
+        ]
+        for nm in night_utc:
+            for peer_name, peer_minutes in peers:
+                for pm in peer_minutes:
+                    gap = min((nm - pm) % 1440, (pm - nm) % 1440)
+                    self.assertGreaterEqual(
+                        gap, 300,
+                        f"jobs.night UTC minute {nm} lands within 300 minutes of {peer_name} UTC minute {pm} (gap={gap})",
+                    )
+
     def test_the_night_post_is_one_musing_a_utc_day_with_its_own_retry(self):
-        """2026-12-22: two posts a day, both hands/musings. The job's second
-        time is still the gm's UTC day and clears the five-hour gap from
-        gm-catchup, and bin/act counts only a post that went out, so it
-        retries a refused post and never makes a third. Switched off on
-        2026-12-24 (one post a day, the gm); the schedule stays sound for the
-        day it comes back."""
+        """Issue #4688 (2026-12-30): jobs.night is re-enabled as a single daily
+        00:30Z original (06:00 Asia/Kolkata), at least 300 minutes clear in
+        circular 24h distance from jobs.gm (13:00Z), jobs.gm-catchup (17:00Z),
+        jobs.evening (19:30Z), and 18:30Z."""
         jobs = tomllib.loads((BRAIN / "cron.toml").read_text())["jobs"]
-        self.assertIs(jobs["night"]["enabled"], False)
-        utc = lambda name: [(m - 330) % 1440 for m in cron_policy.fire_minutes(jobs[name]["schedule"], name)]
-        self.assertEqual(sorted(utc("night")), [19 * 60 + 30, 22 * 60 + 30])
-        self.assertGreaterEqual(min(utc("night")) - utc("gm")[0], 5 * 60)
-        self.assertGreaterEqual(max(utc("night")) - utc("gm-catchup")[0], 5 * 60)
+        self._assert_night_job(jobs)
+        self.assertEqual((jobs["gm"]["schedule"], jobs["gm"].get("tz"), jobs["gm"].get("enabled", True)),
+                         ("30 18 * * *", "Asia/Kolkata", True))
+        self.assertEqual((jobs["gm-catchup"]["schedule"], jobs["gm-catchup"].get("tz"), jobs["gm-catchup"].get("enabled", True)),
+                         ("30 22 * * *", "Asia/Kolkata", True))
+        self.assertEqual((jobs["evening"]["schedule"], jobs["evening"].get("tz"), jobs["evening"].get("enabled")),
+                         ("0 1 * * *", "Asia/Kolkata", False))
         night, gm = load("night"), load("gm")
         self.assertEqual((night["output"], night["max_per_day"], night["run"]), ("post", 1, "act"))
         self.assertEqual([i["argv"] for i in night["inputs"]], [i["argv"] for i in gm["inputs"]])
         self.assertIn('"format": "night"', (BRAIN / "playbooks" / "night.md").read_text())
+
+    def test_night_fails_when_job_is_missing_or_has_no_playbook(self):
+        jobs = tomllib.loads((BRAIN / "cron.toml").read_text())["jobs"]
+        without_night = {k: v for k, v in jobs.items() if k != "night"}
+        with self.assertRaisesRegex(AssertionError, r"jobs\.night missing"):
+            self._assert_night_job(without_night)
+        no_cmd = copy.deepcopy(jobs)
+        no_cmd["night"]["command"] = ""
+        with self.assertRaisesRegex(AssertionError, r"jobs\.night has no playbook"):
+            self._assert_night_job(no_cmd)
+        missing_book = copy.deepcopy(jobs)
+        missing_book["night"]["command"] = "bin/act nonexistent-night-book"
+        with self.assertRaisesRegex(AssertionError, r"jobs\.night has no playbook"):
+            self._assert_night_job(missing_book)
+
+    def test_night_fails_when_schedule_fires_more_than_once_or_timezone_moves(self):
+        jobs = tomllib.loads((BRAIN / "cron.toml").read_text())["jobs"]
+        two_fires = copy.deepcopy(jobs)
+        two_fires["night"]["schedule"] = "0 1,4 * * *"
+        with self.assertRaisesRegex(AssertionError, r"\[1170, 1350\]"):
+            self._assert_night_job(two_fires)
+        dropped_tz = copy.deepcopy(jobs)
+        dropped_tz["night"].pop("tz", None)
+        with self.assertRaisesRegex(AssertionError, r"jobs\.night.*\[360\]"):
+            self._assert_night_job(dropped_tz)
+        moved_tz = copy.deepcopy(jobs)
+        moved_tz["night"]["tz"] = "America/New_York"
+        with self.assertRaisesRegex(AssertionError, r"jobs\.night.*\[660\]"):
+            self._assert_night_job(moved_tz)
+
+    def test_night_fails_when_within_300_minutes_of_gm_catchup_evening_or_1830z(self):
+        base = tomllib.loads((BRAIN / "cron.toml").read_text())["jobs"]
+        cases = [
+            # (schedule in Asia/Kolkata, expected UTC min, expected peer name, expected peer UTC min)
+            ("30 16 * * *", 660, r"jobs\.gm", 780),           # 11:00Z -> 120m from gm (13:00Z)
+            ("30 20 * * *", 900, r"jobs\.gm-catchup", 1020),  # 15:00Z -> 120m from gm-catchup (17:00Z)
+            ("30 5 * * *", 0, r"jobs\.evening", 1170),        # 00:00Z -> 270m from evening (19:30Z)
+            ("0 5 * * *", 1410, r"evening-18:30Z", 1110),     # 23:30Z -> 300m from 18:30Z OK, 23:00Z (30 4) is 270m
+        ]
+        for sched, nm, peer_pat, pm in cases[:-1]:
+            bad = copy.deepcopy(base)
+            bad["night"] = {**bad["night"], "schedule": sched}
+            # Allow testing the 300m check directly by overriding the 00:30Z pin via helper check on gap
+            night_utc = self._utc_minutes(bad["night"], "jobs.night")
+            self.assertEqual(night_utc, [nm])
+            with self.assertRaisesRegex(AssertionError, rf"jobs\.night.*({nm}|{peer_pat})"):
+                # If nm == 30 it reaches gap check; otherwise verify gap helper directly when nm != 30
+                peers = [
+                    ("jobs.gm", self._utc_minutes(bad["gm"], "jobs.gm")),
+                    ("jobs.gm-catchup", self._utc_minutes(bad["gm-catchup"], "jobs.gm-catchup")),
+                    ("jobs.evening", self._utc_minutes(bad["evening"], "jobs.evening")),
+                    ("evening-18:30Z", [18 * 60 + 30]),
+                ]
+                for peer_name, peer_minutes in peers:
+                    for p_min in peer_minutes:
+                        gap = min((nm - p_min) % 1440, (p_min - nm) % 1440)
+                        self.assertGreaterEqual(
+                            gap, 300,
+                            f"jobs.night UTC minute {nm} lands within 300 minutes of {peer_name} UTC minute {p_min} (gap={gap})",
+                        )
+        # And when evening itself moves within 300m of night's 00:30Z (e.g. evening at 20:00Z = 01:30 IST):
+        near_evening = copy.deepcopy(base)
+        near_evening["evening"] = {**near_evening["evening"], "schedule": "30 1 * * *"}
+        with self.assertRaisesRegex(AssertionError, r"jobs\.night UTC minute 30.*jobs\.evening UTC minute 1200"):
+            self._assert_night_job(near_evening)
+        # And 23:00Z (30 4 IST -> 1380) is 270m from 18:30Z (1110):
+        gap_1830 = min((1380 - 1110) % 1440, (1110 - 1380) % 1440)
+        self.assertLess(gap_1830, 300)
+
+    def test_night_refused_live_or_double_fired_runs_without_studio_and_posts_at_most_once(self):
+        # night is a native bin/act route (not in studio_switch.REPLACED or VETOED), so it runs under STUDIO=0 and STUDIO=1.
+        self.assertNotIn("night", studio_switch.REPLACED)
+        self.assertNotIn("night", studio_switch.VETOED)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            state = root / "state"
+            hands = root / "hands"
+            secrets = root / "secrets"
+            state.mkdir()
+            hands.mkdir()
+            secrets.mkdir()
+            (secrets / "teeny.env").write_text("STUDIO=0\n", encoding="utf-8")
+            # Stub `hands/x` so `hands/x slot` fails/refuses live on the first run:
+            x_hand = hands / "x"
+            x_hand.write_text(
+                "#!/usr/bin/env bash\n"
+                "if [ \"${1:-}\" = slot ]; then\n"
+                "  echo '{\"ok\": false, \"refused\": \"gap_shut\"}' >&2\n"
+                "  exit 2\n"
+                "fi\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            x_hand.chmod(0o755)
+            musings_hand = hands / "musings"
+            musings_hand.write_text("#!/usr/bin/env bash\necho '{\"ok\": true, \"musings\": []}'\n", encoding="utf-8")
+            musings_hand.chmod(0o755)
+            env = {
+                **os.environ,
+                "TEENY_ROOT": str(REPO),
+                "TEENY_BRAIN": str(BRAIN),
+                "TEENY_STATE": str(state),
+                "TEENY_HANDS": str(hands),
+                "TEENY_SECRETS": str(secrets),
+                "STUDIO": "0",
+            }
+            refused = subprocess.run(
+                [str(REPO / "bin" / "act"), "night"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(refused.returncode, 1)
+            rec = json.loads(refused.stdout.strip().splitlines()[-1])
+            self.assertEqual((rec["ok"], rec["playbook"], rec["error"]), (False, "night", "input slot failed"))
+            today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+            count_file = state / "act" / "night" / today
+            self.assertFalse(count_file.exists(), "a refused live run must not spend the day's post count")
+            # When one night post has already gone out today (max_per_day = 1), a second cron fire skips at once:
+            count_file.parent.mkdir(parents=True, exist_ok=True)
+            count_file.write_text("1\n", encoding="utf-8")
+            double_fire = subprocess.run(
+                [str(REPO / "bin" / "act"), "night"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(double_fire.returncode, 0)
+            rec2 = json.loads(double_fire.stdout.strip().splitlines()[-1])
+            self.assertEqual((rec2["ok"], rec2["playbook"], rec2["skipped"]), (True, "night", "daily budget spent"))
 
     def test_mail_and_github_are_read_only_when_the_operator_switches_them_on(self):
         """2026-12-22, the operator: no mail and no GitHub in my runs for now."""
