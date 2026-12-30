@@ -286,7 +286,7 @@ def can_hold(member: Mapping[str, Any], surfaces: set[str] | None) -> bool:
     2026-11-19..12-03, a moltbook-threads playbook change (#569) was undone
     for GitHub link holds it could not have written. SURFACES None (not
     readable): any speaking change, as evolve-watch's hold check."""
-    reach = evolve.change_reach(member)
+    reach = member_reach(member)
     if surfaces is None or reach.every or reach.prompt:
         return evolve_worse.reaches({"kind": "guard_holds"}, reach)[0]
     for job in reach.jobs:
@@ -352,6 +352,60 @@ NOT_BEHAVIOUR = ("hands/tests/", "bin/test/", "core/test/", "brain/skills/hands/
 
 def changes_behaviour(paths: Iterable[str]) -> bool:
     return any(p.startswith(BEHAVIOUR) and not p.startswith(NOT_BEHAVIOUR) for p in paths)
+
+
+NO_REACH = evolve.Reach()
+
+
+def behaviour_paths(paths: Iterable[str]) -> list[str]:
+    """Paths in PATHS that can move a live cron job, speaking prompt or boot:
+    behaviour paths (`BEHAVIOUR` outside `NOT_BEHAVIOUR`) plus root prompt or
+    build files `evals._reaches` names (`AGENTS.md`, `Dockerfile`, `vendor/`).
+    Pure site (`web/`), docs (`docs/`) and test files are left out (#3922)."""
+    out: list[str] = []
+    for p in paths:
+        if not isinstance(p, str) or not p:
+            continue
+        if changes_behaviour((p,)) or evolve.evals_lib._reaches(p)[0] != "none":
+            out.append(p)
+    return out
+
+
+def member_reach(member: Mapping[str, Any]) -> evolve.Reach:
+    """The cron jobs MEMBER's change can reach: non-behaviour files (`web/`,
+    `docs/`, test suites) neither run on the spine nor widen a playbook edit
+    to `every` (#3922); an empty `paths` list still fails closed to `every`."""
+    if isinstance(member.get("paths"), list) and not member.get("patch"):
+        raw = [str(p) for p in member["paths"] if isinstance(p, str) and p]
+        if not raw:
+            return evolve.EVERY_JOB
+        live = behaviour_paths(raw)
+        if not live:
+            return NO_REACH
+        return evolve.change_reach({**member, "paths": live})
+    return evolve.change_reach(member)
+
+
+def group_reach(group: Sequence[Mapping[str, Any]]) -> evolve.Reach:
+    """Every cron job any member of GROUP can reach (`member_reach`)."""
+    reaches = [member_reach(m) for m in group]
+    return evolve.Reach(
+        jobs=frozenset().union(*(r.jobs for r in reaches)),
+        prompt=any(r.prompt for r in reaches),
+        every=any(r.every for r in reaches),
+    )
+
+
+def member_boot_blame(member: Mapping[str, Any], fallback: Mapping[str, Any]) -> tuple[bool, str]:
+    """`evolve.boot_blame` scoped to MEMBER's live behaviour paths."""
+    if isinstance(member.get("paths"), list) and not member.get("patch"):
+        raw = [str(p) for p in member["paths"] if isinstance(p, str) and p]
+        if raw:
+            live = behaviour_paths(raw)
+            if not live:
+                return False, "the change touched no live behaviour path (site, docs or tests only)"
+            return evolve.boot_blame({**member, "paths": live}, fallback)
+    return evolve.boot_blame(member, fallback)
 
 
 def selected(pr: Mapping[str, Any], cfg: Settings) -> bool:
@@ -672,7 +726,7 @@ def look(ecfg: evolve.Config, group: list[Json], newest: bool, earlier: tuple[st
     the newest group, the safety net's."""
     t0 = epoch(group[0]["merged_at"]) or evolve.now()
     end = min(evolve.now(), t0 + cfg.spike_hours * HOUR)
-    reach = evolve.group_reach(group)
+    reach = group_reach(group)
     out: Json = {"t0": iso(t0), "hours": round((evolve.now() - t0) / HOUR, 2), "reach": reach.kind}
     try:
         out["refusals"] = evolve.refusal_spikes(ecfg, reach, t0, end, earlier)
@@ -693,9 +747,9 @@ def look(ecfg: evolve.Config, group: list[Json], newest: bool, earlier: tuple[st
         out["cron failures"] = predates(cron, [r["at"] for r in counted or []], t0, ecfg, earlier)
         fb = read_json(evolve.fallback_path())
         if isinstance(fb, dict) and t0 <= (evolve._when_of(fb) or 0) <= evolve.now():
-            said = [(str(m["id"]), *evolve.boot_blame(m, fb)) for m in group]
+            said = [(str(m["id"]), *member_boot_blame(m, fb)) for m in group]
             out["boot"] = {"fallback": True, "members": [cid for cid, b, _ in said if b],
-                           "why": next((w for _, b, w in said if b), said[-1][2])}
+                           "why": next((w for _, b, w in said if b), said[-1][2]) if said else ""}
     out["end"] = iso(end)
     return out
 
@@ -719,7 +773,12 @@ def decide(ecfg: evolve.Config, group: list[Json], seen: Json) -> Json:
         mine = {}
         for m in group:
             if isinstance(m.get("check"), Mapping):
-                w = evolve.own_target_worse(ecfg, m, c, end)
+                ok, _ = evolve_worse.reaches(m["check"], member_reach(m))
+                if not ok:
+                    continue
+                live = behaviour_paths(m["paths"]) if isinstance(m.get("paths"), list) and m["paths"] else None
+                scoped = {**m, "paths": live} if live else m
+                w = evolve.own_target_worse(ecfg, scoped, c, end)
                 if w is not None:
                     mine[str(m["id"])] = w
         if mine:
@@ -739,7 +798,7 @@ def decide(ecfg: evolve.Config, group: list[Json], seen: Json) -> Json:
     cron = seen.get("cron failures")
     if isinstance(cron, Mapping) and cron.get("spike"):
         failed = list((cron.get("jobs") or {}).get("after") or {})
-        hit = [str(m["id"]) for m in group if any(evolve.change_reach(m).reaches(j) for j in failed)]
+        hit = [str(m["id"]) for m in group if any(member_reach(m).reaches(j) for j in failed)]
         why = (f"cron failures: {cron['after']} in {round((end - t0) / HOUR, 1)} h, {cron['after_per_day']}/day "
                f"against {cron['before_per_day']}/day before (p {cron['p']}), across "
                f"{len(failed)} jobs the change reaches")

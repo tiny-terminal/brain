@@ -396,8 +396,89 @@ class Heartbeats(CheckCase):
         self.assertEqual(cycle_beat.alarm(T0 + 3 * HOUR, live=False)[0], "warn")  # a boot never stops for it
         status, detail = cycle_beat.alarm(T0 + 27 * HOUR)
         self.assertIn("daily 27.0 h old (over 26 h)", detail)
-        (cycle_beat.cycles_dir() / "STOP").touch()
+        ( cycle_beat.cycles_dir() / "STOP").touch()
         self.assertEqual(cycle_beat.alarm(T0 + 27 * HOUR)[0], "warn")
+
+
+class NonBehaviourReach(CheckCase):
+    """Issue #3922: a self-merge touching only `web/`, `docs/` or tests cannot
+    reach live cron jobs, guard holds or spine boots, and does not widen a
+    playbook change's reach to `every`."""
+
+    def test_web_only_self_merge_does_not_revert_on_unrelated_cron_failures_issue_3922(self):
+        self.live()
+        sha = self.landed("web/src/app/page.tsx")
+        merges = [
+            pr(
+                3900,
+                self.M,
+                head="teeny/world-home",
+                paths=("web/src/app/page.tsx", "web/src/components/world/game.ts", "web/README.md"),
+                sha=sha,
+            )
+        ]
+        # 2 prior failures in the week before, then 20 unrelated cron failures after #3900 merged.
+        runs = [
+            {"at": self.M - 5 * DAY, "job": "teeny.x402-fund", "output": "exit 2"},
+            {"at": self.M - 2 * DAY, "job": "teeny.x402-fund", "output": "exit 2"},
+        ]
+        for k in range(17):
+            runs.append({"at": self.M + (k + 1) * 900, "job": "teeny.x402-fund", "output": "exit 2"})
+        runs.append({"at": self.M + 3600, "job": "teeny.babysitter", "output": "exit 1"})
+        runs.append({"at": self.M + 7200, "job": "teeny.babysitter", "output": "exit 1"})
+        runs.append({"at": self.M + 10800, "job": "teeny.receipts", "output": "exit 1"})
+
+        with unittest.mock.patch.object(evolve, "_cron_failure_runs", return_value=runs), \
+                unittest.mock.patch.object(evolve, "_cron_start", return_value=self.M - 8 * DAY), \
+                unittest.mock.patch.object(evolve, "_boot_times", return_value=[]):
+            out = self.check(merges)
+
+        (group,) = out["groups"]
+        self.assertNotIn("acted", group)
+        self.assertEqual(self.pub.drafts, [])
+        self.assertEqual(self.pub.issues, [])
+
+    def test_mixed_group_reverts_only_code_member_and_spares_web_member(self):
+        self.live()
+        code_sha = self.landed("hands/lib/teeny_hands/x402/fund.py")
+        merges = [
+            pr(3900, self.M, head="teeny/world-home", paths=("web/src/app/page.tsx",)),
+            pr(3905, self.M + 120, head="teeny/x402-tweak", paths=("hands/lib/teeny_hands/x402/fund.py",), sha=code_sha),
+        ]
+        runs = [{"at": self.M - 3 * DAY, "job": "teeny.x402-fund", "output": "exit 2"}]
+        for k in range(15):
+            runs.append({"at": self.M + 600 + k * 600, "job": "teeny.x402-fund", "output": "exit 2"})
+        for k in range(4):
+            runs.append({"at": self.M + 900 + k * 900, "job": "teeny.babysitter", "output": "exit 1"})
+
+        with unittest.mock.patch.object(evolve, "_cron_failure_runs", return_value=runs), \
+                unittest.mock.patch.object(evolve, "_cron_start", return_value=self.M - 8 * DAY), \
+                unittest.mock.patch.object(evolve, "_boot_times", return_value=[]):
+            out = self.check(merges)
+
+        (group,) = out["groups"]
+        self.assertEqual([a["undo"] for a in group.get("acted", []) if a.get("undo")], [3905])
+
+    def test_docs_and_tests_do_not_widen_playbook_reach_or_blame_boot(self):
+        cand_mixed = cycle_check.cand_of(
+            pr(901, self.M, paths=("brain/playbooks/gm.md", "docs/hands.md", "hands/tests/test_gm.py"))
+        )
+        reach = cycle_check.member_reach(cand_mixed)
+        self.assertFalse(reach.every)
+        self.assertFalse(reach.prompt)
+        self.assertEqual(reach.jobs, frozenset({"bin/act gm"}))
+
+        cand_web = cycle_check.cand_of(pr(3900, self.M, paths=("web/src/app/page.tsx",)))
+        self.assertEqual(cycle_check.member_reach(cand_web), cycle_check.NO_REACH)
+        self.assertFalse(cycle_check.can_hold(cand_web, None))
+        self.assertFalse(cycle_check.can_hold(cand_web, {"x", "github"}))
+        self.assertFalse(cycle_check.member_boot_blame(cand_web, {"at": evolve.iso(self.M + 60), "reason": "crash"})[0])
+
+        # Root prompt/build files and unknown empty file lists still keep broad reach.
+        cand_agents = cycle_check.cand_of(pr(902, self.M, paths=("AGENTS.md",)))
+        self.assertTrue(cycle_check.member_reach(cand_agents).prompt)
+        cand_empty = cycle_check.cand_of(pr(903, self.M, paths=()))
+        self.assertTrue(cycle_check.member_reach(cand_empty).every)
 
 
 if __name__ == "__main__":
