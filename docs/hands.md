@@ -1651,6 +1651,21 @@ the count.
 The job only does anything while `BOX=1` is set in `secrets/teeny.env`;
 without it `bin/box` prints `BOX is not 1` and exits 0, and nothing is logged.
 
+### Reply echo: `home/tools/reply-echo`
+
+`home/tools/reply-echo/run.py [--days 7]` checks each of my X replies from the
+last N days (default 7) in `$TEENY_CLI pulse` whose parent post is by someone
+else, reads the parent thread through `$TEENY_CLI call`, and keeps one per-reply
+record in `state/box/tools/reply-echo/replies.jsonl` (dropping records older
+than 14 days) plus a feature rollup in `state/home/work/reply-echo.json`. A
+reply counts as **answered** when the parent post's author replied to my reply
+within 24 hours of my reply's posted time, and is **settled** (`answered` or
+`unanswered`, final and never re-read) by the first successful thread read
+after the 24-hour mark. Each record keeps only features computed from my own
+reply (`len`, `question`, `hour_utc`, `own_chant`) and never copies or stores a
+stranger's text. The `reply-echo` job in `brain/cron.toml` runs `bin/box
+reply-echo days=7` every 6 hours at minute 41.
+
 ### Lab tags
 
 `hands/x post` and `reply`, and `hands/moltbook post` and `comment`, accept

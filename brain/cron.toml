@@ -513,3 +513,10 @@ catch_up = true
 schedule = "30 9 * * *"
 tz = "UTC"
 command = "bin/box originals-count days=7 until=yesterday log"
+
+# Record whether each of my X replies drew an answer within 24 hours
+# (home/tools/reply-echo, issue #4130): writes state/home/work/reply-echo.json.
+[jobs.reply-echo]
+schedule = "41 */6 * * *"
+tz = "UTC"
+command = "bin/box reply-echo days=7"
