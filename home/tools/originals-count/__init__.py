@@ -113,6 +113,7 @@ Usage = _BASE_MODULE.Usage
 SourceError = _BASE_MODULE.SourceError
 parse_args = _BASE_MODULE.parse_args
 count = _BASE_MODULE.count
+newest_original = _BASE_MODULE.newest_original
 
 
 def run(
@@ -205,6 +206,7 @@ __all__ = [
     "count",
     "load_run_module",
     "main",
+    "newest_original",
     "parse_args",
     "run",
 ]

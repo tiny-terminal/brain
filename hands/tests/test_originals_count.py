@@ -428,6 +428,264 @@ class CronTest(unittest.TestCase):
         self.assertEqual(job.get("tz"), "UTC")
         self.assertEqual(job["schedule"], "30 9 * * *")
 
+    def test_x_silence_cron_job_and_mind_prompt_line_exist(self):
+        jobs = tomllib.loads((REPO / "brain" / "cron.toml").read_text())["jobs"]
+        job = jobs["x-silence"]
+        self.assertEqual(job["schedule"], "20 * * * *")
+        self.assertEqual(job.get("tz"), "UTC")
+        self.assertEqual(job.get("enabled", True), True)
+        self.assertEqual(job["command"], "bin/box originals-count silence-hours=26")
+
+        mind = (REPO / "brain" / "agents" / "mind.md").read_text(encoding="utf-8")
+        expected_line = (
+            'If `work/x-silence.json` says `"silent": true` and `"quiet_now": false`, '
+            "I first read in pulse why my last gm, gm-catchup and night runs posted nothing, "
+            "write one journal line naming that cause, and file one draft original; "
+            "inside a paused lane I don't retry (m129)."
+        )
+        self.assertIn(expected_line, mind)
+
+
+class SilenceModeTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.state = Path(self.tmp.name) / "state"
+        self.home = self.state / "home"
+        (self.home / "bin").mkdir(parents=True)
+        self._saved_env = {
+            k: os.environ.get(k)
+            for k in ("TEENY_CLI", "TEENY_QUIET_HOURS", "CALENDAR_TZ", "ORIGINALS_COUNT_STATE_DIR", "TEENY_BOX")
+        }
+        os.environ["TEENY_CLI"] = str(self.home / "bin" / "teeny")
+        os.environ["TEENY_QUIET_HOURS"] = "off"
+        os.environ.pop("ORIGINALS_COUNT_STATE_DIR", None)
+        os.environ.pop("TEENY_BOX", None)
+        self.addCleanup(self._restore_env)
+
+    def _restore_env(self):
+        for k, v in self._saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    @property
+    def silence_file(self) -> Path:
+        return self.home / "work" / "x-silence.json"
+
+    @property
+    def state_file(self) -> Path:
+        return self.state / "box" / "tools" / "originals-count" / "silence.json"
+
+    def test_newest_original_30h_old_exits_10_and_sets_silent_true(self):
+        # NOW is 2026-12-05T09:30:00Z; 30h earlier is 2026-12-04T03:30:00Z
+        self.diary.write(
+            "2026-12-04",
+            [receipt(1, "2026-12-04T03:30:00Z", "x.post", id="101")],
+            head=1,
+        )
+        code, out, err = self.run_tool("--silence-hours", "26")
+        self.assertEqual(code, 10, err)
+        self.assertEqual(
+            out,
+            {
+                "checked_at": "2026-12-05T09:30:00Z",
+                "last_original_at": "2026-12-04T03:30:00Z",
+                "hours_since": 30.0,
+                "silent": True,
+                "since": "2026-12-05T09:30:00Z",
+                "threshold_hours": 26,
+                "quiet_now": False,
+            },
+        )
+        self.assertEqual(json.loads(self.silence_file.read_text(encoding="utf-8")), out)
+
+    def test_newest_original_2h_old_exits_0_and_sets_silent_false(self):
+        self.diary.write(
+            "2026-12-05",
+            [receipt(1, "2026-12-05T07:30:00Z", "x.post", id="102")],
+            head=1,
+        )
+        code, out, err = self.run_tool("silence-hours=26")
+        self.assertEqual(code, 0, err)
+        self.assertFalse(out["silent"])
+        self.assertIsNone(out["since"])
+        self.assertEqual(out["hours_since"], 2.0)
+        self.assertEqual(out["last_original_at"], "2026-12-05T07:30:00Z")
+
+    def test_replies_self_quotes_and_moltbook_writes_do_not_reset_silence(self):
+        def snowflake(day):
+            ms = int(dt.datetime.fromisoformat(day + "T12:00:00+00:00").timestamp() * 1000)
+            return str((ms - oc.X_EPOCH_MS) << 22)
+
+        very_old_mine = snowflake("2026-09-10")
+        self.diary.write("2026-09-10", [receipt(1, "2026-09-10T12:00:00Z", "x.post", id=very_old_mine)])
+        self.diary.write(
+            "2026-12-05",
+            [
+                receipt(2, "2026-12-03T09:30:00Z", "x.post", id="200"),
+                receipt(3, "2026-12-05T08:00:00Z", "x.reply", id="201", in_reply_to="999"),
+                receipt(4, "2026-12-05T08:15:00Z", "x.quote", id="202", quote_of="200"),
+                receipt(5, "2026-12-05T08:20:00Z", "x.quote", id="203", quote_of=very_old_mine),
+                receipt(6, "2026-12-05T08:30:00Z", "moltbook.post", id="mb-1"),
+            ],
+            head=6,
+        )
+        code, out, _ = self.run_tool("--silence-hours", "26")
+        self.assertEqual(code, 10)
+        self.assertTrue(out["silent"])
+        self.assertEqual(out["last_original_at"], "2026-12-03T09:30:00Z")
+        self.assertEqual(out["hours_since"], 48.0)
+
+    def test_since_stays_equal_across_silent_runs_and_clears_after_new_original(self):
+        self.diary.write("2026-12-04", [receipt(1, "2026-12-04T03:30:00Z", "x.post", id="300")], head=1)
+        t1 = dt.datetime(2026, 12, 5, 9, 20, tzinfo=dt.timezone.utc)
+        t2 = dt.datetime(2026, 12, 5, 10, 20, tzinfo=dt.timezone.utc)
+        code1, out1, _ = self.run_tool("--silence-hours", "26", now=t1)
+        code2, out2, _ = self.run_tool("--silence-hours", "26", now=t2)
+        self.assertEqual((code1, code2), (10, 10))
+        self.assertEqual(out1["since"], "2026-12-05T09:20:00Z")
+        self.assertEqual(out2["since"], "2026-12-05T09:20:00Z")
+
+        # Now a new original appears (quote of someone else's post)
+        self.diary.write(
+            "2026-12-05",
+            [receipt(2, "2026-12-05T11:00:00Z", "x.quote", id="301", quote_of="999999")],
+            head=2,
+        )
+        t3 = dt.datetime(2026, 12, 5, 11, 20, tzinfo=dt.timezone.utc)
+        code3, out3, _ = self.run_tool("--silence-hours", "26", now=t3)
+        self.assertEqual(code3, 0)
+        self.assertFalse(out3["silent"])
+        self.assertIsNone(out3["since"])
+
+        # Later it goes silent again and records a fresh since
+        t4 = dt.datetime(2026, 12, 6, 15, 20, tzinfo=dt.timezone.utc)
+        code4, out4, _ = self.run_tool("--silence-hours", "26", now=t4)
+        self.assertEqual(code4, 10)
+        self.assertEqual(out4["since"], "2026-12-06T15:20:00Z")
+
+    def test_count_and_silence_share_newest_original_helper(self):
+        rows = [
+            receipt(1, "2026-12-03T08:00:00Z", "x.post", id="10"),
+            receipt(2, "2026-12-03T11:00:00Z", "x.quote", id="11", quote_of="777"),
+            receipt(3, "2026-12-03T12:00:00Z", "x.quote", id="12", quote_of="10"),
+            receipt(4, "2026-12-03T13:00:00Z", "x.reply", id="13", in_reply_to="888"),
+        ]
+        self.assertEqual(
+            oc.newest_original(rows, head_seq=4),
+            dt.datetime(2026, 12, 3, 11, 0, tzinfo=dt.timezone.utc),
+        )
+
+    def test_receipts_read_failure_exits_3_and_leaves_files_untouched(self):
+        self.silence_file.parent.mkdir(parents=True, exist_ok=True)
+        self.state_file.parent.mkdir(parents=True, exist_ok=True)
+        prior_silence = {"silent": True, "since": "2026-12-05T01:00:00Z"}
+        prior_state = {"silent": True, "since": "2026-12-05T01:00:00Z", "last_original_at": None}
+        self.silence_file.write_text(json.dumps(prior_silence), encoding="utf-8")
+        self.state_file.write_text(json.dumps(prior_state), encoding="utf-8")
+
+        def broken(_rel):
+            raise oc.SourceError("timed out after 30 s")
+
+        code, out, err = self.run_tool("--silence-hours", "26", read=broken)
+        self.assertEqual(code, 3)
+        self.assertIsNone(out)
+        self.assertEqual(len(err.strip().splitlines()), 1)
+        self.assertEqual(json.loads(self.silence_file.read_text(encoding="utf-8")), prior_silence)
+        self.assertEqual(json.loads(self.state_file.read_text(encoding="utf-8")), prior_state)
+
+    def test_no_originals_at_all_sets_null_last_original_and_exits_10(self):
+        self.diary.write(
+            "2026-12-05",
+            [receipt(1, "2026-12-05T08:00:00Z", "x.reply", id="501", in_reply_to="900")],
+            head=1,
+        )
+        code, out, _ = self.run_tool("--silence-hours", "26")
+        self.assertEqual(code, 10)
+        self.assertIsNone(out["last_original_at"])
+        self.assertIsNone(out["hours_since"])
+        self.assertTrue(out["silent"])
+        self.assertEqual(out["since"], "2026-12-05T09:30:00Z")
+
+    def test_corrupt_silence_json_rebuilds_from_current_run_with_one_stderr_line(self):
+        self.state_file.parent.mkdir(parents=True, exist_ok=True)
+        self.state_file.write_text("{not-json", encoding="utf-8")
+        self.diary.write("2026-12-04", [receipt(1, "2026-12-04T03:30:00Z", "x.post", id="101")], head=1)
+        code, out, err = self.run_tool("--silence-hours", "26")
+        self.assertEqual(code, 10)
+        self.assertEqual(out["since"], "2026-12-05T09:30:00Z")
+        self.assertEqual(len(err.strip().splitlines()), 1)
+        rebuilt = json.loads(self.state_file.read_text(encoding="utf-8"))
+        self.assertTrue(rebuilt["silent"])
+        self.assertEqual(rebuilt["since"], "2026-12-05T09:30:00Z")
+
+    def test_unwritable_work_dir_exits_3_with_write_error_and_writes_nowhere_else(self):
+        # Make state/home/work a regular file so makedirs/open inside it fails
+        (self.home / "work").write_text("blocker", encoding="utf-8")
+        self.diary.write("2026-12-04", [receipt(1, "2026-12-04T03:30:00Z", "x.post", id="101")], head=1)
+        code, out, err = self.run_tool("--silence-hours", "26")
+        self.assertEqual(code, 3)
+        self.assertIsNone(out)
+        self.assertEqual(json.loads(err.strip()), {"error": "write"})
+        self.assertFalse(self.state_file.exists())
+
+    def test_overlapping_runs_leave_complete_json_with_later_write_winning(self):
+        self.diary.write("2026-12-04", [receipt(1, "2026-12-04T03:30:00Z", "x.post", id="101")], head=1)
+        t1 = dt.datetime(2026, 12, 5, 9, 20, tzinfo=dt.timezone.utc)
+        t2 = dt.datetime(2026, 12, 5, 9, 25, tzinfo=dt.timezone.utc)
+        self.run_tool("--silence-hours", "26", now=t1)
+        self.run_tool("--silence-hours", "26", now=t2)
+        saved = json.loads(self.silence_file.read_text(encoding="utf-8"))
+        self.assertEqual(saved["checked_at"], "2026-12-05T09:25:00Z")
+        self.assertEqual(list(self.silence_file.parent.glob(".tmp-*")), [])
+
+    def test_bad_silence_hours_arguments_exit_2_with_usage(self):
+        for argv in (
+            ["--silence-hours"],
+            ["--silence-hours", "--json"],
+            ["--silence-hours", "0"],
+            ["--silence-hours", "-5"],
+            ["--silence-hours", "nan"],
+            ["--silence-hours", "inf"],
+            ["--silence-hours", "abc"],
+            ["silence-hours="],
+            ["silence-hours=0"],
+        ):
+            with self.subTest(argv=argv):
+                code, out, err = self.run_tool(*argv)
+                self.assertEqual(code, 2)
+                self.assertIsNone(out)
+                self.assertIn("usage:", err)
+
+    def test_quiet_hours_unset_malformed_and_valid_ranges(self):
+        self.diary.write("2026-12-04", [receipt(1, "2026-12-04T03:30:00Z", "x.post", id="101")], head=1)
+        os.environ["CALENDAR_TZ"] = "UTC"
+
+        os.environ.pop("TEENY_QUIET_HOURS", None)
+        code, out, err = self.run_tool("--silence-hours", "26")
+        self.assertEqual(code, 10)
+        self.assertTrue(out["silent"])
+        self.assertFalse(out["quiet_now"])
+        self.assertEqual(len(err.strip().splitlines()), 1)
+
+        for bad in ("bogus", "25-3", "1-2-3", "-1-5"):
+            with self.subTest(bad=bad):
+                os.environ["TEENY_QUIET_HOURS"] = bad
+                code, out, err = self.run_tool("--silence-hours", "26")
+                self.assertEqual(code, 10)
+                self.assertTrue(out["silent"])
+                self.assertFalse(out["quiet_now"])
+                self.assertEqual(len(err.strip().splitlines()), 1)
+
+        # NOW is 09:30 UTC -> inside 8-11 UTC
+        os.environ["TEENY_QUIET_HOURS"] = "8-11"
+        code, out, err = self.run_tool("--silence-hours", "26")
+        self.assertEqual(code, 10)
+        self.assertTrue(out["silent"])
+        self.assertTrue(out["quiet_now"])
+        self.assertEqual(err, "")
+
 
 if __name__ == "__main__":
     unittest.main()

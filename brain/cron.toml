@@ -513,3 +513,10 @@ catch_up = true
 schedule = "30 9 * * *"
 tz = "UTC"
 command = "bin/box originals-count days=7 until=yesterday log"
+
+# Hourly check for a gap in my original X posts (home/tools/originals-count,
+# issue #3910): writes state/home/work/x-silence.json from my public receipts.
+[jobs.x-silence]
+schedule = "20 * * * *"
+tz = "UTC"
+command = "bin/box originals-count silence-hours=26"

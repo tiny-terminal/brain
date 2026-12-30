@@ -45,11 +45,14 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 RAW = "https://raw.githubusercontent.com/tiny-terminal/diary/main/"
 TIMEOUT = 30
@@ -63,8 +66,11 @@ PUSH_SLACK_DAYS = 3
 #: X's snowflake epoch, in ms: an id >> 22 is ms since then.
 X_EPOCH_MS = 1288834974657
 LOG_NAME = "originals-count.jsonl"
-USAGE = ("usage: run.py [--days N] [--until YYYY-MM-DD|yesterday] [--json] [--log] [--source DIR]\n"
-         "       (or the words days=N until=... json log source=DIR); N is 1 to 30")
+SILENCE_FILE_NAME = "x-silence.json"
+SILENCE_STATE_NAME = "silence.json"
+DEFAULT_TZ = "Asia/Kolkata"
+USAGE = ("usage: run.py [--days N] [--until YYYY-MM-DD|yesterday] [--silence-hours N] [--json] [--log] [--source DIR]\n"
+         "       (or the words days=N until=... silence-hours=N json log source=DIR); days is 1 to 30")
 
 
 class Usage(Exception):
@@ -78,11 +84,23 @@ class SourceError(Exception):
 # --- arguments -------------------------------------------------------------------------------------------
 
 
-_KNOWN_FLAGS = ("--days", "--until", "--source", "--json", "--log")
+_KNOWN_FLAGS = ("--days", "--until", "--source", "--silence-hours", "--json", "--log")
+
+
+def _parse_silence_hours(raw: str) -> int | float:
+    try:
+        value = float(raw)
+    except ValueError:
+        raise Usage(f"silence-hours must be a positive number, not {raw!r}") from None
+    if not math.isfinite(value) or value <= 0:
+        raise Usage(f"silence-hours must be a positive number, not {raw!r}")
+    if raw.isascii() and raw.lstrip("+").isdigit():
+        return int(raw)
+    return int(value) if value.is_integer() else value
 
 
 def parse_args(argv: list[str], today: dt.date) -> dict:
-    opts = {"days": str(DEFAULT_DAYS), "until": None, "log": False, "source": None}
+    opts = {"days": str(DEFAULT_DAYS), "until": None, "log": False, "source": None, "silence-hours": None}
     args = list(argv)
     while args:
         arg = args.pop(0)
@@ -98,10 +116,10 @@ def parse_args(argv: list[str], today: dt.date) -> dict:
         if name == "log" and not eq:
             opts["log"] = True
             continue
-        if name not in ("days", "until", "source"):
+        if name not in ("days", "until", "source", "silence-hours"):
             raise Usage(f"unknown argument {arg!r}")
         if not eq:
-            if not is_flag or not args or args[0] in _KNOWN_FLAGS:
+            if not is_flag or not args or (args[0] in _KNOWN_FLAGS):
                 raise Usage(f"{arg} needs a value")
             value = args.pop(0)
         if not value:
@@ -109,6 +127,8 @@ def parse_args(argv: list[str], today: dt.date) -> dict:
         if name == "source" and "\x00" in value:
             raise Usage("source path cannot contain NUL bytes")
         opts[name] = value
+    silence_hours = (_parse_silence_hours(opts["silence-hours"])
+                     if opts["silence-hours"] is not None else None)
     if not opts["days"].isascii() or not opts["days"].isdigit():
         raise Usage(f"days must be a whole number, not {opts['days']!r}")
     try:
@@ -130,15 +150,16 @@ def parse_args(argv: list[str], today: dt.date) -> dict:
             end = dt.date.fromisoformat(until)
         except ValueError:
             raise Usage(f"until must be YYYY-MM-DD or yesterday, not {until!r}") from None
-    try:
-        # The window, its lookback, and the day after it must all be
-        # representable dates; an extreme --until is a usage error,
-        # not an OverflowError traceback in main/count.
-        end - dt.timedelta(days=days - 1 + LOOKBACK_DAYS)
-        end + dt.timedelta(days=1)
-    except OverflowError:
-        raise Usage(f"until must leave room for the window, not {end.isoformat()}") from None
-    return {"days": days, "end": end, "log": opts["log"], "source": opts["source"]}
+    if silence_hours is None:
+        try:
+            # The window, its lookback, and the day after it must all be
+            # representable dates; an extreme --until is a usage error,
+            # not an OverflowError traceback in main/count.
+            end - dt.timedelta(days=days - 1 + LOOKBACK_DAYS)
+            end + dt.timedelta(days=1)
+        except OverflowError:
+            raise Usage(f"until must leave room for the window, not {end.isoformat()}") from None
+    return {"days": days, "end": end, "log": opts["log"], "source": opts["source"], "silence_hours": silence_hours}
 
 
 # --- reading the receipts --------------------------------------------------------------------------------
@@ -216,6 +237,10 @@ def reader(source: str | None):
 
 def _add_days_clamped(day: dt.date, delta: int) -> dt.date:
     return day + dt.timedelta(days=min(delta, (dt.date.max - day).days))
+
+
+def _sub_days_clamped(day: dt.date, delta: int) -> dt.date:
+    return day - dt.timedelta(days=min(delta, (day - dt.date.min).days))
 
 
 def receipt_files(first: dt.date, last: dt.date) -> list[str]:
@@ -321,20 +346,27 @@ def quoted_days(lines: list[dict], start: dt.date, end: dt.date, first: dt.date)
 # --- counting --------------------------------------------------------------------------------------------
 
 
-def count(head_seq: int, lines: list[dict], start: dt.date, end: dt.date) -> dict:
+def _collect_posts(
+    lines: list[dict],
+    head_seq: int | None = None,
+) -> tuple[list[tuple[dt.datetime, str, str, str | None]], set[str], dt.datetime | None, int]:
     skipped = 0
     seen: set[str] = set()
     mine: set[str] = set()  # every X post id of mine, any kind, to spot self-quotes
     posts: list[tuple[dt.datetime, str, str, str | None]] = []  # (when, id, kind, quote_of)
     newest: dt.datetime | None = None
     for row in lines:
+        if not isinstance(row, dict):
+            skipped += 1
+            continue
         when = parse_time(row.get("at"))
         kind = row.get("kind")
         seq = row.get("seq")
-        if when is None or not isinstance(kind, str) or not kind or isinstance(seq, bool) or not isinstance(seq, int) or seq < 0:
+        if (when is None or not isinstance(kind, str) or not kind
+                or isinstance(seq, bool) or not isinstance(seq, int) or seq < 0):
             skipped += 1
             continue
-        if seq > head_seq:
+        if head_seq is not None and seq > head_seq:
             continue  # written but not yet published: neither counted nor coverage
         if newest is None or when > newest:
             newest = when
@@ -357,6 +389,26 @@ def count(head_seq: int, lines: list[dict], start: dt.date, end: dt.date) -> dic
         else:
             quote_of_id = str(quote_of)
         posts.append((when, post_id, kind, quote_of_id))
+    return posts, mine, newest, skipped
+
+
+def _is_original(kind: str, quote_of: str | None, mine: set[str]) -> bool:
+    return kind == "x.post" or (kind == "x.quote" and quote_of not in mine)
+
+
+def newest_original(receipts: list[dict], head_seq: int | None = None) -> dt.datetime | None:
+    """Return the UTC datetime of the newest original X post in RECEIPTS."""
+    posts, mine, _, _ = _collect_posts(receipts, head_seq=head_seq)
+    latest: dt.datetime | None = None
+    for when, _, kind, quote_of in posts:
+        if _is_original(kind, quote_of, mine) and (latest is None or when > latest):
+            latest = when
+    return latest
+
+
+def count(head_seq: int, lines: list[dict], start: dt.date, end: dt.date) -> dict:
+    posts, mine, newest, skipped = _collect_posts(lines, head_seq=head_seq)
+    _ = newest_original(lines, head_seq=head_seq)
 
     days = {
         start + dt.timedelta(days=offset): {"originals": 0, "quotes": 0, "ids": []}
@@ -366,7 +418,7 @@ def count(head_seq: int, lines: list[dict], start: dt.date, end: dt.date) -> dic
         bucket = days.get(when.date())
         if bucket is None:
             continue
-        if kind == "x.post" or (kind == "x.quote" and quote_of not in mine):
+        if _is_original(kind, quote_of, mine):
             bucket["originals"] += 1
             bucket["ids"].append(post_id)
             if kind == "x.quote":
@@ -393,11 +445,174 @@ def count(head_seq: int, lines: list[dict], start: dt.date, end: dt.date) -> dic
 # --- main ------------------------------------------------------------------------------------------------
 
 
-def log_path() -> str:
+def work_dir() -> str:
     # Boxed: TEENY_CLI is <state/home>/bin/teeny, so work/ sits beside bin/.
     cli = os.environ.get("TEENY_CLI")
-    base = os.path.join(os.path.dirname(cli), "..", "work") if cli else "work"
-    return os.path.join(base, LOG_NAME)
+    return os.path.join(os.path.dirname(cli), "..", "work") if cli else "work"
+
+
+def log_path() -> str:
+    return os.path.join(work_dir(), LOG_NAME)
+
+
+def silence_output_path() -> str:
+    return os.path.join(work_dir(), SILENCE_FILE_NAME)
+
+
+def silence_state_path() -> str:
+    override = os.environ.get("ORIGINALS_COUNT_STATE_DIR")
+    if override and override.strip():
+        return os.path.join(override.strip(), SILENCE_STATE_NAME)
+    if os.environ.get("TEENY_BOX") == "originals-count" and os.environ.get("HOME"):
+        return os.path.join(os.environ["HOME"], SILENCE_STATE_NAME)
+    cli = os.environ.get("TEENY_CLI")
+    if cli:
+        return os.path.normpath(
+            os.path.join(os.path.dirname(cli), "..", "..", "box", "tools", "originals-count", SILENCE_STATE_NAME)
+        )
+    return os.path.join("state", "box", "tools", "originals-count", SILENCE_STATE_NAME)
+
+
+def atomic_write_json(path: str, payload: dict) -> None:
+    parent = os.path.dirname(path) or "."
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", suffix=".json", dir=parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(payload, sort_keys=True) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def quiet_now(now: dt.datetime) -> bool:
+    raw = os.environ.get("TEENY_QUIET_HOURS")
+    if raw is None or not raw.strip():
+        print("originals-count: TEENY_QUIET_HOURS is unset; reporting quiet_now=false", file=sys.stderr)
+        return False
+    cleaned = raw.strip()
+    if cleaned.lower() in ("off", "none", "0"):
+        return False
+    parts = cleaned.split("-")
+    if len(parts) != 2 or not all(p.isascii() and p.isdigit() for p in parts):
+        print(f"originals-count: malformed TEENY_QUIET_HOURS {raw!r}; reporting quiet_now=false", file=sys.stderr)
+        return False
+    start, end = int(parts[0]), int(parts[1])
+    if not (0 <= start <= 23 and 0 <= end <= 23):
+        print(f"originals-count: malformed TEENY_QUIET_HOURS {raw!r}; reporting quiet_now=false", file=sys.stderr)
+        return False
+    if start == end:
+        return False
+    tz_name = (os.environ.get("CALENDAR_TZ") or DEFAULT_TZ).strip() or DEFAULT_TZ
+    try:
+        zone = ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = ZoneInfo(DEFAULT_TZ)
+    hour = now.astimezone(zone).hour
+    return start <= hour < end if start < end else (hour >= start or hour < end)
+
+
+def load_silence_state(path: str) -> dict | None:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            raw = fh.read()
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        print(f"originals-count: unreadable silence state {path}: {exc}", file=sys.stderr)
+        return None
+    try:
+        state = json.loads(raw)
+    except (ValueError, RecursionError) as exc:
+        print(f"originals-count: corrupt silence state {path}: {exc}", file=sys.stderr)
+        return None
+    if not isinstance(state, dict) or not isinstance(state.get("silent"), bool):
+        print(f"originals-count: corrupt silence state {path}: expected state object", file=sys.stderr)
+        return None
+    since = state.get("since")
+    last_orig = state.get("last_original_at")
+    if since is not None and parse_time(since) is None:
+        print(f"originals-count: corrupt silence state {path}: bad since timestamp", file=sys.stderr)
+        return None
+    if last_orig is not None and parse_time(last_orig) is None:
+        print(f"originals-count: corrupt silence state {path}: bad last_original_at", file=sys.stderr)
+        return None
+    return state
+
+
+def run_silence(opts: dict, now: dt.datetime, read) -> int:
+    today = now.astimezone(dt.timezone.utc).date()
+    threshold = opts["silence_hours"]
+    span_days = max(30, int(math.ceil(float(threshold) / 24.0)) + LOOKBACK_DAYS + PUSH_SLACK_DAYS)
+    first = _sub_days_clamped(today, span_days)
+    fetch_end = _add_days_clamped(today, 1)
+    try:
+        head_seq = read_head(read)
+        files = receipt_files(first, fetch_end)
+        lines = load(read, first, fetch_end)
+        for day in sorted(quoted_days(lines, first, fetch_end, first)):
+            slack_end = _add_days_clamped(day, PUSH_SLACK_DAYS)
+            lines += load(read, day, slack_end, skip=set(files))
+            files += receipt_files(day, slack_end)
+    except SourceError as exc:
+        print(f"originals-count: {exc}", file=sys.stderr)
+        return 3
+
+    checked_at = now.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    last_orig = newest_original(lines, head_seq=head_seq)
+    if last_orig is None:
+        last_original_at = None
+        hours_since = None
+        silent = True
+    else:
+        last_original_at = last_orig.strftime("%Y-%m-%dT%H:%M:%SZ")
+        elapsed_hours = (now.astimezone(dt.timezone.utc) - last_orig).total_seconds() / 3600.0
+        hours_since = round(elapsed_hours, 2)
+        silent = elapsed_hours >= float(threshold)
+
+    quiet = quiet_now(now)
+    state_file = silence_state_path()
+    prev = load_silence_state(state_file)
+
+    if not silent:
+        since = None
+    else:
+        prev_silent = bool(prev and prev.get("silent") is True and isinstance(prev.get("since"), str))
+        prev_last = parse_time(prev.get("last_original_at")) if prev else None
+        newer_original_seen = (
+            last_orig is not None and prev is not None and (prev_last is None or last_orig > prev_last)
+        )
+        if prev_silent and not newer_original_seen:
+            since = prev["since"]
+        else:
+            since = checked_at
+
+    out = {
+        "checked_at": checked_at,
+        "last_original_at": last_original_at,
+        "hours_since": hours_since,
+        "silent": silent,
+        "since": since,
+        "threshold_hours": threshold,
+        "quiet_now": quiet,
+    }
+    try:
+        atomic_write_json(silence_output_path(), out)
+    except (OSError, ValueError):
+        print('{"error": "write"}', file=sys.stderr)
+        return 3
+    try:
+        atomic_write_json(state_file, {"silent": silent, "since": since, "last_original_at": last_original_at})
+    except (OSError, ValueError) as exc:
+        print(f"originals-count: could not write silence state {state_file}: {exc}", file=sys.stderr)
+    print(json.dumps(out, sort_keys=True))
+    return 10 if silent else 0
 
 
 def append_log(out: dict) -> None:
@@ -425,6 +640,9 @@ def main(argv: list[str], now: dt.datetime | None = None, read=None) -> int:
     except Usage as exc:
         print(f"originals-count: {exc}\n{USAGE}", file=sys.stderr)
         return 2
+    read = read or reader(opts["source"])
+    if opts["silence_hours"] is not None:
+        return run_silence(opts, now, read)
     end = opts["end"]
     start = end - dt.timedelta(days=opts["days"] - 1)
     read = read or reader(opts["source"])
