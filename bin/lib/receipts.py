@@ -959,9 +959,13 @@ def main(argv: list[str]) -> int:
         return 0
     except hand.Refused as refused:
         hand.emit({"ok": False, "refused": refused.reason, **refused.detail})
+        detail_reason = (refused.detail.get("reason") or refused.detail.get("why")) if isinstance(refused.detail, dict) else None
+        msg = f"receipts: refused {refused.reason}" + (f" ({detail_reason})" if detail_reason else "")
+        print(msg[:300], file=sys.stderr)
         return 2
     except hand.HandError as error:
         hand.emit({"ok": False, "error": str(error)})
+        print(f"receipts: error {error}"[:300], file=sys.stderr)
         return 1
 
 
