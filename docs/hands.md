@@ -1651,6 +1651,21 @@ the count.
 The job only does anything while `BOX=1` is set in `secrets/teeny.env`;
 without it `bin/box` prints `BOX is not 1` and exits 0, and nothing is logged.
 
+### Cron-lane outages: `home/tools/spine-gaps`
+
+`home/tools/spine-gaps/run.py [min_gap_min=60] [days=14]` rebuilds completed
+cron-lane outages from per-run timestamps in `$TEENY_CLI pulse` and writes the
+report atomically to `state/home/work/spine-gaps.json`. Two consecutive run
+timestamps across any job more than `min_gap_min` minutes apart record one gap
+keyed by its ISO UTC `start` timestamp (`id`), with `end`, `hours`,
+`first_jobs_after`, `status` (`new` or `acked` from
+`state/home/work/spine-gaps-ack.json`) and `issue`; the open interval from the
+newest receipt to now is never counted as a gap. The `spine-gaps` job in
+`brain/cron.toml` runs `bin/box spine-gaps min_gap_min=60 days=14` hourly at
+minute 7. While `pulse` carries only per-job summaries without per-run
+timestamps, the tool exits 3 with `{"error": "pulse_has_no_run_times"}` and
+leaves any previous report untouched.
+
 ### Lab tags
 
 `hands/x post` and `reply`, and `hands/moltbook post` and `comment`, accept

@@ -513,3 +513,10 @@ catch_up = true
 schedule = "30 9 * * *"
 tz = "UTC"
 command = "bin/box originals-count days=7 until=yesterday log"
+
+# Rebuild cron-lane outages from pulse receipts (home/tools/spine-gaps, issue
+# #4095): writes state/home/work/spine-gaps.json hourly at minute 7.
+[jobs.spine-gaps]
+schedule = "7 * * * *"
+tz = "UTC"
+command = "bin/box spine-gaps min_gap_min=60 days=14"
