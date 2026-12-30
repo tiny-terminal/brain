@@ -86,7 +86,7 @@ def _body(body: Any, required: tuple[str, ...], optional: tuple[str, ...] = ()) 
 # --- what the audit says, as labels and words -----------------------------------------------
 
 
-def labels_for(result: Mapping[str, Any]) -> list[str]:
+def labels_for(result: Mapping[str, Any], flooding: Mapping[str, int] | Any = None) -> list[str]:
     rules = {str(f["rule"]) for f in result.get("findings", [])}
     labels = [LABEL_PREFIX + str(result["verdict"]).replace("_", "-")]
     if result.get("injections"):
@@ -97,6 +97,14 @@ def labels_for(result: Mapping[str, Any]) -> list[str]:
         labels.append("frozen-path")
     if "eval_regressed" in rules:
         labels.append(evalgate.LABEL)
+    author = result.get("author")
+    flood_lows = {str(a).lower() for a in (flooding or ())}
+    if auditing.FLOOD_LABEL in (result.get("labels") or ()) or (
+        isinstance(author, str)
+        and author.lower() in flood_lows
+        and result.get("tier", policy.STRANGER) == policy.STRANGER
+    ):
+        labels.append(auditing.FLOOD_LABEL)
     return labels
 
 
@@ -286,7 +294,100 @@ def merge(body: Any, api: PullsApi | None = None) -> Json:
 # --- the sweep (the job) -------------------------------------------------------------------------
 
 
+
+def _flood_recorded_today(repo: str, author_low: str) -> bool:
+    conn = ledger.connect()
+    try:
+        rows = conn.execute(
+            "SELECT detail FROM babysit_actions WHERE verb = 'flood_labelled' AND repo IN (?, ?) AND at >= ?",
+            (*ledger.recorded_slugs(repo), hand.day_start()),
+        ).fetchall()
+    finally:
+        conn.close()
+    for row in rows:
+        try:
+            detail = json.loads(row["detail"] or "{}")
+        except ValueError:
+            detail = {}
+        if str(detail.get("author") or "").lower() == author_low:
+            return True
+    return False
+
+
+def _label_floods(listed: Mapping[str, Any], api: PullsApi) -> None:
+    if hand.dry_run():
+        return
+    now = hand.now()
+    pulls_by_repo: dict[str, list[dict[str, Any]]] = {}
+    for result in listed.get("pulls", []):
+        if isinstance(result, dict) and "verdict" in result and result.get("verdict") != "closed":
+            pulls_by_repo.setdefault(str(result["repo"]), []).append(result)
+    for repo in listed.get("repos", []):
+        open_results = pulls_by_repo.get(str(repo), [])
+        if not open_results:
+            continue
+        owner, name, full = policy.watched(str(repo))
+        try:
+            recent = api.recent_pulls(owner, name, 100)
+        except hand.HandError:
+            recent = []
+        roles: dict[str, str | None] = {}
+
+        def _role(login: str) -> str | None:
+            if login not in roles:
+                roles[login] = api.permission(owner, name, login)
+            return roles[login]
+
+        flooding = auditing.flood_authors(
+            recent,
+            now,
+            tier_of=lambda login: policy.tier(login, _role),
+        )
+        if not flooding:
+            continue
+        by_low = {author.lower(): (author, count) for author, count in flooding.items()}
+        newly_labelled: dict[str, list[int]] = {}
+        for result in open_results:
+            author = result.get("author")
+            if not isinstance(author, str) or author.lower() not in by_low:
+                continue
+            want = labels_for(result, flooding)
+            if auditing.FLOOD_LABEL not in want:
+                continue
+            have = [str(lbl) for lbl in (result.get("labels") or [])]
+            if auditing.FLOOD_LABEL in have:
+                continue
+            number = int(result["number"])
+            try:
+                api.add_labels(owner, name, number, [auditing.FLOOD_LABEL])
+            except hand.HandError as exc:
+                ledger.record_action(
+                    "flood_label_failed", full, number, result.get("head_sha"),
+                    action="flood_label_failed", pr=number, error=str(exc)[:200],
+                )
+                continue
+            if isinstance(result.get("labels"), list):
+                result["labels"].append(auditing.FLOOD_LABEL)
+            else:
+                result["labels"] = [*have, auditing.FLOOD_LABEL]
+            newly_labelled.setdefault(author.lower(), []).append(number)
+        for author_low, prs in newly_labelled.items():
+            if prs and not _flood_recorded_today(full, author_low):
+                canonical, count = by_low[author_low]
+                nums = sorted(prs)
+                ledger.record_action(
+                    "flood_labelled", full, nums[0], None,
+                    action="flood_labelled", author=canonical,
+                    author_tier=policy.STRANGER, count=count, prs=nums,
+                )
+
+
 def sweep(max_results: int = 20, api: PullsApi | None = None) -> Json:
+    with hand.lock("babysit-sweep", timeout=0):
+        return _sweep_locked(max_results, api)
+
+
+def _sweep_locked(max_results: int = 20, api: PullsApi | None = None) -> Json:
     """Every open pull request on the watched repositories: audited always,
     triaged when BABYSIT=1, merged when BABYSIT_MERGE=1 and it is ready. One
     pull request's error does not stop the rest. Then the pending deploy of
@@ -309,6 +410,8 @@ def sweep(max_results: int = 20, api: PullsApi | None = None) -> Json:
     # decided is this sweep's.
     collected = agent(lambda: sitter.collect(api))
     listed = auditing.queue(None, max_results, api)
+    if hand.flag("BABYSIT", False):
+        _label_floods(listed, api)
     triaged, merged, errors, evals_held = [], [], [], []
     for result in listed["pulls"]:
         if "verdict" not in result:

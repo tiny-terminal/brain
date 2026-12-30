@@ -672,3 +672,71 @@ def queue(repo: str | None, max_results: int, api: PullsApi | None = None) -> Js
     if skipped:
         result["skipped"] = skipped
     return result
+
+FLOOD_LABEL = "outside:flood"
+
+
+def _parse_created_at(value: Any) -> float | None:
+    from datetime import datetime, timezone
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
+def flood_authors(
+    prs: Any,
+    now: float,
+    threshold: int = 5,
+    window_h: float = 24,
+    *,
+    tier_of: Callable[[str], str | None] | None = None,
+) -> dict[str, int]:
+    """Outside authors (`stranger` tier) with strictly more than `threshold`
+    pull requests created in the `window_h` hours up to `now`."""
+    cutoff = float(now) - float(window_h) * 3600.0
+    counts: dict[str, int] = {}
+    names: dict[str, str] = {}
+    seen_prs: set[tuple[str, Any]] = set()
+    tiers: dict[str, str | None] = {}
+    for pr in prs or ():
+        if not isinstance(pr, dict):
+            pr = dict(pr) if hasattr(pr, "keys") else {}
+        login = pr.get("author") or pr.get("user")
+        if not isinstance(login, str) or not login.strip():
+            continue
+        created = _parse_created_at(pr.get("created_at"))
+        if created is None or created < cutoff or created > float(now):
+            continue
+        low = login.lower()
+        if low not in tiers:
+            if tier_of is not None:
+                try:
+                    tiers[low] = tier_of(login)
+                except Exception:  # noqa: BLE001 - failed tier lookup never counts as outside
+                    tiers[low] = None
+            elif isinstance(pr.get("tier"), str):
+                tiers[low] = str(pr["tier"])
+            else:
+                tiers[low] = policy.tier(login)
+        if tiers[low] != policy.STRANGER:
+            continue
+        num = pr.get("number")
+        key = (low, num if num is not None else id(pr))
+        if key in seen_prs:
+            continue
+        seen_prs.add(key)
+        names.setdefault(low, login)
+        counts[low] = counts.get(low, 0) + 1
+    return {names[low]: count for low, count in counts.items() if count > threshold}
+
