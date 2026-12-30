@@ -204,13 +204,38 @@ def _switch_on(name: str) -> bool:
     return hand._parse_env_file(text).get(name) == "1"
 
 
+def _guard_expire(argv: list[str], command: str, path: Path, where: str) -> str:
+    """A brain job's stale-hold expiry: `hands/guard expire` with the exact
+    three flags `expire_run` requires (`--category links`, `--direction
+    outbound`, `--older-than-days 3..365`), and nothing else."""
+    shape = "`hands/guard expire --category links --direction outbound --older-than-days 3..365`"
+    if len(argv) != 8 or argv[:2] != ["hands/guard", "expire"]:
+        raise PolicyError(f"{where}: hands/guard runs from cron only as {shape}, got {command!r}")
+    pairs = list(zip(argv[2::2], argv[3::2]))
+    flags = dict(pairs)
+    if len(flags) != 3 or set(flags) != {"--category", "--direction", "--older-than-days"}:
+        raise PolicyError(f"{where}: hands/guard expire requires --category, --direction and --older-than-days "
+                          f"({shape}), got {command!r}")
+    if flags["--category"] != "links" or flags["--direction"] != "outbound":
+        raise PolicyError(f"{where}: hands/guard expire only closes outbound links holds ({shape}), got {command!r}")
+    days = flags["--older-than-days"]
+    if not (days.isascii() and days.isdigit() and 3 <= int(days) <= 365):
+        raise PolicyError(f"{where}: --older-than-days must be a whole number from 3 to 365, got {days!r}")
+    guard = path.parent.parent / "hands" / "guard"
+    if guard.is_symlink() or not guard.is_file():
+        raise PolicyError(f"{where}: no hands/guard in {guard.parent}")
+    return command
+
+
 def _command(job: dict, path: Path, pinned: bool, where: str) -> str:
     command = str(job.get("command", "")).strip()
+    argv = command.split()
+    if not pinned and argv[:2] == ["hands/guard", "expire"]:
+        return _guard_expire(argv, command, path, where)
     # Operator scripts only: what cron runs has no model in the loop, so
     # it must be something reviewed in this repository.
     if not re.fullmatch(r"bin/[A-Za-z0-9._/-]+( .*)?", command) or ".." in command.split()[0]:
         raise PolicyError(f"{where}: command must run a script under bin/, got {command!r}")
-    argv = command.split()
     if not pinned:
         if argv[0] in BRAIN_SCRIPTS:
             if tuple(argv[1:]) not in BRAIN_SCRIPTS[argv[0]]:

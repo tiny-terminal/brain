@@ -489,6 +489,15 @@ tz = "Asia/Kolkata"
 command = "bin/moltbook-prune"
 catch_up = true
 
+# Stale outbound link holds (hands/guard expire; docs/hands.md, "guard"):
+# closes pending outbound link holds older than 14 days as expired, daily at
+# 04:17 UTC, with the three flags the verb requires. Inbound holds are not
+# covered.
+[jobs.guard-expire]
+schedule = "17 4 * * *"
+tz = "UTC"
+command = "hands/guard expire --category links --direction outbound --older-than-days 14"
+
 # --- your own tools (docs/mind.md, "Its own tools") ---------------------------------
 #
 # A job may also run one of the tools you wrote under home/tools/:

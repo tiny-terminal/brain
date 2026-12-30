@@ -332,6 +332,8 @@ Once a week, `brain/playbooks/offer-show.md` (job `offer-show`, Tuesdays 18:05 U
 | `rescreen` | A | One pass of the re-screen ("Re-screening", below), the pinned `guard-rescreen` job through `bin/guard-rescreen`, every five minutes. Prints its counts as `rescreen`. |
 | `expire --category C --direction D --older-than-days N [--dry-run]` | J | The stale-hold expiry (issue #924): only pending outbound holds in category `links` older than N days (3..365), closed as `expired` — never posted, kept in the store with their reason, for audit. Answers `{"expired", "kept", "oldest_kept_days", "dry_run"}`; `--dry-run` counts without closing any. A hold exactly N days old is kept, as is one with no `at` stamp (counted as kept). Bad arguments are refused (exit 2); a store that stays locked is exit 3, with nothing changed. An `expired` row from this verb is not a re-screen expiry: the re-screen also sets `rescreen = 'expired'`, and this verb's effect text says the hold was stale. |
 
+Scheduled expiry: `jobs.guard-expire` in `brain/cron.toml` runs `hands/guard expire --category links --direction outbound --older-than-days 14` once a day at 04:17 UTC, closing pending outbound `links` holds older than its 14-day window as `expired`. Inbound holds (and categories other than `links`) are not covered and are refused by `expire`.
+
 **Surfaces and limits** (lengths in UTF-16 code units, refused over, never
 cut). No emoji cap since 2026-11-22; a caller's `max_emoji` still has the
 house style keep that many. On X, 280 is the length a post is written to, not
