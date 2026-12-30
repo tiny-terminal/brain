@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import plugin from "../../plugins/teeny-guardrails/index.js";
 import { parsePolicy } from "../../plugins/teeny-guardrails/policy.js";
 import { REPO } from "../helpers.js";
@@ -50,6 +50,9 @@ describe("the plugin", () => {
     const runs = () => (existsSync(ran) ? readFileSync(ran, "utf8").split("\n").filter(Boolean).length : 0);
     const wake = { agentId: "mind", trigger: "cron", sessionKey: "agent:mind:cron:job:run:s1", runId: "r1" };
     expect(await build({ prompt: "You are awake." }, wake)).toEqual({ prependContext: "[since your last wake] two checks due" });
+    await end({ runId: "r1", success: true }, wake);
+    const ledger = join(f.paths.stateDir, "mind", "inbox-pass.jsonl");
+    expect(JSON.parse(readFileSync(ledger, "utf8").trim())).toMatchObject({ run: "r1", block: false, owed: false });
     // The core ends each attempt with agent_end, then retries with the same run id: the 19:41 wake of 2026-12-03 had
     // four of these, one at each overflow, and each retry got the block again. Now none does, and the digest runs once.
     for (let attempt = 0; attempt < 4; attempt++) {
@@ -75,6 +78,33 @@ describe("the plugin", () => {
     expect(await build({ prompt: "p" }, bare)).toBeUndefined();
     // a build with no run or session id is unclear, so it is given the block
     expect(await build({ prompt: "p" }, { agentId: "mind" })).toEqual({ prependContext: "[since your last wake] two checks due" });
+  });
+
+  it("marks only a real inbox-pass block as owed, not the other wake context", async () => {
+    const f = makeFixture();
+    vi.spyOn(f.guard, "blockGiven").mockImplementation(() => undefined);
+    const queue = join(f.root, "bin", "reply-queue");
+    const text = join(f.root, "queue-text");
+    mkdirSync(join(f.root, "bin"), { recursive: true });
+    writeFileSync(queue, `#!/bin/sh\ncat '${text}'\n`, { mode: 0o755 });
+    const policy = { ...JSON.parse(JSON.stringify(f.policy)), wakeContext: { agents: ["mind"], argv: [queue], cwd: f.root, maxChars: 1500, timeoutMs: 8000 } };
+    const { hooks } = register({ policy });
+    const build = hooks.get("before_prompt_build")!.handler;
+    const end = hooks.get("agent_end")!.handler;
+    const ledger = join(f.paths.stateDir, "mind", "inbox-pass.jsonl");
+    const rows = () => readFileSync(ledger, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+    const cases = [
+      { text: "[operator notes]\n- work\n", block: false },
+      { text: "[since your last wake]\n- a check due\n", block: false },
+      { text: "[inbox pass] Your beat opens here: X mentions waiting: 1\n- x 1 @a: hi\n", block: true },
+    ];
+    for (const [i, item] of cases.entries()) {
+      writeFileSync(text, item.text);
+      const run = { agentId: "mind", trigger: "cron", sessionKey: `agent:mind:cron:job:run:s${i + 1}`, runId: `r${i + 1}` };
+      expect(await build({ prompt: "You are awake." }, run)).toEqual({ prependContext: item.text.trim() });
+      await end({ runId: run.runId, success: true }, run);
+      expect(rows().at(-1)).toMatchObject({ run: run.runId, block: item.block, owed: item.block });
+    }
   });
 
   it("puts my own model's daily page in the system prompt of the agents that wake, beside the inbox pass", async () => {

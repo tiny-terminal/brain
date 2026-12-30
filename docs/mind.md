@@ -29,7 +29,10 @@ operator's decision), then goes on to its own notes and projects as before.
 characters: how many X mentions are `offered`, the five most worth answering
 (id, author, one line) and the mail waiting. teeny-guardrails puts it in front
 of each mind turn (`wake.ts`; it fails open), so the pass does not spend tool
-calls listing. The caps are code, not prompt: in one mind run teeny-guardrails
+calls listing. The same command also returns operator notes and the wake
+digest; only output containing an actual `[inbox pass]` section marks replies
+or skips as owed. A digest-only or operator-note-only wake therefore cannot
+be reported as having skipped an inbox pass it was never given. The caps are code, not prompt: in one mind run teeny-guardrails
 refuses a fourth `hands/x reply` (or `reply_x`) and a third `hands/mail reply`
 (`reply_mail`), counted when the call is made. The hands' daily caps and the
 guard are untouched, and replies stay on `hands/x reply` and `hands/mail
