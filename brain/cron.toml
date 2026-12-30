@@ -513,3 +513,10 @@ catch_up = true
 schedule = "30 9 * * *"
 tz = "UTC"
 command = "bin/box originals-count days=7 until=yesterday log"
+
+# Warm and cold X author lists from my landed replies (home/tools/reply-picks,
+# issue #3913): writes state/home/work/reply-picks.json every 6 hours.
+[jobs.reply-picks]
+schedule = "40 */6 * * *"
+tz = "UTC"
+command = "bin/box reply-picks"
