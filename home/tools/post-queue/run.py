@@ -10,6 +10,7 @@ goes through the existing broker, guard, posting rules and caps.
     python3 run.py refused <id> [--reason gap|cap|voice|other]
     python3 run.py sent <id>
     python3 run.py stats [--since <time> | --days N]
+    python3 run.py status [--now <time>]
 
 `add` also accepts `--kind release|show|news|thought` (default `thought`),
 `--ready <time>` and `--expires <time>`. Old positional arguments and old
@@ -51,14 +52,22 @@ Rules (issue #839):
   events after a no-slot carry, and `longest_ready_to_posted_seconds` is
   the longest completed wait. Legacy entries without events still load.
 
+- `status` reports queue depth, counts per state (`due`, `queued`, `waiting`,
+  `needs-rewrite`, `parked`, `refused`, `sent`, `expired`), oldest due age in
+  hours, the `next` pick without consuming it, and how many draft references
+  fail to resolve inside `state/home/`. It writes the same JSON to
+  `state/home/work/post-queue-status.json`.
+
 Exit codes: 0 on success, 1 on a usage error (unknown id, bad reason, bad
-time), 2 when the queue file cannot be read.
+time), 2 when the queue file cannot be read or is malformed, 3 when `status`
+cannot write its work file.
 """
 import contextlib
 import datetime
 import fcntl
 import json
 import os
+import stat
 import sys
 import uuid
 
@@ -69,6 +78,9 @@ REASONS = ("gap", "cap", "voice", "other")
 KINDS = ("release", "show", "news", "thought")
 RESULTS = ("posted", "carried", "expired", "refused")
 ACTIVE_STATUSES = ("queued", "waiting")
+STATUS_WORK_NAME = "post-queue-status.json"
+STATUS_STATES = ("due", "queued", "waiting", "needs-rewrite", "parked", "refused", "sent", "expired")
+DEPTH_EXCLUDED_STATES = ("sent", "expired", "parked")
 
 
 def parse_time(text):
@@ -106,6 +118,254 @@ def default_queue_path():
     else:
         base = "work"
     return os.path.join(base, "post-queue.jsonl")
+
+
+def mind_home_dir(queue_path):
+    """The mind's home directory (`state/home/`) used to resolve draft refs."""
+    cli = os.environ.get("TEENY_CLI")
+    if cli:
+        return os.path.normpath(os.path.join(os.path.dirname(cli), ".."))
+    qdir = os.path.dirname(os.path.abspath(queue_path))
+    if os.path.basename(qdir) == "work":
+        return os.path.dirname(qdir)
+    return qdir
+
+
+def status_work_path(queue_path):
+    """Where `status` writes post-queue-status.json (`state/home/work/`)."""
+    cli = os.environ.get("TEENY_CLI")
+    if cli:
+        base = os.path.normpath(os.path.join(os.path.dirname(cli), "..", "work"))
+    else:
+        base = os.path.dirname(os.path.abspath(queue_path))
+    return os.path.join(base, STATUS_WORK_NAME)
+
+
+def _same_path(a, b):
+    try:
+        if os.path.exists(a) and os.path.exists(b) and os.path.samefile(a, b):
+            return True
+    except (OSError, ValueError):
+        pass
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
+def _normalize_seps(value):
+    """Normalize alternate host path separators to '/' without rewriting
+    literal backslashes on POSIX filesystems where os.altsep is None."""
+    if os.altsep:
+        return value.replace(os.sep, "/").replace(os.altsep, "/")
+    return value
+
+
+def _ends_with_dir(norm_path):
+    """True when a normalized path has a trailing '/' or '.' component, which
+    requires the target to be a directory rather than a regular file."""
+    return norm_path.endswith("/") or norm_path.split("/")[-1] == "."
+
+
+def _split_symlink_target(target, home_real):
+    """Split one raw symlink target into ('abs'|'rel', segments, trailing_dir)
+    without following any further links. Absolute targets outside home_real
+    return None."""
+    if not target or "\x00" in target:
+        return None
+    t_norm = _normalize_seps(target)
+    trailing_dir = _ends_with_dir(t_norm)
+    if t_norm.startswith("/") or os.path.isabs(target) or os.path.splitdrive(target)[0]:
+        h_norm = _normalize_seps(home_real).rstrip("/")
+        prefix = h_norm + "/"
+        if os.name == "nt":
+            t_cmp, h_cmp, p_cmp = os.path.normcase(t_norm), os.path.normcase(h_norm), os.path.normcase(prefix)
+            if t_cmp == h_cmp:
+                return ("abs", [], True)
+            if not t_cmp.startswith(p_cmp):
+                return None
+        else:
+            if t_norm == h_norm:
+                return ("abs", [], True)
+            if not t_norm.startswith(prefix):
+                return None
+        rel_suffix = t_norm[len(prefix):]
+        segs = [part for part in rel_suffix.split("/") if part and part != "."]
+        return ("abs", segs, trailing_dir)
+    segs = [part for part in t_norm.split("/") if part and part != "."]
+    return ("rel", segs, trailing_dir)
+
+
+def ref_resolves(ref, home_dir):
+    """True when `ref` names an existing regular file strictly inside `home_dir`.
+    Resolves one component and one symlink hop at a time using dir_fd and
+    O_NOFOLLOW when available, so detour symlinks and TOCTOU swaps cannot
+    escape `home_dir`."""
+    if not isinstance(ref, str) or not ref.strip() or "\x00" in ref:
+        return False
+    ref_norm = _normalize_seps(ref)
+    if ref_norm.startswith("/") or os.path.isabs(ref):
+        return False
+    if os.path.splitdrive(ref)[0]:
+        return False
+    if _ends_with_dir(ref_norm):
+        return False
+    raw_parts = ref_norm.split("/")
+    if any(part == ".." for part in raw_parts):
+        return False
+    parts = [part for part in raw_parts if part and part != "."]
+    if not parts:
+        return False
+    try:
+        home_real = os.path.realpath(home_dir)
+        use_dir_fd = (
+            hasattr(os, "O_NOFOLLOW")
+            and os.open in os.supports_dir_fd
+            and os.stat in os.supports_dir_fd
+            and os.stat in os.supports_follow_symlinks
+            and os.readlink in os.supports_dir_fd
+        )
+        if use_dir_fd:
+            # Prefer search-only descriptors (O_PATH on Linux, O_SEARCH on BSD)
+            # so execute-only (0111) directories still resolve without O_RDONLY.
+            dir_base_flag = getattr(os, "O_PATH", getattr(os, "O_SEARCH", os.O_RDONLY))
+            open_dir_flags = dir_base_flag | getattr(os, "O_DIRECTORY", 0)
+            nofollow_dir_flags = open_dir_flags | os.O_NOFOLLOW
+            dir_fds = [os.open(home_real, open_dir_flags)]
+            try:
+                pending = list(parts)
+                symlinks_left = 40
+                while pending:
+                    part = pending.pop(0)
+                    if part == ".":
+                        continue
+                    if part == "..":
+                        if len(dir_fds) <= 1:
+                            return False
+                        os.close(dir_fds.pop())
+                        continue
+                    if pending:
+                        try:
+                            next_fd = os.open(part, nofollow_dir_flags, dir_fd=dir_fds[-1])
+                        except OSError:
+                            st = os.stat(part, dir_fd=dir_fds[-1], follow_symlinks=False)
+                            if not stat.S_ISLNK(st.st_mode) or symlinks_left <= 0:
+                                return False
+                            symlinks_left -= 1
+                            parsed = _split_symlink_target(os.readlink(part, dir_fd=dir_fds[-1]), home_real)
+                            if parsed is None:
+                                return False
+                            kind, segs, _ = parsed
+                            if kind == "abs":
+                                while len(dir_fds) > 1:
+                                    os.close(dir_fds.pop())
+                            pending = segs + pending
+                        else:
+                            dir_fds.append(next_fd)
+                    else:
+                        st = os.stat(part, dir_fd=dir_fds[-1], follow_symlinks=False)
+                        if stat.S_ISLNK(st.st_mode):
+                            if symlinks_left <= 0:
+                                return False
+                            symlinks_left -= 1
+                            parsed = _split_symlink_target(os.readlink(part, dir_fd=dir_fds[-1]), home_real)
+                            if parsed is None:
+                                return False
+                            kind, segs, trailing_dir = parsed
+                            if kind == "abs":
+                                while len(dir_fds) > 1:
+                                    os.close(dir_fds.pop())
+                            if trailing_dir or not segs:
+                                return False
+                            pending = segs
+                        else:
+                            return stat.S_ISREG(st.st_mode)
+                return False
+            finally:
+                for fd in reversed(dir_fds):
+                    with contextlib.suppress(OSError):
+                        os.close(fd)
+
+        # Fallback for platforms without dir_fd/O_NOFOLLOW: resolve one
+        # component and one symlink hop at a time while pinning each accepted
+        # ancestor's (st_dev, st_ino) identity and verifying it is not a
+        # symlink before and after every child lookup.
+        home_st = os.lstat(home_real)
+        if not stat.S_ISDIR(home_st.st_mode) or stat.S_ISLNK(home_st.st_mode):
+            return False
+        dir_ids = [(home_real, (home_st.st_dev, home_st.st_ino))]
+
+        def _ancestors_intact():
+            for anc_path, expected_id in dir_ids:
+                anc_st = os.lstat(anc_path)
+                if not stat.S_ISDIR(anc_st.st_mode) or stat.S_ISLNK(anc_st.st_mode):
+                    return False
+                if expected_id != (0, 0) and (anc_st.st_dev, anc_st.st_ino) != expected_id:
+                    return False
+                anc_real = os.path.realpath(anc_path)
+                if os.path.normcase(anc_real) != os.path.normcase(anc_path):
+                    return False
+            return True
+
+        rel_stack = []
+        pending = list(parts)
+        symlinks_left = 40
+        while pending:
+            part = pending.pop(0)
+            if part == ".":
+                continue
+            if part == "..":
+                if not rel_stack:
+                    return False
+                rel_stack.pop()
+                dir_ids.pop()
+                continue
+            if not _ancestors_intact():
+                return False
+            cur = os.path.join(home_real, *rel_stack, part)
+            st = os.lstat(cur)
+            if not _ancestors_intact():
+                return False
+            if stat.S_ISLNK(st.st_mode):
+                if symlinks_left <= 0:
+                    return False
+                symlinks_left -= 1
+                parsed = _split_symlink_target(os.readlink(cur), home_real)
+                if parsed is None:
+                    return False
+                kind, segs, trailing_dir = parsed
+                if kind == "abs":
+                    rel_stack.clear()
+                    del dir_ids[1:]
+                if not pending and (trailing_dir or not segs):
+                    return False
+                pending = segs + pending
+            elif pending:
+                if not stat.S_ISDIR(st.st_mode):
+                    return False
+                rel_stack.append(part)
+                dir_ids.append((cur, (st.st_dev, st.st_ino)))
+            else:
+                if not stat.S_ISREG(st.st_mode):
+                    return False
+                final_real = os.path.realpath(cur)
+                if not _ancestors_intact():
+                    return False
+                return os.path.commonpath([home_real, final_real]) == home_real and final_real != home_real
+        return False
+    except (OSError, ValueError):
+        return False
+
+
+def _write_status_file(path, payload):
+    parent = os.path.dirname(path) or "."
+    os.makedirs(parent, exist_ok=True)
+    tmp = os.path.join(parent, f".{os.path.basename(path)}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps(payload, sort_keys=True) + "\n")
+        os.replace(tmp, path)
+    except (OSError, ValueError):
+        with contextlib.suppress(OSError, ValueError):
+            os.unlink(tmp)
+        raise
 
 
 def _is_entry(row):
@@ -173,10 +433,10 @@ def load_queue(path):
             continue
         try:
             row = json.loads(line)
-        except (json.JSONDecodeError, RecursionError):
+        except (ValueError, RecursionError):
             # A line nested deeper than this interpreter can parse (json
-            # recurses per level) is unreadable the same way a line that is
-            # not JSON is — the same defect class as thread-walk #975.
+            # recurses per level), or holding an integer past Python's
+            # digit-conversion limit, is unreadable like invalid JSON.
             print(f"post-queue: unreadable line in {path}: {line[:80]!r}", file=sys.stderr)
             raise SystemExit(2)
         if not _is_entry(row):
@@ -542,12 +802,120 @@ def cmd_stats(flags, pos, at):
     return 0
 
 
+def _validate_status_entry(entry):
+    ref = entry.get("ref")
+    if not isinstance(ref, str) or not ref.strip():
+        return False
+    has_added = "added" in entry and entry["added"] is not None
+    has_ready = "ready" in entry and entry["ready"] is not None
+    added_dt = parse_time(entry["added"]) if has_added else None
+    ready_dt = parse_time(entry["ready"]) if has_ready else None
+    if has_added and added_dt is None:
+        return False
+    if has_ready and ready_dt is None:
+        return False
+    if (ready_dt or added_dt) is None:
+        return False
+    for key in ("expires", "next_try"):
+        if key in entry and entry[key] is not None and parse_time(entry[key]) is None:
+            return False
+    return True
+
+
+def cmd_status(flags, pos, at):
+    if len(pos) > 1 or ("now" in flags and pos):
+        return fail("usage: status [--now <time>]")
+    if pos and parse_time(pos[0]) is None and not flags.get("now"):
+        return fail(f"bad time {pos[0]!r}")
+    when = parse_time(flags.get("now") or (pos[0] if pos else None)) or at
+    path = flags.get("queue") or os.environ.get("POST_QUEUE_FILE") or default_queue_path()
+    work_path = status_work_path(path)
+    if _same_path(path, work_path):
+        print(f"post-queue: status output path collides with queue path {path}", file=sys.stderr)
+        return 2
+    by_state = dict.fromkeys(STATUS_STATES, 0)
+
+    if not os.path.exists(path):
+        report = {
+            "depth": 0,
+            "by_state": by_state,
+            "oldest_due_age_h": None,
+            "next": None,
+            "unresolved": 0,
+            "entries": [],
+            "queue_file": "missing",
+            "generated": fmt_time(when),
+        }
+        try:
+            _write_status_file(work_path, report)
+        except (OSError, ValueError) as e:
+            print(f"post-queue: cannot write {work_path}: {e}", file=sys.stderr)
+            return 3
+        print(json.dumps(report, sort_keys=True))
+        return 0
+
+    try:
+        entries = load_queue(path)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 2
+    for entry in entries:
+        if not _validate_status_entry(entry):
+            print(f"post-queue: malformed entry in {path}: missing reference or time", file=sys.stderr)
+            return 2
+
+    expired_changed = close_expired(entries, when)
+    home_dir = mind_home_dir(path)
+    entry_rows = []
+    due_ages = []
+    for entry in entries:
+        state = "due" if is_due(entry, when) else (entry.get("status") or "unknown")
+        by_state[state] = by_state.get(state, 0) + 1
+        origin = parse_time(entry.get("ready")) or parse_time(entry.get("added"))
+        age_h = round(max(0.0, (when - origin).total_seconds() / 3600.0), 1)
+        resolves = ref_resolves(entry["ref"], home_dir)
+        entry_rows.append({
+            "ref": entry["ref"],
+            "state": state,
+            "age_h": age_h,
+            "resolves": resolves,
+        })
+        if state == "due":
+            due_ages.append(age_h)
+
+    due = [e for e in entries if is_due(e, when)]
+    due.sort(key=lambda e: next_score(e, when))
+    depth = sum(1 for row in entry_rows if row["state"] not in DEPTH_EXCLUDED_STATES)
+    unresolved = sum(1 for row in entry_rows if not row["resolves"])
+    report = {
+        "depth": depth,
+        "by_state": by_state,
+        "oldest_due_age_h": max(due_ages) if due_ages else None,
+        "next": due[0]["ref"] if due else None,
+        "unresolved": unresolved,
+        "entries": entry_rows,
+        "generated": fmt_time(when),
+    }
+
+    try:
+        _write_status_file(work_path, report)
+    except (OSError, ValueError) as e:
+        print(f"post-queue: cannot write {work_path}: {e}", file=sys.stderr)
+        return 3
+
+    if expired_changed:
+        save_queue(path, entries)
+
+    print(json.dumps(report, sort_keys=True))
+    return 0
+
+
 COMMANDS = {
     "add": cmd_add,
     "next": cmd_next,
     "refused": cmd_refused,
     "sent": cmd_sent,
     "stats": cmd_stats,
+    "status": cmd_status,
 }
 
 
@@ -558,7 +926,7 @@ def main(argv=None):
     except ValueError as e:
         return fail(str(e))
     if not pos or pos[0] not in COMMANDS:
-        print("usage: post-queue <add|next|refused|sent|stats> ...", file=sys.stderr)
+        print("usage: post-queue <add|next|refused|sent|stats|status> ...", file=sys.stderr)
         return 1
     command = pos[0]
     at = parse_time(flags.get("now"))

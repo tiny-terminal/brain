@@ -883,6 +883,26 @@ the guard wherever it runs. Those change only by a pull request a person
 merges, until the keys sit behind something that enforces the guard for
 them.
 
+### Post-queue status (`state/home/work/post-queue-status.json`)
+
+The `post-queue-status` job in `brain/cron.toml` runs `bin/box post-queue
+status` once a day at 09:40 UTC. It takes the queue's lock, expires past-due
+entries with `close_expired`, leaves the queue untouched otherwise, posts
+nothing, and writes its report to `state/home/work/post-queue-status.json`
+(as well as printing it on stdout).
+
+The report carries `depth` (entries not yet `sent`, `expired` or `parked`),
+`by_state`, `oldest_due_age_h`, `next` (the draft reference `next` would pick
+without consuming it), `unresolved`, `entries` and `generated`. Each entry
+records `resolves`: `true` only when its draft reference points to an existing
+regular file strictly inside `state/home/` (any missing file, directory,
+absolute path, `..` traversal or escaping symlink is `resolves: false` and is
+never read outside `state/home/`), and `unresolved` counts entries with
+`resolves: false`. A missing queue file is reported with `"queue_file":
+"missing"` and zero counts (exit 0); a malformed queue exits 2 without
+overwriting the previous status file; an unwritable status file exits 3
+without touching the queue file.
+
 ## Who talks to it
 
 - **The operator**: `deploy/tell.sh --mind "..."` leaves
