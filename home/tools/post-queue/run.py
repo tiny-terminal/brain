@@ -10,6 +10,7 @@ goes through the existing broker, guard, posting rules and caps.
     python3 run.py refused <id> [--reason gap|cap|voice|other]
     python3 run.py sent <id>
     python3 run.py stats [--since <time> | --days N]
+    python3 run.py status [--queue <path>] [--state-home <path>] [--now <time>]
 
 `add` also accepts `--kind release|show|news|thought` (default `thought`),
 `--ready <time>` and `--expires <time>`. Old positional arguments and old
@@ -244,7 +245,7 @@ def close_expired(entries, at):
 
 
 _VALUE_FLAGS = ("--queue", "--now", "--reason", "--since", "--days",
-                "--kind", "--ready", "--expires")
+                "--kind", "--ready", "--expires", "--state-home")
 
 
 def split_flags(argv):
@@ -542,12 +543,146 @@ def cmd_stats(flags, pos, at):
     return 0
 
 
+def _ref_resolves(ref, state_home):
+    """Check if a queue entry's reference resolves under state/home.
+
+    A reference resolves when a file exists at that path under state/home.
+    References that point outside state/home/ never resolve. Symlinks are
+    resolved before the containment check so an escaping symlink reports
+    resolves: false.
+    """
+    if not ref:
+        return False
+    state_home_real = os.path.realpath(state_home)
+    ref_abs = os.path.join(state_home_real, ref)
+    ref_real = os.path.realpath(ref_abs)
+    if not (ref_real == state_home_real or ref_real.startswith(state_home_real + os.sep)):
+        return False
+    try:
+        return os.path.isfile(ref_real)
+    except (OSError, ValueError):
+        return False
+
+
+def cmd_status(flags, pos, at):
+    if len(pos) > 0:
+        return fail("usage: status [--queue <path>] [--state-home <path>] [--now <time>]")
+    path = flags.get("queue") or os.environ.get("POST_QUEUE_FILE") or default_queue_path()
+    state_home = flags.get("state-home") or os.environ.get("TEENY_STATE_HOME")
+    if not state_home:
+        cli = os.environ.get("TEENY_CLI")
+        if cli:
+            state_home = os.path.normpath(os.path.join(os.path.dirname(cli), ".."))
+        else:
+            state_home = "state/home"
+
+    entries = load_queue(path)
+
+    # Status-specific validation: reject rows missing required fields or with
+    # invalid timestamps before mutating state or writing a report.
+    for e in entries:
+        if not e.get("ref") or not e.get("added"):
+            print(f"post-queue: queue row missing ref or added field: {e!r}", file=sys.stderr)
+            return 2
+        if "\x00" in str(e.get("ref")):
+            print(f"post-queue: queue row has a NUL in its ref: {e!r}", file=sys.stderr)
+            return 2
+        if parse_time(e.get("added")) is None:
+            print(f"post-queue: invalid added timestamp in queue row: {e!r}", file=sys.stderr)
+            return 2
+        expires = e.get("expires")
+        if expires is not None and parse_time(expires) is None:
+            print(f"post-queue: invalid expires timestamp in queue row: {e!r}", file=sys.stderr)
+            return 2
+
+    expired_changed = close_expired(entries, at)
+
+    by_state = {}
+    by_state["due"] = 0
+    due_entries = []
+    unresolved_count = 0
+
+    for e in entries:
+        status = str(e.get("status", "unknown"))
+        by_state[status] = by_state.get(status, 0) + 1
+
+        if is_due(e, at):
+            by_state["due"] += 1
+            due_entries.append(e)
+            if not _ref_resolves(e.get("ref", ""), state_home):
+                unresolved_count += 1
+
+    depth = sum(1 for e in entries if e.get("status") not in ("sent", "expired", "parked"))
+
+    oldest_due_age_h = 0
+    for e in due_entries:
+        ready = parse_time(e.get("ready") or e.get("added"))
+        if ready is not None:
+            age_h = (at - ready).total_seconds() / 3600.0
+            if age_h > oldest_due_age_h:
+                oldest_due_age_h = age_h
+
+    next_ref = None
+    if due_entries:
+        due_sorted = sorted(due_entries, key=lambda e: next_score(e, at))
+        next_ref = due_sorted[0].get("ref")
+
+    entry_list = []
+    for e in due_entries:
+        ready = parse_time(e.get("ready") or e.get("added"))
+        age_h = None
+        if ready is not None:
+            age_h = round((at - ready).total_seconds() / 3600.0, 1)
+        ref = e.get("ref", "")
+        entry_list.append({
+            "ref": ref,
+            "state": str(e.get("status", "unknown")),
+            "age_h": age_h,
+            "resolves": _ref_resolves(ref, state_home),
+        })
+
+    result = {
+        "depth": depth,
+        "by_state": by_state,
+        "oldest_due_age_h": round(oldest_due_age_h, 1),
+        "next": next_ref,
+        "unresolved": unresolved_count,
+        "entries": entry_list,
+        "generated": fmt_time(at),
+    }
+    if not os.path.exists(path):
+        result["queue_file"] = "missing"
+
+    status_path = os.path.join(state_home, "work", "post-queue-status.json")
+    tmp = f"{status_path}.{os.getpid()}.tmp"
+    try:
+        parent = os.path.dirname(status_path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(result, f, sort_keys=True, indent=2)
+            f.write("\n")
+        os.replace(tmp, status_path)
+    except (OSError, ValueError) as e:
+        with contextlib.suppress(OSError, ValueError):
+            os.unlink(tmp)
+        print(f"post-queue: cannot write {status_path}: {e}", file=sys.stderr)
+        return 3
+
+    if expired_changed:
+        save_queue(path, entries)
+
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
 COMMANDS = {
     "add": cmd_add,
     "next": cmd_next,
     "refused": cmd_refused,
     "sent": cmd_sent,
     "stats": cmd_stats,
+    "status": cmd_status,
 }
 
 
@@ -558,7 +693,7 @@ def main(argv=None):
     except ValueError as e:
         return fail(str(e))
     if not pos or pos[0] not in COMMANDS:
-        print("usage: post-queue <add|next|refused|sent|stats> ...", file=sys.stderr)
+        print("usage: post-queue <add|next|refused|sent|stats|status> ...", file=sys.stderr)
         return 1
     command = pos[0]
     at = parse_time(flags.get("now"))

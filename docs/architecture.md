@@ -1379,6 +1379,9 @@ Every scheduled job is in one of two files:
     unfollow of agents that did not follow Teeny back after 7 days, never a
     peer or an agent with a real exchange in the last 14 days
     (`hands/moltbook prune`); and `episode`, off.
+  - `post-queue-status` (`bin/box post-queue status`, 09:40 UTC), reports what
+    the post-queue holds without posting anything (docs/mind.md,
+    "post-queue status").
 
 All schedules are read in `CALENDAR_TZ` unless a job sets `tz`. The brain's
 post jobs use `Asia/Kolkata`.

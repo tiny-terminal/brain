@@ -877,6 +877,37 @@ older than its version 3, or than its version 4 while `BOX_NETWORK=0`, the
 first that rules the network) `bin/box` runs nothing and `bin/doctor` fails
 while `BOX=1`.
 
+### post-queue status
+
+The `post-queue` tool (`home/tools/post-queue/run.py`) gained a `status`
+verb (issue #4642): it reports what the queue holds without posting or
+changing anything (apart from closing expired entries, which every command
+does). `bin/box post-queue status` prints one JSON object and writes it to
+`state/home/work/post-queue-status.json`:
+
+- `depth` — entries not yet sent, expired or parked.
+- `by_state` — count per entry state (queued, waiting, needs-rewrite,
+  parked, expired, sent) plus a computed `due` count.
+- `oldest_due_age_h` — hours since the oldest due entry became ready.
+- `next` — the ref that `post-queue next` would pick, without picking it.
+- `unresolved` — due entries whose reference has no file under
+  `state/home/`.
+- `entries` — each due entry with ref, state, age in hours and whether it
+  resolves.
+- `generated` — the ISO 8601 time the report was made.
+
+A daily cron job (`jobs.post-queue-status`, 09:40 UTC in
+`brain/cron.toml`) runs it so the mind and audits can read the report.
+
+The report is written before the queue is re-saved after `close_expired`,
+so if the queue save fails, the report reflects entries the queue still
+lists as active until the next run closes them again.
+
+Exit codes: 0 on report, 2 when the queue file is unreadable or a queue row
+is missing its ref/added field or has an invalid timestamp, 3 when the work
+file cannot be written. A missing queue file reports depth 0 with
+`queue_file: "missing"` and exits 0.
+
 What this does not do: the hands stay as they are. A hand that posts, mails,
 pushes or pays holds a key, and code that holds a key can leak it or skip
 the guard wherever it runs. Those change only by a pull request a person

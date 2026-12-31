@@ -513,3 +513,11 @@ catch_up = true
 schedule = "30 9 * * *"
 tz = "UTC"
 command = "bin/box originals-count days=7 until=yesterday log"
+
+# Report what the post-queue holds, so the next audit knows whether the queue
+# wall is real and whether a drain is worth building (issue #4642). Runs
+# daily at 09:40 UTC, after originals-count has published yesterday's receipts.
+[jobs.post-queue-status]
+schedule = "40 9 * * *"
+tz = "UTC"
+command = "bin/box post-queue status"
