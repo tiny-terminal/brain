@@ -19,7 +19,11 @@ SEED_LEDGER: tuple[dict[str, str], ...] = (
 )
 
 DEFAULT_BLOCK_HOURS = 6
-_ALLOWED_KEYS = frozenset({"what", "why", "until"})
+_REQUIRED_KEYS = frozenset({"what", "why", "until"})
+_ALLOWED_KEYS = frozenset({"what", "why", "until", "watch"})
+_WATCH_KEYS = frozenset({"path", "sha256"})
+_SHA256_HEX_RE = re.compile(r"[0-9a-fA-F]{64}")
+_DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:")
 _ISO_UTC_RE = re.compile(
     r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?(Z|[+-]\d{2}:\d{2})$"
 )
@@ -84,6 +88,37 @@ def _normalize_key(what: str) -> str:
     return " ".join(what.strip().lower().split())
 
 
+def _validate_watch(watch: Any, label: str) -> list[str]:
+    if not isinstance(watch, dict):
+        return [f"{label} must be an object"]
+    if set(watch.keys()) != _WATCH_KEYS:
+        return [f"{label} must have exact keys path, sha256"]
+    reasons: list[str] = []
+    raw_path = watch["path"]
+    raw_sha = watch["sha256"]
+    if not isinstance(raw_path, str) or not raw_path or raw_path != raw_path.strip() or _has_unsafe_char(raw_path):
+        reasons.append(f"{label}.path must be a clean non-empty string")
+    elif (
+        "\\" in raw_path
+        or raw_path.startswith("/")
+        or raw_path.endswith("/")
+        or _DRIVE_PREFIX_RE.match(raw_path)
+    ):
+        reasons.append(f"{label}.path must be a relative POSIX path")
+    else:
+        raw_parts = raw_path.split("/")
+        parts = tuple(part for part in raw_parts if part and part != ".")
+        if any(part == ".." for part in raw_parts) or not parts or parts == ("state", "home"):
+            reasons.append(f"{label}.path must stay inside checkout or state/home/")
+    if not isinstance(raw_sha, str) or not _SHA256_HEX_RE.fullmatch(raw_sha):
+        reasons.append(f"{label}.sha256 must be 64 hex characters")
+    return reasons
+
+
+def _normalize_watch(watch: dict[str, Any]) -> dict[str, str]:
+    return {"path": watch["path"], "sha256": watch["sha256"].lower()}
+
+
 def validate_blocked_ledger(entries: Any) -> dict[str, Any]:
     """Validate the structure, strings, uniqueness, and timestamps of notes/blocked.json."""
     if not isinstance(entries, list):
@@ -95,8 +130,8 @@ def validate_blocked_ledger(entries: Any) -> dict[str, Any]:
             reasons.append(f"entry[{idx}] must be an object")
             continue
         keys = set(item.keys())
-        if keys != _ALLOWED_KEYS:
-            reasons.append(f"entry[{idx}] must have exact keys what, why, until")
+        if not _REQUIRED_KEYS.issubset(keys) or not keys.issubset(_ALLOWED_KEYS):
+            reasons.append(f"entry[{idx}] must have keys what, why, until (and optional watch)")
             continue
         what, why, until = item["what"], item["why"], item["until"]
         if not isinstance(what, str) or not what.strip() or _has_unsafe_char(what):
@@ -112,6 +147,8 @@ def validate_blocked_ledger(entries: Any) -> dict[str, Any]:
             parse_utc_iso(until)
         except ValueError as exc:
             reasons.append(f"entry[{idx}].until invalid: {exc}")
+        if "watch" in item:
+            reasons.extend(_validate_watch(item["watch"], f"entry[{idx}].watch"))
     return {"ok": len(reasons) == 0, "reasons": reasons, "count": len(entries)}
 
 
@@ -120,7 +157,7 @@ def prune_and_merge_blocked(
     *,
     now_iso: str,
     update: dict[str, Any] | None = None,
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     """Drop expired entries (starting from SEED_LEDGER if missing) and upsert only caller's entry."""
     now_dt = parse_utc_iso(now_iso)
     source = [dict(row) for row in SEED_LEDGER] if raw_entries is None else raw_entries
@@ -128,17 +165,18 @@ def prune_and_merge_blocked(
     if not verdict["ok"]:
         raise ValueError("; ".join(verdict["reasons"]))
 
-    kept: list[dict[str, str]] = []
+    kept: list[dict[str, Any]] = []
     for row in source:
         until_dt = parse_utc_iso(row["until"])
         if until_dt > now_dt:
-            kept.append(
-                {
-                    "what": row["what"].strip(),
-                    "why": row["why"].strip(),
-                    "until": format_utc_iso(until_dt),
-                }
-            )
+            kept_row: dict[str, Any] = {
+                "what": row["what"].strip(),
+                "why": row["why"].strip(),
+                "until": format_utc_iso(until_dt),
+            }
+            if "watch" in row:
+                kept_row["watch"] = _normalize_watch(row["watch"])
+            kept.append(kept_row)
 
     if update is not None:
         if not isinstance(update, dict):
@@ -153,7 +191,12 @@ def prune_and_merge_blocked(
         until_iso = default_until(now_iso) if raw_until is None else format_utc_iso(parse_utc_iso(raw_until))
         if parse_utc_iso(until_iso) <= now_dt:
             raise ValueError("update.until must be strictly in the future")
-        new_row = {"what": what.strip(), "why": why.strip(), "until": until_iso}
+        new_row: dict[str, Any] = {"what": what.strip(), "why": why.strip(), "until": until_iso}
+        if "watch" in update:
+            watch_errors = _validate_watch(update["watch"], "update.watch")
+            if watch_errors:
+                raise ValueError("; ".join(watch_errors))
+            new_row["watch"] = _normalize_watch(update["watch"])
         target_key = _normalize_key(what)
         replaced = False
         for idx, existing in enumerate(kept):

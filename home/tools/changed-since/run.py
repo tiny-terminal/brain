@@ -88,7 +88,14 @@ def home_dir(flags):
         if cli_path.is_absolute() and len(cli_path.parts) >= 3 and cli_path.parent.name == "bin":
             return cli_path.parent.parent
         return Path("/h")
-    return repo_dir(flags) / "state" / "home"
+    repo = repo_dir(flags).resolve(strict=False)
+    # Working-copy layout lives under state/home/repo/ (home/README.md).
+    if repo.name == "repo" and (
+        (repo.parent.name == "home" and repo.parent.parent.name == "state")
+        or (repo.parent / "notes").is_dir()
+    ):
+        return repo.parent
+    return repo / "state" / "home"
 
 
 def blocked_file(flags):

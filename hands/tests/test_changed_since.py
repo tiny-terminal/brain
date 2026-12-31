@@ -641,14 +641,83 @@ class ChangedSinceBlockedWatchTest(unittest.TestCase):
         leftovers = [p.name for p in self.state.iterdir() if p.name.endswith(".tmp")]
         self.assertEqual(leftovers, [])
 
+    def test_working_copy_layout_resolves_actual_home_without_home_dir_override(self):
+        wc_home = self.root / "wc" / "state" / "home"
+        wc_repo = wc_home / "repo"
+        (wc_home / "notes").mkdir(parents=True)
+        (wc_repo / "home" / "tools" / "sample").mkdir(parents=True)
+        watched = wc_home / "notes" / "a.txt"
+        watched.write_bytes(b"v1\n")
+        expected = self.sha256(watched)
+        (wc_home / "notes" / "blocked.json").write_text(
+            json.dumps([
+                {
+                    "what": "working copy watch",
+                    "why": "waiting",
+                    "until": "2026-12-10T06:00:00Z",
+                    "watch": {"path": "state/home/notes/a.txt", "sha256": expected},
+                }
+            ]),
+            encoding="utf-8",
+        )
+        clean_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("TEENY_CLI", "CHANGED_SINCE_HOME_DIR", "CHANGED_SINCE_REPO_DIR", "CHANGED_SINCE_BLOCKED_FILE")
+        }
+        with mock.patch.dict(os.environ, clean_env, clear=True):
+            # Live-checkout default still maps <checkout> -> <checkout>/state/home.
+            self.assertEqual(
+                changed_since.home_dir({"repo-dir": str(self.root / "checkout")}),
+                (self.root / "checkout").resolve(strict=False) / "state" / "home",
+            )
+            self.assertEqual(changed_since.home_dir({"repo-dir": str(wc_repo)}), wc_home.resolve(strict=False))
+
+            out = io.StringIO()
+            err = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = changed_since.main([
+                    "--state-dir", str(self.state),
+                    "--repo-dir", str(wc_repo),
+                    "hash", "state/home/notes/a.txt",
+                ])
+            self.assertEqual((code, err.getvalue()), (0, ""))
+            self.assertEqual(json.loads(out.getvalue()), {"path": "state/home/notes/a.txt", "sha256": expected})
+
+            out = io.StringIO()
+            err = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = changed_since.main([
+                    "--state-dir", str(self.state),
+                    "--repo-dir", str(wc_repo),
+                    "blocked", "--now", T0,
+                ])
+            self.assertEqual((code, err.getvalue()), (0, ""))
+            self.assertEqual(json.loads(out.getvalue())["entries"][0]["state"], "unchanged")
+
+            watched.write_bytes(b"v2\n")
+            out = io.StringIO()
+            err = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = changed_since.main([
+                    "--state-dir", str(self.state),
+                    "--repo-dir", str(wc_repo),
+                    "blocked", "--now", T1,
+                ])
+            self.assertEqual((code, err.getvalue()), (10, ""))
+            self.assertEqual(json.loads(out.getvalue())["entries"][0]["state"], "changed")
+
     def test_mind_prompt_carries_quoted_rule_and_blocked_skill_documents_watch(self):
         mind_text = (REPO / "brain" / "agents" / "mind.md").read_text(encoding="utf-8")
         self.assertIn(QUOTED_MIND_BLOCKED_RULE, mind_text)
+        self.assertIn("python3 -I repo/home/tools/changed-since/run.py", mind_text)
         self.assertLess(len(mind_text), 9_400)
 
         skill_text = (REPO / "brain" / "skills" / "blocked" / "SKILL.md").read_text(encoding="utf-8")
         for needle in (
             '"path": "<path>", "sha256": "<hex>"',
+            "python3 -I repo/home/tools/changed-since/run.py hash <path>",
+            "python3 -I repo/home/tools/changed-since/run.py blocked",
             "changed-since hash",
             "changed-since blocked",
             "7 days",

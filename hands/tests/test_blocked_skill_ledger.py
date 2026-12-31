@@ -88,6 +88,78 @@ class BlockedSkillLedgerTest(unittest.TestCase):
             with contextlib.redirect_stdout(detached):
                 self.assertEqual(mod.main(["--validate", str(ledger_file)]), 1)
 
+    def test_optional_watch_field_validation_and_round_trip_merge_preservation(self) -> None:
+        mod = _load_mod()
+        sha_a = "A" * 64
+        sha_b = "b" * 64
+        stored = [
+            {
+                "what": "originals-count deploy",
+                "why": "waiting on deploy",
+                "until": "2026-12-31T00:00:00Z",
+                "watch": {"path": "home/tools/originals-count/run.py", "sha256": sha_a},
+            },
+            {
+                "what": "clock block",
+                "why": "ttl",
+                "until": "2026-12-28T06:00:00Z",
+            },
+        ]
+        self.assertTrue(mod.validate_blocked_ledger(stored)["ok"])
+
+        merged = mod.prune_and_merge_blocked(
+            stored,
+            now_iso="2026-12-28T00:00:00Z",
+            update={
+                "what": "home file watch",
+                "why": "waiting on update",
+                "until": "2027-01-04T00:00:00Z",
+                "watch": {"path": "state/home/notes/watched.txt", "sha256": sha_b},
+            },
+        )
+        self.assertTrue(mod.validate_blocked_ledger(merged)["ok"])
+        by_what = {row["what"]: row for row in merged}
+        self.assertEqual(
+            by_what["originals-count deploy"]["watch"],
+            {"path": "home/tools/originals-count/run.py", "sha256": sha_a.lower()},
+        )
+        self.assertEqual(
+            by_what["home file watch"]["watch"],
+            {"path": "state/home/notes/watched.txt", "sha256": sha_b},
+        )
+        self.assertNotIn("watch", by_what["clock block"])
+
+        for bad_watch in (
+            "not-a-dict",
+            {"path": "home/tools/a.py"},
+            {"sha256": sha_b},
+            {"path": "home/tools/a.py", "sha256": sha_b, "extra": 1},
+            {"path": "home/tools/a.py", "sha256": "short"},
+            {"path": "home/tools/a.py", "sha256": sha_b + "\n"},
+            {"path": "../escape.py", "sha256": sha_b},
+            {"path": "/etc/passwd", "sha256": sha_b},
+            {"path": "state/home", "sha256": sha_b},
+        ):
+            verdict = mod.validate_blocked_ledger(
+                [{"what": "bad watch", "why": "test", "until": "2026-12-31T00:00:00Z", "watch": bad_watch}]
+            )
+            self.assertFalse(verdict["ok"], bad_watch)
+            with self.assertRaises(ValueError):
+                mod.prune_and_merge_blocked(
+                    [],
+                    now_iso="2026-12-28T00:00:00Z",
+                    update={"what": "bad", "why": "test", "until": "2026-12-31T00:00:00Z", "watch": bad_watch},
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger_file = Path(tmp) / "blocked.json"
+            ledger_file.write_text(json.dumps(merged), encoding="utf-8")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = mod.main(["--validate", str(ledger_file), "--now", "2026-12-28T00:00:00Z"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(json.loads(buf.getvalue())["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()
