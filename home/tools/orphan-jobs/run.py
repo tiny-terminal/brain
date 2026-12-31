@@ -37,7 +37,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CRON = REPO_ROOT / "brain" / "cron.toml"
 DEFAULT_PINNED = REPO_ROOT / "evals" / "cron.pinned.toml"
 DEFAULT_HOURS = 48
@@ -48,13 +48,14 @@ WORK_FILENAME = "orphan-jobs.json"
 LAST_FILENAME = "last.json"
 
 USAGE = (
-    "usage: run.py [--hours N] [--cron PATH] [--pinned PATH] "
+    "usage: run.py [--hours N] [--scheduled] [--cron PATH] [--pinned PATH] "
     "[--work-file PATH] [--last-file PATH] [--now ISO]\n"
-    f"       (or plain word forms hours=N ...); N is {MIN_HOURS} to {MAX_HOURS}"
+    f"       (or plain word forms hours=N scheduled ...); N is {MIN_HOURS} to {MAX_HOURS}"
 )
 
 _KNOWN_OPTIONS = ("hours", "cron", "pinned", "work-file", "last-file", "now")
-_KNOWN_FLAGS = frozenset(f"--{opt}" for opt in _KNOWN_OPTIONS)
+_KNOWN_BOOL_FLAGS = ("scheduled",)
+_KNOWN_FLAGS = frozenset(f"--{opt}" for opt in (*_KNOWN_OPTIONS, *_KNOWN_BOOL_FLAGS))
 
 
 class UsageError(Exception):
@@ -76,11 +77,11 @@ def parse_iso(value: Any) -> dt.datetime | None:
         return None
     try:
         when = dt.datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        if when.tzinfo is None:
+            return None
+        return when.astimezone(dt.timezone.utc)
     except (ValueError, OverflowError):
         return None
-    if when.tzinfo is None:
-        return None
-    return when.astimezone(dt.timezone.utc)
 
 
 def format_iso(when: dt.datetime) -> str:
@@ -90,6 +91,7 @@ def format_iso(when: dt.datetime) -> str:
 def parse_args(argv: list[str]) -> dict[str, Any]:
     opts: dict[str, Any] = {
         "hours": str(DEFAULT_HOURS),
+        "scheduled": False,
         "cron": None,
         "pinned": None,
         "work-file": None,
@@ -108,6 +110,11 @@ def parse_args(argv: list[str]) -> dict[str, Any]:
         if raw.startswith("-"):
             raise UsageError(f"unknown argument {arg!r}")
         name, eq, value = raw.partition("=")
+        if name in _KNOWN_BOOL_FLAGS:
+            if eq:
+                raise UsageError(f"{arg} does not take a value")
+            opts[name] = True
+            continue
         if name not in _KNOWN_OPTIONS:
             raise UsageError(f"unknown argument {arg!r}")
         if not eq:
@@ -132,9 +139,14 @@ def parse_args(argv: list[str]) -> dict[str, Any]:
         parsed_now = parse_iso(opts["now"])
         if parsed_now is None:
             raise UsageError(f"now must be a timezone-aware ISO-8601 timestamp, not {opts['now']!r}")
+        try:
+            parsed_now - dt.timedelta(hours=hours)
+        except OverflowError:
+            raise UsageError(f"now must leave room for {hours} hours, not {opts['now']!r}") from None
 
     return {
         "hours": hours,
+        "scheduled": opts["scheduled"],
         "cron": Path(opts["cron"]) if opts["cron"] else DEFAULT_CRON,
         "pinned": Path(opts["pinned"]) if opts["pinned"] else DEFAULT_PINNED,
         "work_file": Path(opts["work-file"]) if opts["work-file"] else default_work_path(),
@@ -186,6 +198,9 @@ def fetch_pulse(hours: int, timeout: float = PULSE_TIMEOUT_SECS) -> dict[str, An
     cli = (os.environ.get("TEENY_CLI") or "").strip()
     if not cli or "\x00" in cli:
         raise PulseFailedError("TEENY_CLI is not set")
+    # shortcut: frozen bin/lib/broker.py /pulse only takes whole days (1..7) and
+    # bin/lib/pulse.py omits non-teeny.* rows and scheduler ids; upgrade once
+    # the operator extends /pulse with exact hours, scheduler ids, and unnamed rows.
     days = max(1, min(7, math.ceil(hours / 24)))
     try:
         proc = subprocess.run(
@@ -235,7 +250,13 @@ def extract_ran_jobs(
     else:
         pulse_at = None
     window_ref = pulse_at if pulse_at is not None else explicit_now
-    cutoff = window_ref - dt.timedelta(hours=hours) if window_ref is not None else None
+    if window_ref is not None:
+        try:
+            cutoff: dt.datetime | None = window_ref - dt.timedelta(hours=hours)
+        except OverflowError:
+            raise PulseFailedError("pulse window cutoff overflows datetime range") from None
+    else:
+        cutoff = None
 
     ran_jobs: list[dict[str, Any]] = []
     for item in pulse_data["jobs"]:
@@ -249,7 +270,14 @@ def extract_ran_jobs(
         else:
             failures = 0
 
-        raw_name = item["name"] if "name" in item else item.get("job")
+        # `job` is already stripped of one `teeny.` prefix by bin/lib/pulse.py;
+        # `name` carries the raw scheduler name and may still have one `teeny.` prefix.
+        if "name" in item:
+            raw_name = item["name"]
+            name_already_stripped = False
+        else:
+            raw_name = item.get("job")
+            name_already_stripped = True
         if raw_name is None:
             name: str | None = None
         elif isinstance(raw_name, str):
@@ -280,6 +308,7 @@ def extract_ran_jobs(
         ran_jobs.append({
             "id": job_id,
             "name": name,
+            "name_already_stripped": name_already_stripped,
             "runs": runs,
             "failures": failures,
         })
@@ -349,9 +378,11 @@ def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
         raise
 
 
-def is_declared(name: str | None, declared: set[str]) -> bool:
+def is_declared(name: str | None, declared: set[str], *, already_stripped: bool = False) -> bool:
     if name is None:
         return False
+    if already_stripped:
+        return name in declared
     return name in declared or name.removeprefix("teeny.") in declared
 
 
@@ -393,7 +424,7 @@ def main(
             "new": job["id"] not in prev_ids,
         }
         for job in ran_jobs
-        if not is_declared(job["name"], declared)
+        if not is_declared(job["name"], declared, already_stripped=job["name_already_stripped"])
     ]
     orphans.sort(key=lambda o: (o["id"], o["name"] or ""))
 
@@ -418,6 +449,8 @@ def main(
 
     printed = {**result, "write": "failed"} if write_failed else result
     print(json.dumps(printed, sort_keys=True))
+    if opts["scheduled"]:
+        return 0
     return 10 if orphans else 0
 
 

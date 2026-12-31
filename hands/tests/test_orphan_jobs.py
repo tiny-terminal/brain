@@ -451,8 +451,13 @@ class ErrorHandlingTest(OrphanJobsBase):
             ["--hours", "\u0664\u0668"],
             ["--hours", "9" * 5000],
             ["hours="],
+            ["scheduled=1"],
+            ["--scheduled=true"],
             ["--now", "2026-12-31T06:20:00"],  # naive timestamp
             ["--now", "not-a-date"],
+            ["--now", "0001-01-01T00:00:00+01:00"],  # UTC conversion underflow
+            ["--now", "9999-12-31T23:59:59-01:00"],  # UTC conversion overflow
+            ["--now", "0001-01-01T00:00:00Z", "--hours", "48"],  # cutoff underflow
             ["--cron", "bad\x00path"],
         ]
         for bad in bad_argvs:
@@ -464,6 +469,98 @@ class ErrorHandlingTest(OrphanJobsBase):
                 self.assertEqual(stdout.getvalue(), "")
                 self.assertIn("usage:", stderr.getvalue())
 
+    def test_overflowing_pulse_at_or_cutoff_returns_pulse_failed(self) -> None:
+        for bad_at in ("0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00", "0001-01-01T00:00:00Z"):
+            with self.subTest(at=bad_at):
+                self.set_pulse({
+                    "status": "ok",
+                    "at": bad_at,
+                    "jobs": [{"id": "x", "name": "ghost", "runs": 1, "failures": 0}],
+                })
+                code, out, _ = self.run_cli()
+                self.assertEqual(code, 1)
+                self.assertEqual(out, {"error": "pulse_failed"})
+
+    def test_double_prefixed_pulse_job_is_not_hidden_as_declared(self) -> None:
+        # bin/lib/pulse.py strips one `teeny.` prefix, so core job `teeny.teeny.gm`
+        # appears as `{"job": "teeny.gm"}` and must still be flagged as an orphan.
+        self.set_pulse({
+            "status": "ok",
+            "at": NOW_ISO,
+            "days": 2,
+            "jobs": [
+                {"job": "gm", "runs": 1, "failed": 0},
+                {"job": "teeny.gm", "runs": 2, "failed": 1},
+                {"id": "raw-ok", "name": "teeny.gm", "runs": 1, "failures": 0},
+                {"id": "raw-dup", "name": "teeny.teeny.gm", "runs": 3, "failures": 0},
+            ],
+        })
+        code, out, err = self.run_cli()
+        self.assertEqual(code, 10, err)
+        self.assertEqual(out["ran"], 4)
+        self.assertEqual(out["orphans"], [
+            {"id": "raw-dup", "name": "teeny.teeny.gm", "runs": 3, "failures": 0, "new": True},
+            {"id": "teeny.gm", "name": "teeny.gm", "runs": 2, "failures": 1, "new": True},
+        ])
+
+    def test_scheduled_mode_exits_0_with_orphans_while_preserving_error_exits(self) -> None:
+        self.set_pulse({
+            "status": "ok",
+            "jobs": [{"id": "24a89a05", "name": "rogue", "runs": 2, "failures": 1}],
+        })
+        code, out, err = self.run_cli("scheduled")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(out["orphans"]), 1)
+        self.assertEqual(out["orphans"][0]["id"], "24a89a05")
+        self.assertEqual(json.loads(self.work_file.read_text(encoding="utf-8")), out)
+
+        # Direct CLI (without `scheduled`) still exits 10 on orphans.
+        code_direct, out_direct, _ = self.run_cli()
+        self.assertEqual(code_direct, 10)
+        self.assertFalse(out_direct["orphans"][0]["new"])
+
+        # Scheduled mode still exits 1 when pulse fails or cron is unreadable.
+        self.set_pulse({"status": "error", "error": "down"}, exit_code=1)
+        code_err, out_err, _ = self.run_cli("scheduled")
+        self.assertEqual(code_err, 1)
+        self.assertEqual(out_err, {"error": "pulse_failed"})
+
+    def test_default_cron_paths_resolve_to_repo_root_without_overrides(self) -> None:
+        self.assertEqual(oj.REPO_ROOT, REPO)
+        self.assertEqual(oj.DEFAULT_CRON, REPO / "brain" / "cron.toml")
+        self.assertEqual(oj.DEFAULT_PINNED, REPO / "evals" / "cron.pinned.toml")
+        self.set_pulse({
+            "status": "ok",
+            "at": NOW_ISO,
+            "days": 2,
+            "jobs": [
+                {"job": "heartbeat", "runs": 10, "failed": 0},
+                {"job": "health", "runs": 4, "failed": 0},
+                {"job": "orphan-jobs", "runs": 1, "failed": 0},
+                {"id": "24a89a05", "name": "undeclared-live", "runs": 2, "failures": 0},
+            ],
+        })
+        # Run WITHOUT --cron or --pinned overrides (just like `bin/box orphan-jobs`).
+        proc = subprocess.run(
+            [
+                sys.executable, "-I", str(TOOL),
+                "--work-file", str(self.work_file),
+                "--last-file", str(self.last_file),
+                "--now", NOW_ISO,
+            ],
+            capture_output=True,
+            text=True,
+            env=self.base_env(),
+            timeout=30,
+        )
+        self.assertEqual(proc.returncode, 10, proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertGreater(out["declared"], 50)
+        self.assertEqual(out["ran"], 4)
+        self.assertEqual(out["orphans"], [
+            {"id": "24a89a05", "name": "undeclared-live", "runs": 2, "failures": 0, "new": True},
+        ])
+
 
 class RepoIntegrationTest(unittest.TestCase):
     def test_cron_toml_schedules_orphan_jobs_and_passes_strict_policy(self) -> None:
@@ -474,11 +571,11 @@ class RepoIntegrationTest(unittest.TestCase):
         job = jobs["orphan-jobs"]
         self.assertEqual(job["schedule"], "20 6 * * *")
         self.assertEqual(job.get("tz"), "UTC")
-        self.assertEqual(job["command"], "bin/box orphan-jobs")
+        self.assertEqual(job["command"], "bin/box orphan-jobs scheduled")
         # Validate the box tool entry and schedule directly (cross-platform).
         self.assertEqual(
             cron_policy._command(job, cron_path, pinned=False, where="jobs.orphan-jobs"),
-            "bin/box orphan-jobs",
+            "bin/box orphan-jobs scheduled",
         )
         self.assertEqual(cron_policy.fire_minutes(job["schedule"], "jobs.orphan-jobs"), [6 * 60 + 20])
         if sys.platform != "win32":
@@ -486,10 +583,13 @@ class RepoIntegrationTest(unittest.TestCase):
             names = {entry["name"] for entry in flat}
             self.assertIn("teeny.orphan-jobs", names)
 
-    def test_docs_mind_md_names_orphan_jobs_work_file(self) -> None:
+    def test_docs_mind_and_hands_md_name_orphan_jobs_and_work_file(self) -> None:
         mind_doc = (REPO / "docs" / "mind.md").read_text(encoding="utf-8")
         self.assertIn("state/home/work/orphan-jobs.json", mind_doc)
         self.assertIn("orphan-jobs", mind_doc)
+        hands_doc = (REPO / "docs" / "hands.md").read_text(encoding="utf-8")
+        self.assertIn("state/home/work/orphan-jobs.json", hands_doc)
+        self.assertIn("orphan-jobs", hands_doc)
 
 
 if __name__ == "__main__":

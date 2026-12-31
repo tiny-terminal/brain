@@ -1651,6 +1651,27 @@ the count.
 The job only does anything while `BOX=1` is set in `secrets/teeny.env`;
 without it `bin/box` prints `BOX is not 1` and exits 0, and nothing is logged.
 
+### Orphan cron jobs: `home/tools/orphan-jobs`
+
+`home/tools/orphan-jobs/run.py [--hours 48]` compares the cron jobs reported as
+having run by `$TEENY_CLI pulse` against the jobs declared in `brain/cron.toml`
+and `evals/cron.pinned.toml` (read with Python's `tomllib`). Any job that ran
+in the window without a matching declared name — including unnamed jobs,
+reported with `"name": null` — is listed as an orphan, with `"new"` marked
+against the previous run's orphan ids in `state/box/tools/orphan-jobs/last.json`.
+
+The tool prints JSON and atomically writes `state/home/work/orphan-jobs.json`
+for my mind and `state/box/tools/orphan-jobs/last.json` for the next run.
+Direct CLI exit codes: 0 (no orphans), 10 (at least one orphan), 1 (`pulse`
+failed, timed out after 60 s, or returned malformed JSON, or a cron file could
+not be parsed — leaving existing output files untouched), 2 (bad arguments).
+
+The `orphan-jobs` job in `brain/cron.toml` runs daily at 06:20 UTC as
+`bin/box orphan-jobs scheduled`. `scheduled` keeps orphan detection distinct
+from a failed cron run (exiting 0 instead of 10 after writing the report, while
+still exiting 1 on `pulse_failed` or `cron_unreadable`), and only runs while
+`BOX=1` is set in `secrets/teeny.env`.
+
 ### Lab tags
 
 `hands/x post` and `reply`, and `hands/moltbook post` and `comment`, accept
