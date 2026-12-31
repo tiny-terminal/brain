@@ -903,6 +903,48 @@ class PostQueueStatusTest(unittest.TestCase):
             finally:
                 so_dir.chmod(0o755)
 
+    def test_ref_resolves_fallback_rejects_swapped_accepted_directory(self):
+        # On platforms without dir_fd/O_NOFOLLOW, swapping an already-accepted
+        # directory with an outside-pointing symlink before examining its child
+        # must fail closed before lstat touches the child path.
+        import stat as _stat
+
+        home_real = os.path.realpath(str(self.home))
+        notes_path = os.path.join(home_real, "notes")
+        child_path = os.path.join(notes_path, "secret.md")
+        swapped = False
+        child_lstat_seen = False
+
+        def fake_lstat(path):
+            nonlocal swapped, child_lstat_seen
+            norm = os.path.normcase(path)
+            if norm == os.path.normcase(home_real):
+                return mock.Mock(st_mode=_stat.S_IFDIR | 0o755, st_dev=1, st_ino=10)
+            if norm == os.path.normcase(notes_path):
+                if not swapped:
+                    swapped = True
+                    return mock.Mock(st_mode=_stat.S_IFDIR | 0o755, st_dev=1, st_ino=20)
+                return mock.Mock(st_mode=_stat.S_IFLNK | 0o777, st_dev=1, st_ino=99)
+            if norm == os.path.normcase(child_path):
+                child_lstat_seen = True
+                return mock.Mock(st_mode=_stat.S_IFREG | 0o644, st_dev=2, st_ino=30)
+            raise FileNotFoundError(path)
+
+        def fake_realpath(path):
+            norm = os.path.normcase(path)
+            if norm == os.path.normcase(home_real):
+                return home_real
+            if norm == os.path.normcase(notes_path):
+                return "/outside/dir" if swapped else notes_path
+            return path
+
+        with mock.patch.object(post_queue.os, "supports_dir_fd", set()), \
+                mock.patch.object(post_queue.os, "lstat", side_effect=fake_lstat), \
+                mock.patch.object(post_queue.os.path, "realpath", side_effect=fake_realpath):
+            self.assertIs(post_queue.ref_resolves("notes/secret.md", home_real), False)
+        self.assertTrue(swapped)
+        self.assertFalse(child_lstat_seen)
+
     def test_missing_queue_file_reports_missing_and_empty_queue_omits_missing_flag(self):
         self.assertFalse(self.queue.exists())
         code, data, err = self.run_tool("status", "--now", T1)

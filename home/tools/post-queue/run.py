@@ -283,8 +283,27 @@ def ref_resolves(ref, home_dir):
                     with contextlib.suppress(OSError):
                         os.close(fd)
 
-        # Fallback for platforms without dir_fd/O_NOFOLLOW: still resolve one
-        # component and one symlink hop at a time without leaving home_real.
+        # Fallback for platforms without dir_fd/O_NOFOLLOW: resolve one
+        # component and one symlink hop at a time while pinning each accepted
+        # ancestor's (st_dev, st_ino) identity and verifying it is not a
+        # symlink before and after every child lookup.
+        home_st = os.lstat(home_real)
+        if not stat.S_ISDIR(home_st.st_mode) or stat.S_ISLNK(home_st.st_mode):
+            return False
+        dir_ids = [(home_real, (home_st.st_dev, home_st.st_ino))]
+
+        def _ancestors_intact():
+            for anc_path, expected_id in dir_ids:
+                anc_st = os.lstat(anc_path)
+                if not stat.S_ISDIR(anc_st.st_mode) or stat.S_ISLNK(anc_st.st_mode):
+                    return False
+                if expected_id != (0, 0) and (anc_st.st_dev, anc_st.st_ino) != expected_id:
+                    return False
+                anc_real = os.path.realpath(anc_path)
+                if os.path.normcase(anc_real) != os.path.normcase(anc_path):
+                    return False
+            return True
+
         rel_stack = []
         pending = list(parts)
         symlinks_left = 40
@@ -296,9 +315,14 @@ def ref_resolves(ref, home_dir):
                 if not rel_stack:
                     return False
                 rel_stack.pop()
+                dir_ids.pop()
                 continue
+            if not _ancestors_intact():
+                return False
             cur = os.path.join(home_real, *rel_stack, part)
             st = os.lstat(cur)
+            if not _ancestors_intact():
+                return False
             if stat.S_ISLNK(st.st_mode):
                 if symlinks_left <= 0:
                     return False
@@ -309,6 +333,7 @@ def ref_resolves(ref, home_dir):
                 kind, segs, trailing_dir = parsed
                 if kind == "abs":
                     rel_stack.clear()
+                    del dir_ids[1:]
                 if not pending and (trailing_dir or not segs):
                     return False
                 pending = segs + pending
@@ -316,10 +341,13 @@ def ref_resolves(ref, home_dir):
                 if not stat.S_ISDIR(st.st_mode):
                     return False
                 rel_stack.append(part)
+                dir_ids.append((cur, (st.st_dev, st.st_ino)))
             else:
                 if not stat.S_ISREG(st.st_mode):
                     return False
                 final_real = os.path.realpath(cur)
+                if not _ancestors_intact():
+                    return False
                 return os.path.commonpath([home_real, final_real]) == home_real and final_real != home_real
         return False
     except (OSError, ValueError):
