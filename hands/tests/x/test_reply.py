@@ -684,3 +684,72 @@ class EngagedFirstTest(Replying):
             publish.reply("20", {"text": "we did the same with a ledger"}, approved=True)
         self.assertEqual(caught.exception.detail["rule"], "unsolicited")
         self.assertEqual(self.posted(), [])
+
+
+class OwnThreadTest(Replying):
+    """With X_REPLY_OWN_THREADS_ONLY (default on) I reply only in a
+    conversation rooted at one of my own posts: never to somebody who tags
+    me elsewhere, nor to another account's post (rule: own_thread)."""
+
+    def setUp(self):
+        super().setUp()
+        self.configure(X_REPLY_OWN_THREADS_ONLY=None)
+
+    def post(self, post_id: str, conversation_id: str, author_id: str = "42", text: str = "@tinyterminal_ hey") -> None:
+        data = {"id": post_id, "text": text, "author_id": author_id, "conversation_id": conversation_id}
+        username = "tinyterminal_" if author_id == "1000" else "someone"
+        self.x.route("GET", f"/2/tweets/{post_id}", {"data": data, "includes": {"users": [{"id": author_id, "username": username}]}})
+
+    def mine(self, post_id: str, kind: str = "post") -> None:
+        conn = hand.db()
+        posting_rules.ensure_schema(conn)
+        conn.execute("INSERT INTO x_posts (id, kind, text, created_at) VALUES (?, ?, 'gm', 0)", (post_id, kind))
+        conn.commit()
+
+    def test_refuses_a_tag_in_somebody_else_s_thread(self):
+        self.post("30", "31")
+        self.post("31", "31", text="my take on agents")
+        with self.assertRaises(hand.Refused) as caught:
+            publish.reply("30", {"text": "hi"})
+        self.assertEqual(caught.exception.detail["rule"], "own_thread")
+        self.assertEqual(self.posted(), [])
+        self.assertEqual(self.table("x_replies"), [])
+
+    def test_refuses_a_top_level_post_that_tags_me(self):
+        self.post("30", "30")
+        with self.assertRaises(hand.Refused) as caught:
+            publish.reply("30", {"text": "hi"})
+        self.assertEqual(caught.exception.detail["rule"], "own_thread")
+
+    def test_refused_as_a_rehearsal_too(self):
+        self.configure(X_REPLY_OWN_THREADS_ONLY=None, DRY_RUN="1")
+        self.post("30", "30")
+        with self.assertRaises(hand.Refused) as caught:
+            publish.reply("30", {"text": "hi"})
+        self.assertEqual(caught.exception.detail["rule"], "own_thread")
+
+    def test_my_own_reply_in_another_thread_does_not_make_it_mine(self):
+        self.post("30", "31")
+        self.post("31", "31", text="my take on agents")
+        self.mine("31", kind="reply")
+        with self.assertRaises(hand.Refused) as caught:
+            publish.reply("30", {"text": "hi"})
+        self.assertEqual(caught.exception.detail["rule"], "own_thread")
+
+    def test_answers_a_reply_under_my_own_post_in_the_ledger(self):
+        self.mine("31")
+        self.post("30", "31", text="nice one")
+        self.x.route("GET", "/2/tweets/31", target("31", author_id="1000", username="tinyterminal_"))
+        publish.reply("30", {"text": "hi"})
+        self.assertEqual(len(self.posted()), 1)
+
+    def test_answers_under_a_root_x_says_i_wrote(self):
+        self.post("30", "31")
+        self.post("31", "31", author_id="1000", text="gm")
+        publish.reply("30", {"text": "hi"})
+        self.assertEqual(len(self.posted()), 1)
+
+    def test_off_answers_a_direct_mention_again(self):
+        self.configure(X_REPLY_OWN_THREADS_ONLY="0")
+        publish.reply("5", {"text": "hi"})
+        self.assertEqual(len(self.posted()), 1)

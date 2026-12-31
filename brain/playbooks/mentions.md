@@ -12,7 +12,7 @@ max_per_day = 40
 name = "mentions"
 run = "hands/x mentions --status offered"
 +++
-Answer only comments under your own posts and direct mentions (a post of its own that tags you, not about $TINY). A $TINY post that tags you, or a tag in a pile under somebody else's post, gets nothing: those got you shadow banned, so skip them.
+Answer only comments in threads under your own posts. A post that only tags you, a tag under somebody else's post, and anything another account posted outside your threads gets nothing: the x hand refuses those replies (`rule: own_thread`), so skip them.
 
 Answer the mentions that deserve an answer. Replies to comments on your own posts come first: someone answered you, so answer them first. A direct question goes before greetings and hype.
 

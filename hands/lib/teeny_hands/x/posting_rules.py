@@ -964,6 +964,56 @@ def check_not_own(target: Mapping[str, Any], account_id: str) -> None:
         raise hand.Refused("refused: the account wrote this post; never reply to it", rule="self")
 
 
+def own_threads_only() -> bool:
+    """`X_REPLY_OWN_THREADS_ONLY`, default on: a reply goes out only in a
+    conversation rooted at one of my own posts. A tag, a mention or a post by
+    another account outside my threads is never answered."""
+    return hand.flag("X_REPLY_OWN_THREADS_ONLY", True)
+
+
+#: The ledger kinds that start a conversation of mine.
+OWN_ROOT_KINDS = ("post", "quote", "thread")
+
+
+def own_root(conn: sqlite3.Connection, root: Any) -> bool:
+    """Whether ROOT is one of my own top-level posts in the ledger."""
+    if not root or not _has_table(conn, "x_posts"):
+        return False
+    marks = ",".join("?" * len(OWN_ROOT_KINDS))
+    return conn.execute(
+        f"SELECT 1 FROM x_posts WHERE id = ? AND kind IN ({marks})", (str(root), *OWN_ROOT_KINDS)).fetchone() is not None
+
+
+def check_own_thread(
+    conn: sqlite3.Connection,
+    target: Mapping[str, Any],
+    account: Mapping[str, Any],
+    author_of: Any,
+) -> None:
+    """With `own_threads_only()`, refuses a reply anywhere but under one of my
+    own posts: the target's conversation root must be a post, quote or
+    thread of mine (the ledger's, else the root's author read with
+    `author_of(root)`). A tag in somebody else's thread, a post that only
+    mentions me, and any other account's own post are refused. Not knowing
+    the conversation fails closed."""
+    if not own_threads_only():
+        return
+    post_id = str(target.get("id") or "")
+    root = str(target.get("conversationId") or "")
+    me = str(account.get("id") or "")
+    if root and root != post_id:
+        if own_root(conn, root):
+            return
+        if me and str(author_of(root) or "") == me:
+            return
+    raise hand.Refused(
+        f"post {post_id} is not in a thread under one of my own posts. I reply only in conversations my own posts "
+        "started, never to a tag or a mention elsewhere or to another account's post, so nothing was published; "
+        "leave this post unanswered.",
+        rule="own_thread",
+    )
+
+
 #: How much of a post X counts when it decides whether the post tagged the account.
 TAG_WINDOW = 280
 
