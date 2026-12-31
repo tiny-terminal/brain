@@ -374,6 +374,21 @@ class ReplyableTest(IngestBase):
         mentions.mark("1", "skipped", "not worth it")
         self.assertEqual([s["ref"] for s in stimuli.pending()], ["2"])
 
+    def test_with_own_threads_only_a_tag_outside_my_threads_is_skipped(self):
+        self.configure(X_REPLY_OWN_THREADS_ONLY=None)
+        conn = mentions._db()
+        conn.execute("INSERT INTO x_posts (id, kind, text, created_at) VALUES ('c12', 'post', 'my post', 1)")
+        conn.execute("INSERT INTO x_posts (id, kind, text, created_at) VALUES ('c13', 'reply', 'my reply', 1)")
+        self.x.route("GET", MENTIONS, raw_page(("13", "9", "@tinyterminal_ in their thread"), ("12", "7", "@tinyterminal_ under mine"),
+                                                ("11", "8", "@tinyterminal_ top level")))
+        mentions.ingest()
+        self.assertEqual(self.statuses(), {"11": "skipped", "12": "offered", "13": "skipped"})
+
+    def test_with_own_threads_only_a_mention_with_no_conversation_is_not_replyable(self):
+        self.configure(X_REPLY_OWN_THREADS_ONLY=None)
+        self.assertFalse(mentions.replyable(hand.db(), "@tinyterminal_ gm robot"))
+        self.assertFalse(mentions.replyable(hand.db(), "@tinyterminal_ gm robot", "7", "7"))
+
     def test_an_untagged_reply_to_or_quote_of_one_of_the_accounts_own_posts_is_not_skipped(self):
         conn = mentions._db()
         conn.execute("INSERT INTO x_posts (id, kind, text, created_at) VALUES ('900', 'reply', 'my reply', 1)")

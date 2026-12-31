@@ -114,7 +114,15 @@ def replyable(conn: sqlite3.Connection, text: Any, conversation_id: Any = None, 
     `text`), or the stored post answers or quotes one of the account's own posts,
     or sits in a conversation rooted at one (the gate's ledger steps, which
     look in `x_posts`). A mention that fails all of these can never be
-    answered by reply. `post` is the stored post (a dict or its JSON)."""
+    answered by reply. `post` is the stored post (a dict or its JSON).
+
+    With `posting_rules.own_threads_only()` a mention must also sit in a
+    conversation rooted at one of my own posts in the ledger, because the
+    reply gate refuses everything else (rule `own_thread`)."""
+    if rules.own_threads_only() and (
+            not conversation_id or str(conversation_id) == str(post_id or "")
+            or not rules.own_root(conn, conversation_id)):
+        return False
     if rules.tags_account(text, _username()):
         return True
     if isinstance(post, str):
