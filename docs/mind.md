@@ -867,6 +867,13 @@ and the rehearsal hold it as they hold the mind. What it prints is left in
 the mind's inbox as `notes/inbox/tool-<name>.md`, marked as data, and each
 run is one line in `state/box/ledger.jsonl`.
 
+The daily `orphan-jobs` job (`home/tools/orphan-jobs/run.py`, scheduled at
+`20 6 * * *` UTC in `brain/cron.toml`) compares `$TEENY_CLI pulse` against
+`brain/cron.toml` and `evals/cron.pinned.toml` and writes any undeclared cron
+jobs that ran in the last 48 hours to `state/home/work/orphan-jobs.json`, where
+the mind reads it. It keeps the previous run's orphan ids in
+`state/box/tools/orphan-jobs/last.json` so each run marks newly seen orphans.
+
 It is off until the operator sets `BOX=1` in `secrets/teeny.env`; off, a job
 that names a tool does nothing and is not an error. `BOX_TIMEOUT_SECS`
 (240, at most 270) is one run's limit: the core gives a cron shell call
