@@ -54,7 +54,7 @@ class Scratch(unittest.TestCase):
         os.environ["TEENY_ROOT"] = self.tmp.name
         os.environ["TEENY_NOW"] = "1789369200"
         # X_REPLIES=0: the inbox pass as it was, with X mentions in it; XRepliesOwnX turns it on.
-        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text("MIND=1\nX_REPLIES=0\nMAIL_INBOUND=1\n")
+        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text("MIND=1\nX_REPLY_OWN_THREADS_ONLY=0\nX_REPLIES=0\nMAIL_INBOUND=1\n")
         os.environ.pop("DRY_RUN", None)
         hand._ENV_CACHE = None
 
@@ -110,8 +110,21 @@ class OnlyAnswerable(Scratch):
         self.assertIn("- x 7 ", text)
         self.assertNotIn("- x 6 ", text)
 
+    def test_with_own_threads_only_a_tag_outside_my_threads_is_not_a_candidate(self):
+        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text("MIND=1\nX_REPLIES=0\nMAIL_INBOUND=1\n")
+        hand._ENV_CACHE = None
+        conn = self.mention(5)
+        self.mention(6)
+        conn.execute("UPDATE x_mentions SET conversation_id = 'mine' WHERE id = '5'")
+        conn.execute("UPDATE x_mentions SET conversation_id = 'theirs' WHERE id = '6'")
+        conn.execute("INSERT INTO x_posts (id, kind, text, created_at) VALUES ('mine', 'post', 'gm', 1)")
+        text = reply_pass.build()
+        self.assertIn("X mentions waiting: 1", text)
+        self.assertIn("- x 5 ", text)
+        self.assertNotIn("- x 6 ", text)
+
     def test_the_block_is_empty_when_the_drain_is_switched_off(self):
-        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text("MIND=1\nX_REPLIES=0\nTEENY_HEARTBEAT_DRAIN=0\n")
+        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text("MIND=1\nX_REPLY_OWN_THREADS_ONLY=0\nX_REPLIES=0\nTEENY_HEARTBEAT_DRAIN=0\n")
         hand._ENV_CACHE = None
         self.mention(5)
         text = reply_pass.build()
@@ -166,14 +179,14 @@ class TickLeavesTheDrain(unittest.TestCase):
 class XRepliesOwnX(Scratch):
     def setUp(self):
         super().setUp()
-        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text("MIND=1\nMAIL_INBOUND=1\n")
+        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text("MIND=1\nX_REPLY_OWN_THREADS_ONLY=0\nMAIL_INBOUND=1\n")
         hand._ENV_CACHE = None
 
     def test_mail_already_waiting_stays_out_while_mail_is_paused(self):
         """2026-12-22: with MAIL_INBOUND off, a wake still got the old mail and
         was told to answer it."""
         stimuli.add("mail", "message", "m1", "a question for you", who="bo@example.com")
-        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text("MIND=1\n")
+        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text("MIND=1\nX_REPLY_OWN_THREADS_ONLY=0\n")
         hand._ENV_CACHE = None
         text = reply_pass.build()
         self.assertNotIn("m1", text)

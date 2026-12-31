@@ -32,7 +32,7 @@ class Scratch(unittest.TestCase):
         os.environ["TEENY_ROOT"] = self.tmp.name
         os.environ["TEENY_NOW"] = str(NOW)
         os.environ.pop("DRY_RUN", None)
-        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text("MIND=1\n")
+        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text("MIND=1\nX_REPLY_OWN_THREADS_ONLY=0\n")
         hand._ENV_CACHE = None
         from teeny_hands.x import mentions, posting_rules
 
@@ -369,14 +369,14 @@ class Waiting(Scratch):
         self.assertIn("31", got)
 
     def test_nothing_waits_once_today_is_at_the_cap(self):
-        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text("MIND=1\nX_REPLIES_MAX_PER_DAY=1\n")
+        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text("MIND=1\nX_REPLY_OWN_THREADS_ONLY=0\nX_REPLIES_MAX_PER_DAY=1\n")
         hand._ENV_CACHE = None
         self.own_reply(900, 1, "earlier today")
         self.aged(101, 1)
         self.assertEqual(x_replies.waiting(), [])
 
     def test_off_with_x_replies_0(self):
-        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text("MIND=1\nX_REPLIES=0\n")
+        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text("MIND=1\nX_REPLY_OWN_THREADS_ONLY=0\nX_REPLIES=0\n")
         hand._ENV_CACHE = None
         self.assertEqual(x_replies.run(), {"ok": True, "skipped": "X_REPLIES is off"})
 
@@ -401,7 +401,7 @@ class Waiting(Scratch):
             "INSERT INTO x_posts (id, kind, text, created_at) VALUES (?, 'reply', 'ok', ?)",
             [(str(900 + i), NOW - 300 + i) for i in range(3)])
         (Path(self.tmp.name) / "secrets" / "teeny.env").write_text(
-            "MIND=1\nX_REPLIES_MAX_PER_DAY=4\nX_REPLY_RESERVE=1\n")
+            "MIND=1\nX_REPLY_OWN_THREADS_ONLY=0\nX_REPLIES_MAX_PER_DAY=4\nX_REPLY_RESERVE=1\n")
         hand._ENV_CACHE = None
         with mock.patch.object(x_replies, "_account", return_value={"id": "real-account"}) as account:
             self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["201"])
@@ -417,7 +417,7 @@ class Waiting(Scratch):
             "INSERT INTO x_posts (id, kind, text, created_at) VALUES (?, 'reply', 'ok', ?)",
             [(str(900 + i), NOW - 300 + i) for i in range(3)])
         (Path(self.tmp.name) / "secrets" / "teeny.env").write_text(
-            "MIND=1\nX_REPLIES_MAX_PER_DAY=4\nX_REPLY_RESERVE=1\n")
+            "MIND=1\nX_REPLY_OWN_THREADS_ONLY=0\nX_REPLIES_MAX_PER_DAY=4\nX_REPLY_RESERVE=1\n")
         hand._ENV_CACHE = None
         with mock.patch.object(x_replies, "_account", return_value={}):
             self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["101"])
@@ -656,14 +656,14 @@ class ReplyRules(Scratch):
         self.sent(71, 971, NOW - 600)
         self.mention(101, "@tinyterminal_ @someone big if true", who="ghost", conv="100", in_reply_to="99")
         (Path(self.tmp.name) / "secrets" / "teeny.env").write_text(
-            "MIND=1\nX_REPLY_COLD_AFTER=0\nX_REPLY_THEIR_THREAD_PER_AUTHOR_DAY=0\n")
+            "MIND=1\nX_REPLY_OWN_THREADS_ONLY=0\nX_REPLY_COLD_AFTER=0\nX_REPLY_THEIR_THREAD_PER_AUTHOR_DAY=0\n")
         hand._ENV_CACHE = None
         self.assertEqual([m["id"] for m in x_replies.waiting(limit=5)], ["101"])
-        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text("MIND=1\nX_REPLY_COLD_AFTER=4\n")
+        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text("MIND=1\nX_REPLY_OWN_THREADS_ONLY=0\nX_REPLY_COLD_AFTER=4\n")
         hand._ENV_CACHE = None
         self.assertEqual(x_replies.waiting(limit=5), [])
         self.assertTrue(self.marks[-1][2].startswith("daily-per-account:"), self.marks[-1])
-        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text("MIND=1\nX_REPLY_THEIR_THREAD_PER_AUTHOR_DAY=0\n")
+        (Path(self.tmp.name) / "secrets" / "teeny.env").write_text("MIND=1\nX_REPLY_OWN_THREADS_ONLY=0\nX_REPLY_THEIR_THREAD_PER_AUTHOR_DAY=0\n")
         hand._ENV_CACHE = None
         self.assertEqual(x_replies.waiting(limit=5), [])
         self.assertTrue(self.marks[-1][2].startswith("cold-account: 3 replies"), self.marks[-1])

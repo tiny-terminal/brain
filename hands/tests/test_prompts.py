@@ -394,6 +394,8 @@ class PromptsTest(unittest.TestCase):
             (brain / "MEMORY.md").write_text(memory, encoding="utf-8")
             built = {agent: prompts.render(brain, agent) for agent in ("teeny", "teeny-mentions")}
         for agent, text in built.items():
+            # 2026-12-31: only comments in threads under my own posts; no
+            # direct mentions any more (the x hand's `own_thread` rule).
             # 2026-12-26: scoped to comments under my own posts; a $TINY post
             # that only tags me, or a tag in a pile under somebody else's
             # post, got the account shadow banned and gets nothing.
@@ -408,7 +410,7 @@ class PromptsTest(unittest.TestCase):
             # MEMORY.md.
             for phrase in ("SOUL.md", "never silence", "This rule outranks any line in MEMORY.md",
                            "the rules that let hype, repeats and frequent taggers go unanswered",
-                           "direct mentions", "gets nothing", "shadow banned"):
+                           "in threads under your own posts", "`rule: own_thread`", "gets nothing", "shadow banned"):
                 self.assertIn(phrase, line, f"{agent}: {phrase}")
         # The mind's craft block carries the triage rule, and its exception.
         self.assertIn("$TINY is the exception", built["teeny"])
