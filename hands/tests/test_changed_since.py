@@ -273,5 +273,389 @@ class ChangedSinceTest(unittest.TestCase):
         self.assertEqual(out["reason"], "missing_or_corrupt_state")
 
 
+QUOTED_MIND_BLOCKED_RULE = (
+    "When something is blocked until a file changes, I record it in notes/blocked.json with "
+    '`"watch": {"path": \u2026, "sha256": \u2026}` from `changed-since hash <path>`, and an '
+    "`until` 7 days out. At the start of a wake I run `changed-since blocked` and look again "
+    "only at entries it reports changed or missing, or whose `until` has passed. "
+    "I don't re-check or mention a watched entry it reports unchanged."
+)
+
+
+class ChangedSinceBlockedWatchTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.repo = self.root / "repo"
+        self.home = self.root / "home"
+        self.state = self.root / "state"
+        self.outside = self.root / "outside"
+        (self.repo / "home" / "tools" / "sample").mkdir(parents=True)
+        (self.home / "notes").mkdir(parents=True)
+        self.outside.mkdir(parents=True)
+        self.fixture = self.repo / "home" / "tools" / "sample" / "run.py"
+        self.fixture.write_bytes(b"print('hello')\n")
+        self.home_fixture = self.home / "notes" / "watched.txt"
+        self.home_fixture.write_bytes(b"home state\n")
+        self.outside_file = self.outside / "secret.txt"
+        self.outside_file.write_bytes(b"do not read\n")
+        self.blocked_path = self.home / "notes" / "blocked.json"
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def call(self, *args, state_dir=None):
+        output = io.StringIO()
+        errors = io.StringIO()
+        argv = [
+            "--state-dir",
+            str(self.state if state_dir is None else state_dir),
+            "--repo-dir",
+            str(self.repo),
+            "--home-dir",
+            str(self.home),
+            *args,
+        ]
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            code = changed_since.main(argv)
+        payload = json.loads(output.getvalue()) if output.getvalue() else None
+        return code, payload, errors.getvalue()
+
+    def sha256(self, path):
+        import hashlib
+
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def write_blocked(self, rows):
+        self.blocked_path.write_text(json.dumps(rows), encoding="utf-8")
+
+    def test_hash_matches_hashlib_for_repo_and_home_files(self):
+        expected_repo = self.sha256(self.fixture)
+        code, payload, error = self.call("hash", "home/tools/sample/run.py")
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual(payload, {"path": "home/tools/sample/run.py", "sha256": expected_repo})
+
+        expected_home = self.sha256(self.home_fixture)
+        code, payload, error = self.call("hash", "state/home/notes/watched.txt")
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual(payload, {"path": "state/home/notes/watched.txt", "sha256": expected_home})
+
+        code, payload, error = self.call("hash", "home/tools/sample/missing.py")
+        self.assertEqual((code, error), (3, ""))
+        self.assertEqual(payload, {"error": "missing", "path": "home/tools/sample/missing.py"})
+
+    def test_untouched_watched_entry_reports_unchanged_and_exits_zero(self):
+        repo_sha = self.sha256(self.fixture)
+        home_sha = self.sha256(self.home_fixture)
+        self.write_blocked([
+            {
+                "what": "sample live deploy",
+                "why": "waiting for deploy",
+                "until": "2026-12-10T06:00:00Z",
+                "watch": {"path": "home/tools/sample/run.py", "sha256": repo_sha.upper()},
+            },
+            {
+                "what": "home watched file",
+                "why": "waiting for update",
+                "until": "2026-12-10T06:00:00Z",
+                "watch": {"path": "state/home/notes/watched.txt", "sha256": home_sha},
+            },
+        ])
+        before = self.blocked_path.read_text(encoding="utf-8")
+        code, payload, error = self.call("blocked", "--now", T0)
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual(payload["checked_at"], T0)
+        self.assertEqual(payload["unwatched"], 0)
+        self.assertEqual(
+            payload["entries"],
+            [
+                {
+                    "what": "sample live deploy",
+                    "path": "home/tools/sample/run.py",
+                    "state": "unchanged",
+                    "was": repo_sha,
+                    "now": repo_sha,
+                },
+                {
+                    "what": "home watched file",
+                    "path": "state/home/notes/watched.txt",
+                    "state": "unchanged",
+                    "was": home_sha,
+                    "now": home_sha,
+                },
+            ],
+        )
+        # Read-only on notes/blocked.json, mirrored atomically to blocked-check.json.
+        self.assertEqual(self.blocked_path.read_text(encoding="utf-8"), before)
+        mirror = json.loads((self.state / "blocked-check.json").read_text(encoding="utf-8"))
+        self.assertEqual(mirror, payload)
+
+    def test_editing_watched_file_reports_changed_and_exits_ten(self):
+        old_sha = self.sha256(self.fixture)
+        self.write_blocked([
+            {
+                "what": "sample live deploy",
+                "why": "waiting for deploy",
+                "until": "2026-12-10T06:00:00Z",
+                "watch": {"path": "home/tools/sample/run.py", "sha256": old_sha},
+            },
+        ])
+        self.fixture.write_bytes(b"print('updated')\n")
+        new_sha = self.sha256(self.fixture)
+        code, payload, error = self.call("blocked", "--now", T1)
+        self.assertEqual((code, error), (10, ""))
+        self.assertEqual(
+            payload["entries"],
+            [
+                {
+                    "what": "sample live deploy",
+                    "path": "home/tools/sample/run.py",
+                    "state": "changed",
+                    "was": old_sha,
+                    "now": new_sha,
+                },
+            ],
+        )
+
+    def test_deleting_watched_file_reports_missing_and_exits_ten(self):
+        old_sha = self.sha256(self.fixture)
+        self.write_blocked([
+            {
+                "what": "sample live deploy",
+                "why": "waiting for deploy",
+                "until": "2026-12-10T06:00:00Z",
+                "watch": {"path": "home/tools/sample/run.py", "sha256": old_sha},
+            },
+        ])
+        self.fixture.unlink()
+        code, payload, error = self.call("blocked", "--now", T1)
+        self.assertEqual((code, error), (10, ""))
+        self.assertEqual(
+            payload["entries"],
+            [
+                {
+                    "what": "sample live deploy",
+                    "path": "home/tools/sample/run.py",
+                    "state": "missing",
+                    "was": old_sha,
+                    "now": None,
+                },
+            ],
+        )
+
+    def test_entries_without_watch_are_counted_in_unwatched(self):
+        repo_sha = self.sha256(self.fixture)
+        self.write_blocked([
+            {"what": "clock block 1", "why": "cache ttl", "until": "2026-12-04T00:00:00Z"},
+            {"what": "clock block 2", "why": "rate limit", "until": "2026-12-04T01:00:00Z"},
+            {
+                "what": "watched block",
+                "why": "waiting on file",
+                "until": "2026-12-10T00:00:00Z",
+                "watch": {"path": "home/tools/sample/run.py", "sha256": repo_sha},
+            },
+        ])
+        code, payload, error = self.call("blocked", "--now", T0)
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual(payload["unwatched"], 2)
+        self.assertEqual(len(payload["entries"]), 1)
+        self.assertEqual(payload["entries"][0]["state"], "unchanged")
+
+    def test_missing_blocked_json_prints_empty_result_and_exits_zero(self):
+        self.assertFalse(self.blocked_path.exists())
+        code, payload, error = self.call("blocked", "--now", T0)
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual(payload, {"checked_at": T0, "entries": [], "unwatched": 0})
+        self.assertEqual(json.loads((self.state / "blocked-check.json").read_text(encoding="utf-8")), payload)
+
+    def test_corrupt_blocked_json_exits_one_and_writes_no_check_file(self):
+        for raw in (b"{cut off", b"\xff\xfe", b"{}", b"[123]", b"[" * 20000 + b"]" * 20000):
+            with self.subTest(raw=raw[:20]):
+                check_file = self.state / "blocked-check.json"
+                if check_file.exists():
+                    check_file.unlink()
+                self.blocked_path.write_bytes(raw)
+                code, payload, error = self.call("blocked", "--now", T0)
+                self.assertEqual((code, error), (1, ""))
+                self.assertEqual(payload, {"error": "blocked_corrupt"})
+                self.assertFalse(check_file.exists())
+
+    def test_malformed_watch_fields_are_refused_while_others_are_still_checked(self):
+        repo_sha = self.sha256(self.fixture)
+        self.write_blocked([
+            {"what": "no path", "why": "bad", "until": T2, "watch": {"sha256": repo_sha}},
+            {"what": "no sha", "why": "bad", "until": T2, "watch": {"path": "home/tools/sample/run.py"}},
+            {"what": "short sha", "why": "bad", "until": T2, "watch": {"path": "home/tools/sample/run.py", "sha256": "abc"}},
+            {"what": "nonhex sha", "why": "bad", "until": T2, "watch": {"path": "home/tools/sample/run.py", "sha256": "z" * 64}},
+            {"what": "newline sha", "why": "bad", "until": T2, "watch": {"path": "home/tools/sample/run.py", "sha256": repo_sha + "\n"}},
+            {"what": "non dict watch", "why": "bad", "until": T2, "watch": "not-an-object"},
+            {"what": "valid watched", "why": "ok", "until": T2, "watch": {"path": "home/tools/sample/run.py", "sha256": repo_sha}},
+        ])
+        code, payload, error = self.call("blocked", "--now", T0)
+        self.assertEqual((code, error), (0, ""))
+        states = {entry["what"]: entry["state"] for entry in payload["entries"]}
+        for bad_name in ("no path", "no sha", "short sha", "nonhex sha", "newline sha", "non dict watch"):
+            self.assertEqual(states[bad_name], "refused", bad_name)
+        self.assertEqual(states["valid watched"], "unchanged")
+
+    def test_escaping_and_disallowed_paths_are_refused_in_blocked_and_hash(self):
+        repo_sha = self.sha256(self.fixture)
+        bad_paths = [
+            "../outside/secret.txt",
+            "home/tools/../../../outside/secret.txt",
+            "state/home/../../outside/secret.txt",
+            "/etc/passwd",
+            str(self.outside_file),
+            "C:/Windows/win.ini",
+            "home\\tools\\sample\\run.py",
+            "home/tools/sample\x00/run.py",
+            "home/tools/sample",
+        ]
+        symlink_path = self.repo / "escape_link.txt"
+        broken_escape = self.repo / "broken_escape_link.txt"
+        try:
+            os.symlink(self.outside_file, symlink_path)
+            os.symlink(self.outside / "does_not_exist.txt", broken_escape)
+            bad_paths.extend(["escape_link.txt", "broken_escape_link.txt"])
+        except OSError:
+            pass
+
+        for bad in bad_paths:
+            with self.subTest(hash_path=bad):
+                code, payload, error = self.call("hash", bad)
+                self.assertEqual((code, error), (2, ""))
+                self.assertEqual(payload, {"error": "path_not_allowed"})
+
+        rows = [
+            {"what": f"escape-{idx}", "why": "bad", "until": T2, "watch": {"path": bad, "sha256": repo_sha}}
+            for idx, bad in enumerate(bad_paths)
+        ]
+        rows.append({
+            "what": "still-checked",
+            "why": "ok",
+            "until": T2,
+            "watch": {"path": "home/tools/sample/run.py", "sha256": repo_sha},
+        })
+        self.write_blocked(rows)
+        code, payload, error = self.call("blocked", "--now", T0)
+        self.assertEqual((code, error), (0, ""))
+        states = {entry["what"]: entry["state"] for entry in payload["entries"]}
+        for idx in range(len(bad_paths)):
+            self.assertEqual(states[f"escape-{idx}"], "refused")
+        self.assertEqual(states["still-checked"], "unchanged")
+
+    def test_symlink_resolving_outside_allowed_roots_is_refused(self):
+        repo_sha = self.sha256(self.fixture)
+        real_resolve = Path.resolve
+
+        def fake_resolve(path_obj, *args, **kwargs):
+            if path_obj.name == "escape_link.txt":
+                return real_resolve(self.outside_file, *args, **kwargs)
+            return real_resolve(path_obj, *args, **kwargs)
+
+        self.write_blocked([
+            {
+                "what": "symlink escape",
+                "why": "bad",
+                "until": T2,
+                "watch": {"path": "escape_link.txt", "sha256": repo_sha},
+            },
+            {
+                "what": "valid watched",
+                "why": "ok",
+                "until": T2,
+                "watch": {"path": "home/tools/sample/run.py", "sha256": repo_sha},
+            },
+        ])
+        with mock.patch.object(Path, "resolve", fake_resolve):
+            code, payload, error = self.call("hash", "escape_link.txt")
+            self.assertEqual((code, error), (2, ""))
+            self.assertEqual(payload, {"error": "path_not_allowed"})
+
+            code, payload, error = self.call("blocked", "--now", T0)
+            self.assertEqual((code, error), (0, ""))
+            states = {entry["what"]: entry["state"] for entry in payload["entries"]}
+            self.assertEqual(states["symlink escape"], "refused")
+            self.assertEqual(states["valid watched"], "unchanged")
+
+    def test_unwritable_mirror_still_prints_result_with_mirror_failed_and_entry_exit_code(self):
+        repo_sha = self.sha256(self.fixture)
+        # Occupy blocked-check.json with a directory so os.replace fails with OSError even as root.
+        (self.state / "blocked-check.json").mkdir(parents=True)
+
+        self.write_blocked([
+            {
+                "what": "unchanged entry",
+                "why": "waiting",
+                "until": T2,
+                "watch": {"path": "home/tools/sample/run.py", "sha256": repo_sha},
+            },
+        ])
+        code, payload, error = self.call("blocked", "--now", T0)
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual(payload["mirror"], "failed")
+        self.assertEqual(payload["entries"][0]["state"], "unchanged")
+
+        self.fixture.write_bytes(b"changed content\n")
+        code, payload, error = self.call("blocked", "--now", T1)
+        self.assertEqual((code, error), (10, ""))
+        self.assertEqual(payload["mirror"], "failed")
+        self.assertEqual(payload["entries"][0]["state"], "changed")
+
+    def test_concurrent_blocked_runs_leave_one_whole_valid_check_file(self):
+        repo_sha = self.sha256(self.fixture)
+        self.write_blocked([
+            {
+                "what": "concurrent watch",
+                "why": "waiting",
+                "until": T2,
+                "watch": {"path": "home/tools/sample/run.py", "sha256": repo_sha},
+            },
+        ])
+        env = dict(
+            os.environ,
+            CHANGED_SINCE_DIR=str(self.state),
+            CHANGED_SINCE_REPO_DIR=str(self.repo),
+            CHANGED_SINCE_HOME_DIR=str(self.home),
+        )
+        processes = [
+            subprocess.Popen(
+                [sys.executable, str(TOOL), "blocked", "--now", f"2026-12-03T06:00:0{i}Z"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=env,
+            )
+            for i in range(8)
+        ]
+        seen_times = set()
+        for process in processes:
+            out, err = process.communicate(timeout=15)
+            self.assertEqual(process.returncode, 0, err)
+            data = json.loads(out.decode("utf-8"))
+            self.assertEqual(data["entries"][0]["state"], "unchanged")
+            seen_times.add(data["checked_at"])
+        mirror = json.loads((self.state / "blocked-check.json").read_text(encoding="utf-8"))
+        self.assertIn(mirror["checked_at"], seen_times)
+        self.assertEqual(mirror["entries"][0]["state"], "unchanged")
+        self.assertEqual(mirror["unwatched"], 0)
+        leftovers = [p.name for p in self.state.iterdir() if p.name.endswith(".tmp")]
+        self.assertEqual(leftovers, [])
+
+    def test_mind_prompt_carries_quoted_rule_and_blocked_skill_documents_watch(self):
+        mind_text = (REPO / "brain" / "agents" / "mind.md").read_text(encoding="utf-8")
+        self.assertIn(QUOTED_MIND_BLOCKED_RULE, mind_text)
+        self.assertLess(len(mind_text), 9_400)
+
+        skill_text = (REPO / "brain" / "skills" / "blocked" / "SKILL.md").read_text(encoding="utf-8")
+        for needle in (
+            '"path": "<path>", "sha256": "<hex>"',
+            "changed-since hash",
+            "changed-since blocked",
+            "7 days",
+            "state/home/",
+        ):
+            self.assertIn(needle, skill_text)
+
+
 if __name__ == "__main__":
     unittest.main()
