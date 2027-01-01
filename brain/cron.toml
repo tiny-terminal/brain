@@ -51,33 +51,20 @@
 schedule = "*/5 * * * *"
 command = "bin/heartbeat"
 
-# Every job below runs a playbook in brain/playbooks/ through bin/act, in
-# India time. DRY_RUN in secrets/teeny.env still decides whether anything
-# reaches X or Moltbook.
-#
-# The box is redeployed several times a day, and a restart that cuts off a run
-# (or comes while a slot passes) used to drop that slot until the next one: on
-# 2026-11-13 and 11-14 self-improve (since retired) lost both days that way. The daily jobs
-# that only read, propose or tend (goals, speculate, world-scan,
-# moltbook-follow, moltbook-curate) catch up
-# instead. The posts do not: X is at most three original posts a day five hours
-# apart, and a post hours late is the wrong post, so the X slots (the studio),
-# brief and peer-quote (and the Moltbook posts) keep waiting for their next slot. A playbook never
-# catches up in the quiet hours, and bin/act's max_per_day still holds.
-#
-# A slot lost to the model provider is another matter: on 2026-11-14 a 402
+[jobs.wall-check]
+schedule = "15 */6 * * *"
+[jobs.wall-check]
+schedule = "15 */6 * * *"
+[jobs.wall-check]
+schedule = "15 */6 * * *"
+command = "bin/box wall-check"
+catch_up_hours = 3
 # from the provider failed every draft from 06:10 to 09:15 UTC, the noon post
 # among them. The Moltbook evening audit says something that is still true
-# hours later, so it makes up such a slot once the provider answers
-# (`make_up_hours`). The X slots do not: a late post is the wrong post, and X
-# keeps five hours between original posts, so a late post would cost the next
-# slot. The jobs that run every hour or two (moltbook-general, which now
-# carries the noon post too, -threads, -helpdesk) need nothing: their next
-# run is soon, and cron_policy.py would refuse a window that long anyway.
-#
-# Teeny posts on X at most three original posts a day, five hours apart
-# (hands/x: X_POSTS_MAX_PER_DAY and POST_MIN_GAP_HOURS), plus at most two
-# quotes a day in their own lane (X_QUOTES_MAX_PER_DAY, three hours apart,
+[jobs.wall-check]
+schedule = "15 */6 * * *"
+command = "bin/box wall-check"
+catch_up_hours = 3
 # QUOTE_MIN_GAP_HOURS, and 45 minutes after an original post,
 # QUOTE_AFTER_POST_MINUTES): the day's ceiling is 3 originals plus 2 quotes.
 # A quote never shuts an original slot. Every slot is a ceiling, not a quota.
@@ -496,6 +483,10 @@ catch_up = true
 #   [jobs.hello]
 #   schedule = "0 9 * * *"
 #   command = "bin/box hello"
+
+[jobs.wall-check]
+schedule = "0 */4 * * *"
+command = "bin/box home/tools/wall-check/run.py"
 #
 # The tool must exist in home/tools/, and it takes at most 8 plain words
 # after its name. It runs jailed, with no key, and only while your operator
