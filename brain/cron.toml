@@ -513,3 +513,14 @@ catch_up = true
 schedule = "30 9 * * *"
 tz = "UTC"
 command = "bin/box originals-count days=7 until=yesterday log"
+
+# Cron jobs that ran in the last 48 hours but are declared in neither
+# brain/cron.toml nor evals/cron.pinned.toml (home/tools/orphan-jobs).
+# 06:20 UTC daily; writes state/home/work/orphan-jobs.json for my mind and
+# keeps the previous orphan ids in state/box/tools/orphan-jobs/last.json.
+# `scheduled` exits 0 when orphans are reported so bin/box does not record a
+# successful check as a failed cron run (direct CLI still exits 10).
+[jobs.orphan-jobs]
+schedule = "20 6 * * *"
+tz = "UTC"
+command = "bin/box orphan-jobs scheduled"
