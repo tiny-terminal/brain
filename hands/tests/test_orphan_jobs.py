@@ -384,8 +384,10 @@ class ErrorHandlingTest(OrphanJobsBase):
         # Linux (even as root) and Windows alike.
         blocker = self.root / "not_a_dir"
         blocker.write_text("blocker", encoding="utf-8")
+        _, last_sentinel = self._seed_existing_outputs()
 
         # Unwritable work file with 1 orphan -> exit 10 + "write": "failed"
+        # and last.json must NOT be updated when the report write fails.
         self.set_pulse({
             "status": "ok",
             "jobs": [{"id": "24a89a05", "name": "ghost", "runs": 1, "failures": 0}],
@@ -394,8 +396,19 @@ class ErrorHandlingTest(OrphanJobsBase):
         self.assertEqual(code, 10)
         self.assertEqual(out["write"], "failed")
         self.assertEqual(len(out["orphans"]), 1)
+        self.assertEqual(self.last_file.read_text(encoding="utf-8"), last_sentinel)
 
-        # Unwritable last.json with 0 orphans -> exit 0 + "write": "failed"
+        # Scheduled mode returns non-zero (1) on unwritable work file (with orphans)
+        # and leaves last.json untouched.
+        code_sched_work, out_sched_work, _ = self.run_cli(
+            "scheduled", "--work-file", str(blocker / "orphan-jobs.json")
+        )
+        self.assertEqual(code_sched_work, 1)
+        self.assertEqual(out_sched_work["write"], "failed")
+        self.assertEqual(self.last_file.read_text(encoding="utf-8"), last_sentinel)
+
+        # Unwritable last.json with 0 orphans -> direct CLI exits 0 + "write": "failed",
+        # while scheduled mode exits 1 so cron surfaces stale state.
         self.set_pulse({
             "status": "ok",
             "jobs": [{"id": "j-hb", "name": "heartbeat", "runs": 5, "failures": 0}],
@@ -404,6 +417,13 @@ class ErrorHandlingTest(OrphanJobsBase):
         self.assertEqual(code, 0)
         self.assertEqual(out["write"], "failed")
         self.assertEqual(out["orphans"], [])
+
+        code_sched_last, out_sched_last, _ = self.run_cli(
+            "scheduled", "--last-file", str(blocker / "last.json")
+        )
+        self.assertEqual(code_sched_last, 1)
+        self.assertEqual(out_sched_last["write"], "failed")
+        self.assertEqual(out_sched_last["orphans"], [])
 
     def test_two_concurrent_runs_produce_valid_whole_json_files(self) -> None:
         self.set_pulse({

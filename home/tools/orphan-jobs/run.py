@@ -441,16 +441,20 @@ def main(
     }
 
     write_failed = False
-    for target, payload in ((opts["work_file"], result), (opts["last_file"], last_payload)):
+    try:
+        atomic_write_json(opts["work_file"], result)
+    except OSError:
+        write_failed = True
+    else:
         try:
-            atomic_write_json(target, payload)
+            atomic_write_json(opts["last_file"], last_payload)
         except OSError:
             write_failed = True
 
     printed = {**result, "write": "failed"} if write_failed else result
     print(json.dumps(printed, sort_keys=True))
     if opts["scheduled"]:
-        return 0
+        return 1 if write_failed else 0
     return 10 if orphans else 0
 
 
