@@ -72,6 +72,20 @@ class PostQueueFlagsAndEventsTest(unittest.TestCase):
             code, _, _ = self.run_cli(bad_argv)
             self.assertEqual(code, 1, msg=repr(bad_argv))
 
+    def test_without_item_1_stats_has_no_depth_and_text_file_add_stages_nothing(self) -> None:
+        # The mind's post-queue stock line treats a stats output with no depth
+        # key as low depth. Until item 1 merges, `add --text-file` is a usage
+        # error and must leave the queue untouched, never a text-less entry.
+        code, out, _ = self.run_cli(["stats", "--queue", str(self.q)])
+        self.assertEqual(code, 0)
+        self.assertNotIn("depth", json.loads(out))
+        draft = Path(self._tmp.name) / "draft.txt"
+        draft.write_text("a gm-shaped original", encoding="utf-8")
+        code, _, err = self.run_cli(["add", "--text-file", str(draft), "--queue", str(self.q)])
+        self.assertEqual(code, 1)
+        self.assertIn("--text-file", err)
+        self.assertFalse(self.q.exists())
+
     def test_corrupt_event_fields_or_negative_refusal_count_exit_2(self) -> None:
         base = self.pq.new_entry("draft-1", 0, None, self.pq.parse_time("2026-12-27T00:00:00Z"))
         bad_rows = [
