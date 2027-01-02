@@ -256,13 +256,17 @@ def _is_within(path, root):
 def _parse_relative_parts(raw_path):
     if not isinstance(raw_path, str) or not raw_path or "\x00" in raw_path or "\\" in raw_path:
         raise PathNotAllowedError("path_not_allowed")
+    try:
+        raw_path.encode("utf-8")
+    except UnicodeEncodeError:
+        raise PathNotAllowedError("path_not_allowed") from None
     if raw_path.startswith("/") or raw_path.endswith("/") or DRIVE_PREFIX.match(raw_path):
         raise PathNotAllowedError("path_not_allowed")
     raw_parts = raw_path.split("/")
     if any(part == ".." for part in raw_parts):
         raise PathNotAllowedError("path_not_allowed")
     parts = tuple(part for part in raw_parts if part and part != ".")
-    if not parts:
+    if not parts or any(len(part.encode("utf-8")) > 255 for part in parts):
         raise PathNotAllowedError("path_not_allowed")
     return parts
 
@@ -286,15 +290,18 @@ def resolve_allowed_path(raw_path, flags):
 
     try:
         resolved = candidate.resolve(strict=False)
-    except (OSError, RuntimeError):
+        exists = os.path.lexists(candidate) or resolved.exists()
+    except (OSError, RuntimeError, ValueError):
         raise PathNotAllowedError("path_not_allowed") from None
     if not _is_within(resolved, root):
         raise PathNotAllowedError("path_not_allowed")
-    if os.path.lexists(candidate) or resolved.exists():
+    if exists:
         try:
             st = os.stat(resolved)
         except FileNotFoundError:
             return None
+        except ValueError:
+            raise PathNotAllowedError("path_not_allowed") from None
         except OSError:
             return resolved
         if not stat.S_ISREG(st.st_mode):

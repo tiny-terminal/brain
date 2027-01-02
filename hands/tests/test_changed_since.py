@@ -534,6 +534,8 @@ class ChangedSinceBlockedWatchTest(unittest.TestCase):
             "home\\tools\\sample\\run.py",
             "home/tools/sample\x00/run.py",
             "home/tools/sample",
+            "notes/bad\ud800.txt",
+            "a" * 300,
         ]
         symlink_path = self.repo / "escape_link.txt"
         broken_escape = self.repo / "broken_escape_link.txt"
