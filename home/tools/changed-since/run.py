@@ -280,29 +280,26 @@ def resolve_allowed_path(raw_path, flags):
         sub = parts[2:]
         if not sub:
             raise PathNotAllowedError("path_not_allowed")
-        candidates = [(home_root, home_root.joinpath(*sub))]
+        root, candidate = home_root, home_root.joinpath(*sub)
     else:
-        candidates = [(repo_root, repo_root.joinpath(*parts))]
-        if home_root != repo_root:
-            candidates.append((home_root, home_root.joinpath(*parts)))
+        root, candidate = repo_root, repo_root.joinpath(*parts)
 
-    for root, candidate in candidates:
+    try:
+        resolved = candidate.resolve(strict=False)
+    except (OSError, RuntimeError):
+        raise PathNotAllowedError("path_not_allowed") from None
+    if not _is_within(resolved, root):
+        raise PathNotAllowedError("path_not_allowed")
+    if os.path.lexists(candidate) or resolved.exists():
         try:
-            resolved = candidate.resolve(strict=False)
-        except (OSError, RuntimeError):
-            raise PathNotAllowedError("path_not_allowed") from None
-        if not _is_within(resolved, root):
-            raise PathNotAllowedError("path_not_allowed")
-        if os.path.lexists(candidate) or resolved.exists():
-            try:
-                st = os.stat(resolved)
-            except FileNotFoundError:
-                return None
-            except OSError:
-                return resolved
-            if not stat.S_ISREG(st.st_mode):
-                raise PathNotAllowedError("path_not_allowed")
+            st = os.stat(resolved)
+        except FileNotFoundError:
+            return None
+        except OSError:
             return resolved
+        if not stat.S_ISREG(st.st_mode):
+            raise PathNotAllowedError("path_not_allowed")
+        return resolved
     return None
 
 

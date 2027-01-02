@@ -443,6 +443,30 @@ class ChangedSinceBlockedWatchTest(unittest.TestCase):
             ],
         )
 
+    def test_unprefixed_repo_watch_does_not_fall_back_to_home_file(self):
+        repo_note = self.repo / "notes" / "watched.txt"
+        repo_note.parent.mkdir(parents=True, exist_ok=True)
+        # Same bytes as self.home_fixture (home/notes/watched.txt)
+        repo_note.write_bytes(self.home_fixture.read_bytes())
+        old_sha = self.sha256(repo_note)
+        self.write_blocked([
+            {
+                "what": "repo note watch",
+                "why": "waiting for checkout file",
+                "until": "2026-12-10T06:00:00Z",
+                "watch": {"path": "notes/watched.txt", "sha256": old_sha},
+            },
+        ])
+        repo_note.unlink()
+        code, payload, error = self.call("blocked", "--now", T1)
+        self.assertEqual((code, error), (10, ""))
+        self.assertEqual(payload["entries"][0]["state"], "missing")
+        self.assertIsNone(payload["entries"][0]["now"])
+
+        code_h, payload_h, error_h = self.call("hash", "notes/watched.txt")
+        self.assertEqual((code_h, error_h), (3, ""))
+        self.assertEqual(payload_h, {"error": "missing", "path": "notes/watched.txt"})
+
     def test_entries_without_watch_are_counted_in_unwatched(self):
         repo_sha = self.sha256(self.fixture)
         self.write_blocked([
