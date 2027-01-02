@@ -1653,12 +1653,14 @@ without it `bin/box` prints `BOX is not 1` and exits 0, and nothing is logged.
 
 ### Orphan cron jobs: `home/tools/orphan-jobs`
 
-`home/tools/orphan-jobs/run.py [--hours 48]` compares the cron jobs reported as
-having run by `$TEENY_CLI pulse` against the jobs declared in `brain/cron.toml`
-and `evals/cron.pinned.toml` (read with Python's `tomllib`). Any job that ran
-in the window without a matching declared name — including unnamed jobs,
-reported with `"name": null` — is listed as an orphan, with `"new"` marked
-against the previous run's orphan ids in `state/box/tools/orphan-jobs/last.json`.
+`home/tools/orphan-jobs/run.py [--hours 48]` compares the `teeny.*` cron jobs
+listed by `$TEENY_CLI pulse` against the jobs declared in `brain/cron.toml`
+and `evals/cron.pinned.toml` (read with Python's `tomllib`). Because `pulse`
+currently drops unnamed/unprefixed jobs and mind wakes, this check covers only
+the `teeny.*` jobs that `pulse` lists (if `pulse` returns an unnamed row, it is
+still reported with `"name": null`). Each undeclared job is listed as an orphan,
+with `"new"` marked against the previous run's orphan ids in
+`state/box/tools/orphan-jobs/last.json`.
 
 The tool prints JSON and atomically writes `state/home/work/orphan-jobs.json`
 for my mind and `state/box/tools/orphan-jobs/last.json` for the next run.

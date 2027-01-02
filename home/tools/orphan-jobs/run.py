@@ -2,9 +2,10 @@
 """orphan-jobs: flag cron jobs running on my box that neither cron file declares.
 
 Reads declared job names from brain/cron.toml and evals/cron.pinned.toml
-(via tomllib), reads jobs that ran in the last N hours from `$TEENY_CLI pulse`,
-and reports any job that ran in that window without a matching declared name
-(including unnamed jobs, reported with `"name": null`).
+(via tomllib), reads the `teeny.*` cron jobs listed by `$TEENY_CLI pulse` for
+the last N hours (pulse currently omits unnamed/unprefixed jobs and mind wakes),
+and reports any listed job without a matching declared name (handling any
+unnamed row pulse returns with `"name": null`).
 
     run.py [--hours 48]
 
