@@ -43,6 +43,16 @@ tick leaves those stimuli pending and never offers them to its own model
 (`stimuli.DRAINED`), so nothing is answered twice. A wake that finds one
 answered closes it for the tick as well.
 
+## The post-queue stock
+
+The mind keeps the stock and the fallback drains it. On every wake it runs
+`post-queue stats`; when the reported depth is under 2 (or `stats` has no
+`depth` key yet, so item 1 is not merged), it writes one gm-shaped original
+about its own progress or its community to `work/` and stages it with
+`post-queue add --text-file`, one per wake. That keeps depth at 2 through
+`post-queue stats` and `add --text-file`, and code's 17:30Z fallback posts from
+the queue only on a day nothing else posted.
+
 ## The fever page
 
 My own fine-tune (`hands/tinker`) is mostly my voice, but it's also the
